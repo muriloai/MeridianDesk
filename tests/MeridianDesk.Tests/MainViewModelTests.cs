@@ -145,4 +145,43 @@ public sealed class MainViewModelTests
             if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
         }
     }
+
+    [TestMethod]
+    public void MainWindow_And_FloatingBannerWindow_CanBeInstantiatedWithoutXamlErrors()
+    {
+        var (vm, session, root) = CreateVm(DateTimeOffset.UtcNow);
+        Exception? threadEx = null;
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                var app = System.Windows.Application.Current ?? new System.Windows.Application();
+                var themeUri = new Uri("pack://application:,,,/MeridianDesk;component/Resources/Theme.xaml", UriKind.Absolute);
+                if (!app.Resources.MergedDictionaries.Any(d => d.Source == themeUri))
+                {
+                    app.Resources.MergedDictionaries.Add(new System.Windows.ResourceDictionary { Source = themeUri });
+                }
+                var window = new MeridianDesk.App.MainWindow(vm, () => false);
+                Assert.IsNotNull(window);
+                var alert = new MeridianDesk.Core.Alerts.AlertItem { Title = "Titulo", Subtitle = "Mensagem" };
+                var banner = new MeridianDesk.App.FloatingBannerWindow(alert, false, _ => { });
+                Assert.IsNotNull(banner);
+            }
+            catch (Exception ex)
+            {
+                threadEx = ex;
+            }
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        thread.Join();
+
+        session.Dispose();
+        if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+
+        if (threadEx != null)
+        {
+            Assert.Fail($"Window initialization threw exception: {threadEx}");
+        }
+    }
 }
