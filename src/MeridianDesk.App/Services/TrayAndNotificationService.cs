@@ -44,6 +44,16 @@ public sealed class TrayAndNotificationService : INotificationChannel, IDisposab
         };
     }
 
+    public void NotifyMinimizedToTray()
+    {
+        _lastClickedAlert = null;
+        _notifyIcon.ShowBalloonTip(
+            4000,
+            "Meridian Desk",
+            "O Meridian Desk foi minimizado para a bandeja e continua em execução.",
+            ToolTipIcon.Info);
+    }
+
     public Task DeliverWindowsNotificationAsync(AlertItem alert, bool genericMode, CancellationToken cancellationToken = default)
     {
         _lastClickedAlert = alert;

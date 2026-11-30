@@ -81,6 +81,9 @@ public partial class MainViewModel : ObservableObject
 
     [ObservableProperty] private bool _vaultExists;
     [ObservableProperty] private bool _isLocked = true;
+    [ObservableProperty] private bool _awaitingRecoveryConfirmation;
+    [ObservableProperty] private string _pendingRecoveryKey = string.Empty;
+    [ObservableProperty] private bool _hasConfirmedRecoverySaved;
     [ObservableProperty] private string _vaultDirectoryDisplay = string.Empty;
     [ObservableProperty] private string? _recoveryKeyBanner;
     [ObservableProperty] private string? _statusMessage;
@@ -163,11 +166,29 @@ public partial class MainViewModel : ObservableObject
         }
 
         VaultExists = true;
+        PendingRecoveryKey = res.Value ?? string.Empty;
+        HasConfirmedRecoverySaved = false;
+        AwaitingRecoveryConfirmation = true;
+        IsLocked = true;
+        StatusMessage = "Cofre criado. Guarde sua chave de recuperacao antes de continuar.";
+        return Result.Ok();
+    }
+
+    [RelayCommand]
+    public async Task ConfirmRecoveryKeySavedAsync()
+    {
+        if (!HasConfirmedRecoverySaved)
+        {
+            StatusMessage = "Marque a confirmacao de que salvou a chave em local seguro.";
+            return;
+        }
+
+        PendingRecoveryKey = string.Empty;
+        AwaitingRecoveryConfirmation = false;
         IsLocked = false;
-        RecoveryKeyBanner = $"Guarde sua chave de recuperacao fora deste computador: {res.Value}";
+        RecoveryKeyBanner = null;
         StatusMessage = "Cofre criado e aberto.";
         await RefreshCurrentSectionAsync();
-        return Result.Ok();
     }
 
     public async Task<Result> UnlockVaultAsync(string password)

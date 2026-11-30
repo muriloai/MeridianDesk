@@ -491,3 +491,6 @@ native/sqlcipher/.work/
 
 # Published packages
 dist/
+
+# Local demo samples (not committed)
+samples/

@@ -45,6 +45,17 @@ public sealed class MainViewModelTests
 
             var createRes = await vm.CreateVaultAsync("SenhaVm123", "SenhaVm123", Argon2Parameters.FastForTests);
             Assert.IsTrue(createRes.IsSuccess, createRes.ErrorMessage);
+            Assert.IsTrue(vm.AwaitingRecoveryConfirmation);
+            Assert.IsFalse(string.IsNullOrWhiteSpace(vm.PendingRecoveryKey));
+            Assert.IsTrue(vm.IsLocked);
+
+            // Cannot enter without confirming recovery key saved
+            await vm.ConfirmRecoveryKeySavedCommand.ExecuteAsync(null);
+            Assert.IsTrue(vm.IsLocked);
+
+            vm.HasConfirmedRecoverySaved = true;
+            await vm.ConfirmRecoveryKeySavedCommand.ExecuteAsync(null);
+            Assert.IsFalse(vm.AwaitingRecoveryConfirmation);
             Assert.IsFalse(vm.IsLocked);
             Assert.IsTrue(vm.VaultExists);
 
@@ -83,6 +94,8 @@ public sealed class MainViewModelTests
         try
         {
             await vm.CreateVaultAsync("SenhaVm456", "SenhaVm456", Argon2Parameters.FastForTests);
+            vm.HasConfirmedRecoverySaved = true;
+            await vm.ConfirmRecoveryKeySavedCommand.ExecuteAsync(null);
 
             // Finance: add card, preview 3x R$100,00, create purchase, settle obligation
             await vm.NavigateAsync(AppSection.Finance);

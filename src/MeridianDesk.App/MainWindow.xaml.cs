@@ -13,13 +13,19 @@ public partial class MainWindow : Window
     private readonly MainViewModel _vm;
     private readonly Func<bool> _isExiting;
     private readonly FinanceService? _financeService;
+    private readonly Action? _onMinimizedToTray;
 
-    public MainWindow(MainViewModel vm, Func<bool> isExiting, FinanceService? financeService = null)
+    public MainWindow(
+        MainViewModel vm,
+        Func<bool> isExiting,
+        FinanceService? financeService = null,
+        Action? onMinimizedToTray = null)
     {
         InitializeComponent();
         _vm = vm;
         _isExiting = isExiting;
         _financeService = financeService;
+        _onMinimizedToTray = onMinimizedToTray;
         DataContext = _vm;
 
         _vm.PropertyChanged += OnVmPropertyChanged;
@@ -33,6 +39,7 @@ public partial class MainWindow : Window
         {
             e.Cancel = true;
             Hide();
+            _onMinimizedToTray?.Invoke();
             return;
         }
         base.OnClosing(e);
@@ -40,7 +47,7 @@ public partial class MainWindow : Window
 
     private void OnVmPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName is nameof(MainViewModel.IsLocked) or nameof(MainViewModel.VaultExists))
+        if (e.PropertyName is nameof(MainViewModel.IsLocked) or nameof(MainViewModel.VaultExists) or nameof(MainViewModel.AwaitingRecoveryConfirmation))
         {
             UpdateLockPanels();
         }
@@ -55,9 +62,20 @@ public partial class MainWindow : Window
         WorkspaceGrid.Visibility = _vm.IsLocked ? Visibility.Collapsed : Visibility.Visible;
         if (_vm.IsLocked)
         {
-            UnlockPanel.Visibility = _vm.VaultExists ? Visibility.Visible : Visibility.Collapsed;
-            CreateVaultPanel.Visibility = _vm.VaultExists ? Visibility.Collapsed : Visibility.Visible;
-            RecoveryPanel.Visibility = Visibility.Collapsed;
+            if (_vm.AwaitingRecoveryConfirmation)
+            {
+                UnlockPanel.Visibility = Visibility.Collapsed;
+                CreateVaultPanel.Visibility = Visibility.Collapsed;
+                RecoveryPanel.Visibility = Visibility.Collapsed;
+                RecoveryKeyConfirmationPanel.Visibility = Visibility.Visible;
+            }
+            else
+            {
+                RecoveryKeyConfirmationPanel.Visibility = Visibility.Collapsed;
+                UnlockPanel.Visibility = _vm.VaultExists ? Visibility.Visible : Visibility.Collapsed;
+                CreateVaultPanel.Visibility = _vm.VaultExists ? Visibility.Collapsed : Visibility.Visible;
+                RecoveryPanel.Visibility = Visibility.Collapsed;
+            }
         }
     }
 
@@ -88,6 +106,15 @@ public partial class MainWindow : Window
         CreatePasswordBox.Clear();
         ConfirmPasswordBox.Clear();
         await _vm.CreateVaultAsync(pwd, confirm);
+    }
+
+    private void OnCopyRecoveryKeyClick(object sender, RoutedEventArgs e)
+    {
+        if (!string.IsNullOrWhiteSpace(_vm.PendingRecoveryKey))
+        {
+            System.Windows.Clipboard.SetText(_vm.PendingRecoveryKey);
+            _vm.StatusMessage = "Chave de recuperacao copiada para a area de transferencia.";
+        }
     }
 
     private void OnShowRecoveryPanelClick(object sender, RoutedEventArgs e)

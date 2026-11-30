@@ -43,6 +43,17 @@
                         <Button Content="Criar cofre" Style="{StaticResource PrimaryButtonStyle}" Click="OnCreateVaultClick" />
                     </StackPanel>
 
+                    <StackPanel x:Name="RecoveryKeyConfirmationPanel" Visibility="Collapsed">
+                        <TextBlock Text="Guarde sua chave de recuperacao" FontSize="16" FontWeight="Bold" Margin="0,0,0,6" />
+                        <TextBlock Text="Esta chave permite recuperar o acesso caso voce esqueca a senha. Ela nao sera exibida novamente." TextWrapping="Wrap" Foreground="{DynamicResource TextMutedBrush}" Margin="0,0,0,10" />
+                        <Border Background="#FEF3C7" BorderBrush="#F59E0B" BorderThickness="1" CornerRadius="6" Padding="10" Margin="0,0,0,10">
+                            <TextBox Text="{Binding PendingRecoveryKey, Mode=OneWay}" IsReadOnly="True" BorderThickness="0" Background="Transparent" FontFamily="Consolas" FontSize="14" FontWeight="Bold" TextWrapping="Wrap" />
+                        </Border>
+                        <Button Content="Copiar chave" Style="{StaticResource SecondaryButtonStyle}" Click="OnCopyRecoveryKeyClick" Margin="0,0,0,12" HorizontalAlignment="Left" />
+                        <CheckBox Content="Confirmo que salvei a chave de recuperacao em local seguro" IsChecked="{Binding HasConfirmedRecoverySaved}" Margin="0,0,0,12" />
+                        <Button Content="Continuar para o cofre" Style="{StaticResource PrimaryButtonStyle}" Command="{Binding ConfirmRecoveryKeySavedCommand}" IsEnabled="{Binding HasConfirmedRecoverySaved}" />
+                    </StackPanel>
+
                     <StackPanel x:Name="RecoveryPanel" Visibility="Collapsed">
                         <TextBlock Text="Chave de recuperacao" Margin="0,0,0,4" />
                         <TextBox x:Name="RecoveryKeyBox" Margin="0,0,0,10" />
