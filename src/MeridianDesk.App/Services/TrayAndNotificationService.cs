@@ -1,0 +1,70 @@
+using System.Drawing;
+using System.Windows.Forms;
+using MeridianDesk.Core.Alerts;
+using MeridianDesk.Core.Ports;
+
+namespace MeridianDesk.App.Services;
+
+public sealed class TrayAndNotificationService : INotificationChannel, IDisposable
+{
+    private readonly NotifyIcon _notifyIcon;
+    private AlertItem? _lastClickedAlert;
+    public event EventHandler? OpenRequested;
+    public event EventHandler? LockRequested;
+    public event EventHandler? ExitRequested;
+    public event EventHandler<AlertItem>? NotificationClicked;
+
+    public TrayAndNotificationService()
+    {
+        var menu = new ContextMenuStrip();
+        menu.Items.Add("Abrir", null, (_, _) => OpenRequested?.Invoke(this, EventArgs.Empty));
+        menu.Items.Add("Bloquear", null, (_, _) => LockRequested?.Invoke(this, EventArgs.Empty));
+        menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add("Sair", null, (_, _) => ExitRequested?.Invoke(this, EventArgs.Empty));
+
+        _notifyIcon = new NotifyIcon
+        {
+            Icon = SystemIcons.Application,
+            Text = "Meridian Desk",
+            ContextMenuStrip = menu,
+            Visible = true
+        };
+
+        _notifyIcon.DoubleClick += (_, _) => OpenRequested?.Invoke(this, EventArgs.Empty);
+        _notifyIcon.BalloonTipClicked += (_, _) =>
+        {
+            if (_lastClickedAlert is not null)
+            {
+                NotificationClicked?.Invoke(this, _lastClickedAlert);
+            }
+            else
+            {
+                OpenRequested?.Invoke(this, EventArgs.Empty);
+            }
+        };
+    }
+
+    public Task DeliverWindowsNotificationAsync(AlertItem alert, bool genericMode, CancellationToken cancellationToken = default)
+    {
+        _lastClickedAlert = alert;
+        var title = genericMode ? "Meridian Desk" : alert.Title;
+        var text = genericMode
+            ? "Voce tem um aviso pendente no Meridian Desk."
+            : (alert.Subtitle ?? alert.Title);
+
+        _notifyIcon.ShowBalloonTip(5000, title, text, ToolTipIcon.Info);
+        return Task.CompletedTask;
+    }
+
+    public Task DeliverFloatingBannerAsync(AlertItem alert, bool genericMode, CancellationToken cancellationToken = default)
+    {
+        // Handled through the same notification click callback or in-app banner
+        return Task.CompletedTask;
+    }
+
+    public void Dispose()
+    {
+        _notifyIcon.Visible = false;
+        _notifyIcon.Dispose();
+    }
+}

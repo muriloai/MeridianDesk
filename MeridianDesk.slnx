@@ -1,0 +1,10 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/MeridianDesk.App/MeridianDesk.App.csproj" />
+    <Project Path="src/MeridianDesk.Core/MeridianDesk.Core.csproj" />
+    <Project Path="src/MeridianDesk.Infrastructure/MeridianDesk.Infrastructure.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/MeridianDesk.Tests/MeridianDesk.Tests.csproj" />
+  </Folder>
+</Solution>

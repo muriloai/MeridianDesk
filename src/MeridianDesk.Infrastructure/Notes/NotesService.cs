@@ -1,0 +1,114 @@
+using MeridianDesk.Core.Notes;
+using MeridianDesk.Infrastructure.Vault;
+using Microsoft.EntityFrameworkCore;
+
+namespace MeridianDesk.Infrastructure.Notes;
+
+public sealed class NotesService(IVaultSession vaultSession, TimeProvider timeProvider)
+{
+    public async Task<NoteGroup> CreateGroupAsync(string name, CancellationToken cancellationToken = default)
+    {
+        using var db = vaultSession.CreateDbContext();
+        var maxOrder = await db.NoteGroups.Select(g => (int?)g.SortOrder).MaxAsync(cancellationToken) ?? -1;
+        var group = new NoteGroup
+        {
+            Name = name.Trim(),
+            SortOrder = maxOrder + 1
+        };
+        db.NoteGroups.Add(group);
+        await db.SaveChangesAsync(cancellationToken);
+        return group;
+    }
+
+    public async Task<NoteItem> CreateNoteAsync(string title, string body, Guid? groupId = null, CancellationToken cancellationToken = default)
+    {
+        var now = timeProvider.GetUtcNow();
+        using var db = vaultSession.CreateDbContext();
+        var maxOrder = await db.Notes
+            .Where(n => n.GroupId == groupId)
+            .Select(n => (int?)n.SortOrder)
+            .MaxAsync(cancellationToken) ?? -1;
+
+        var note = new NoteItem
+        {
+            GroupId = groupId,
+            Title = title.Trim(),
+            Body = body,
+            SortOrder = maxOrder + 1,
+            CreatedAtUtc = now,
+            UpdatedAtUtc = now
+        };
+        db.Notes.Add(note);
+        await db.SaveChangesAsync(cancellationToken);
+        return note;
+    }
+
+    public async Task UpdateNoteAsync(Guid noteId, string title, string body, CancellationToken cancellationToken = default)
+    {
+        using var db = vaultSession.CreateDbContext();
+        var note = await db.Notes.FirstOrDefaultAsync(n => n.Id == noteId, cancellationToken);
+        if (note is null) return;
+
+        note.Title = title.Trim();
+        note.Body = body;
+        note.UpdatedAtUtc = timeProvider.GetUtcNow();
+        await db.SaveChangesAsync(cancellationToken);
+    }
+
+    public async Task MoveAndReorderNoteAsync(
+        Guid noteId,
+        Guid? targetGroupId,
+        int targetIndex,
+        CancellationToken cancellationToken = default)
+    {
+        using var db = vaultSession.CreateDbContext();
+        using var tx = await db.Database.BeginTransactionAsync(cancellationToken);
+
+        var note = await db.Notes.FirstOrDefaultAsync(n => n.Id == noteId, cancellationToken);
+        if (note is null) return;
+
+        var siblings = (await db.Notes
+            .Where(n => n.GroupId == targetGroupId && n.Id != noteId)
+            .OrderBy(n => n.SortOrder)
+            .ToListAsync(cancellationToken))
+            .OrderBy(n => n.SortOrder)
+            .ThenBy(n => n.CreatedAtUtc)
+            .ToList();
+
+        var clampedIndex = Math.Clamp(targetIndex, 0, siblings.Count);
+        note.GroupId = targetGroupId;
+        note.UpdatedAtUtc = timeProvider.GetUtcNow();
+        siblings.Insert(clampedIndex, note);
+
+        for (var i = 0; i < siblings.Count; i++)
+        {
+            siblings[i].SortOrder = i;
+        }
+
+        await db.SaveChangesAsync(cancellationToken);
+        await tx.CommitAsync(cancellationToken);
+    }
+
+    public async Task<IReadOnlyList<NoteItem>> SearchAsync(string? query, Guid? groupId = null, CancellationToken cancellationToken = default)
+    {
+        using var db = vaultSession.CreateDbContext();
+        var items = (await db.Notes
+            .AsNoTracking()
+            .Where(n => !groupId.HasValue || n.GroupId == groupId)
+            .OrderBy(n => n.SortOrder)
+            .ToListAsync(cancellationToken))
+            .OrderBy(n => n.SortOrder)
+            .ThenByDescending(n => n.UpdatedAtUtc)
+            .ToList();
+
+        if (string.IsNullOrWhiteSpace(query))
+        {
+            return items;
+        }
+
+        return items
+            .Where(n => n.Title.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                        n.Body.Contains(query, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+    }
+}

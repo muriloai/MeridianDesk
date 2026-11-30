@@ -1,0 +1,21 @@
+MERIDIAN DESK - AVISOS DE TERCEIROS
+
+Este pacote inclui componentes de software de terceiros sob suas respectivas licencas:
+
+1. .NET 10 Runtime, WPF, Entity Framework Core 10 e Microsoft.Data.Sqlite.Core
+   Licenca: MIT License (Microsoft Corporation)
+
+2. CommunityToolkit.Mvvm
+   Licenca: MIT License (.NET Foundation)
+
+3. SQLCipher Community Edition (v4.6.1)
+   Licenca: BSD-3-Clause License (Zetetic, LLC)
+
+4. LibTomCrypt (v1.18.2) e LibTomMath (v1.3.0)
+   Licenca: Unlicense / Public Domain
+
+5. SQLitePCLRaw
+   Licenca: Apache License 2.0 (Eric Sink)
+
+6. Konscious.Security.Cryptography.Argon2
+   Licenca: MIT License

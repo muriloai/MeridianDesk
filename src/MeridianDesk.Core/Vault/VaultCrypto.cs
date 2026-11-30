@@ -1,0 +1,209 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using Konscious.Security.Cryptography;
+
+namespace MeridianDesk.Core.Vault;
+
+public sealed record Argon2Parameters(int MemorySizeKb, int Iterations, int DegreeOfParallelism)
+{
+    public static Argon2Parameters Interactive => new(65536, 3, 4);
+    public static Argon2Parameters FastForTests => new(8192, 1, 1);
+}
+
+public sealed record KeyEnvelope(
+    string SaltBase64,
+    string NonceBase64,
+    string CiphertextBase64,
+    string TagBase64,
+    Argon2Parameters Kdf);
+
+public sealed record VaultMetadata(
+    int FormatVersion,
+    Guid VaultId,
+    int SchemaVersion,
+    KeyEnvelope PasswordEnvelope,
+    KeyEnvelope RecoveryEnvelope,
+    DateTimeOffset CreatedAtUtc,
+    DateTimeOffset UpdatedAtUtc);
+
+public static class VaultCrypto
+{
+    private const int KeySizeBytes = 32;
+    private const int SaltSizeBytes = 16;
+    private const int NonceSizeBytes = 12;
+    private const int TagSizeBytes = 16;
+    private static readonly byte[] PasswordAad = Encoding.UTF8.GetBytes("meridian-desk:vault-key:password:v1");
+    private static readonly byte[] RecoveryAad = Encoding.UTF8.GetBytes("meridian-desk:vault-key:recovery:v1");
+
+    public static byte[] GenerateMasterKey() => RandomNumberGenerator.GetBytes(KeySizeBytes);
+
+    public static string GenerateRecoveryKey()
+    {
+        // 160 bits encoded in 8 groups of 4 base32-like characters
+        const string alphabet = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
+        var bytes = RandomNumberGenerator.GetBytes(32);
+        var chars = new char[32];
+        for (var i = 0; i < 32; i++)
+        {
+            chars[i] = alphabet[bytes[i] % alphabet.Length];
+        }
+
+        var parts = new string[8];
+        for (var i = 0; i < 8; i++)
+        {
+            parts[i] = new string(chars, i * 4, 4);
+        }
+
+        return string.Join('-', parts);
+    }
+
+    public static string NormalizeRecoveryKey(string recoveryKey)
+    {
+        var sb = new StringBuilder(recoveryKey.Length);
+        foreach (var ch in recoveryKey)
+        {
+            if (char.IsLetterOrDigit(ch))
+            {
+                sb.Append(char.ToUpperInvariant(ch));
+            }
+        }
+        return sb.ToString();
+    }
+
+    public static (VaultMetadata Metadata, string RecoveryKey) CreateVaultMetadata(
+        byte[] masterKey,
+        string password,
+        int schemaVersion,
+        DateTimeOffset nowUtc,
+        Argon2Parameters? kdf = null)
+    {
+        if (masterKey.Length != KeySizeBytes)
+        {
+            throw new ArgumentException("Master key must be 32 bytes.", nameof(masterKey));
+        }
+
+        var parameters = kdf ?? Argon2Parameters.Interactive;
+        var recoveryKey = GenerateRecoveryKey();
+        var passwordEnvelope = ProtectMasterKey(masterKey, password, PasswordAad, parameters);
+        var recoveryEnvelope = ProtectMasterKey(masterKey, NormalizeRecoveryKey(recoveryKey), RecoveryAad, parameters);
+
+        var metadata = new VaultMetadata(
+            FormatVersion: 1,
+            VaultId: Guid.NewGuid(),
+            SchemaVersion: schemaVersion,
+            PasswordEnvelope: passwordEnvelope,
+            RecoveryEnvelope: recoveryEnvelope,
+            CreatedAtUtc: nowUtc,
+            UpdatedAtUtc: nowUtc);
+
+        return (metadata, recoveryKey);
+    }
+
+    public static byte[]? TryUnprotectWithPassword(VaultMetadata metadata, string password)
+        => TryUnprotectMasterKey(metadata.PasswordEnvelope, password, PasswordAad);
+
+    public static byte[]? TryUnprotectWithRecoveryKey(VaultMetadata metadata, string recoveryKey)
+        => TryUnprotectMasterKey(metadata.RecoveryEnvelope, NormalizeRecoveryKey(recoveryKey), RecoveryAad);
+
+    public static VaultMetadata RewrapPassword(
+        VaultMetadata metadata,
+        byte[] masterKey,
+        string newPassword,
+        DateTimeOffset nowUtc,
+        Argon2Parameters? kdf = null)
+    {
+        var parameters = kdf ?? metadata.PasswordEnvelope.Kdf;
+        var newEnvelope = ProtectMasterKey(masterKey, newPassword, PasswordAad, parameters);
+        return metadata with
+        {
+            PasswordEnvelope = newEnvelope,
+            UpdatedAtUtc = nowUtc
+        };
+    }
+
+    public static string ToSqliteHexKey(byte[] masterKey)
+        => $"x'{Convert.ToHexString(masterKey)}'";
+
+    public static KeyEnvelope ProtectMasterKey(
+        byte[] masterKey,
+        string secret,
+        byte[] associatedData,
+        Argon2Parameters parameters)
+    {
+        var salt = RandomNumberGenerator.GetBytes(SaltSizeBytes);
+        var nonce = RandomNumberGenerator.GetBytes(NonceSizeBytes);
+        var tag = new byte[TagSizeBytes];
+        var ciphertext = new byte[masterKey.Length];
+
+        var kek = DeriveKey(secret, salt, parameters);
+        try
+        {
+            using var aes = new AesGcm(kek, TagSizeBytes);
+            aes.Encrypt(nonce, masterKey, ciphertext, tag, associatedData);
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(kek);
+        }
+
+        return new KeyEnvelope(
+            Convert.ToBase64String(salt),
+            Convert.ToBase64String(nonce),
+            Convert.ToBase64String(ciphertext),
+            Convert.ToBase64String(tag),
+            parameters);
+    }
+
+    private static byte[]? TryUnprotectMasterKey(KeyEnvelope envelope, string secret, byte[] associatedData)
+    {
+        var salt = Convert.FromBase64String(envelope.SaltBase64);
+        var nonce = Convert.FromBase64String(envelope.NonceBase64);
+        var ciphertext = Convert.FromBase64String(envelope.CiphertextBase64);
+        var tag = Convert.FromBase64String(envelope.TagBase64);
+        var plaintext = new byte[ciphertext.Length];
+
+        var kek = DeriveKey(secret, salt, envelope.Kdf);
+        try
+        {
+            using var aes = new AesGcm(kek, TagSizeBytes);
+            aes.Decrypt(nonce, ciphertext, tag, plaintext, associatedData);
+            return plaintext;
+        }
+        catch (CryptographicException)
+        {
+            CryptographicOperations.ZeroMemory(plaintext);
+            return null;
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(kek);
+        }
+    }
+
+    private static byte[] DeriveKey(string secret, byte[] salt, Argon2Parameters parameters)
+    {
+        var secretBytes = Encoding.UTF8.GetBytes(secret);
+        try
+        {
+            using var argon2 = new Argon2id(secretBytes)
+            {
+                Salt = salt,
+                MemorySize = parameters.MemorySizeKb,
+                Iterations = parameters.Iterations,
+                DegreeOfParallelism = parameters.DegreeOfParallelism
+            };
+            return argon2.GetBytes(KeySizeBytes);
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(secretBytes);
+        }
+    }
+
+    public static string SerializeMetadata(VaultMetadata metadata)
+        => JsonSerializer.Serialize(metadata, new JsonSerializerOptions { WriteIndented = true });
+
+    public static VaultMetadata? DeserializeMetadata(string json)
+        => JsonSerializer.Deserialize<VaultMetadata>(json);
+}

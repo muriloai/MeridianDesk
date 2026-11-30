@@ -1,0 +1,103 @@
+namespace MeridianDesk.Core.People;
+
+public enum ContactSourceKind
+{
+    Local = 0,
+    GooglePeople = 1,
+    MetaFacebook = 2,
+    MetaInstagram = 3
+}
+
+public enum SyncState
+{
+    Synced = 0,
+    Pending = 1,
+    NeedsAttention = 2
+}
+
+public enum ImportDecisionKind
+{
+    Merged = 0,
+    KeepSeparate = 1
+}
+
+public sealed class Person
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public string FullName { get; set; } = string.Empty;
+    public string? Nickname { get; set; }
+    public int? BirthdayMonth { get; set; }
+    public int? BirthdayDay { get; set; }
+    public int? BirthdayYear { get; set; }
+    public bool MuteBirthdays { get; set; }
+    public string? Notes { get; set; }
+    public DateTimeOffset CreatedAtUtc { get; set; }
+    public DateTimeOffset UpdatedAtUtc { get; set; }
+
+    public List<PersonPhone> Phones { get; set; } = [];
+    public List<PersonEmail> Emails { get; set; } = [];
+    public List<PersonAddress> Addresses { get; set; } = [];
+    public List<PersonSocialProfile> SocialProfiles { get; set; } = [];
+    public List<PersonProvenance> Provenances { get; set; } = [];
+}
+
+public sealed class PersonPhone
+{
+    public Guid Id { get; set; }
+    public Guid PersonId { get; set; }
+    public string RawNumber { get; set; } = string.Empty;
+    public string? NormalizedE164 { get; set; }
+    public string Label { get; set; } = "Celular";
+    public bool IsWhatsApp { get; set; }
+    public bool NeedsRegionCorrection { get; set; }
+}
+
+public sealed class PersonEmail
+{
+    public Guid Id { get; set; }
+    public Guid PersonId { get; set; }
+    public string Email { get; set; } = string.Empty;
+    public string NormalizedEmail { get; set; } = string.Empty;
+    public string Label { get; set; } = "Pessoal";
+}
+
+public sealed class PersonAddress
+{
+    public Guid Id { get; set; }
+    public Guid PersonId { get; set; }
+    public string AddressText { get; set; } = string.Empty;
+    public string Label { get; set; } = "Casa";
+}
+
+public sealed class PersonSocialProfile
+{
+    public Guid Id { get; set; }
+    public Guid PersonId { get; set; }
+    public string Platform { get; set; } = string.Empty;
+    public string HandleOrUrl { get; set; } = string.Empty;
+    public string? ExternalId { get; set; }
+}
+
+public sealed class PersonProvenance
+{
+    public Guid Id { get; set; }
+    public Guid PersonId { get; set; }
+    public ContactSourceKind SourceKind { get; set; }
+    public string ExternalAccountId { get; set; } = string.Empty;
+    public string ExternalRecordId { get; set; } = string.Empty;
+    public string? RemoteETag { get; set; }
+    public SyncState SyncState { get; set; } = SyncState.Synced;
+    public string? ConflictSummary { get; set; }
+    public DateTimeOffset LastSyncedAtUtc { get; set; }
+}
+
+public sealed class ImportDecision
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public ContactSourceKind SourceKind { get; set; }
+    public string ExternalAccountId { get; set; } = string.Empty;
+    public string ExternalKey { get; set; } = string.Empty;
+    public Guid? TargetPersonId { get; set; }
+    public ImportDecisionKind DecisionKind { get; set; }
+    public DateTimeOffset DecidedAtUtc { get; set; }
+}

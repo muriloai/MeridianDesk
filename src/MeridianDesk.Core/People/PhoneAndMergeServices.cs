@@ -1,0 +1,280 @@
+using System.Globalization;
+using System.Text;
+using MeridianDesk.Core.Common;
+
+namespace MeridianDesk.Core.People;
+
+public static class PhoneNormalizer
+{
+    public static (string? NormalizedE164, bool NeedsRegionCorrection) Normalize(string rawNumber)
+    {
+        if (string.IsNullOrWhiteSpace(rawNumber))
+        {
+            return (null, true);
+        }
+
+        var trimmed = rawNumber.Trim();
+        var hasPlus = trimmed.StartsWith('+');
+        var digits = ExtractDigits(trimmed);
+
+        if (digits.Length < 10)
+        {
+            return (null, true);
+        }
+
+        if (hasPlus)
+        {
+            return digits.Length is >= 10 and <= 15
+                ? ($"+{digits}", false)
+                : (null, true);
+        }
+
+        // Numbers with 12-13 digits starting with 55 (Brazil E.164 without +)
+        if (digits.StartsWith("55", StringComparison.Ordinal) && digits.Length is 12 or 13)
+        {
+            return ($"+{digits}", false);
+        }
+
+        // Local BR number with DDD (10 or 11 digits) lacks explicit country code
+        if (digits.Length is 10 or 11)
+        {
+            return ($"+55{digits}", true);
+        }
+
+        return (null, true);
+    }
+
+    public static string ExtractDigits(string value)
+    {
+        var sb = new StringBuilder(value.Length);
+        foreach (var ch in value)
+        {
+            if (char.IsDigit(ch))
+            {
+                sb.Append(ch);
+            }
+        }
+        return sb.ToString();
+    }
+
+    public static string NormalizeEmail(string email) => email.Trim().ToLowerInvariant();
+
+    public static string NormalizeNameForComparison(string name)
+    {
+        var decomposed = name.Trim().ToLowerInvariant().Normalize(NormalizationForm.FormD);
+        var sb = new StringBuilder(decomposed.Length);
+        foreach (var ch in decomposed)
+        {
+            if (CharUnicodeInfo.GetUnicodeCategory(ch) != UnicodeCategory.NonSpacingMark &&
+                (char.IsLetterOrDigit(ch) || char.IsWhiteSpace(ch)))
+            {
+                sb.Append(ch);
+            }
+        }
+        return string.Join(' ', sb.ToString().Split(' ', StringSplitOptions.RemoveEmptyEntries));
+    }
+
+    public static Result<Uri> TryBuildWhatsAppUri(PersonPhone phone)
+    {
+        if (!phone.IsWhatsApp)
+        {
+            return Result<Uri>.Fail("Este telefone nao esta marcado para receber WhatsApp.");
+        }
+
+        if (phone.NeedsRegionCorrection || string.IsNullOrWhiteSpace(phone.NormalizedE164))
+        {
+            return Result<Uri>.Fail("Complete o codigo do pais e o codigo regional do numero antes de abrir o WhatsApp.");
+        }
+
+        var digits = ExtractDigits(phone.NormalizedE164);
+        if (digits.Length < 10)
+        {
+            return Result<Uri>.Fail("Numero internacional incompleto para WhatsApp.");
+        }
+
+        return Result<Uri>.Ok(new Uri($"https://wa.me/{digits}"));
+    }
+}
+
+public sealed record ImportedContactCandidate(
+    ContactSourceKind SourceKind,
+    string ExternalAccountId,
+    string ExternalRecordId,
+    string? ETag,
+    string FullName,
+    string? Nickname,
+    int? BirthdayMonth,
+    int? BirthdayDay,
+    int? BirthdayYear,
+    IReadOnlyList<(string Number, string Label)> Phones,
+    IReadOnlyList<(string Email, string Label)> Emails,
+    IReadOnlyList<(string Address, string Label)> Addresses,
+    IReadOnlyList<(string Platform, string HandleOrUrl, string? ExternalId)> SocialProfiles,
+    string? Notes);
+
+public enum FieldMergeChoice
+{
+    KeepLocal = 0,
+    UseImported = 1
+}
+
+public sealed record ContactMergeRequest(
+    FieldMergeChoice NameChoice,
+    FieldMergeChoice NicknameChoice,
+    FieldMergeChoice BirthdayChoice,
+    IReadOnlySet<string> SelectedPhoneDigits,
+    IReadOnlySet<string> SelectedNormalizedEmails,
+    IReadOnlySet<string> SelectedAddresses,
+    IReadOnlySet<string> SelectedSocialHandles,
+    bool AppendImportedNotes,
+    bool QueuePushToGoogle);
+
+public static class ContactMergeRules
+{
+    public static void ApplyMerge(
+        Person target,
+        ImportedContactCandidate imported,
+        ContactMergeRequest request,
+        DateTimeOffset nowUtc)
+    {
+        if (request.NameChoice == FieldMergeChoice.UseImported && !string.IsNullOrWhiteSpace(imported.FullName))
+        {
+            target.FullName = imported.FullName.Trim();
+        }
+
+        if (request.NicknameChoice == FieldMergeChoice.UseImported)
+        {
+            target.Nickname = string.IsNullOrWhiteSpace(imported.Nickname) ? target.Nickname : imported.Nickname.Trim();
+        }
+
+        if (request.BirthdayChoice == FieldMergeChoice.UseImported && imported.BirthdayMonth.HasValue && imported.BirthdayDay.HasValue)
+        {
+            target.BirthdayMonth = imported.BirthdayMonth;
+            target.BirthdayDay = imported.BirthdayDay;
+            target.BirthdayYear = imported.BirthdayYear;
+        }
+
+        // Multivalued fields: union filtered by user selection
+        foreach (var (number, label) in imported.Phones)
+        {
+            var (normalized, needsFix) = PhoneNormalizer.Normalize(number);
+            var key = PhoneNormalizer.ExtractDigits(normalized ?? number);
+            if (!request.SelectedPhoneDigits.Contains(key))
+            {
+                continue;
+            }
+
+            var exists = target.Phones.Any(p =>
+                PhoneNormalizer.ExtractDigits(p.NormalizedE164 ?? p.RawNumber) == key);
+            if (!exists)
+            {
+                target.Phones.Add(new PersonPhone
+                {
+                    PersonId = target.Id,
+                    RawNumber = number.Trim(),
+                    NormalizedE164 = normalized,
+                    Label = string.IsNullOrWhiteSpace(label) ? "Importado" : label,
+                    NeedsRegionCorrection = needsFix
+                });
+            }
+        }
+
+        foreach (var (email, label) in imported.Emails)
+        {
+            var norm = PhoneNormalizer.NormalizeEmail(email);
+            if (!request.SelectedNormalizedEmails.Contains(norm))
+            {
+                continue;
+            }
+
+            if (!target.Emails.Any(e => e.NormalizedEmail == norm))
+            {
+                target.Emails.Add(new PersonEmail
+                {
+                    PersonId = target.Id,
+                    Email = email.Trim(),
+                    NormalizedEmail = norm,
+                    Label = string.IsNullOrWhiteSpace(label) ? "Importado" : label
+                });
+            }
+        }
+
+        foreach (var (address, label) in imported.Addresses)
+        {
+            var trimmed = address.Trim();
+            if (!request.SelectedAddresses.Contains(trimmed))
+            {
+                continue;
+            }
+
+            if (!target.Addresses.Any(a => string.Equals(a.AddressText, trimmed, StringComparison.OrdinalIgnoreCase)))
+            {
+                target.Addresses.Add(new PersonAddress
+                {
+                    PersonId = target.Id,
+                    AddressText = trimmed,
+                    Label = string.IsNullOrWhiteSpace(label) ? "Importado" : label
+                });
+            }
+        }
+
+        foreach (var (platform, handle, extId) in imported.SocialProfiles)
+        {
+            var trimmed = handle.Trim();
+            if (!request.SelectedSocialHandles.Contains(trimmed))
+            {
+                continue;
+            }
+
+            if (!target.SocialProfiles.Any(s =>
+                string.Equals(s.Platform, platform, StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(s.HandleOrUrl, trimmed, StringComparison.OrdinalIgnoreCase)))
+            {
+                target.SocialProfiles.Add(new PersonSocialProfile
+                {
+                    PersonId = target.Id,
+                    Platform = platform,
+                    HandleOrUrl = trimmed,
+                    ExternalId = extId
+                });
+            }
+        }
+
+        if (request.AppendImportedNotes && !string.IsNullOrWhiteSpace(imported.Notes))
+        {
+            target.Notes = string.IsNullOrWhiteSpace(target.Notes)
+                ? imported.Notes.Trim()
+                : $"{target.Notes.Trim()}\n\n{imported.Notes.Trim()}";
+        }
+
+        var provenance = target.Provenances.FirstOrDefault(p =>
+            p.SourceKind == imported.SourceKind &&
+            p.ExternalAccountId == imported.ExternalAccountId &&
+            p.ExternalRecordId == imported.ExternalRecordId);
+
+        if (provenance is null)
+        {
+            target.Provenances.Add(new PersonProvenance
+            {
+                PersonId = target.Id,
+                SourceKind = imported.SourceKind,
+                ExternalAccountId = imported.ExternalAccountId,
+                ExternalRecordId = imported.ExternalRecordId,
+                RemoteETag = imported.ETag,
+                SyncState = request.QueuePushToGoogle ? SyncState.Pending : SyncState.Synced,
+                LastSyncedAtUtc = nowUtc
+            });
+        }
+        else
+        {
+            provenance.RemoteETag = imported.ETag ?? provenance.RemoteETag;
+            provenance.LastSyncedAtUtc = nowUtc;
+            if (request.QueuePushToGoogle)
+            {
+                provenance.SyncState = SyncState.Pending;
+            }
+        }
+
+        target.UpdatedAtUtc = nowUtc;
+    }
+}

@@ -1,0 +1,357 @@
+using System.Globalization;
+using System.Text;
+using System.Text.Json;
+using MeridianDesk.Core.Common;
+using MeridianDesk.Core.Finance;
+using MeridianDesk.Infrastructure.Vault;
+using Microsoft.EntityFrameworkCore;
+
+namespace MeridianDesk.Infrastructure.Finance;
+
+public sealed record AccountGroupSummary(
+    Guid PaymentAccountId,
+    string AccountName,
+    PaymentAccountKind Kind,
+    long TotalRemainingCents,
+    IReadOnlyList<FinancialObligation> Obligations);
+
+public sealed record MonthlyProjectionReport(
+    int Year,
+    int Month,
+    long AvailableBalanceCents,
+    long OverdueCents,
+    long ExpectedIncomeCents,
+    long TotalObligationsCents,
+    long ProjectedEndBalanceCents,
+    DateOnly? FirstInsufficientDate,
+    long FirstInsufficientDeficitCents,
+    bool IncludedExpectedIncomes,
+    IReadOnlyList<AccountGroupSummary> GroupedByCollector);
+
+public sealed class FinanceService(IVaultSession vaultSession, TimeProvider timeProvider)
+{
+    public async Task<Purchase> CreatePurchaseAsync(
+        string description,
+        long totalAmountCents,
+        DateOnly purchaseDate,
+        string? vendorName,
+        Guid paymentAccountId,
+        PurchaseModality modality,
+        int installmentCount = 1,
+        RecurrenceUnit? recurrenceUnit = null,
+        int? recurrenceInterval = null,
+        DateOnly? recurrenceEndDate = null,
+        DateOnly? explicitSingleDueDate = null,
+        CancellationToken cancellationToken = default)
+    {
+        var now = timeProvider.GetUtcNow();
+        using var db = vaultSession.CreateDbContext();
+        using var tx = await db.Database.BeginTransactionAsync(cancellationToken);
+
+        var account = await db.PaymentAccounts.FirstOrDefaultAsync(a => a.Id == paymentAccountId, cancellationToken)
+            ?? throw new InvalidOperationException("Conta ou meio de cobranca nao encontrado.");
+
+        account.LastUsedAtUtc = now;
+
+        var purchase = new Purchase
+        {
+            Description = description.Trim(),
+            VendorName = string.IsNullOrWhiteSpace(vendorName) ? null : vendorName.Trim(),
+            PaymentAccountId = paymentAccountId,
+            TotalAmountCents = totalAmountCents,
+            PurchaseDate = purchaseDate,
+            Modality = modality,
+            InstallmentCount = installmentCount,
+            RecurrenceUnit = recurrenceUnit,
+            RecurrenceInterval = recurrenceInterval,
+            RecurrenceEndDate = recurrenceEndDate,
+            CreatedAtUtc = now
+        };
+        db.Purchases.Add(purchase);
+
+        var obligations = BillingCycleCalculator.BuildObligationsForPurchase(purchase, account, explicitSingleDueDate);
+        db.FinancialObligations.AddRange(obligations);
+
+        await db.SaveChangesAsync(cancellationToken);
+        await tx.CommitAsync(cancellationToken);
+        return purchase;
+    }
+
+    public async Task<Result> AdjustObligationDatesAsync(
+        Guid obligationId,
+        DateOnly newDueDate,
+        DateOnly? newClosingDate = null,
+        bool confirmCycle = true,
+        CancellationToken cancellationToken = default)
+    {
+        using var db = vaultSession.CreateDbContext();
+        var ob = await db.FinancialObligations.FirstOrDefaultAsync(o => o.Id == obligationId, cancellationToken);
+        if (ob is null) return Result.Fail("Obrigacao nao encontrada.");
+
+        ob.DueDate = newDueDate;
+        ob.InvoiceReferenceMonth = new DateOnly(newDueDate.Year, newDueDate.Month, 1);
+        if (newClosingDate.HasValue) ob.CycleClosingDate = newClosingDate;
+        ob.IsProjectedDate = false;
+        ob.IsCycleConfirmed = confirmCycle;
+        await db.SaveChangesAsync(cancellationToken);
+        return Result.Ok();
+    }
+
+    public async Task<Result> SettleObligationAsync(
+        Guid obligationId,
+        long paidAmountCents,
+        DateOnly settledDate,
+        string? note = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (paidAmountCents <= 0) return Result.Fail("O valor pago deve ser positivo.");
+
+        using var db = vaultSession.CreateDbContext();
+        using var tx = await db.Database.BeginTransactionAsync(cancellationToken);
+
+        var ob = await db.FinancialObligations.FirstOrDefaultAsync(o => o.Id == obligationId, cancellationToken);
+        if (ob is null) return Result.Fail("Obrigacao nao encontrada.");
+        if (paidAmountCents > ob.RemainingCents)
+        {
+            return Result.Fail("O valor informado excede o saldo em aberto desta obrigacao.");
+        }
+
+        ob.PaidAmountCents += paidAmountCents;
+        db.SettlementEntries.Add(new SettlementEntry
+        {
+            Kind = SettlementKind.ObligationPayment,
+            FinancialObligationId = ob.Id,
+            SettledDate = settledDate,
+            AmountCents = paidAmountCents,
+            Note = note,
+            CreatedAtUtc = timeProvider.GetUtcNow()
+        });
+
+        await db.SaveChangesAsync(cancellationToken);
+        await tx.CommitAsync(cancellationToken);
+        return Result.Ok();
+    }
+
+    public async Task<Result> SettleInvoiceBatchAsync(
+        IReadOnlyList<Guid> obligationIds,
+        long totalPaymentCents,
+        DateOnly settledDate,
+        string? note = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (totalPaymentCents <= 0) return Result.Fail("O valor pago deve ser positivo.");
+
+        using var db = vaultSession.CreateDbContext();
+        using var tx = await db.Database.BeginTransactionAsync(cancellationToken);
+
+        var obligations = await db.FinancialObligations
+            .Where(o => obligationIds.Contains(o.Id) && !o.IsCancelled)
+            .OrderBy(o => o.DueDate)
+            .ThenBy(o => o.InstallmentNumber)
+            .ToListAsync(cancellationToken);
+
+        if (obligations.Count == 0) return Result.Fail("Nenhuma obrigacao selecionada.");
+
+        var batchId = Guid.NewGuid();
+        var remainingToApply = totalPaymentCents;
+        var now = timeProvider.GetUtcNow();
+
+        foreach (var ob in obligations)
+        {
+            if (remainingToApply <= 0) break;
+            var open = ob.RemainingCents;
+            if (open <= 0) continue;
+
+            var apply = Math.Min(open, remainingToApply);
+            ob.PaidAmountCents += apply;
+            remainingToApply -= apply;
+
+            db.SettlementEntries.Add(new SettlementEntry
+            {
+                Kind = SettlementKind.ObligationPayment,
+                FinancialObligationId = ob.Id,
+                BatchInvoicePaymentId = batchId,
+                SettledDate = settledDate,
+                AmountCents = apply,
+                Note = note ?? "Pagamento de fatura",
+                CreatedAtUtc = now
+            });
+        }
+
+        await db.SaveChangesAsync(cancellationToken);
+        await tx.CommitAsync(cancellationToken);
+        return Result.Ok();
+    }
+
+    public async Task<Result> ReceiveIncomeAsync(
+        Guid expectedIncomeId,
+        long receivedAmountCents,
+        DateOnly settledDate,
+        string? note = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (receivedAmountCents <= 0) return Result.Fail("O valor recebido deve ser positivo.");
+
+        using var db = vaultSession.CreateDbContext();
+        using var tx = await db.Database.BeginTransactionAsync(cancellationToken);
+
+        var income = await db.ExpectedIncomes.FirstOrDefaultAsync(i => i.Id == expectedIncomeId, cancellationToken);
+        if (income is null) return Result.Fail("Recebimento esperado nao encontrado.");
+
+        income.ReceivedAmountCents += receivedAmountCents;
+        db.SettlementEntries.Add(new SettlementEntry
+        {
+            Kind = SettlementKind.IncomeReceipt,
+            ExpectedIncomeId = income.Id,
+            SettledDate = settledDate,
+            AmountCents = receivedAmountCents,
+            Note = note,
+            CreatedAtUtc = timeProvider.GetUtcNow()
+        });
+
+        await db.SaveChangesAsync(cancellationToken);
+        await tx.CommitAsync(cancellationToken);
+        return Result.Ok();
+    }
+
+    public async Task<MonthlyProjectionReport> BuildMonthlyProjectionAsync(
+        int year,
+        int month,
+        bool includeExpectedIncomes = true,
+        string? searchText = null,
+        CancellationToken cancellationToken = default)
+    {
+        var today = DateOnly.FromDateTime(timeProvider.GetLocalNow().DateTime);
+        var periodStart = new DateOnly(year, month, 1);
+        var periodEnd = new DateOnly(year, month, DateTime.DaysInMonth(year, month));
+
+        using var db = vaultSession.CreateDbContext();
+        var accounts = await db.PaymentAccounts.AsNoTracking().ToDictionaryAsync(a => a.Id, cancellationToken);
+        var snapshots = await db.BalanceSnapshots.AsNoTracking().OrderByDescending(s => s.AsOfDate).ToListAsync(cancellationToken);
+        var settlements = await db.SettlementEntries.AsNoTracking().ToListAsync(cancellationToken);
+        var allObligations = await db.FinancialObligations.AsNoTracking().Where(o => !o.IsCancelled).ToListAsync(cancellationToken);
+        var allIncomes = await db.ExpectedIncomes.AsNoTracking().Where(i => !i.IsCancelled).ToListAsync(cancellationToken);
+
+        var latestSnapshot = snapshots.FirstOrDefault(s => s.AsOfDate <= periodEnd);
+        var baseBalance = latestSnapshot?.AmountCents ?? 0;
+        var baseDate = latestSnapshot?.AsOfDate ?? DateOnly.MinValue;
+
+        var realizedIn = settlements
+            .Where(s => s.Kind == SettlementKind.IncomeReceipt && s.SettledDate >= baseDate && s.SettledDate <= periodEnd)
+            .Sum(s => s.AmountCents);
+        var realizedOut = settlements
+            .Where(s => s.Kind == SettlementKind.ObligationPayment && s.SettledDate >= baseDate && s.SettledDate <= periodEnd)
+            .Sum(s => s.AmountCents);
+
+        var availableBalance = baseBalance + realizedIn - realizedOut;
+
+        var periodObligations = allObligations
+            .Where(o => o.DueDate >= periodStart && o.DueDate <= periodEnd)
+            .Where(o => string.IsNullOrWhiteSpace(searchText) ||
+                        o.Description.Contains(searchText, StringComparison.OrdinalIgnoreCase) ||
+                        (o.VendorName?.Contains(searchText, StringComparison.OrdinalIgnoreCase) ?? false))
+            .OrderBy(o => o.DueDate)
+            .ThenBy(o => o.InstallmentNumber)
+            .ToList();
+
+        var overdueCents = allObligations
+            .Where(o => !o.IsSettled && o.DueDate < today)
+            .Sum(o => o.RemainingCents);
+
+        var periodExpectedIncomes = allIncomes
+            .Where(i => !i.IsCancelled && i.ExpectedDate >= periodStart && i.ExpectedDate <= periodEnd && i.RemainingCents > 0)
+            .ToList();
+
+        var expectedIncomeTotal = includeExpectedIncomes ? periodExpectedIncomes.Sum(i => i.RemainingCents) : 0;
+        var totalObligationsRemaining = periodObligations.Sum(o => o.RemainingCents);
+
+        // Daily cash-flow simulation to find the very first date of insufficiency
+        var runningBalance = availableBalance;
+        DateOnly? firstInsufficientDate = null;
+        long firstDeficit = 0;
+
+        for (var day = periodStart; day <= periodEnd; day = day.AddDays(1))
+        {
+            if (includeExpectedIncomes)
+            {
+                runningBalance += periodExpectedIncomes
+                    .Where(i => i.ExpectedDate == day)
+                    .Sum(i => i.RemainingCents);
+            }
+
+            runningBalance -= periodObligations
+                .Where(o => o.DueDate == day)
+                .Sum(o => o.RemainingCents);
+
+            if (runningBalance < 0 && firstInsufficientDate is null)
+            {
+                firstInsufficientDate = day;
+                firstDeficit = Math.Abs(runningBalance);
+            }
+        }
+
+        var grouped = periodObligations
+            .GroupBy(o => o.PaymentAccountId)
+            .Select(g =>
+            {
+                accounts.TryGetValue(g.Key, out var acc);
+                return new AccountGroupSummary(
+                    g.Key,
+                    acc?.Name ?? "Conta",
+                    acc?.Kind ?? PaymentAccountKind.StandaloneAccount,
+                    g.Sum(x => x.RemainingCents),
+                    g.ToList());
+            })
+            .OrderByDescending(g => g.TotalRemainingCents)
+            .ToList();
+
+        return new MonthlyProjectionReport(
+            year,
+            month,
+            availableBalance,
+            overdueCents,
+            expectedIncomeTotal,
+            totalObligationsRemaining,
+            runningBalance,
+            firstInsufficientDate,
+            firstDeficit,
+            includeExpectedIncomes,
+            grouped);
+    }
+
+    public async Task<(string Csv, string Json)> ExportPeriodAsync(
+        int year,
+        int month,
+        CancellationToken cancellationToken = default)
+    {
+        var report = await BuildMonthlyProjectionAsync(year, month, includeExpectedIncomes: true, cancellationToken: cancellationToken);
+        var sb = new StringBuilder();
+        sb.AppendLine("Aviso: este arquivo contem dados financeiros legiveis fora do cofre.");
+        sb.AppendLine("Conta;Descricao;Fornecedor;Vencimento;ValorBRL;PagoBRL;EmAbertoBRL");
+
+        foreach (var group in report.GroupedByCollector)
+        {
+            foreach (var ob in group.Obligations)
+            {
+                var amount = (ob.AmountCents / 100m).ToString("F2", CultureInfo.InvariantCulture);
+                var paid = (ob.PaidAmountCents / 100m).ToString("F2", CultureInfo.InvariantCulture);
+                var rem = (ob.RemainingCents / 100m).ToString("F2", CultureInfo.InvariantCulture);
+                sb.AppendLine($"{group.AccountName};{ob.Description};{ob.VendorName ?? ""};{ob.DueDate:yyyy-MM-dd};{amount};{paid};{rem}");
+            }
+        }
+
+        var json = JsonSerializer.Serialize(new
+        {
+            Warning = "Exportacao com dados legiveis fora do cofre.",
+            report.Year,
+            report.Month,
+            report.AvailableBalanceCents,
+            report.ProjectedEndBalanceCents,
+            report.FirstInsufficientDate,
+            report.FirstInsufficientDeficitCents,
+            Groups = report.GroupedByCollector
+        }, new JsonSerializerOptions { WriteIndented = true });
+
+        return (sb.ToString(), json);
+    }
+}

@@ -1,0 +1,340 @@
+using System.Text.Json;
+using MeridianDesk.Core.People;
+using MeridianDesk.Core.Schedule;
+using MeridianDesk.Infrastructure.Persistence;
+using MeridianDesk.Infrastructure.Vault;
+using Microsoft.EntityFrameworkCore;
+
+namespace MeridianDesk.Infrastructure.People;
+
+public enum ImportMatchCategory
+{
+    NewPerson = 0,
+    ExistingLink = 1,
+    SuggestedMatch = 2,
+    RequiresReview = 3,
+    SkippedByPriorDecision = 4
+}
+
+public sealed record ImportCandidateEvaluation(
+    ImportedContactCandidate Candidate,
+    ImportMatchCategory Category,
+    IReadOnlyList<Guid> MatchedPersonIds,
+    string Reason);
+
+public sealed record ImportPreviewSummary(
+    string FormatName,
+    IReadOnlyList<string> RecognizedFields,
+    IReadOnlyList<string> IncompatibleSections,
+    int NewCount,
+    int ExistingLinkCount,
+    int PossibleDuplicateCount,
+    IReadOnlyList<ImportCandidateEvaluation> Evaluations);
+
+public sealed class ContactImportService(IVaultSession vaultSession, TimeProvider timeProvider)
+{
+    public async Task<ImportPreviewSummary> EvaluateImportAsync(
+        string formatName,
+        IReadOnlyList<string> recognizedFields,
+        IReadOnlyList<string> incompatibleSections,
+        IReadOnlyList<ImportedContactCandidate> candidates,
+        CancellationToken cancellationToken = default)
+    {
+        using var db = vaultSession.CreateDbContext();
+        var people = await db.People
+            .Include(p => p.Phones)
+            .Include(p => p.Emails)
+            .Include(p => p.Provenances)
+            .AsNoTracking()
+            .ToListAsync(cancellationToken);
+
+        var decisions = await db.ImportDecisions
+            .AsNoTracking()
+            .ToListAsync(cancellationToken);
+
+        var evaluations = new List<ImportCandidateEvaluation>(candidates.Count);
+        var newCount = 0;
+        var existingCount = 0;
+        var dupCount = 0;
+
+        foreach (var c in candidates)
+        {
+            var linkedPerson = people.FirstOrDefault(p => p.Provenances.Any(pr =>
+                pr.SourceKind == c.SourceKind &&
+                pr.ExternalAccountId == c.ExternalAccountId &&
+                pr.ExternalRecordId == c.ExternalRecordId));
+
+            if (linkedPerson is not null)
+            {
+                existingCount++;
+                evaluations.Add(new ImportCandidateEvaluation(
+                    c, ImportMatchCategory.ExistingLink, [linkedPerson.Id], "Vinculo externo ja registrado."));
+                continue;
+            }
+
+            var priorKeepSeparate = decisions.Any(d =>
+                d.SourceKind == c.SourceKind &&
+                d.ExternalAccountId == c.ExternalAccountId &&
+                d.ExternalKey == c.ExternalRecordId &&
+                d.DecisionKind == ImportDecisionKind.KeepSeparate);
+
+            if (priorKeepSeparate)
+            {
+                evaluations.Add(new ImportCandidateEvaluation(
+                    c, ImportMatchCategory.SkippedByPriorDecision, [], "Marcado anteriormente para manter separado."));
+                continue;
+            }
+
+            var emailSet = c.Emails.Select(e => PhoneNormalizer.NormalizeEmail(e.Email)).ToHashSet();
+            var phoneSet = c.Phones
+                .Select(p => PhoneNormalizer.ExtractDigits(PhoneNormalizer.Normalize(p.Number).NormalizedE164 ?? p.Number))
+                .Where(d => d.Length >= 8)
+                .ToHashSet();
+
+            var byEmailOrPhone = people.Where(p =>
+                p.Emails.Any(e => emailSet.Contains(e.NormalizedEmail)) ||
+                p.Phones.Any(ph =>
+                {
+                    var d = PhoneNormalizer.ExtractDigits(ph.NormalizedE164 ?? ph.RawNumber);
+                    return d.Length >= 8 && phoneSet.Contains(d);
+                })).Select(p => p.Id).Distinct().ToList();
+
+            if (byEmailOrPhone.Count == 1)
+            {
+                dupCount++;
+                evaluations.Add(new ImportCandidateEvaluation(
+                    c, ImportMatchCategory.SuggestedMatch, byEmailOrPhone, "E-mail ou telefone normalizado coincide."));
+                continue;
+            }
+
+            if (byEmailOrPhone.Count > 1)
+            {
+                dupCount++;
+                evaluations.Add(new ImportCandidateEvaluation(
+                    c, ImportMatchCategory.RequiresReview, byEmailOrPhone, "Telefone ou e-mail compartilhado por mais de um contato."));
+                continue;
+            }
+
+            var normName = PhoneNormalizer.NormalizeNameForComparison(c.FullName);
+            var byName = string.IsNullOrWhiteSpace(normName)
+                ? []
+                : people.Where(p => PhoneNormalizer.NormalizeNameForComparison(p.FullName) == normName)
+                    .Select(p => p.Id)
+                    .ToList();
+
+            if (byName.Count > 0)
+            {
+                dupCount++;
+                evaluations.Add(new ImportCandidateEvaluation(
+                    c, ImportMatchCategory.RequiresReview, byName, "Nome semelhante encontrado (homonimo ou duplicado)."));
+                continue;
+            }
+
+            newCount++;
+            evaluations.Add(new ImportCandidateEvaluation(
+                c, ImportMatchCategory.NewPerson, [], "Novo contato."));
+        }
+
+        return new ImportPreviewSummary(
+            formatName,
+            recognizedFields,
+            incompatibleSections,
+            newCount,
+            existingCount,
+            dupCount,
+            evaluations);
+    }
+
+    public async Task<Guid> CreateNewFromCandidateAsync(
+        ImportedContactCandidate candidate,
+        CancellationToken cancellationToken = default)
+    {
+        var now = timeProvider.GetUtcNow();
+        using var db = vaultSession.CreateDbContext();
+        using var tx = await db.Database.BeginTransactionAsync(cancellationToken);
+
+        var person = BuildNewPerson(candidate, now);
+        db.People.Add(person);
+
+        db.ImportDecisions.Add(new ImportDecision
+        {
+            SourceKind = candidate.SourceKind,
+            ExternalAccountId = candidate.ExternalAccountId,
+            ExternalKey = candidate.ExternalRecordId,
+            TargetPersonId = person.Id,
+            DecisionKind = ImportDecisionKind.Merged,
+            DecidedAtUtc = now
+        });
+
+        await db.SaveChangesAsync(cancellationToken);
+        await tx.CommitAsync(cancellationToken);
+        return person.Id;
+    }
+
+    public async Task MergeIntoExistingAsync(
+        Guid localPersonId,
+        ImportedContactCandidate candidate,
+        ContactMergeRequest mergeRequest,
+        CancellationToken cancellationToken = default)
+    {
+        var now = timeProvider.GetUtcNow();
+        using var db = vaultSession.CreateDbContext();
+        using var tx = await db.Database.BeginTransactionAsync(cancellationToken);
+
+        var person = await db.People
+            .Include(p => p.Phones)
+            .Include(p => p.Emails)
+            .Include(p => p.Addresses)
+            .Include(p => p.SocialProfiles)
+            .Include(p => p.Provenances)
+            .FirstOrDefaultAsync(p => p.Id == localPersonId, cancellationToken)
+            ?? throw new InvalidOperationException("Contato local nao encontrado.");
+
+        ContactMergeRules.ApplyMerge(person, candidate, mergeRequest, now);
+
+        var existingDecision = await db.ImportDecisions.FirstOrDefaultAsync(d =>
+            d.SourceKind == candidate.SourceKind &&
+            d.ExternalAccountId == candidate.ExternalAccountId &&
+            d.ExternalKey == candidate.ExternalRecordId, cancellationToken);
+
+        if (existingDecision is null)
+        {
+            db.ImportDecisions.Add(new ImportDecision
+            {
+                SourceKind = candidate.SourceKind,
+                ExternalAccountId = candidate.ExternalAccountId,
+                ExternalKey = candidate.ExternalRecordId,
+                TargetPersonId = person.Id,
+                DecisionKind = ImportDecisionKind.Merged,
+                DecidedAtUtc = now
+            });
+        }
+        else
+        {
+            existingDecision.TargetPersonId = person.Id;
+            existingDecision.DecisionKind = ImportDecisionKind.Merged;
+            existingDecision.DecidedAtUtc = now;
+        }
+
+        if (mergeRequest.QueuePushToGoogle)
+        {
+            var googleProv = person.Provenances.FirstOrDefault(p => p.SourceKind == ContactSourceKind.GooglePeople);
+            if (googleProv is not null && Guid.TryParse(googleProv.ExternalAccountId, out var accountGuid))
+            {
+                db.SyncOutboxItems.Add(new SyncOutboxItem
+                {
+                    ConnectedAccountId = accountGuid,
+                    OperationKind = OutboxOperationKind.UpsertContact,
+                    EntityType = nameof(Person),
+                    EntityId = person.Id,
+                    ClientCorrelationId = $"person-merge:{person.Id:N}:{now.ToUnixTimeMilliseconds()}",
+                    PayloadJson = JsonSerializer.Serialize(new { PersonId = person.Id, ExternalRecordId = googleProv.ExternalRecordId }),
+                    Status = OutboxStatus.Pending,
+                    CreatedAtUtc = now,
+                    UpdatedAtUtc = now
+                });
+            }
+        }
+
+        await db.SaveChangesAsync(cancellationToken);
+        await tx.CommitAsync(cancellationToken);
+    }
+
+    public async Task KeepSeparateAsync(
+        ImportedContactCandidate candidate,
+        CancellationToken cancellationToken = default)
+    {
+        var now = timeProvider.GetUtcNow();
+        using var db = vaultSession.CreateDbContext();
+        using var tx = await db.Database.BeginTransactionAsync(cancellationToken);
+
+        var person = BuildNewPerson(candidate, now);
+        db.People.Add(person);
+
+        db.ImportDecisions.Add(new ImportDecision
+        {
+            SourceKind = candidate.SourceKind,
+            ExternalAccountId = candidate.ExternalAccountId,
+            ExternalKey = candidate.ExternalRecordId,
+            TargetPersonId = person.Id,
+            DecisionKind = ImportDecisionKind.KeepSeparate,
+            DecidedAtUtc = now
+        });
+
+        await db.SaveChangesAsync(cancellationToken);
+        await tx.CommitAsync(cancellationToken);
+    }
+
+    private static Person BuildNewPerson(ImportedContactCandidate c, DateTimeOffset now)
+    {
+        var person = new Person
+        {
+            FullName = string.IsNullOrWhiteSpace(c.FullName) ? "Sem nome" : c.FullName.Trim(),
+            Nickname = string.IsNullOrWhiteSpace(c.Nickname) ? null : c.Nickname.Trim(),
+            BirthdayMonth = c.BirthdayMonth,
+            BirthdayDay = c.BirthdayDay,
+            BirthdayYear = c.BirthdayYear,
+            Notes = string.IsNullOrWhiteSpace(c.Notes) ? null : c.Notes.Trim(),
+            CreatedAtUtc = now,
+            UpdatedAtUtc = now
+        };
+
+        foreach (var (num, label) in c.Phones)
+        {
+            var (norm, needsFix) = PhoneNormalizer.Normalize(num);
+            person.Phones.Add(new PersonPhone
+            {
+                PersonId = person.Id,
+                RawNumber = num.Trim(),
+                NormalizedE164 = norm,
+                Label = string.IsNullOrWhiteSpace(label) ? "Celular" : label,
+                NeedsRegionCorrection = needsFix
+            });
+        }
+
+        foreach (var (email, label) in c.Emails)
+        {
+            person.Emails.Add(new PersonEmail
+            {
+                PersonId = person.Id,
+                Email = email.Trim(),
+                NormalizedEmail = PhoneNormalizer.NormalizeEmail(email),
+                Label = string.IsNullOrWhiteSpace(label) ? "Pessoal" : label
+            });
+        }
+
+        foreach (var (addr, label) in c.Addresses)
+        {
+            person.Addresses.Add(new PersonAddress
+            {
+                PersonId = person.Id,
+                AddressText = addr.Trim(),
+                Label = string.IsNullOrWhiteSpace(label) ? "Casa" : label
+            });
+        }
+
+        foreach (var (platform, handle, extId) in c.SocialProfiles)
+        {
+            person.SocialProfiles.Add(new PersonSocialProfile
+            {
+                PersonId = person.Id,
+                Platform = platform,
+                HandleOrUrl = handle.Trim(),
+                ExternalId = extId
+            });
+        }
+
+        person.Provenances.Add(new PersonProvenance
+        {
+            PersonId = person.Id,
+            SourceKind = c.SourceKind,
+            ExternalAccountId = c.ExternalAccountId,
+            ExternalRecordId = c.ExternalRecordId,
+            RemoteETag = c.ETag,
+            SyncState = SyncState.Synced,
+            LastSyncedAtUtc = now
+        });
+
+        return person;
+    }
+}

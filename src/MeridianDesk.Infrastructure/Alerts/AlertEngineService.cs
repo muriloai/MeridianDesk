@@ -1,0 +1,423 @@
+using MeridianDesk.Core.Alerts;
+using MeridianDesk.Core.Common;
+using MeridianDesk.Core.Ports;
+using MeridianDesk.Core.Settings;
+using MeridianDesk.Infrastructure.Vault;
+using Microsoft.EntityFrameworkCore;
+
+namespace MeridianDesk.Infrastructure.Alerts;
+
+public sealed class AlertEngineService(
+    IVaultSession vaultSession,
+    TimeProvider timeProvider,
+    INotificationChannel? notificationChannel = null)
+{
+    public async Task<IReadOnlyList<AlertItem>> ReconcileAndDeliverAsync(
+        bool deliverExternal = true,
+        CancellationToken cancellationToken = default)
+    {
+        var nowUtc = timeProvider.GetUtcNow();
+        using var db = vaultSession.CreateDbContext();
+        var settings = await db.Settings.FirstOrDefaultAsync(cancellationToken) ?? new VaultSettings();
+        var tz = settings.ResolveTimeZone();
+        var localNow = TimeZoneInfo.ConvertTime(nowUtc, tz);
+        var today = DateOnly.FromDateTime(localNow.DateTime);
+
+        var existingAlerts = await db.AlertItems.ToDictionaryAsync(a => a.StableKey, cancellationToken);
+        var newAlertsToDeliver = new List<AlertItem>();
+
+        // 1. Birthdays (check yesterday, today, and lead window across year boundaries)
+        var people = await db.People.AsNoTracking().ToListAsync(cancellationToken);
+        foreach (var person in people)
+        {
+            if (person.MuteBirthdays)
+            {
+                foreach (var active in existingAlerts.Values.Where(a =>
+                    a.SourceKind == AlertSourceKind.Birthday &&
+                    a.SourceEntityId == person.Id &&
+                    a.Status == AlertStatus.Active))
+                {
+                    active.Status = AlertStatus.CompletedBySource;
+                    active.RemovalReason = "Aniversarios silenciados para este contato.";
+                    active.UpdatedAtUtc = nowUtc;
+                    db.AlertHistoryEntries.Add(new AlertHistoryEntry
+                    {
+                        AlertItemId = active.Id,
+                        StableKey = active.StableKey,
+                        Action = AlertHistoryAction.SourceCompletedOrCancelled,
+                        Details = active.RemovalReason,
+                        OccurredAtUtc = nowUtc
+                    });
+                }
+                continue;
+            }
+
+            if (!person.BirthdayMonth.HasValue || !person.BirthdayDay.HasValue)
+            {
+                continue;
+            }
+
+            var candidateYears = new[] { today.Year - 1, today.Year, today.Year + 1 }.Distinct();
+            foreach (var year in candidateYears)
+            {
+                var bdayDate = DomainPrimitives.ResolveBirthdayForYear(
+                    person.BirthdayMonth.Value,
+                    person.BirthdayDay.Value,
+                    year);
+
+                if (bdayDate < today.AddDays(-1) || bdayDate > today.AddDays(settings.BirthdayLeadDays))
+                {
+                    continue;
+                }
+
+                var key = $"birthday:{person.Id:N}:{year}";
+                var subtitle = bdayDate == today
+                    ? "Faz aniversario hoje"
+                    : bdayDate == today.AddDays(-1)
+                        ? "Fez aniversario ontem"
+                        : $"Aniversario em {bdayDate:dd/MM}";
+
+                UpsertAlert(db, existingAlerts, newAlertsToDeliver, key, AlertSourceKind.Birthday,
+                    person.Id, null, $"Aniversario: {person.FullName}", subtitle, bdayDate, null, nowUtc);
+            }
+        }
+
+        // 2. Schedule events
+        var events = await db.ScheduleEvents.AsNoTracking().ToListAsync(cancellationToken);
+        foreach (var ev in events)
+        {
+            var evDate = ev.IsAllDay && ev.AllDayStartDate.HasValue
+                ? ev.AllDayStartDate.Value
+                : DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(ev.StartAtUtc, tz).DateTime);
+
+            var key = $"event:{ev.Id:N}:{evDate:yyyyMMdd}";
+            if (ev.IsCancelled)
+            {
+                CompleteAlertIfActive(db, existingAlerts, key, "Evento cancelado.", nowUtc);
+                continue;
+            }
+
+            var triggerAt = ev.StartAtUtc.AddMinutes(-settings.EventLeadMinutes);
+            if (evDate >= today && (evDate <= today.AddDays(1) || nowUtc >= triggerAt))
+            {
+                UpsertAlert(db, existingAlerts, newAlertsToDeliver, key, AlertSourceKind.Event,
+                    ev.Id, ev.CalendarSourceId, ev.Title,
+                    ev.IsAllDay ? "Dia inteiro" : TimeZoneInfo.ConvertTime(ev.StartAtUtc, tz).ToString("dd/MM HH:mm"),
+                    evDate, triggerAt, nowUtc);
+            }
+        }
+
+        // 3. Tasks
+        var tasks = await db.TodoTasks.AsNoTracking().ToListAsync(cancellationToken);
+        foreach (var task in tasks)
+        {
+            if (!task.DueDate.HasValue)
+            {
+                continue;
+            }
+
+            var key = $"task:{task.Id:N}:{task.DueDate.Value:yyyyMMdd}";
+            if (task.IsCompleted)
+            {
+                CompleteAlertIfActive(db, existingAlerts, key, "Tarefa concluida.", nowUtc);
+                continue;
+            }
+
+            if (task.DueDate.Value <= today.AddDays(1))
+            {
+                UpsertAlert(db, existingAlerts, newAlertsToDeliver, key, AlertSourceKind.Task,
+                    task.Id, task.TaskListSourceId, task.Title,
+                    $"Vencimento em {task.DueDate.Value:dd/MM}", task.DueDate.Value, null, nowUtc);
+            }
+        }
+
+        // 4. Financial obligations
+        var obligations = await db.FinancialObligations.AsNoTracking().ToListAsync(cancellationToken);
+        foreach (var ob in obligations)
+        {
+            var key = $"finance:{ob.Id:N}";
+            if (ob.IsSettled)
+            {
+                CompleteAlertIfActive(db, existingAlerts, key, "Obrigacao quitada ou cancelada.", nowUtc);
+                continue;
+            }
+
+            if (ob.DueDate <= today.AddDays(settings.FinanceLeadDays))
+            {
+                UpsertAlert(db, existingAlerts, newAlertsToDeliver, key, AlertSourceKind.FinanceObligation,
+                    ob.Id, ob.PaymentAccountId, ob.Description,
+                    $"{DomainPrimitives.FormatBrl(ob.RemainingCents)} vence em {ob.DueDate:dd/MM}",
+                    ob.DueDate, null, nowUtc);
+            }
+        }
+
+        // 5. Subscriptions
+        var subs = await db.Subscriptions.AsNoTracking().Where(s => s.IsActive).ToListAsync(cancellationToken);
+        foreach (var sub in subs)
+        {
+            var lead = Math.Max(settings.SubscriptionLeadDays, sub.LeadDays);
+            if (sub.NextRenewalDate <= today.AddDays(lead))
+            {
+                var key = $"subscription:{sub.Id:N}:{sub.NextRenewalDate:yyyyMMdd}";
+                UpsertAlert(db, existingAlerts, newAlertsToDeliver, key, AlertSourceKind.Subscription,
+                    sub.Id, null, $"Assinatura: {sub.ServiceName}",
+                    $"Renovacao em {sub.NextRenewalDate:dd/MM} ({sub.PaidBy})",
+                    sub.NextRenewalDate, null, nowUtc);
+            }
+        }
+
+        // Persist occurrences before external delivery
+        await db.SaveChangesAsync(cancellationToken);
+
+        if (deliverExternal && notificationChannel is not null)
+        {
+            foreach (var alert in newAlertsToDeliver.Where(a => a.Status == AlertStatus.Active))
+            {
+                if (settings.WindowsNotificationsEnabled && !alert.DeliveredWindows)
+                {
+                    await notificationChannel.DeliverWindowsNotificationAsync(
+                        alert, settings.GenericExternalNotifications, cancellationToken);
+                    alert.DeliveredWindows = true;
+                    db.AlertHistoryEntries.Add(new AlertHistoryEntry
+                    {
+                        AlertItemId = alert.Id,
+                        StableKey = alert.StableKey,
+                        Action = AlertHistoryAction.DeliveredWindows,
+                        OccurredAtUtc = timeProvider.GetUtcNow()
+                    });
+                }
+
+                // Avoid flooding floating banner with stale items from past days
+                if (settings.FloatingBannerEnabled && !alert.DeliveredBanner && alert.OccurrenceDate >= today)
+                {
+                    await notificationChannel.DeliverFloatingBannerAsync(
+                        alert, settings.GenericExternalNotifications, cancellationToken);
+                    alert.DeliveredBanner = true;
+                    db.AlertHistoryEntries.Add(new AlertHistoryEntry
+                    {
+                        AlertItemId = alert.Id,
+                        StableKey = alert.StableKey,
+                        Action = AlertHistoryAction.DeliveredBanner,
+                        OccurredAtUtc = timeProvider.GetUtcNow()
+                    });
+                }
+            }
+
+            await db.SaveChangesAsync(cancellationToken);
+        }
+
+        return await db.AlertItems
+            .AsNoTracking()
+            .Where(a => a.Status == AlertStatus.Active)
+            .OrderBy(a => a.OccurrenceDate)
+            .ToListAsync(cancellationToken);
+    }
+
+    public async Task DismissForOccurrenceAsync(Guid alertId, CancellationToken cancellationToken = default)
+    {
+        var now = timeProvider.GetUtcNow();
+        using var db = vaultSession.CreateDbContext();
+        var alert = await db.AlertItems.FirstOrDefaultAsync(a => a.Id == alertId, cancellationToken);
+        if (alert is null) return;
+
+        alert.Status = AlertStatus.DismissedForOccurrence;
+        alert.UpdatedAtUtc = now;
+        db.AlertHistoryEntries.Add(new AlertHistoryEntry
+        {
+            AlertItemId = alert.Id,
+            StableKey = alert.StableKey,
+            Action = AlertHistoryAction.DismissedOccurrence,
+            Details = "Ignorado para esta ocorrencia.",
+            OccurredAtUtc = now
+        });
+        await db.SaveChangesAsync(cancellationToken);
+    }
+
+    public async Task<Result> UndismissAsync(Guid alertId, CancellationToken cancellationToken = default)
+    {
+        var now = timeProvider.GetUtcNow();
+        using var db = vaultSession.CreateDbContext();
+        var settings = await db.Settings.FirstOrDefaultAsync(cancellationToken) ?? new VaultSettings();
+        var today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(now, settings.ResolveTimeZone()).DateTime);
+
+        var alert = await db.AlertItems.FirstOrDefaultAsync(a => a.Id == alertId, cancellationToken);
+        if (alert is null) return Result.Fail("Alerta nao encontrado.");
+        if (alert.OccurrenceDate < today.AddDays(-1))
+        {
+            return Result.Fail("Esta ocorrencia ja perdeu relevancia.");
+        }
+
+        alert.Status = AlertStatus.Active;
+        alert.UpdatedAtUtc = now;
+        db.AlertHistoryEntries.Add(new AlertHistoryEntry
+        {
+            AlertItemId = alert.Id,
+            StableKey = alert.StableKey,
+            Action = AlertHistoryAction.Undismissed,
+            Details = "Dispensa desfeita.",
+            OccurredAtUtc = now
+        });
+        await db.SaveChangesAsync(cancellationToken);
+        return Result.Ok();
+    }
+
+    public async Task<Result> RemoveAlertAsync(Guid alertId, string reason, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(reason))
+        {
+            return Result.Fail("Informe um motivo para remover a pendencia.");
+        }
+
+        var now = timeProvider.GetUtcNow();
+        using var db = vaultSession.CreateDbContext();
+        var alert = await db.AlertItems.FirstOrDefaultAsync(a => a.Id == alertId, cancellationToken);
+        if (alert is null) return Result.Fail("Alerta nao encontrado.");
+
+        alert.Status = AlertStatus.Removed;
+        alert.RemovalReason = reason.Trim();
+        alert.UpdatedAtUtc = now;
+        db.AlertHistoryEntries.Add(new AlertHistoryEntry
+        {
+            AlertItemId = alert.Id,
+            StableKey = alert.StableKey,
+            Action = AlertHistoryAction.Removed,
+            Details = reason.Trim(),
+            OccurredAtUtc = now
+        });
+        await db.SaveChangesAsync(cancellationToken);
+        return Result.Ok();
+    }
+
+    public async Task MutePersonBirthdaysAsync(Guid personId, bool mute, CancellationToken cancellationToken = default)
+    {
+        var now = timeProvider.GetUtcNow();
+        using var db = vaultSession.CreateDbContext();
+        var person = await db.People.FirstOrDefaultAsync(p => p.Id == personId, cancellationToken);
+        if (person is null) return;
+
+        person.MuteBirthdays = mute;
+        person.UpdatedAtUtc = now;
+
+        if (mute)
+        {
+            var activeBirthdayAlerts = await db.AlertItems
+                .Where(a => a.SourceKind == AlertSourceKind.Birthday && a.SourceEntityId == personId && a.Status == AlertStatus.Active)
+                .ToListAsync(cancellationToken);
+
+            foreach (var alert in activeBirthdayAlerts)
+            {
+                alert.Status = AlertStatus.CompletedBySource;
+                alert.RemovalReason = "Aniversarios desativados na ficha do contato.";
+                alert.UpdatedAtUtc = now;
+                db.AlertHistoryEntries.Add(new AlertHistoryEntry
+                {
+                    AlertItemId = alert.Id,
+                    StableKey = alert.StableKey,
+                    Action = AlertHistoryAction.SourceCompletedOrCancelled,
+                    Details = alert.RemovalReason,
+                    OccurredAtUtc = now
+                });
+            }
+        }
+
+        await db.SaveChangesAsync(cancellationToken);
+    }
+
+    public async Task<int> PurgeOperationalHistoryAsync(CancellationToken cancellationToken = default)
+    {
+        var cutoff = timeProvider.GetUtcNow().AddDays(-7);
+        using var db = vaultSession.CreateDbContext();
+        var allEntries = await db.AlertHistoryEntries.ToListAsync(cancellationToken);
+        var oldEntries = allEntries.Where(h => h.OccurredAtUtc < cutoff).ToList();
+
+        if (oldEntries.Count == 0) return 0;
+
+        db.AlertHistoryEntries.RemoveRange(oldEntries);
+        await db.SaveChangesAsync(cancellationToken);
+        return oldEntries.Count;
+    }
+
+    private static void UpsertAlert(
+        Persistence.MeridianDeskDbContext db,
+        Dictionary<string, AlertItem> existing,
+        List<AlertItem> deliverQueue,
+        string stableKey,
+        AlertSourceKind sourceKind,
+        Guid sourceEntityId,
+        Guid? secondaryAccountId,
+        string title,
+        string subtitle,
+        DateOnly occurrenceDate,
+        DateTimeOffset? triggerAtUtc,
+        DateTimeOffset nowUtc)
+    {
+        if (existing.TryGetValue(stableKey, out var current))
+        {
+            if (current.Status == AlertStatus.Active)
+            {
+                current.Title = title;
+                current.Subtitle = subtitle;
+                current.OccurrenceDate = occurrenceDate;
+                current.TriggerAtUtc = triggerAtUtc;
+                current.UpdatedAtUtc = nowUtc;
+                if (!current.DeliveredWindows || !current.DeliveredBanner)
+                {
+                    deliverQueue.Add(current);
+                }
+            }
+            return;
+        }
+
+        var created = new AlertItem
+        {
+            StableKey = stableKey,
+            SourceKind = sourceKind,
+            SourceEntityId = sourceEntityId,
+            SecondaryAccountId = secondaryAccountId,
+            Title = title,
+            Subtitle = subtitle,
+            OccurrenceDate = occurrenceDate,
+            TriggerAtUtc = triggerAtUtc,
+            Status = AlertStatus.Active,
+            CreatedAtUtc = nowUtc,
+            UpdatedAtUtc = nowUtc
+        };
+        db.AlertItems.Add(created);
+        existing[stableKey] = created;
+        deliverQueue.Add(created);
+
+        db.AlertHistoryEntries.Add(new AlertHistoryEntry
+        {
+            AlertItemId = created.Id,
+            StableKey = created.StableKey,
+            Action = AlertHistoryAction.Created,
+            Details = title,
+            OccurredAtUtc = nowUtc
+        });
+    }
+
+    private static void CompleteAlertIfActive(
+        Persistence.MeridianDeskDbContext db,
+        Dictionary<string, AlertItem> existing,
+        string stableKey,
+        string reason,
+        DateTimeOffset nowUtc)
+    {
+        if (!existing.TryGetValue(stableKey, out var current) || current.Status != AlertStatus.Active)
+        {
+            return;
+        }
+
+        current.Status = AlertStatus.CompletedBySource;
+        current.RemovalReason = reason;
+        current.UpdatedAtUtc = nowUtc;
+        db.AlertHistoryEntries.Add(new AlertHistoryEntry
+        {
+            AlertItemId = current.Id,
+            StableKey = current.StableKey,
+            Action = AlertHistoryAction.SourceCompletedOrCancelled,
+            Details = reason,
+            OccurredAtUtc = nowUtc
+        });
+    }
+}

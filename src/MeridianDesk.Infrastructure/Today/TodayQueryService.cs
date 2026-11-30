@@ -1,0 +1,184 @@
+using MeridianDesk.Core.Alerts;
+using MeridianDesk.Core.Common;
+using MeridianDesk.Core.Settings;
+using MeridianDesk.Infrastructure.Vault;
+using Microsoft.EntityFrameworkCore;
+
+namespace MeridianDesk.Infrastructure.Today;
+
+public sealed record TodayBirthdayCard(
+    Guid PersonId,
+    string FullName,
+    DateOnly BirthdayDate,
+    string RelativeBadge,
+    bool IsToday,
+    bool IsYesterday,
+    Guid? ActiveAlertId);
+
+public sealed record TodayAttentionItem(
+    Guid SourceEntityId,
+    Guid? SecondaryAccountId,
+    AlertSourceKind SourceKind,
+    string Title,
+    string Subtitle,
+    DateOnly Date,
+    bool IsToday,
+    bool IsOverdue,
+    Guid? ActiveAlertId);
+
+public sealed record TodayDashboardSnapshot(
+    DateOnly Today,
+    DateOnly WeekStart,
+    DateOnly WeekEnd,
+    IReadOnlyList<TodayBirthdayCard> Birthdays,
+    IReadOnlyList<TodayAttentionItem> TodayItems,
+    IReadOnlyList<TodayAttentionItem> WeekItems);
+
+public sealed class TodayQueryService(IVaultSession vaultSession, TimeProvider timeProvider)
+{
+    public async Task<TodayDashboardSnapshot> BuildSnapshotAsync(CancellationToken cancellationToken = default)
+    {
+        var nowUtc = timeProvider.GetUtcNow();
+        using var db = vaultSession.CreateDbContext();
+        var settings = await db.Settings.AsNoTracking().FirstOrDefaultAsync(cancellationToken) ?? new VaultSettings();
+        var tz = settings.ResolveTimeZone();
+        var today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(nowUtc, tz).DateTime);
+        var weekStart = DomainPrimitives.GetStartOfWeek(today, settings.FirstDayOfWeek);
+        var weekEnd = weekStart.AddDays(6);
+
+        var activeAlerts = await db.AlertItems
+            .AsNoTracking()
+            .Where(a => a.Status == AlertStatus.Active)
+            .ToListAsync(cancellationToken);
+
+        var alertBySource = activeAlerts
+            .GroupBy(a => (a.SourceKind, a.SourceEntityId))
+            .ToDictionary(g => g.Key, g => g.First().Id);
+
+        // Birthdays: yesterday (even across week boundary!), today, and rest of the week
+        var people = await db.People.AsNoTracking().Where(p => !p.MuteBirthdays).ToListAsync(cancellationToken);
+        var birthdays = new List<TodayBirthdayCard>();
+        var yesterday = today.AddDays(-1);
+        var years = new[] { today.Year - 1, today.Year, today.Year + 1 }.Distinct().ToArray();
+
+        foreach (var person in people)
+        {
+            if (!person.BirthdayMonth.HasValue || !person.BirthdayDay.HasValue)
+            {
+                continue;
+            }
+
+            foreach (var year in years)
+            {
+                var date = DomainPrimitives.ResolveBirthdayForYear(
+                    person.BirthdayMonth.Value,
+                    person.BirthdayDay.Value,
+                    year);
+
+                if (date < yesterday || date > weekEnd)
+                {
+                    continue;
+                }
+
+                // Skip past days earlier in the week before yesterday
+                if (date < yesterday)
+                {
+                    continue;
+                }
+
+                var badge = date == today
+                    ? "Hoje"
+                    : date == yesterday
+                        ? "Ontem"
+                        : date.ToString("ddd dd/MM", DomainPrimitives.PtBrCulture);
+
+                alertBySource.TryGetValue((AlertSourceKind.Birthday, person.Id), out var alertId);
+                birthdays.Add(new TodayBirthdayCard(
+                    person.Id,
+                    person.FullName,
+                    date,
+                    badge,
+                    date == today,
+                    date == yesterday,
+                    alertId == Guid.Empty ? null : alertId));
+            }
+        }
+
+        birthdays = birthdays
+            .OrderByDescending(b => b.IsToday)
+            .ThenBy(b => b.BirthdayDate)
+            .ThenBy(b => b.FullName)
+            .ToList();
+
+        var attentionItems = new List<TodayAttentionItem>();
+
+        var events = await db.ScheduleEvents.AsNoTracking().Where(e => !e.IsCancelled).ToListAsync(cancellationToken);
+        foreach (var ev in events)
+        {
+            var evDate = ev.IsAllDay && ev.AllDayStartDate.HasValue
+                ? ev.AllDayStartDate.Value
+                : DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(ev.StartAtUtc, tz).DateTime);
+
+            if (evDate < today || evDate > weekEnd) continue;
+
+            alertBySource.TryGetValue((AlertSourceKind.Event, ev.Id), out var alertId);
+            var sub = ev.IsAllDay
+                ? "Dia inteiro"
+                : TimeZoneInfo.ConvertTime(ev.StartAtUtc, tz).ToString("HH:mm");
+
+            attentionItems.Add(new TodayAttentionItem(
+                ev.Id, ev.CalendarSourceId, AlertSourceKind.Event, ev.Title, sub, evDate, evDate == today, false,
+                alertId == Guid.Empty ? null : alertId));
+        }
+
+        var tasks = await db.TodoTasks.AsNoTracking().Where(t => !t.IsCompleted && t.DueDate != null).ToListAsync(cancellationToken);
+        foreach (var t in tasks)
+        {
+            var d = t.DueDate!.Value;
+            if (d > weekEnd) continue;
+
+            alertBySource.TryGetValue((AlertSourceKind.Task, t.Id), out var alertId);
+            attentionItems.Add(new TodayAttentionItem(
+                t.Id, t.TaskListSourceId, AlertSourceKind.Task, t.Title,
+                d < today ? $"Atrasada ({d:dd/MM})" : $"Tarefa {d:dd/MM}",
+                d, d <= today, d < today, alertId == Guid.Empty ? null : alertId));
+        }
+
+        var obligations = await db.FinancialObligations.AsNoTracking().Where(o => !o.IsCancelled).ToListAsync(cancellationToken);
+        foreach (var ob in obligations.Where(o => !o.IsSettled))
+        {
+            if (ob.DueDate > weekEnd) continue;
+
+            alertBySource.TryGetValue((AlertSourceKind.FinanceObligation, ob.Id), out var alertId);
+            attentionItems.Add(new TodayAttentionItem(
+                ob.Id, ob.PaymentAccountId, AlertSourceKind.FinanceObligation, ob.Description,
+                $"{DomainPrimitives.FormatBrl(ob.RemainingCents)} - {ob.DueDate:dd/MM}",
+                ob.DueDate, ob.DueDate <= today, ob.DueDate < today, alertId == Guid.Empty ? null : alertId));
+        }
+
+        var subs = await db.Subscriptions.AsNoTracking().Where(s => s.IsActive).ToListAsync(cancellationToken);
+        foreach (var s in subs)
+        {
+            if (s.NextRenewalDate < today || s.NextRenewalDate > weekEnd) continue;
+
+            alertBySource.TryGetValue((AlertSourceKind.Subscription, s.Id), out var alertId);
+            attentionItems.Add(new TodayAttentionItem(
+                s.Id, null, AlertSourceKind.Subscription, $"Renovacao: {s.ServiceName}",
+                $"{DomainPrimitives.FormatBrl(s.InformativeAmountCents)} ({s.PaidBy})",
+                s.NextRenewalDate, s.NextRenewalDate == today, false, alertId == Guid.Empty ? null : alertId));
+        }
+
+        var todayList = attentionItems
+            .Where(i => i.IsToday)
+            .OrderByDescending(i => i.IsOverdue)
+            .ThenBy(i => i.Date)
+            .ToList();
+
+        var weekList = attentionItems
+            .Where(i => i.Date > today && i.Date <= weekEnd)
+            .OrderBy(i => i.Date)
+            .ToList();
+
+        return new TodayDashboardSnapshot(today, weekStart, weekEnd, birthdays, todayList, weekList);
+    }
+}
