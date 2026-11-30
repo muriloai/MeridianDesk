@@ -106,6 +106,15 @@
             <!-- Content Area -->
             <DockPanel Grid.Column="1" Margin="20">
                 <StackPanel DockPanel.Dock="Top">
+                    <Border Style="{StaticResource CardBorderStyle}" Padding="10" Margin="0,0,0,10">
+                        <WrapPanel>
+                            <TextBlock Text="Criacao rapida:" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,10,0" />
+                            <Button Content="+ Contato" Style="{StaticResource SecondaryButtonStyle}" Padding="10,4" Margin="0,0,6,0" Click="OnQuickNewPersonNavClick" />
+                            <Button Content="+ Tarefa" Style="{StaticResource SecondaryButtonStyle}" Padding="10,4" Margin="0,0,6,0" Click="OnQuickNewTaskNavClick" />
+                            <Button Content="+ Compra" Style="{StaticResource SecondaryButtonStyle}" Padding="10,4" Margin="0,0,6,0" Click="OnQuickNewPurchaseNavClick" />
+                            <Button Content="+ Nota" Style="{StaticResource SecondaryButtonStyle}" Padding="10,4" Click="OnQuickNewNoteNavClick" />
+                        </WrapPanel>
+                    </Border>
                     <Border Background="{DynamicResource WarningBgBrush}" Padding="10" CornerRadius="6" Margin="0,0,0,10"
                             Visibility="{Binding RecoveryKeyBanner, Converter={StaticResource BoolToVis}}">
                         <TextBlock Text="{Binding RecoveryKeyBanner}" Foreground="{DynamicResource WarningTextBrush}" FontWeight="SemiBold" TextWrapping="Wrap" />
@@ -541,7 +550,10 @@
                             </Border>
                             <Border Style="{StaticResource CardBorderStyle}">
                                 <StackPanel>
-                                    <TextBlock Text="Contas conectadas (Google)" FontWeight="SemiBold" Margin="0,0,0,6" />
+                                    <DockPanel Margin="0,0,0,8">
+                                        <Button Content="Conectar conta Google" DockPanel.Dock="Right" Style="{StaticResource SecondaryButtonStyle}" Command="{Binding ConnectGoogleAccountCommand}" />
+                                        <TextBlock Text="Contas conectadas (Google)" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                    </DockPanel>
                                     <ItemsControl ItemsSource="{Binding ConnectedAccounts}">
                                         <ItemsControl.ItemTemplate>
                                             <DataTemplate>

@@ -442,6 +442,43 @@ public partial class MainViewModel
         StatusMessage = "Aniversarios reativados.";
     }
 
+    [RelayCommand]
+    public async Task ConnectGoogleAccountAsync()
+    {
+        try
+        {
+            var res = await _googleSync.ConnectAccountAsync(
+                [
+                    "openid",
+                    "email",
+                    "profile",
+                    "https://www.googleapis.com/auth/contacts",
+                    "https://www.googleapis.com/auth/calendar",
+                    "https://www.googleapis.com/auth/tasks"
+                ]);
+
+            if (!res.IsSuccess)
+            {
+                StatusMessage = res.ErrorMessage;
+                return;
+            }
+
+            await LoadSettingsAsync();
+            StatusMessage = $"Conta Google '{res.Value!.Email}' conectada.";
+        }
+        catch (Exception ex)
+        {
+            StatusMessage = ex.Message;
+        }
+    }
+
+    public async Task AdjustObligationDueDateAsync(Guid obligationId, DateOnly newDueDate)
+    {
+        var res = await _financeService.AdjustObligationDatesAsync(obligationId, newDueDate);
+        StatusMessage = res.IsSuccess ? $"Vencimento ajustado para {newDueDate:dd/MM/yyyy}." : res.ErrorMessage;
+        await LoadFinanceAsync();
+    }
+
     public async Task<Result> ChangePasswordAsync(string currentPassword, string newPassword)
     {
         var res = await _vaultSession.ChangePasswordAsync(currentPassword, newPassword);

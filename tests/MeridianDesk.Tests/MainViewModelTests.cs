@@ -114,6 +114,10 @@ public sealed class MainViewModelTests
             await vm.SettleAccountGroupFullCommand.ExecuteAsync(vm.FinanceGroups[0]);
             Assert.AreEqual(0, vm.FinanceGroups[0].TotalRemainingCents);
 
+            // Connect Google account from ViewModel command
+            await vm.ConnectGoogleAccountCommand.ExecuteAsync(null);
+            Assert.HasCount(1, vm.ConnectedAccounts);
+
             // Notes: create group, 2 notes, reorder
             await vm.NavigateAsync(AppSection.Notes);
             await vm.AddNoteGroupAsync("Ideias");

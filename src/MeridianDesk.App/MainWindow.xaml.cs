@@ -171,6 +171,30 @@ public partial class MainWindow : Window
     private async void OnNavSettingsClick(object sender, RoutedEventArgs e) => await _vm.NavigateAsync(AppSection.Settings);
     private async void OnNavAboutClick(object sender, RoutedEventArgs e) => await _vm.NavigateAsync(AppSection.About);
 
+    private async void OnQuickNewPersonNavClick(object sender, RoutedEventArgs e)
+    {
+        await _vm.NavigateAsync(AppSection.People);
+        QuickPersonNameBox.Focus();
+    }
+
+    private async void OnQuickNewTaskNavClick(object sender, RoutedEventArgs e)
+    {
+        await _vm.NavigateAsync(AppSection.Schedule);
+        QuickTaskTitleBox.Focus();
+    }
+
+    private async void OnQuickNewPurchaseNavClick(object sender, RoutedEventArgs e)
+    {
+        await _vm.NavigateAsync(AppSection.Finance);
+        PurchaseDescBox.Focus();
+    }
+
+    private async void OnQuickNewNoteNavClick(object sender, RoutedEventArgs e)
+    {
+        await _vm.NavigateAsync(AppSection.Notes);
+        NewNoteTitleBox.Focus();
+    }
+
     private async void OnSearchPeopleClick(object sender, RoutedEventArgs e) => await _vm.LoadPeopleAsync();
 
     private async void OnAddQuickPersonClick(object sender, RoutedEventArgs e)
