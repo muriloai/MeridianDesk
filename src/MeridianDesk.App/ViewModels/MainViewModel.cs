@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using System.Globalization;
+using System.IO;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using MeridianDesk.Core.Alerts;
@@ -73,10 +74,13 @@ public partial class MainViewModel : ObservableObject
         VaultExists = _vaultSession.Paths.VaultExists();
         IsLocked = _vaultSession.IsUiLocked || !_vaultSession.IsVaultOpened;
         VaultDirectoryDisplay = _vaultSession.Paths.DataDirectory;
+        VaultFolderName = ExtractFolderLabel(_vaultSession.Paths.DataDirectory);
 
-        var now = DateOnly.FromDateTime(_timeProvider.GetLocalNow().DateTime);
+        var nowLocal = _timeProvider.GetLocalNow().DateTime;
+        var now = DateOnly.FromDateTime(nowLocal);
         SelectedFinanceYear = now.Year;
         SelectedFinanceMonth = now.Month;
+        TodayDateDisplay = FormatDateHeader(nowLocal);
     }
 
     [ObservableProperty] private bool _vaultExists;
@@ -85,12 +89,16 @@ public partial class MainViewModel : ObservableObject
     [ObservableProperty] private string _pendingRecoveryKey = string.Empty;
     [ObservableProperty] private bool _hasConfirmedRecoverySaved;
     [ObservableProperty] private string _vaultDirectoryDisplay = string.Empty;
+    [ObservableProperty] private string _vaultFolderName = "Cofre padrão";
+    [ObservableProperty] private bool _isVaultPathRevealed;
     [ObservableProperty] private string? _recoveryKeyBanner;
     [ObservableProperty] private string? _statusMessage;
     [ObservableProperty] private AppSection _currentSection = AppSection.Today;
 
     // Today
     [ObservableProperty] private bool _showWeekView;
+    [ObservableProperty] private string _todayDateDisplay = string.Empty;
+    [ObservableProperty] private string _todayAttentionSummary = "Sem pendências";
     public ObservableCollection<TodayBirthdayCard> TodayBirthdays { get; } = [];
     public ObservableCollection<TodayAttentionItem> TodayItems { get; } = [];
     public ObservableCollection<TodayAttentionItem> WeekItems { get; } = [];
@@ -107,6 +115,9 @@ public partial class MainViewModel : ObservableObject
     public ObservableCollection<ImportCandidateEvaluation> PendingImportEvaluations { get; } = [];
 
     // Schedule & Tasks
+    [ObservableProperty] private TodoTask? _selectedTask;
+    [ObservableProperty] private string _selectedTaskDueDateText = string.Empty;
+    [ObservableProperty] private ScheduleEvent? _selectedEvent;
     public ObservableCollection<ScheduleEvent> EventsList { get; } = [];
     public ObservableCollection<TodoTask> TasksList { get; } = [];
 
@@ -114,19 +125,25 @@ public partial class MainViewModel : ObservableObject
     [ObservableProperty] private int _selectedFinanceYear;
     [ObservableProperty] private int _selectedFinanceMonth;
     [ObservableProperty] private bool _includeExpectedIncomes = true;
+    [ObservableProperty] private string _expectedIncomesToggleLabel = "Promessas: Incluídas";
     [ObservableProperty] private string _financeSearch = string.Empty;
     [ObservableProperty] private string _availableBalanceDisplay = "R$ 0,00";
     [ObservableProperty] private string _overdueDisplay = "R$ 0,00";
     [ObservableProperty] private string _expectedIncomeDisplay = "R$ 0,00";
     [ObservableProperty] private string _obligationsDisplay = "R$ 0,00";
     [ObservableProperty] private string _projectedEndDisplay = "R$ 0,00";
-    [ObservableProperty] private string _insufficiencyWarning = "Sem insuficiencia prevista no periodo.";
+    [ObservableProperty] private bool _hasInsufficiencyWarning;
+    [ObservableProperty] private string _insufficiencyWarning = "Sem insuficiência prevista no período.";
     [ObservableProperty] private string _purchasePreviewText = string.Empty;
     [ObservableProperty] private string _cyclePreviewText = string.Empty;
     public ObservableCollection<AccountGroupSummary> FinanceGroups { get; } = [];
     public ObservableCollection<PaymentAccount> PaymentAccounts { get; } = [];
 
     // Subscriptions & Notes
+    [ObservableProperty] private string _subscriptionsSelfTotalDisplay = "R$ 0,00";
+    [ObservableProperty] private int _subscriptionsSelfCount;
+    [ObservableProperty] private int _subscriptionsThirdPartyCount;
+    [ObservableProperty] private SubscriptionItem? _selectedSubscription;
     public ObservableCollection<SubscriptionItem> SubscriptionsList { get; } = [];
     public ObservableCollection<NoteGroup> NoteGroups { get; } = [];
     public ObservableCollection<NoteItem> NotesList { get; } = [];
@@ -134,6 +151,9 @@ public partial class MainViewModel : ObservableObject
     [ObservableProperty] private string _notesSearch = string.Empty;
 
     // Alerts & Settings
+    [ObservableProperty] private int _activeAlertsCount;
+    [ObservableProperty] private string _activeAlertsBadge = string.Empty;
+    [ObservableProperty] private bool _showAlertHistory;
     public ObservableCollection<AlertItem> ActiveAlerts { get; } = [];
     public ObservableCollection<AlertHistoryEntry> AlertHistory { get; } = [];
     public ObservableCollection<ConnectedAccount> ConnectedAccounts { get; } = [];
@@ -141,14 +161,14 @@ public partial class MainViewModel : ObservableObject
     [ObservableProperty] private VaultSettings _settings = new();
 
     public string ThirdPartyNoticesText =>
-        "Meridian Desk (Licenca MIT)\n\n" +
+        "Meridian Desk (Licença MIT)\n\n" +
         "Componentes de terceiros:\n" +
-        "- .NET 10 Runtime / WPF / EF Core 10 / Microsoft.Data.Sqlite.Core (MIT)\n" +
-        "- CommunityToolkit.Mvvm (MIT)\n" +
-        "- SQLCipher Community Edition v4.6.1 (BSD-3-Clause)\n" +
-        "- LibTomCrypt v1.18.2 e LibTomMath v1.3.0 (Unlicense)\n" +
-        "- SQLitePCLRaw (Apache-2.0)\n" +
-        "- Konscious.Security.Cryptography.Argon2 (MIT)";
+        "• .NET 10 Runtime / WPF / EF Core 10 / Microsoft.Data.Sqlite.Core (MIT)\n" +
+        "• CommunityToolkit.Mvvm (MIT)\n" +
+        "• SQLCipher Community Edition v4.6.1 (BSD-3-Clause)\n" +
+        "• LibTomCrypt v1.18.2 e LibTomMath v1.3.0 (Unlicense)\n" +
+        "• SQLitePCLRaw (Apache-2.0)\n" +
+        "• Konscious.Security.Cryptography.Argon2 (MIT)";
 
     public async Task<Result> CreateVaultAsync(string password, string confirmPassword, Argon2Parameters? kdf = null)
     {
@@ -232,8 +252,76 @@ public partial class MainViewModel : ObservableObject
         PeopleList.Clear();
         FinanceGroups.Clear();
         NotesList.Clear();
+        ActiveAlerts.Clear();
+        ActiveAlertsCount = 0;
+        ActiveAlertsBadge = string.Empty;
+        SelectedPerson = null;
+        SelectedNote = null;
+        SelectedTask = null;
+        SelectedEvent = null;
+        SelectedSubscription = null;
+        IsVaultPathRevealed = false;
         StatusMessage = "Interface bloqueada.";
     }
+
+    partial void OnIncludeExpectedIncomesChanged(bool value)
+    {
+        ExpectedIncomesToggleLabel = value ? "Promessas: Incluídas" : "Promessas: Ocultas";
+    }
+
+    partial void OnNotesSearchChanged(string value)
+    {
+        if (!IsLocked && _vaultSession.IsVaultOpened)
+        {
+            _ = LoadNotesAsync();
+        }
+    }
+
+    partial void OnFinanceSearchChanged(string value)
+    {
+        if (!IsLocked && _vaultSession.IsVaultOpened)
+        {
+            _ = LoadFinanceAsync();
+        }
+    }
+
+    partial void OnVaultDirectoryDisplayChanged(string value)
+    {
+        VaultFolderName = ExtractFolderLabel(value);
+    }
+
+    partial void OnSelectedTaskChanged(TodoTask? value)
+    {
+        SelectedTaskDueDateText = value?.DueDate?.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture) ?? string.Empty;
+    }
+
+    private static string ExtractFolderLabel(string? directory)
+    {
+        if (string.IsNullOrWhiteSpace(directory)) return "Cofre padrão";
+        var trimmed = directory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        var leaf = Path.GetFileName(trimmed);
+        return string.IsNullOrWhiteSpace(leaf) ? trimmed : leaf;
+    }
+
+    private static string FormatDateHeader(DateTime dt)
+    {
+        var dayName = DomainPrimitives.PtBrCulture.DateTimeFormat.GetDayName(dt.DayOfWeek);
+        var monthName = DomainPrimitives.PtBrCulture.DateTimeFormat.GetMonthName(dt.Month);
+        if (!string.IsNullOrEmpty(dayName))
+        {
+            dayName = char.ToUpper(dayName[0], DomainPrimitives.PtBrCulture) + dayName[1..];
+        }
+        return $"{dayName}, {dt.Day} de {monthName} de {dt.Year}";
+    }
+
+    [RelayCommand]
+    public void ToggleVaultPathVisibility() => IsVaultPathRevealed = !IsVaultPathRevealed;
+
+    [RelayCommand]
+    public void ShowActiveAlertsTab() => ShowAlertHistory = false;
+
+    [RelayCommand]
+    public void ShowHistoryAlertsTab() => ShowAlertHistory = true;
 
     [RelayCommand]
     public async Task NavigateAsync(AppSection section)
@@ -276,6 +364,13 @@ public partial class MainViewModel : ObservableObject
         }
     }
 
+    [RelayCommand]
+    public async Task OpenAlertAsync(AlertItem? alert)
+    {
+        if (alert is null) return;
+        await OpenAlertOriginAsync(alert);
+    }
+
     public async Task OpenAlertOriginAsync(AlertItem alert)
     {
         if (IsLocked) return;
@@ -287,21 +382,36 @@ public partial class MainViewModel : ObservableObject
                 SelectedPerson = PeopleList.FirstOrDefault(p => p.Id == alert.SourceEntityId);
                 break;
             case AlertSourceKind.Event:
+                await NavigateAsync(AppSection.Schedule);
+                SelectedTask = null;
+                SelectedEvent = EventsList.FirstOrDefault(e => e.Id == alert.SourceEntityId);
+                break;
             case AlertSourceKind.Task:
                 await NavigateAsync(AppSection.Schedule);
+                SelectedEvent = null;
+                SelectedTask = TasksList.FirstOrDefault(t => t.Id == alert.SourceEntityId);
                 break;
             case AlertSourceKind.FinanceObligation:
+                if (alert.OccurrenceDate != default)
+                {
+                    SelectedFinanceYear = alert.OccurrenceDate.Year;
+                    SelectedFinanceMonth = alert.OccurrenceDate.Month;
+                }
                 await NavigateAsync(AppSection.Finance);
                 break;
             case AlertSourceKind.Subscription:
                 await NavigateAsync(AppSection.Subscriptions);
+                SelectedSubscription = SubscriptionsList.FirstOrDefault(s => s.Id == alert.SourceEntityId);
                 break;
         }
     }
 
     public async Task LoadTodayAsync()
     {
-        await _alertEngine.ReconcileAndDeliverAsync(deliverExternal: false);
+        var active = await _alertEngine.ReconcileAndDeliverAsync(deliverExternal: false);
+        ActiveAlertsCount = active.Count;
+        ActiveAlertsBadge = active.Count > 0 ? active.Count.ToString(CultureInfo.InvariantCulture) : string.Empty;
+
         var snap = await _todayService.BuildSnapshotAsync();
 
         TodayBirthdays.Clear();
@@ -312,6 +422,25 @@ public partial class MainViewModel : ObservableObject
 
         WeekItems.Clear();
         foreach (var i in snap.WeekItems) WeekItems.Add(i);
+
+        TodayAttentionSummary = BuildAttentionSummary(snap.TodayItems);
+    }
+
+    private static string BuildAttentionSummary(IReadOnlyList<TodayAttentionItem> items)
+    {
+        if (items.Count == 0) return "Tudo em ordem hoje";
+
+        var parts = new List<string>(4);
+        var tasks = items.Count(i => i.SourceKind == AlertSourceKind.Task);
+        var bills = items.Count(i => i.SourceKind == AlertSourceKind.FinanceObligation);
+        var events = items.Count(i => i.SourceKind == AlertSourceKind.Event);
+        var subs = items.Count(i => i.SourceKind == AlertSourceKind.Subscription);
+
+        if (tasks > 0) parts.Add(tasks == 1 ? "1 tarefa" : $"{tasks} tarefas");
+        if (bills > 0) parts.Add(bills == 1 ? "1 conta" : $"{bills} contas");
+        if (events > 0) parts.Add(events == 1 ? "1 evento" : $"{events} eventos");
+        if (subs > 0) parts.Add(subs == 1 ? "1 assinatura" : $"{subs} assinaturas");
+        return string.Join(" · ", parts);
     }
 
     public async Task LoadPeopleAsync()
@@ -320,6 +449,8 @@ public partial class MainViewModel : ObservableObject
         var list = await db.People
             .Include(p => p.Phones)
             .Include(p => p.Emails)
+            .Include(p => p.Addresses)
+            .Include(p => p.SocialProfiles)
             .Include(p => p.Provenances)
             .AsNoTracking()
             .OrderBy(p => p.FullName)
@@ -332,8 +463,13 @@ public partial class MainViewModel : ObservableObject
                 (p.Nickname?.Contains(PeopleSearch, StringComparison.OrdinalIgnoreCase) ?? false)).ToList();
         }
 
+        var prevId = SelectedPerson?.Id;
         PeopleList.Clear();
         foreach (var p in list) PeopleList.Add(p);
+        if (prevId.HasValue)
+        {
+            SelectedPerson = PeopleList.FirstOrDefault(p => p.Id == prevId.Value);
+        }
     }
 
     public async Task AddQuickPersonAsync(string fullName, string? phoneRaw, int? bdayDay, int? bdayMonth)
@@ -411,9 +547,10 @@ public partial class MainViewModel : ObservableObject
         ExpectedIncomeDisplay = DomainPrimitives.FormatBrl(report.ExpectedIncomeCents);
         ObligationsDisplay = DomainPrimitives.FormatBrl(report.TotalObligationsCents);
         ProjectedEndDisplay = DomainPrimitives.FormatBrl(report.ProjectedEndBalanceCents);
+        HasInsufficiencyWarning = report.FirstInsufficientDate.HasValue;
         InsufficiencyWarning = report.FirstInsufficientDate.HasValue
-            ? $"Alerta: saldo insuficiente em {report.FirstInsufficientDate.Value:dd/MM/yyyy} (deficit de {DomainPrimitives.FormatBrl(report.FirstInsufficientDeficitCents)})"
-            : "Sem insuficiencia prevista no periodo.";
+            ? $"Alerta de caixa: saldo insuficiente previsto em {report.FirstInsufficientDate.Value:dd/MM/yyyy} (déficit de {DomainPrimitives.FormatBrl(report.FirstInsufficientDeficitCents)})."
+            : "Fluxo de caixa equilibrado: nenhuma insuficiência projetada neste período.";
 
         FinanceGroups.Clear();
         foreach (var g in report.GroupedByCollector) FinanceGroups.Add(g);
@@ -440,9 +577,20 @@ public partial class MainViewModel : ObservableObject
     public async Task LoadSubscriptionsAsync()
     {
         using var db = _vaultSession.CreateDbContext();
-        var list = await db.Subscriptions.Include(s => s.History).AsNoTracking().OrderBy(s => s.NextRenewalDate).ToListAsync();
+        var list = await db.Subscriptions
+            .Include(s => s.History)
+            .AsNoTracking()
+            .OrderByDescending(s => s.IsPaidBySelf)
+            .ThenBy(s => s.NextRenewalDate)
+            .ToListAsync();
+
         SubscriptionsList.Clear();
         foreach (var s in list) SubscriptionsList.Add(s);
+
+        var selfItems = list.Where(s => s.IsActive && s.IsPaidBySelf).ToList();
+        SubscriptionsSelfCount = selfItems.Count;
+        SubscriptionsThirdPartyCount = list.Count(s => s.IsActive && !s.IsPaidBySelf);
+        SubscriptionsSelfTotalDisplay = DomainPrimitives.FormatBrl(selfItems.Sum(s => s.InformativeAmountCents));
     }
 
     public async Task LoadNotesAsync()
@@ -450,18 +598,26 @@ public partial class MainViewModel : ObservableObject
         using (var db = _vaultSession.CreateDbContext())
         {
             var groups = await db.NoteGroups.AsNoTracking().OrderBy(g => g.SortOrder).ToListAsync();
+            MeridianDesk.App.Converters.NoteGroupTitleConverter.RegisterGroups(groups);
             NoteGroups.Clear();
             foreach (var g in groups) NoteGroups.Add(g);
         }
 
+        var prevId = SelectedNote?.Id;
         var notes = await _notesService.SearchAsync(NotesSearch);
         NotesList.Clear();
         foreach (var n in notes) NotesList.Add(n);
+        if (prevId.HasValue)
+        {
+            SelectedNote = NotesList.FirstOrDefault(n => n.Id == prevId.Value);
+        }
     }
 
     public async Task LoadAlertsAsync()
     {
         var active = await _alertEngine.ReconcileAndDeliverAsync(deliverExternal: false);
+        ActiveAlertsCount = active.Count;
+        ActiveAlertsBadge = active.Count > 0 ? active.Count.ToString(CultureInfo.InvariantCulture) : string.Empty;
         ActiveAlerts.Clear();
         foreach (var a in active) ActiveAlerts.Add(a);
 

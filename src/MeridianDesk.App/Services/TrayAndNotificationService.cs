@@ -8,6 +8,7 @@ namespace MeridianDesk.App.Services;
 public sealed class TrayAndNotificationService : INotificationChannel, IDisposable
 {
     private readonly NotifyIcon _notifyIcon;
+    private readonly Icon? _customIcon;
     private AlertItem? _lastClickedAlert;
     public event EventHandler? OpenRequested;
     public event EventHandler? LockRequested;
@@ -17,15 +18,16 @@ public sealed class TrayAndNotificationService : INotificationChannel, IDisposab
     public TrayAndNotificationService()
     {
         var menu = new ContextMenuStrip();
-        menu.Items.Add("Abrir", null, (_, _) => OpenRequested?.Invoke(this, EventArgs.Empty));
-        menu.Items.Add("Bloquear", null, (_, _) => LockRequested?.Invoke(this, EventArgs.Empty));
+        menu.Items.Add("Abrir Meridian Desk", null, (_, _) => OpenRequested?.Invoke(this, EventArgs.Empty));
+        menu.Items.Add("Bloquear Cofre", null, (_, _) => LockRequested?.Invoke(this, EventArgs.Empty));
         menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add("Sair", null, (_, _) => ExitRequested?.Invoke(this, EventArgs.Empty));
+        menu.Items.Add("Encerrar Aplicação", null, (_, _) => ExitRequested?.Invoke(this, EventArgs.Empty));
 
+        _customIcon = TryLoadEmbeddedBrandIcon();
         _notifyIcon = new NotifyIcon
         {
-            Icon = SystemIcons.Application,
-            Text = "Meridian Desk",
+            Icon = _customIcon ?? SystemIcons.Application,
+            Text = "Meridian Desk • Central Executiva",
             ContextMenuStrip = menu,
             Visible = true
         };
@@ -44,6 +46,26 @@ public sealed class TrayAndNotificationService : INotificationChannel, IDisposab
         };
     }
 
+    private static Icon? TryLoadEmbeddedBrandIcon()
+    {
+        try
+        {
+            var uri = new Uri("pack://application:,,,/MeridianDesk;component/Assets/meridian.ico", UriKind.Absolute);
+            var streamInfo = System.Windows.Application.GetResourceStream(uri);
+            if (streamInfo?.Stream is not null)
+            {
+                using var stream = streamInfo.Stream;
+                return new Icon(stream, new Size(32, 32));
+            }
+        }
+        catch
+        {
+            // Fallback safe for headless unit test environments.
+        }
+
+        return null;
+    }
+
     public void NotifyMinimizedToTray()
     {
         _lastClickedAlert = null;
@@ -59,7 +81,7 @@ public sealed class TrayAndNotificationService : INotificationChannel, IDisposab
         _lastClickedAlert = alert;
         var title = genericMode ? "Meridian Desk" : alert.Title;
         var text = genericMode
-            ? "Voce tem um aviso pendente no Meridian Desk."
+            ? "Você tem um aviso pendente no Meridian Desk."
             : (alert.Subtitle ?? alert.Title);
 
         _notifyIcon.ShowBalloonTip(5000, title, text, ToolTipIcon.Info);
@@ -86,5 +108,6 @@ public sealed class TrayAndNotificationService : INotificationChannel, IDisposab
     {
         _notifyIcon.Visible = false;
         _notifyIcon.Dispose();
+        _customIcon?.Dispose();
     }
 }

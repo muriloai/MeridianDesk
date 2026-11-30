@@ -129,6 +129,24 @@ public sealed class MainViewModelTests
             await vm.MoveNoteUpCommand.ExecuteAsync(secondId);
             Assert.AreEqual(secondId, vm.NotesList[0].Id);
 
+            // Alerts: open task alert origin -> selects task in Schedule and updates it
+            await vm.AddQuickTaskAsync("Revisar contrato", new DateOnly(2026, 11, 5));
+            await vm.NavigateAsync(AppSection.Alerts);
+            Assert.IsFalse(vm.ShowAlertHistory);
+            vm.ShowHistoryAlertsTabCommand.Execute(null);
+            Assert.IsTrue(vm.ShowAlertHistory);
+            vm.ShowActiveAlertsTabCommand.Execute(null);
+            Assert.IsFalse(vm.ShowAlertHistory);
+
+            var taskAlert = vm.ActiveAlerts.FirstOrDefault(a => a.SourceKind == MeridianDesk.Core.Alerts.AlertSourceKind.Task);
+            Assert.IsNotNull(taskAlert);
+            await vm.OpenAlertCommand.ExecuteAsync(taskAlert);
+            Assert.AreEqual(AppSection.Schedule, vm.CurrentSection);
+            Assert.IsNotNull(vm.SelectedTask);
+            vm.SelectedTask!.Title = "Revisar contrato assinado";
+            await vm.SaveSelectedTaskCommand.ExecuteAsync(null);
+            Assert.IsTrue(vm.TasksList.Any(t => t.Title == "Revisar contrato assinado"));
+
             // Meta import review & merge
             var jsonPath = Path.Combine(root, "friends.json");
             await File.WriteAllTextAsync(jsonPath, """{"friends_v2":[{"name":"Ana Costa","timestamp":1700000000}]}""");
@@ -147,41 +165,97 @@ public sealed class MainViewModelTests
     }
 
     [TestMethod]
-    public void MainWindow_And_FloatingBannerWindow_CanBeInstantiatedWithoutXamlErrors()
+    public async Task MainWindow_And_FloatingBannerWindow_CanBeInstantiatedAndRenderedAcrossAllSections()
     {
-        var (vm, session, root) = CreateVm(DateTimeOffset.UtcNow);
-        Exception? threadEx = null;
-        var thread = new Thread(() =>
+        var (vm, session, root) = CreateVm(new DateTimeOffset(2026, 11, 15, 12, 0, 0, TimeSpan.Zero));
+        try
         {
-            try
+            await vm.CreateVaultAsync("SenhaUi789", "SenhaUi789", Argon2Parameters.FastForTests);
+            vm.HasConfirmedRecoverySaved = true;
+            await vm.ConfirmRecoveryKeySavedCommand.ExecuteAsync(null);
+
+            await vm.AddQuickPersonAsync("Beatriz Almeida", "+5511988887777", 15, 11);
+            await vm.AddQuickTaskAsync("Revisar balancete", new DateOnly(2026, 11, 15));
+            await vm.AddEventAsync("Reunião Diretoria", new DateOnly(2026, 11, 15), new TimeOnly(10, 0), false);
+            await vm.AddPaymentAccountAsync("Itaú", PaymentAccountKind.CreditCard, 10, ClosingRuleKind.DaysBeforeDueDate, 7, ClosingDayPurchaseRule.NextCycle);
+            await vm.AddSubscriptionAsync("GitHub Copilot", "Eu", true, 5500, new DateOnly(2026, 12, 15));
+            await vm.AddNoteGroupAsync("Estratégia");
+            await vm.AddNoteAsync("Plano Anual", "Metas consolidadas", vm.NoteGroups[0].Id);
+
+            Exception? threadEx = null;
+            var thread = new Thread(() =>
             {
-                var app = System.Windows.Application.Current ?? new System.Windows.Application();
-                var themeUri = new Uri("pack://application:,,,/MeridianDesk;component/Resources/Theme.xaml", UriKind.Absolute);
-                if (!app.Resources.MergedDictionaries.Any(d => d.Source == themeUri))
+                try
                 {
-                    app.Resources.MergedDictionaries.Add(new System.Windows.ResourceDictionary { Source = themeUri });
+                    var app = System.Windows.Application.Current ?? new System.Windows.Application();
+                    var themeUri = new Uri("pack://application:,,,/MeridianDesk;component/Resources/Theme.xaml", UriKind.Absolute);
+                    if (!app.Resources.MergedDictionaries.Any(d => d.Source == themeUri))
+                    {
+                        app.Resources.MergedDictionaries.Add(new System.Windows.ResourceDictionary { Source = themeUri });
+                    }
+
+                    var screenshotDir = Environment.GetEnvironmentVariable("MERIDIAN_SCREENSHOT_DIR");
+                    var window = new MeridianDesk.App.MainWindow(vm, () => false);
+                    foreach (var section in Enum.GetValues<AppSection>())
+                    {
+                        vm.NavigateAsync(section).GetAwaiter().GetResult();
+                        if (section == AppSection.People && vm.PeopleList.Count > 0)
+                        {
+                            vm.SelectedPerson = vm.PeopleList[0];
+                        }
+                        if (section == AppSection.Notes && vm.NotesList.Count > 0)
+                        {
+                            vm.SelectedNote = vm.NotesList[0];
+                        }
+                        if (section == AppSection.Schedule && vm.TasksList.Count > 0)
+                        {
+                            vm.SelectedTask = vm.TasksList[0];
+                        }
+                        window.Measure(new System.Windows.Size(1320, 850));
+                        window.Arrange(new System.Windows.Rect(0, 0, 1320, 850));
+                        window.UpdateLayout();
+
+                        if (!string.IsNullOrWhiteSpace(screenshotDir) && window.Content is System.Windows.FrameworkElement rootEl)
+                        {
+                            Directory.CreateDirectory(screenshotDir);
+                            rootEl.Width = 1320;
+                            rootEl.Height = 850;
+                            rootEl.Measure(new System.Windows.Size(1320, 850));
+                            rootEl.Arrange(new System.Windows.Rect(0, 0, 1320, 850));
+                            rootEl.UpdateLayout();
+                            var rtb = new System.Windows.Media.Imaging.RenderTargetBitmap(1320, 850, 96, 96, System.Windows.Media.PixelFormats.Pbgra32);
+                            rtb.Render(rootEl);
+                            var enc = new System.Windows.Media.Imaging.PngBitmapEncoder();
+                            enc.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(rtb));
+                            using var fs = File.Create(Path.Combine(screenshotDir, $"section_{section}.png"));
+                            enc.Save(fs);
+                        }
+                    }
+
+                    var alert = new MeridianDesk.Core.Alerts.AlertItem { Title = "Título", Subtitle = "Mensagem" };
+                    var banner = new MeridianDesk.App.FloatingBannerWindow(alert, false, _ => { });
+                    banner.Measure(new System.Windows.Size(400, 120));
+                    banner.Arrange(new System.Windows.Rect(0, 0, 400, 120));
+                    banner.UpdateLayout();
                 }
-                var window = new MeridianDesk.App.MainWindow(vm, () => false);
-                Assert.IsNotNull(window);
-                var alert = new MeridianDesk.Core.Alerts.AlertItem { Title = "Titulo", Subtitle = "Mensagem" };
-                var banner = new MeridianDesk.App.FloatingBannerWindow(alert, false, _ => { });
-                Assert.IsNotNull(banner);
-            }
-            catch (Exception ex)
+                catch (Exception ex)
+                {
+                    threadEx = ex;
+                }
+            });
+            thread.SetApartmentState(ApartmentState.STA);
+            thread.Start();
+            thread.Join();
+
+            if (threadEx != null)
             {
-                threadEx = ex;
+                Assert.Fail($"Window layout/render threw exception: {threadEx}");
             }
-        });
-        thread.SetApartmentState(ApartmentState.STA);
-        thread.Start();
-        thread.Join();
-
-        session.Dispose();
-        if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
-
-        if (threadEx != null)
+        }
+        finally
         {
-            Assert.Fail($"Window initialization threw exception: {threadEx}");
+            session.Dispose();
+            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
         }
     }
 }

@@ -179,9 +179,62 @@ public partial class MainViewModel
         task.UpdatedAtUtc = _timeProvider.GetUtcNow();
         await db.SaveChangesAsync();
         await LoadScheduleAsync();
-        await _alertEngine.ReconcileAndDeliverAsync(deliverExternal: false);
-        StatusMessage = task.IsCompleted ? "Tarefa concluida." : "Tarefa reaberta.";
+        if (SelectedTask?.Id == taskId)
+        {
+            SelectedTask = TasksList.FirstOrDefault(t => t.Id == taskId);
+        }
+        var active = await _alertEngine.ReconcileAndDeliverAsync(deliverExternal: false);
+        ActiveAlertsCount = active.Count;
+        ActiveAlertsBadge = active.Count > 0 ? active.Count.ToString(CultureInfo.InvariantCulture) : string.Empty;
+        StatusMessage = task.IsCompleted ? "Tarefa concluída." : "Tarefa reaberta.";
     }
+
+    [RelayCommand]
+    public async Task SaveSelectedTaskAsync()
+    {
+        if (SelectedTask is null) return;
+        if (string.IsNullOrWhiteSpace(SelectedTask.Title))
+        {
+            StatusMessage = "Informe o título da tarefa.";
+            return;
+        }
+
+        DateOnly? parsedDueDate = null;
+        if (!string.IsNullOrWhiteSpace(SelectedTaskDueDateText))
+        {
+            if (DateOnly.TryParseExact(SelectedTaskDueDateText.Trim(), ["dd/MM/yyyy", "dd/MM", "yyyy-MM-dd"],
+                DomainPrimitives.PtBrCulture, DateTimeStyles.None, out var d))
+            {
+                parsedDueDate = d;
+            }
+            else
+            {
+                StatusMessage = "Data inválida. Use DD/MM/AAAA.";
+                return;
+            }
+        }
+
+        var id = SelectedTask.Id;
+        using var db = _vaultSession.CreateDbContext();
+        var task = await db.TodoTasks.FirstOrDefaultAsync(t => t.Id == id);
+        if (task is null) return;
+
+        task.Title = SelectedTask.Title.Trim();
+        task.DueDate = parsedDueDate;
+        task.Notes = SelectedTask.Notes;
+        task.UpdatedAtUtc = _timeProvider.GetUtcNow();
+        await db.SaveChangesAsync();
+
+        await LoadScheduleAsync();
+        SelectedTask = TasksList.FirstOrDefault(t => t.Id == id);
+        var active = await _alertEngine.ReconcileAndDeliverAsync(deliverExternal: false);
+        ActiveAlertsCount = active.Count;
+        ActiveAlertsBadge = active.Count > 0 ? active.Count.ToString(CultureInfo.InvariantCulture) : string.Empty;
+        StatusMessage = "Tarefa atualizada.";
+    }
+
+    [RelayCommand]
+    public void CloseSelectedTask() => SelectedTask = null;
 
     [RelayCommand]
     public async Task SyncGoogleNowAsync()
@@ -416,14 +469,35 @@ public partial class MainViewModel
     // --- Alerts & Settings ---
 
     [RelayCommand]
-    public async Task OpenTodayItemAsync(TodayAttentionItem item)
+    public async Task OpenTodayItemAsync(TodayAttentionItem? item)
     {
+        if (item is null) return;
         await OpenAlertOriginAsync(new AlertItem
         {
             SourceKind = item.SourceKind,
             SourceEntityId = item.SourceEntityId,
-            SecondaryAccountId = item.SecondaryAccountId
+            SecondaryAccountId = item.SecondaryAccountId,
+            OccurrenceDate = item.Date
         });
+    }
+
+    [RelayCommand]
+    public async Task OpenTodayBirthdayAsync(TodayBirthdayCard? card)
+    {
+        if (card is null) return;
+        await NavigateAsync(AppSection.People);
+        SelectedPerson = PeopleList.FirstOrDefault(p => p.Id == card.PersonId);
+    }
+
+    [RelayCommand]
+    public async Task OpenTodayBirthdaysShortcutAsync()
+    {
+        var first = TodayBirthdays.FirstOrDefault();
+        await NavigateAsync(AppSection.People);
+        if (first is not null && TodayBirthdays.Count == 1)
+        {
+            SelectedPerson = PeopleList.FirstOrDefault(p => p.Id == first.PersonId);
+        }
     }
 
     [RelayCommand]

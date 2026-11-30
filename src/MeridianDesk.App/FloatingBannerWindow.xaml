@@ -8,51 +8,61 @@
         ShowInTaskbar="False"
         ResizeMode="NoResize"
         SizeToContent="WidthAndHeight">
-    <Border Background="#0F172A"
-            BorderBrush="#334155"
+    <Border Background="#0B1324"
+            BorderBrush="#263554"
             BorderThickness="1"
             CornerRadius="10"
-            Padding="16"
-            Width="360"
+            Padding="14,12"
+            Width="370"
             Cursor="Hand"
             SnapsToDevicePixels="True"
             MouseLeftButtonUp="OnBannerClicked">
         <Border.Effect>
-            <DropShadowEffect Color="#000000" BlurRadius="18" ShadowDepth="4" Opacity="0.35" />
+            <DropShadowEffect Color="#000000" BlurRadius="20" ShadowDepth="5" Opacity="0.38" />
         </Border.Effect>
         <Grid>
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="4" />
+                <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
 
-            <!-- Accent indicator line -->
-            <Border Grid.Column="0" Background="#2563EB" CornerRadius="2" Margin="0,2,0,2" />
+            <ContentControl Grid.Column="0"
+                            Template="{DynamicResource MeridianBrandEmblem}"
+                            Width="34"
+                            Height="34"
+                            VerticalAlignment="Top"
+                            Margin="0,2,12,0" />
 
-            <StackPanel Grid.Column="1" Margin="14,0,10,0">
+            <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,8,0">
+                <TextBlock Text="MERIDIAN DESK • NOTIFICAÇÃO"
+                           Foreground="#60A5FA"
+                           FontFamily="Segoe UI, sans-serif"
+                           FontSize="9.5"
+                           FontWeight="Bold"
+                           Margin="0,0,0,2" />
                 <TextBlock x:Name="TitleText"
                            Foreground="#FFFFFF"
                            FontFamily="Segoe UI Variable Display, Segoe UI, sans-serif"
                            FontWeight="SemiBold"
-                           FontSize="13"
+                           FontSize="13.5"
                            TextTrimming="CharacterEllipsis" />
                 <TextBlock x:Name="BodyText"
-                           Foreground="#94A3B8"
+                           Foreground="#CBD5E1"
                            FontFamily="Segoe UI, sans-serif"
                            FontSize="12"
                            TextWrapping="Wrap"
-                           Margin="0,4,0,0" />
+                           Margin="0,3,0,0" />
             </StackPanel>
 
             <Button Grid.Column="2"
                     Content="✕"
                     VerticalAlignment="Top"
                     Background="Transparent"
-                    Foreground="#64748B"
+                    Foreground="#94A3B8"
                     BorderThickness="0"
                     FontSize="12"
-                    Padding="4,2"
+                    Padding="5,2"
                     Cursor="Hand"
                     Click="OnCloseClicked">
                 <Button.Style>
@@ -60,11 +70,12 @@
                         <Setter Property="Template">
                             <Setter.Value>
                                 <ControlTemplate TargetType="Button">
-                                    <Border Background="Transparent" Padding="{TemplateBinding Padding}">
+                                    <Border x:Name="closeBd" Background="Transparent" CornerRadius="4" Padding="{TemplateBinding Padding}">
                                         <ContentPresenter />
                                     </Border>
                                     <ControlTemplate.Triggers>
                                         <Trigger Property="IsMouseOver" Value="True">
+                                            <Setter TargetName="closeBd" Property="Background" Value="#1E293B" />
                                             <Setter Property="Foreground" Value="#FFFFFF" />
                                         </Trigger>
                                     </ControlTemplate.Triggers>

@@ -171,6 +171,39 @@ public partial class MainWindow : Window
     private async void OnNavSettingsClick(object sender, RoutedEventArgs e) => await _vm.NavigateAsync(AppSection.Settings);
     private async void OnNavAboutClick(object sender, RoutedEventArgs e) => await _vm.NavigateAsync(AppSection.About);
 
+    private async void OnTodayAttentionKpiClick(object sender, RoutedEventArgs e)
+    {
+        if (_vm.TodayItems.Count == 1)
+        {
+            await _vm.OpenTodayItemAsync(_vm.TodayItems[0]);
+            return;
+        }
+        TodayItemsCard?.BringIntoView();
+    }
+
+    private void OnTodayWeekKpiClick(object sender, RoutedEventArgs e)
+    {
+        _vm.ShowWeekView = true;
+        Dispatcher.BeginInvoke(() => WeekItemsCard?.BringIntoView(), System.Windows.Threading.DispatcherPriority.Loaded);
+    }
+
+    private void OnOpenVaultFolderClick(object sender, RoutedEventArgs e)
+    {
+        if (Directory.Exists(_vm.VaultDirectoryDisplay))
+        {
+            Process.Start(new ProcessStartInfo { FileName = _vm.VaultDirectoryDisplay, UseShellExecute = true });
+        }
+    }
+
+    private void OnCopyVaultPathClick(object sender, RoutedEventArgs e)
+    {
+        if (!string.IsNullOrWhiteSpace(_vm.VaultDirectoryDisplay))
+        {
+            System.Windows.Clipboard.SetText(_vm.VaultDirectoryDisplay);
+            _vm.StatusMessage = "Caminho do cofre copiado para a área de transferência.";
+        }
+    }
+
     private async void OnQuickNewPersonNavClick(object sender, RoutedEventArgs e)
     {
         await _vm.NavigateAsync(AppSection.People);
@@ -359,9 +392,21 @@ public partial class MainWindow : Window
 
     private async void OnAddNoteClick(object sender, RoutedEventArgs e)
     {
-        await _vm.AddNoteAsync(NewNoteTitleBox.Text, "", null);
+        var groupId = (NewNoteGroupCombo.SelectedItem as MeridianDesk.Core.Notes.NoteGroup)?.Id;
+        await _vm.AddNoteAsync(NewNoteTitleBox.Text, "", groupId);
         NewNoteTitleBox.Clear();
     }
+
+    private async void OnMoveNoteToGroupClick(object sender, RoutedEventArgs e)
+    {
+        if (EditorNoteGroupCombo.SelectedItem is MeridianDesk.Core.Notes.NoteGroup grp)
+        {
+            await _vm.MoveSelectedNoteToGroupAsync(grp.Id);
+        }
+    }
+
+    private async void OnClearNoteGroupClick(object sender, RoutedEventArgs e) =>
+        await _vm.MoveSelectedNoteToGroupAsync(null);
 
     private async void OnSaveNoteAuto(object sender, RoutedEventArgs e) => await _vm.SaveSelectedNoteAsync();
     private async void OnSaveSettingsClick(object sender, RoutedEventArgs e) => await _vm.SaveSettingsAsync(_vm.Settings);
