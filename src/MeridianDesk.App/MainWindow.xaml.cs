@@ -1,9 +1,10 @@
 ﻿using System.ComponentModel;
+using System.Diagnostics;
 using System.IO;
 using System.Windows;
 using MeridianDesk.App.ViewModels;
+using MeridianDesk.Core.Finance;
 using MeridianDesk.Infrastructure.Finance;
-using Microsoft.Win32;
 
 namespace MeridianDesk.App;
 
@@ -119,29 +120,113 @@ public partial class MainWindow : Window
     private async void OnNavSettingsClick(object sender, RoutedEventArgs e) => await _vm.NavigateAsync(AppSection.Settings);
     private async void OnNavAboutClick(object sender, RoutedEventArgs e) => await _vm.NavigateAsync(AppSection.About);
 
+    private async void OnSearchPeopleClick(object sender, RoutedEventArgs e) => await _vm.LoadPeopleAsync();
+
     private async void OnAddQuickPersonClick(object sender, RoutedEventArgs e)
     {
-        await _vm.AddQuickPersonAsync(QuickPersonNameBox.Text, QuickPersonPhoneBox.Text, null, null);
+        int? day = null;
+        int? month = null;
+        var parts = QuickPersonBdayBox.Text.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length == 2 && int.TryParse(parts[0], out var d) && int.TryParse(parts[1], out var m) && d is >= 1 and <= 31 && m is >= 1 and <= 12)
+        {
+            day = d;
+            month = m;
+        }
+
+        await _vm.AddQuickPersonAsync(QuickPersonNameBox.Text, QuickPersonPhoneBox.Text, day, month);
         QuickPersonNameBox.Clear();
         QuickPersonPhoneBox.Clear();
+        QuickPersonBdayBox.Clear();
     }
 
     private async void OnImportMetaClick(object sender, RoutedEventArgs e)
     {
-        var dialog = new Microsoft.Win32.OpenFileDialog
-        {
-            Filter = "Exportacao Meta (*.json;*.zip)|*.json;*.zip"
-        };
+        var dialog = new Microsoft.Win32.OpenFileDialog { Filter = "Exportacao Meta (*.json;*.zip)|*.json;*.zip" };
         if (dialog.ShowDialog() == true)
         {
-            await _vm.ImportMetaFileAsync(dialog.FileName);
+            await _vm.EvaluateMetaImportForReviewAsync(dialog.FileName);
         }
+    }
+
+    private async void OnSaveSelectedPersonClick(object sender, RoutedEventArgs e) => await _vm.SaveSelectedPersonAsync();
+    private async void OnToggleMutePersonClick(object sender, RoutedEventArgs e) => await _vm.ToggleMuteSelectedPersonAsync();
+
+    private void OnOpenWhatsAppClick(object sender, RoutedEventArgs e)
+    {
+        var res = _vm.TryGetSelectedWhatsAppUri();
+        if (!res.IsSuccess)
+        {
+            _vm.StatusMessage = res.ErrorMessage;
+            return;
+        }
+        Process.Start(new ProcessStartInfo { FileName = res.Value!.ToString(), UseShellExecute = true });
     }
 
     private async void OnAddQuickTaskClick(object sender, RoutedEventArgs e)
     {
         await _vm.AddQuickTaskAsync(QuickTaskTitleBox.Text, DateOnly.FromDateTime(DateTime.Today));
         QuickTaskTitleBox.Clear();
+    }
+
+    private async void OnAddQuickEventClick(object sender, RoutedEventArgs e)
+    {
+        await _vm.AddEventAsync(QuickTaskTitleBox.Text, DateOnly.FromDateTime(DateTime.Today), new TimeOnly(9, 0), isAllDay: false);
+        QuickTaskTitleBox.Clear();
+    }
+
+    private async void OnAddPaymentAccountClick(object sender, RoutedEventArgs e)
+    {
+        _ = int.TryParse(AccountDueDayBox.Text, out var due);
+        _ = int.TryParse(AccountClosingOffsetBox.Text, out var offset);
+        await _vm.AddPaymentAccountAsync(
+            AccountNameBox.Text, PaymentAccountKind.CreditCard,
+            due <= 0 ? 10 : due, ClosingRuleKind.DaysBeforeDueDate, offset <= 0 ? 7 : offset,
+            ClosingDayPurchaseRule.NextCycle);
+        AccountNameBox.Clear();
+    }
+
+    private async void OnSetBalanceClick(object sender, RoutedEventArgs e)
+    {
+        if (MainViewModel.TryParseBrlToCents(InitialBalanceBox.Text, out var cents))
+        {
+            await _vm.SetInitialBalanceAsync(cents, DateOnly.FromDateTime(DateTime.Today));
+            InitialBalanceBox.Clear();
+        }
+        else
+        {
+            _vm.StatusMessage = "Valor de saldo invalido.";
+        }
+    }
+
+    private void OnPreviewPurchaseClick(object sender, RoutedEventArgs e)
+    {
+        if (PurchaseAccountCombo.SelectedItem is not PaymentAccount acc ||
+            !MainViewModel.TryParseBrlToCents(PurchaseAmountBox.Text, out var cents))
+        {
+            _vm.StatusMessage = "Selecione a conta e informe um valor valido.";
+            return;
+        }
+
+        _ = int.TryParse(PurchaseInstallmentsBox.Text, out var inst);
+        var modality = inst > 1 ? PurchaseModality.Installments : PurchaseModality.CashOrSingle;
+        _vm.UpdatePurchasePreview(cents, DateOnly.FromDateTime(DateTime.Today), acc.Id, modality, Math.Max(1, inst));
+    }
+
+    private async void OnAddPurchaseClick(object sender, RoutedEventArgs e)
+    {
+        if (PurchaseAccountCombo.SelectedItem is not PaymentAccount acc ||
+            !MainViewModel.TryParseBrlToCents(PurchaseAmountBox.Text, out var cents))
+        {
+            _vm.StatusMessage = "Selecione a conta e informe um valor valido.";
+            return;
+        }
+
+        _ = int.TryParse(PurchaseInstallmentsBox.Text, out var inst);
+        var modality = inst > 1 ? PurchaseModality.Installments : PurchaseModality.CashOrSingle;
+        await _vm.AddPurchaseAsync(PurchaseDescBox.Text, cents, DateOnly.FromDateTime(DateTime.Today), PurchaseVendorBox.Text, acc.Id, modality, Math.Max(1, inst));
+        PurchaseDescBox.Clear();
+        PurchaseAmountBox.Clear();
+        PurchaseVendorBox.Clear();
     }
 
     private async void OnExportFinanceClick(object sender, RoutedEventArgs e)
@@ -161,5 +246,26 @@ public partial class MainWindow : Window
         }
     }
 
+    private async void OnAddSubscriptionClick(object sender, RoutedEventArgs e)
+    {
+        MainViewModel.TryParseBrlToCents(SubAmountBox.Text, out var cents);
+        await _vm.AddSubscriptionAsync(SubServiceBox.Text, SubPaidByBox.Text, SubSelfCheck.IsChecked == true, cents, DateOnly.FromDateTime(DateTime.Today.AddMonths(1)));
+        SubServiceBox.Clear();
+    }
+
+    private async void OnAddNoteGroupClick(object sender, RoutedEventArgs e)
+    {
+        await _vm.AddNoteGroupAsync(NoteGroupNameBox.Text);
+        NoteGroupNameBox.Clear();
+    }
+
+    private async void OnAddNoteClick(object sender, RoutedEventArgs e)
+    {
+        await _vm.AddNoteAsync(NewNoteTitleBox.Text, "", null);
+        NewNoteTitleBox.Clear();
+    }
+
+    private async void OnSaveNoteAuto(object sender, RoutedEventArgs e) => await _vm.SaveSelectedNoteAsync();
+    private async void OnSaveSettingsClick(object sender, RoutedEventArgs e) => await _vm.SaveSettingsAsync(_vm.Settings);
     private async void OnCreateBackupClick(object sender, RoutedEventArgs e) => await _vm.CreateBackupAsync();
 }

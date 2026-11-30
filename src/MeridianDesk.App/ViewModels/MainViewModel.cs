@@ -92,10 +92,16 @@ public partial class MainViewModel : ObservableObject
     public ObservableCollection<TodayAttentionItem> TodayItems { get; } = [];
     public ObservableCollection<TodayAttentionItem> WeekItems { get; } = [];
 
-    // People
+    // People & Merge Review
     [ObservableProperty] private string _peopleSearch = string.Empty;
     [ObservableProperty] private Person? _selectedPerson;
+    [ObservableProperty] private string _importPreviewSummaryText = string.Empty;
+    [ObservableProperty] private ImportCandidateEvaluation? _selectedImportEvaluation;
+    [ObservableProperty] private bool _mergeUseImportedName;
+    [ObservableProperty] private bool _mergeUseImportedBirthday = true;
+    [ObservableProperty] private bool _mergeQueuePushToGoogle;
     public ObservableCollection<Person> PeopleList { get; } = [];
+    public ObservableCollection<ImportCandidateEvaluation> PendingImportEvaluations { get; } = [];
 
     // Schedule & Tasks
     public ObservableCollection<ScheduleEvent> EventsList { get; } = [];
@@ -112,6 +118,8 @@ public partial class MainViewModel : ObservableObject
     [ObservableProperty] private string _obligationsDisplay = "R$ 0,00";
     [ObservableProperty] private string _projectedEndDisplay = "R$ 0,00";
     [ObservableProperty] private string _insufficiencyWarning = "Sem insuficiencia prevista no periodo.";
+    [ObservableProperty] private string _purchasePreviewText = string.Empty;
+    [ObservableProperty] private string _cyclePreviewText = string.Empty;
     public ObservableCollection<AccountGroupSummary> FinanceGroups { get; } = [];
     public ObservableCollection<PaymentAccount> PaymentAccounts { get; } = [];
 
