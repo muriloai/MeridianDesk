@@ -108,6 +108,30 @@ public partial class MainWindow : Window
         await _vm.CreateVaultAsync(pwd, confirm);
     }
 
+    private void OnChangeVaultFolderClick(object sender, RoutedEventArgs e)
+    {
+        var dialog = new System.Windows.Forms.FolderBrowserDialog
+        {
+            Description = "Escolha a pasta para os dados do cofre"
+        };
+        if (dialog.ShowDialog() == System.Windows.Forms.DialogResult.OK)
+        {
+            _vm.ChangeVaultDirectory(dialog.SelectedPath);
+        }
+    }
+
+    private async void OnRestoreBackupClick(object sender, RoutedEventArgs e)
+    {
+        var dialog = new Microsoft.Win32.OpenFileDialog
+        {
+            Filter = "Backup Meridian Desk (*.mdvault.zip;*.zip)|*.mdvault.zip;*.zip"
+        };
+        if (dialog.ShowDialog() == true)
+        {
+            await _vm.RestoreBackupIntoCurrentFolderAsync(dialog.FileName);
+        }
+    }
+
     private void OnCopyRecoveryKeyClick(object sender, RoutedEventArgs e)
     {
         if (!string.IsNullOrWhiteSpace(_vm.PendingRecoveryKey))
@@ -223,6 +247,29 @@ public partial class MainWindow : Window
         {
             _vm.StatusMessage = "Valor de saldo invalido.";
         }
+    }
+
+    private async void OnAddExpectedIncomeClick(object sender, RoutedEventArgs e)
+    {
+        if (MainViewModel.TryParseBrlToCents(ExpectedIncomeAmountBox.Text, out var cents))
+        {
+            await _vm.AddExpectedIncomeAsync(ExpectedIncomeDescBox.Text, cents, DateOnly.FromDateTime(DateTime.Today));
+            ExpectedIncomeDescBox.Clear();
+            ExpectedIncomeAmountBox.Clear();
+        }
+        else
+        {
+            _vm.StatusMessage = "Valor de recebimento invalido.";
+        }
+    }
+
+    private async void OnChangePasswordClick(object sender, RoutedEventArgs e)
+    {
+        var current = CurrentPwdBox.Password;
+        var next = NewPwdBox.Password;
+        CurrentPwdBox.Clear();
+        NewPwdBox.Clear();
+        await _vm.ChangePasswordAsync(current, next);
     }
 
     private void OnPreviewPurchaseClick(object sender, RoutedEventArgs e)

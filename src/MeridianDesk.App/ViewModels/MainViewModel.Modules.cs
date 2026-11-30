@@ -7,6 +7,7 @@ using MeridianDesk.Core.Notes;
 using MeridianDesk.Core.People;
 using MeridianDesk.Core.Schedule;
 using MeridianDesk.Core.Vault;
+using MeridianDesk.Infrastructure.Finance;
 using MeridianDesk.Infrastructure.Import;
 using MeridianDesk.Infrastructure.People;
 using MeridianDesk.Infrastructure.Today;
@@ -446,6 +447,56 @@ public partial class MainViewModel
         var res = await _vaultSession.ChangePasswordAsync(currentPassword, newPassword);
         StatusMessage = res.IsSuccess ? "Senha do cofre atualizada." : res.ErrorMessage;
         return res;
+    }
+
+    public async Task<Result> RestoreBackupIntoCurrentFolderAsync(string backupZipPath)
+    {
+        var res = await _vaultSession.RestoreBackupAsync(backupZipPath, _vaultSession.Paths);
+        if (!res.IsSuccess)
+        {
+            StatusMessage = res.ErrorMessage;
+            return res;
+        }
+
+        VaultExists = _vaultSession.Paths.VaultExists();
+        StatusMessage = "Backup restaurado. Informe a senha do cofre para desbloquear.";
+        return Result.Ok();
+    }
+
+    public Result ChangeVaultDirectory(string newDirectory)
+    {
+        if (_vaultSession.IsVaultOpened)
+        {
+            return Result.Fail("Feche ou bloqueie o cofre antes de alterar a pasta.");
+        }
+
+        if (!VaultPaths.CanWriteToDirectory(newDirectory))
+        {
+            StatusMessage = "Sem permissao de escrita na pasta escolhida.";
+            return Result.Fail(StatusMessage);
+        }
+
+        var updated = VaultPaths.CreateDefault(newDirectory);
+        _vaultSession.UpdatePaths(updated);
+        VaultDirectoryDisplay = updated.DataDirectory;
+        VaultExists = updated.VaultExists();
+        StatusMessage = "Pasta do cofre atualizada.";
+        return Result.Ok();
+    }
+
+    [RelayCommand]
+    public async Task SettleAccountGroupFullAsync(AccountGroupSummary group)
+    {
+        var ids = group.Obligations.Where(o => !o.IsSettled).Select(o => o.Id).ToList();
+        if (ids.Count == 0 || group.TotalRemainingCents <= 0) return;
+
+        var res = await _financeService.SettleInvoiceBatchAsync(
+            ids,
+            group.TotalRemainingCents,
+            DateOnly.FromDateTime(_timeProvider.GetLocalNow().DateTime),
+            $"Pagamento fatura {group.AccountName}");
+        StatusMessage = res.IsSuccess ? $"Fatura '{group.AccountName}' quitada." : res.ErrorMessage;
+        await LoadFinanceAsync();
     }
 
     public static bool TryParseBrlToCents(string input, out long cents)

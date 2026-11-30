@@ -40,7 +40,11 @@
                         <PasswordBox x:Name="CreatePasswordBox" Margin="0,0,0,10" />
                         <TextBlock Text="Confirmar senha" Margin="0,0,0,4" />
                         <PasswordBox x:Name="ConfirmPasswordBox" Margin="0,0,0,12" />
-                        <Button Content="Criar cofre" Style="{StaticResource PrimaryButtonStyle}" Click="OnCreateVaultClick" />
+                        <Button Content="Criar cofre" Style="{StaticResource PrimaryButtonStyle}" Click="OnCreateVaultClick" Margin="0,0,0,8" />
+                        <WrapPanel>
+                            <Button Content="Escolher outra pasta" Style="{StaticResource SecondaryButtonStyle}" Click="OnChangeVaultFolderClick" Margin="0,0,8,0" />
+                            <Button Content="Restaurar de backup" Style="{StaticResource SecondaryButtonStyle}" Click="OnRestoreBackupClick" />
+                        </WrapPanel>
                     </StackPanel>
 
                     <StackPanel x:Name="RecoveryKeyConfirmationPanel" Visibility="Collapsed">
@@ -344,7 +348,10 @@
                                         <TextBox x:Name="AccountClosingOffsetBox" Width="60" Text="7" Margin="0,0,8,4" ToolTip="Dias antes fechamento" />
                                         <Button Content="Salvar conta" Style="{StaticResource SecondaryButtonStyle}" Click="OnAddPaymentAccountClick" Margin="0,0,16,4" />
                                         <TextBox x:Name="InitialBalanceBox" Width="100" Margin="0,0,8,4" ToolTip="Saldo inicial (ex: 500,00)" />
-                                        <Button Content="Definir saldo" Style="{StaticResource SecondaryButtonStyle}" Click="OnSetBalanceClick" Margin="0,0,0,4" />
+                                        <Button Content="Definir saldo" Style="{StaticResource SecondaryButtonStyle}" Click="OnSetBalanceClick" Margin="0,0,16,4" />
+                                        <TextBox x:Name="ExpectedIncomeDescBox" Width="130" Margin="0,0,8,4" ToolTip="Recebimento prometido" />
+                                        <TextBox x:Name="ExpectedIncomeAmountBox" Width="90" Margin="0,0,8,4" ToolTip="Valor esperado" />
+                                        <Button Content="Adicionar entrada" Style="{StaticResource SecondaryButtonStyle}" Click="OnAddExpectedIncomeClick" Margin="0,0,0,4" />
                                     </WrapPanel>
                                     <TextBlock Text="{Binding CyclePreviewText}" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" Margin="0,4,0,0" />
                                 </StackPanel>
@@ -371,7 +378,12 @@
                                     <DataTemplate>
                                         <Border Style="{StaticResource CardBorderStyle}">
                                             <StackPanel>
-                                                <TextBlock Text="{Binding AccountName}" FontWeight="SemiBold" FontSize="15" Margin="0,0,0,6" />
+                                                <DockPanel Margin="0,0,0,6">
+                                                    <Button Content="Pagar fatura" DockPanel.Dock="Right" Style="{StaticResource PrimaryButtonStyle}" Padding="10,4"
+                                                            Command="{Binding DataContext.SettleAccountGroupFullCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                            CommandParameter="{Binding}" />
+                                                    <TextBlock Text="{Binding AccountName}" FontWeight="SemiBold" FontSize="15" VerticalAlignment="Center" />
+                                                </DockPanel>
                                                 <ItemsControl ItemsSource="{Binding Obligations}">
                                                     <ItemsControl.ItemTemplate>
                                                         <DataTemplate>
@@ -519,7 +531,27 @@
                             <Border Style="{StaticResource CardBorderStyle}">
                                 <StackPanel>
                                     <TextBlock Text="Backup e seguranca" FontWeight="SemiBold" Margin="0,0,0,8" />
-                                    <Button Content="Criar backup criptografado" Style="{StaticResource PrimaryButtonStyle}" Click="OnCreateBackupClick" HorizontalAlignment="Left" />
+                                    <Button Content="Criar backup criptografado" Style="{StaticResource PrimaryButtonStyle}" Click="OnCreateBackupClick" HorizontalAlignment="Left" Margin="0,0,0,10" />
+                                    <WrapPanel>
+                                        <PasswordBox x:Name="CurrentPwdBox" Width="150" Margin="0,0,8,0" ToolTip="Senha atual" />
+                                        <PasswordBox x:Name="NewPwdBox" Width="150" Margin="0,0,8,0" ToolTip="Nova senha" />
+                                        <Button Content="Trocar senha" Style="{StaticResource SecondaryButtonStyle}" Click="OnChangePasswordClick" />
+                                    </WrapPanel>
+                                </StackPanel>
+                            </Border>
+                            <Border Style="{StaticResource CardBorderStyle}">
+                                <StackPanel>
+                                    <TextBlock Text="Contas conectadas (Google)" FontWeight="SemiBold" Margin="0,0,0,6" />
+                                    <ItemsControl ItemsSource="{Binding ConnectedAccounts}">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <DockPanel Margin="0,0,0,4">
+                                                    <TextBlock Text="{Binding Status}" DockPanel.Dock="Right" Foreground="{DynamicResource TextMutedBrush}" />
+                                                    <TextBlock Text="{Binding Email}" />
+                                                </DockPanel>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
                                 </StackPanel>
                             </Border>
                             <Border Style="{StaticResource CardBorderStyle}">

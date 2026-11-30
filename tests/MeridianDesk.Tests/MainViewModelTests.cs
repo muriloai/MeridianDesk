@@ -111,6 +111,8 @@ public sealed class MainViewModelTests
             await vm.AddPurchaseAsync("Fone", 10000, new DateOnly(2026, 11, 5), "Loja", accId, PurchaseModality.Installments, 3);
             await vm.NextFinanceMonthAsync(); // Dec 2026
             Assert.HasCount(1, vm.FinanceGroups);
+            await vm.SettleAccountGroupFullCommand.ExecuteAsync(vm.FinanceGroups[0]);
+            Assert.AreEqual(0, vm.FinanceGroups[0].TotalRemainingCents);
 
             // Notes: create group, 2 notes, reorder
             await vm.NavigateAsync(AppSection.Notes);

@@ -68,7 +68,17 @@ public sealed class TrayAndNotificationService : INotificationChannel, IDisposab
 
     public Task DeliverFloatingBannerAsync(AlertItem alert, bool genericMode, CancellationToken cancellationToken = default)
     {
-        // Handled through the same notification click callback or in-app banner
+        var dispatcher = System.Windows.Application.Current?.Dispatcher;
+        if (dispatcher is null) return Task.CompletedTask;
+
+        dispatcher.Invoke(() =>
+        {
+            var banner = new FloatingBannerWindow(alert, genericMode, clicked =>
+            {
+                NotificationClicked?.Invoke(this, clicked);
+            });
+            banner.Show();
+        });
         return Task.CompletedTask;
     }
 
