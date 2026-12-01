@@ -183,6 +183,7 @@ public sealed class AlertEngineService(
                         AlertItemId = alert.Id,
                         StableKey = alert.StableKey,
                         Action = AlertHistoryAction.DeliveredWindows,
+                        Details = $"Notificação do Windows enviada: {alert.Title}",
                         OccurredAtUtc = timeProvider.GetUtcNow()
                     });
                 }
@@ -198,6 +199,7 @@ public sealed class AlertEngineService(
                         AlertItemId = alert.Id,
                         StableKey = alert.StableKey,
                         Action = AlertHistoryAction.DeliveredBanner,
+                        Details = $"Aviso na tela exibido: {alert.Title}",
                         OccurredAtUtc = timeProvider.GetUtcNow()
                     });
                 }
@@ -227,7 +229,7 @@ public sealed class AlertEngineService(
             AlertItemId = alert.Id,
             StableKey = alert.StableKey,
             Action = AlertHistoryAction.DismissedOccurrence,
-            Details = "Ignorado para esta ocorrência.",
+            Details = $"Ignorado desta vez: {alert.Title}",
             OccurredAtUtc = now
         });
         await db.SaveChangesAsync(cancellationToken);
@@ -242,19 +244,24 @@ public sealed class AlertEngineService(
 
         var alert = await db.AlertItems.FirstOrDefaultAsync(a => a.Id == alertId, cancellationToken);
         if (alert is null) return Result.Fail("Alerta não encontrado.");
+        if (alert.Status == AlertStatus.Active)
+        {
+            return Result.Fail("Este alerta já está ativo.");
+        }
         if (alert.OccurrenceDate < today.AddDays(-1))
         {
             return Result.Fail("Esta ocorrência já perdeu relevância.");
         }
 
         alert.Status = AlertStatus.Active;
+        alert.RemovalReason = null;
         alert.UpdatedAtUtc = now;
         db.AlertHistoryEntries.Add(new AlertHistoryEntry
         {
             AlertItemId = alert.Id,
             StableKey = alert.StableKey,
             Action = AlertHistoryAction.Undismissed,
-            Details = "Dispensa desfeita.",
+            Details = $"Alerta restaurado: {alert.Title}",
             OccurredAtUtc = now
         });
         await db.SaveChangesAsync(cancellationToken);
@@ -281,7 +288,7 @@ public sealed class AlertEngineService(
             AlertItemId = alert.Id,
             StableKey = alert.StableKey,
             Action = AlertHistoryAction.Removed,
-            Details = reason.Trim(),
+            Details = $"Removido ({reason.Trim()}): {alert.Title}",
             OccurredAtUtc = now
         });
         await db.SaveChangesAsync(cancellationToken);

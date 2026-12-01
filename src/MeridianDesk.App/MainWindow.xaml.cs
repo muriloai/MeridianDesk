@@ -29,6 +29,7 @@ public partial class MainWindow : Window
         DataContext = _vm;
 
         _vm.PropertyChanged += OnVmPropertyChanged;
+        Loaded += (_, _) => FocusActiveGateControl();
         UpdateLockPanels();
         UpdateActiveSection();
     }
@@ -85,7 +86,35 @@ public partial class MainWindow : Window
                 CreateVaultPanel.Visibility = _vm.VaultExists ? Visibility.Collapsed : Visibility.Visible;
                 RecoveryPanel.Visibility = Visibility.Collapsed;
             }
+            FocusActiveGateControl();
         }
+    }
+
+    private void FocusActiveGateControl()
+    {
+        if (!_vm.IsLocked)
+        {
+            return;
+        }
+
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (UnlockPanel.Visibility == Visibility.Visible)
+            {
+                UnlockPasswordBox.Focus();
+                Keyboard.Focus(UnlockPasswordBox);
+            }
+            else if (CreateVaultPanel.Visibility == Visibility.Visible)
+            {
+                CreatePasswordBox.Focus();
+                Keyboard.Focus(CreatePasswordBox);
+            }
+            else if (RecoveryPanel.Visibility == Visibility.Visible)
+            {
+                RecoveryKeyBox.Focus();
+                Keyboard.Focus(RecoveryKeyBox);
+            }
+        }, System.Windows.Threading.DispatcherPriority.Input);
     }
 
     private void UpdateActiveSection()
@@ -154,12 +183,14 @@ public partial class MainWindow : Window
     {
         UnlockPanel.Visibility = Visibility.Collapsed;
         RecoveryPanel.Visibility = Visibility.Visible;
+        FocusActiveGateControl();
     }
 
     private void OnBackToUnlockClick(object sender, RoutedEventArgs e)
     {
         RecoveryPanel.Visibility = Visibility.Collapsed;
         UnlockPanel.Visibility = Visibility.Visible;
+        FocusActiveGateControl();
     }
 
     private async void OnRecoverVaultClick(object sender, RoutedEventArgs e)
@@ -230,6 +261,15 @@ public partial class MainWindow : Window
         if (dialog.ShowDialog() == true)
         {
             await _vm.EvaluateMetaImportForReviewAsync(dialog.FileName);
+        }
+    }
+
+    private async void OnImportGoogleOAuthJsonClick(object sender, RoutedEventArgs e)
+    {
+        var dialog = new Microsoft.Win32.OpenFileDialog { Filter = "JSON OAuth Google (*.json)|*.json" };
+        if (dialog.ShowDialog() == true)
+        {
+            await _vm.ImportGoogleOAuthJsonAsync(dialog.FileName);
         }
     }
 

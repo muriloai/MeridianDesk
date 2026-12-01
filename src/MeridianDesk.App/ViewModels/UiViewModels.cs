@@ -1,6 +1,26 @@
+using CommunityToolkit.Mvvm.ComponentModel;
+using MeridianDesk.Core.Alerts;
 using MeridianDesk.Core.Schedule;
 
 namespace MeridianDesk.App.ViewModels;
+
+public sealed record AlertHistoryDisplayItem(
+    Guid HistoryEntryId,
+    Guid AlertItemId,
+    AlertSourceKind SourceKind,
+    string AlertTitle,
+    string ActionLabel,
+    string DetailsText,
+    DateTimeOffset OccurredAtUtc,
+    bool CanRestore);
+
+public sealed record TaskRecurrenceOption(TaskRecurrenceKind Kind, string Label);
+
+public sealed partial class TodoSubtaskDraft : ObservableObject
+{
+    [ObservableProperty] private string _title = string.Empty;
+    [ObservableProperty] private bool _isDone;
+}
 
 public enum ActiveModalKind
 {
@@ -13,7 +33,8 @@ public enum ActiveModalKind
     BalanceIncomeForm = 6,
     SubscriptionForm = 7,
     NoteGroupForm = 8,
-    NoteForm = 9
+    NoteForm = 9,
+    ConfirmRemoveAlert = 10
 }
 
 public sealed record CalendarDayCell(

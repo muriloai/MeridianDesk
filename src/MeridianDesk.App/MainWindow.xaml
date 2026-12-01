@@ -306,8 +306,13 @@
                     <RowDefinition Height="Auto" />
                 </Grid.RowDefinitions>
 
-                <!-- Barra Superior de Ações Rápidas (abrem modais desfocados) -->
-                <Border Grid.Row="0" Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource BorderBrushLight}" BorderThickness="0,0,0,1" Padding="24,10">
+                <!-- Barra Superior de Ações Rápidas (oculta em Configurações e Sobre) -->
+                <Border Grid.Row="0"
+                        Background="{DynamicResource SurfaceBrush}"
+                        BorderBrush="{DynamicResource BorderBrushLight}"
+                        BorderThickness="0,0,0,1"
+                        Padding="24,10"
+                        Visibility="{Binding ShowQuickActionBar, Converter={StaticResource BoolToVis}}">
                     <DockPanel>
                         <Button DockPanel.Dock="Right"
                                 Style="{StaticResource SecondaryButtonStyle}"
@@ -1306,28 +1311,45 @@
                                 <RowDefinition Height="*" />
                             </Grid.RowDefinitions>
 
-                            <!-- Filtros Segregados -->
+                            <!-- Filtros Segregados (estilo Google Tasks) -->
                             <Border Grid.Row="0" Style="{StaticResource CardBorderStyle}" Padding="12,10" Margin="0,0,0,12">
                                 <DockPanel>
-                                    <Border DockPanel.Dock="Right"
-                                            Background="{DynamicResource PrimarySubtleBrush}"
-                                            CornerRadius="10"
-                                            Padding="10,3"
-                                            VerticalAlignment="Center">
-                                        <TextBlock Text="{Binding FilteredTasksList.Count, StringFormat={}{0} tarefa(s)}" FontSize="11" FontWeight="Bold" Foreground="{DynamicResource PrimaryBrush}" />
-                                    </Border>
+                                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                                        <ComboBox Width="168"
+                                                  ItemsSource="{Binding TaskListFilterOptions}"
+                                                  SelectedItem="{Binding SelectedTaskListFilter}"
+                                                  Margin="0,0,10,0"
+                                                  ToolTip="Filtrar por lista" />
+                                        <Border Background="{DynamicResource PrimarySubtleBrush}"
+                                                CornerRadius="10"
+                                                Padding="10,4"
+                                                VerticalAlignment="Center">
+                                            <TextBlock Text="{Binding FilteredTasksList.Count, StringFormat={}{0} tarefa(s)}" FontSize="11" FontWeight="Bold" Foreground="{DynamicResource PrimaryBrush}" />
+                                        </Border>
+                                    </StackPanel>
                                     <Border Background="{DynamicResource SurfaceMutedBrush}"
                                             BorderBrush="{DynamicResource BorderBrushLight}"
                                             BorderThickness="1"
                                             CornerRadius="8"
                                             Padding="3"
-                                            HorizontalAlignment="Left">
+                                            HorizontalAlignment="Left"
+                                            VerticalAlignment="Center">
                                         <StackPanel Orientation="Horizontal">
                                             <Button Content="Pendentes"
                                                     Style="{StaticResource SegmentedTabButtonStyle}"
                                                     conv:NavAssist.IsActive="{Binding TasksFilterMode, Converter={StaticResource FilterMatchesConv}, ConverterParameter=Pending}"
                                                     Command="{Binding SetTasksFilterCommand}"
                                                     CommandParameter="Pending" />
+                                            <Button Content="Com estrela"
+                                                    Style="{StaticResource SegmentedTabButtonStyle}"
+                                                    conv:NavAssist.IsActive="{Binding TasksFilterMode, Converter={StaticResource FilterMatchesConv}, ConverterParameter=Starred}"
+                                                    Command="{Binding SetTasksFilterCommand}"
+                                                    CommandParameter="Starred" />
+                                            <Button Content="Sem prazo"
+                                                    Style="{StaticResource SegmentedTabButtonStyle}"
+                                                    conv:NavAssist.IsActive="{Binding TasksFilterMode, Converter={StaticResource FilterMatchesConv}, ConverterParameter=Unscheduled}"
+                                                    Command="{Binding SetTasksFilterCommand}"
+                                                    CommandParameter="Unscheduled" />
                                             <Button Content="Concluídas"
                                                     Style="{StaticResource SegmentedTabButtonStyle}"
                                                     conv:NavAssist.IsActive="{Binding TasksFilterMode, Converter={StaticResource FilterMatchesConv}, ConverterParameter=Completed}"
@@ -1412,6 +1434,27 @@
                                             <DataTemplate>
                                                 <DockPanel>
                                                     <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                                                        <Button Style="{StaticResource SmallIconActionButtonStyle}"
+                                                                Padding="9,4"
+                                                                Margin="0,0,6,0"
+                                                                ToolTip="Destacar com estrela"
+                                                                Command="{Binding DataContext.ToggleTaskStarredCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                                CommandParameter="{Binding Id}">
+                                                            <TextBlock FontSize="13.5" VerticalAlignment="Center">
+                                                                <TextBlock.Style>
+                                                                    <Style TargetType="TextBlock">
+                                                                        <Setter Property="Text" Value="☆" />
+                                                                        <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
+                                                                        <Style.Triggers>
+                                                                            <DataTrigger Binding="{Binding IsStarred}" Value="True">
+                                                                                <Setter Property="Text" Value="★" />
+                                                                                <Setter Property="Foreground" Value="#D97706" />
+                                                                            </DataTrigger>
+                                                                        </Style.Triggers>
+                                                                    </Style>
+                                                                </TextBlock.Style>
+                                                            </TextBlock>
+                                                        </Button>
                                                         <Button Content="Editar"
                                                                 Style="{StaticResource SmallIconActionButtonStyle}"
                                                                 Margin="0,0,6,0"
@@ -1423,8 +1466,20 @@
                                                                 CommandParameter="{Binding Id}" />
                                                     </StackPanel>
                                                     <StackPanel Margin="0,0,12,0" VerticalAlignment="Center">
-                                                        <TextBlock Text="{Binding Title}" FontWeight="SemiBold" FontSize="13.5" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap" />
-                                                        <TextBlock Text="{Binding DueDate, StringFormat=Prazo: {0:dd/MM/yyyy}, TargetNullValue=Sem prazo}" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" Margin="0,2,0,0" />
+                                                        <TextBlock Text="{Binding Title}" FontWeight="SemiBold" FontSize="13.5" TextWrapping="Wrap">
+                                                            <TextBlock.Style>
+                                                                <Style TargetType="TextBlock">
+                                                                    <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+                                                                    <Style.Triggers>
+                                                                        <DataTrigger Binding="{Binding IsCompleted}" Value="True">
+                                                                            <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
+                                                                            <Setter Property="TextDecorations" Value="Strikethrough" />
+                                                                        </DataTrigger>
+                                                                    </Style.Triggers>
+                                                                </Style>
+                                                            </TextBlock.Style>
+                                                        </TextBlock>
+                                                        <TextBlock Text="{Binding Converter={StaticResource TaskMetaSummaryConv}}" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" Margin="0,2,0,0" />
                                                     </StackPanel>
                                                 </DockPanel>
                                             </DataTemplate>
@@ -2129,8 +2184,8 @@
                                                                     Command="{Binding DataContext.DismissAlertCommand, RelativeSource={RelativeSource AncestorType=Window}}"
                                                                     CommandParameter="{Binding Id}" />
                                                             <Button Content="Remover" Style="{StaticResource DangerButtonStyle}" MinHeight="30" Padding="10,4"
-                                                                    Command="{Binding DataContext.RemoveAlertCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                                                                    CommandParameter="{Binding Id}" />
+                                                                    Command="{Binding DataContext.OpenConfirmRemoveAlertModalCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                                    CommandParameter="{Binding}" />
                                                         </StackPanel>
 
                                                         <Button Style="{StaticResource ClickableCardButtonStyle}"
@@ -2187,24 +2242,46 @@
                                            Foreground="{DynamicResource TextMutedBrush}"
                                            VerticalAlignment="Center"
                                            HorizontalAlignment="Center"
-                                           Visibility="{Binding AlertHistory.Count, Converter={StaticResource EmptyCountToVis}}" />
+                                           Visibility="{Binding AlertHistoryDisplay.Count, Converter={StaticResource EmptyCountToVis}}" />
 
                                 <ScrollViewer VerticalScrollBarVisibility="Auto"
                                               HorizontalScrollBarVisibility="Disabled"
-                                              Visibility="{Binding AlertHistory.Count, Converter={StaticResource NonEmptyCountToVis}}">
-                                    <ItemsControl ItemsSource="{Binding AlertHistory}">
+                                              Visibility="{Binding AlertHistoryDisplay.Count, Converter={StaticResource NonEmptyCountToVis}}">
+                                    <ItemsControl ItemsSource="{Binding AlertHistoryDisplay}">
                                         <ItemsControl.ItemTemplate>
                                             <DataTemplate>
-                                                <Border Style="{StaticResource SubGroupCardStyle}">
-                                                    <DockPanel>
-                                                        <Button Content="Desfazer" DockPanel.Dock="Right" Style="{StaticResource SmallIconActionButtonStyle}" VerticalAlignment="Center"
+                                                <Border Style="{StaticResource SubGroupCardStyle}" Padding="10,10">
+                                                    <Grid>
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="4" />
+                                                            <ColumnDefinition Width="*" />
+                                                            <ColumnDefinition Width="Auto" />
+                                                        </Grid.ColumnDefinitions>
+
+                                                        <Border Grid.Column="0" CornerRadius="2" Background="{Binding SourceKind, Converter={StaticResource AlertKindAccentBrushConv}}" Margin="0,1,10,1" />
+
+                                                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,12,0">
+                                                            <WrapPanel Margin="0,0,0,3">
+                                                                <Border Background="{Binding SourceKind, Converter={StaticResource AlertKindTintBrushConv}}" CornerRadius="4" Padding="6,1" Margin="0,0,6,0">
+                                                                    <TextBlock Text="{Binding SourceKind, Converter={StaticResource AlertSourceBadgeConv}}" FontSize="10" FontWeight="Bold" Foreground="{Binding SourceKind, Converter={StaticResource AlertKindAccentBrushConv}}" />
+                                                                </Border>
+                                                                <Border Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource BorderBrushLight}" BorderThickness="1" CornerRadius="4" Padding="6,1" Margin="0,0,8,0">
+                                                                    <TextBlock Text="{Binding ActionLabel}" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource TextSecondaryBrush}" />
+                                                                </Border>
+                                                                <TextBlock Text="{Binding OccurredAtUtc, StringFormat={}{0:dd/MM/yyyy HH:mm}}" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
+                                                            </WrapPanel>
+                                                            <TextBlock Text="{Binding AlertTitle}" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap" />
+                                                            <TextBlock Text="{Binding DetailsText}" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap" Margin="0,2,0,0" />
+                                                        </StackPanel>
+
+                                                        <Button Grid.Column="2"
+                                                                Content="Restaurar"
+                                                                Style="{StaticResource SmallIconActionButtonStyle}"
+                                                                VerticalAlignment="Center"
+                                                                Visibility="{Binding CanRestore, Converter={StaticResource BoolToVis}}"
                                                                 Command="{Binding DataContext.UndismissAlertCommand, RelativeSource={RelativeSource AncestorType=Window}}"
                                                                 CommandParameter="{Binding AlertItemId}" />
-                                                        <StackPanel Margin="0,0,10,0" VerticalAlignment="Center">
-                                                            <TextBlock Text="{Binding Details}" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap" />
-                                                            <TextBlock Text="{Binding OccurredAtUtc, StringFormat={}{0:dd/MM/yyyy HH:mm}}" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" Margin="0,2,0,0" />
-                                                        </StackPanel>
-                                                    </DockPanel>
+                                                    </Grid>
                                                 </Border>
                                             </DataTemplate>
                                         </ItemsControl.ItemTemplate>
@@ -2275,12 +2352,84 @@
 
                                     <Border Style="{StaticResource CardBorderStyle}">
                                         <StackPanel>
-                                            <DockPanel Margin="0,0,0,8">
-                                                <Button Content="Conectar Google" DockPanel.Dock="Right" Style="{StaticResource SecondaryButtonStyle}" Command="{Binding ConnectGoogleAccountCommand}" />
-                                                <TextBlock Text="Contas Google" Style="{StaticResource CardTitleStyle}" Margin="0" VerticalAlignment="Center" />
-                                            </DockPanel>
+                                            <Grid Margin="0,0,0,6">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,10,0">
+                                                    <TextBlock Text="Contas Google" Style="{StaticResource CardTitleStyle}" Margin="0" />
+                                                </StackPanel>
+                                                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                                    <Border CornerRadius="5" Padding="8,3" Margin="0,0,8,0" VerticalAlignment="Center">
+                                                        <Border.Style>
+                                                            <Style TargetType="Border">
+                                                                <Setter Property="Background" Value="{DynamicResource WarningBgBrush}" />
+                                                                <Setter Property="BorderBrush" Value="{DynamicResource WarningBorderBrush}" />
+                                                                <Setter Property="BorderThickness" Value="1" />
+                                                                <Style.Triggers>
+                                                                    <DataTrigger Binding="{Binding IsGoogleOAuthConfigured}" Value="True">
+                                                                        <Setter Property="Background" Value="{DynamicResource SuccessBgBrush}" />
+                                                                        <Setter Property="BorderBrush" Value="{DynamicResource SuccessBorderBrush}" />
+                                                                    </DataTrigger>
+                                                                </Style.Triggers>
+                                                            </Style>
+                                                        </Border.Style>
+                                                        <TextBlock Text="{Binding GoogleOAuthStatusText}" FontSize="11" FontWeight="SemiBold">
+                                                            <TextBlock.Style>
+                                                                <Style TargetType="TextBlock">
+                                                                    <Setter Property="Foreground" Value="{DynamicResource WarningTextBrush}" />
+                                                                    <Style.Triggers>
+                                                                        <DataTrigger Binding="{Binding IsGoogleOAuthConfigured}" Value="True">
+                                                                            <Setter Property="Foreground" Value="{DynamicResource SuccessBrush}" />
+                                                                        </DataTrigger>
+                                                                    </Style.Triggers>
+                                                                </Style>
+                                                            </TextBlock.Style>
+                                                        </TextBlock>
+                                                    </Border>
+                                                    <Button Content="Conectar Google" Style="{StaticResource SmallIconActionButtonStyle}" Command="{Binding ConnectGoogleAccountCommand}" />
+                                                </StackPanel>
+                                            </Grid>
 
-                                            <TextBlock Text="Nenhuma conta vinculada."
+                                            <TextBlock Text="Você pode vincular várias contas Google (pessoal, trabalho, sem limite) para sincronizar Contatos, Agenda e Tarefas."
+                                                       FontSize="11.5"
+                                                       Foreground="{DynamicResource TextMutedBrush}"
+                                                       TextWrapping="Wrap"
+                                                       Margin="0,0,0,10" />
+
+                                            <!-- Sanfona recolhida por padrão com explicação do Client ID OAuth -->
+                                            <Border Style="{StaticResource SubGroupCardStyle}" Padding="10,8" Margin="0,0,0,10">
+                                                <Expander IsExpanded="{Binding IsGoogleOAuthPanelExpanded}">
+                                                    <Expander.Header>
+                                                        <TextBlock Text="Configuração OAuth do aplicativo (Client ID)"
+                                                                   FontSize="12"
+                                                                   FontWeight="SemiBold"
+                                                                   Foreground="{DynamicResource TextPrimaryBrush}" />
+                                                    </Expander.Header>
+                                                    <StackPanel Margin="0,10,0,2">
+                                                        <TextBlock Text="O Client ID identifica o aplicativo no seu Google Cloud Console (APIs e Serviços &gt; Credenciais &gt; OAuth Desktop App). Sem ele o navegador não pode abrir o login."
+                                                                   FontSize="11.5"
+                                                                   Foreground="{DynamicResource TextMutedBrush}"
+                                                                   TextWrapping="Wrap"
+                                                                   Margin="0,0,0,10" />
+                                                        <TextBlock Text="Client ID" Style="{StaticResource FormLabelStyle}" />
+                                                        <TextBox Text="{Binding Settings.GoogleOAuthClientId, UpdateSourceTrigger=PropertyChanged}"
+                                                                 conv:InputAssist.Placeholder="xxxx.apps.googleusercontent.com"
+                                                                 Margin="0,0,0,8" />
+                                                        <TextBlock Text="Client Secret (opcional)" Style="{StaticResource FormLabelStyle}" />
+                                                        <TextBox Text="{Binding Settings.GoogleOAuthClientSecret, UpdateSourceTrigger=PropertyChanged}"
+                                                                 conv:InputAssist.Placeholder="Opcional"
+                                                                 Margin="0,0,0,10" />
+                                                        <WrapPanel HorizontalAlignment="Right">
+                                                            <Button Content="Importar JSON..." Style="{StaticResource SmallIconActionButtonStyle}" Click="OnImportGoogleOAuthJsonClick" Margin="0,0,6,0" />
+                                                            <Button Content="Salvar credencial" Style="{StaticResource PrimaryButtonStyle}" MinHeight="30" Padding="12,4" Command="{Binding SaveGoogleOAuthCredentialsCommand}" />
+                                                        </WrapPanel>
+                                                    </StackPanel>
+                                                </Expander>
+                                            </Border>
+
+                                            <TextBlock Text="Nenhuma conta vinculada ainda."
                                                        FontSize="12"
                                                        Foreground="{DynamicResource TextMutedBrush}"
                                                        Visibility="{Binding ConnectedAccounts.Count, Converter={StaticResource EmptyCountToVis}}" />
@@ -2591,30 +2740,118 @@
                                          conv:InputAssist.Placeholder="Anotações..." />
                             </StackPanel>
 
-                            <!-- 2. Modal: Tarefa -->
+                            <!-- 2. Modal: Tarefa (inspirado no Google Tasks: lista, estrela, prazo opcional, repetição e subtarefas) -->
                             <StackPanel Visibility="{Binding ActiveModal, Converter={StaticResource EnumToVis}, ConverterParameter=TaskForm}">
                                 <TextBlock Text="Título da tarefa *" Style="{StaticResource FormLabelStyle}" />
                                 <TextBox Text="{Binding ModalTaskTitle, UpdateSourceTrigger=PropertyChanged}" conv:InputAssist.Placeholder="Ex: Enviar relatório mensal" Margin="0,0,0,12" />
 
                                 <Grid Margin="0,0,0,12">
                                     <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="180" />
                                         <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="12" />
+                                        <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
                                     <StackPanel Grid.Column="0">
-                                        <TextBlock Text="Prazo (DD/MM/AAAA)" Style="{StaticResource FormLabelStyle}" />
-                                        <TextBox Text="{Binding ModalTaskDueDate, UpdateSourceTrigger=PropertyChanged}" conv:InputAssist.Placeholder="Opcional" />
+                                        <TextBlock Text="Lista" Style="{StaticResource FormLabelStyle}" />
+                                        <TextBox Text="{Binding ModalTaskListName, UpdateSourceTrigger=PropertyChanged}" conv:InputAssist.Placeholder="Ex: Minhas tarefas, Trabalho..." />
                                     </StackPanel>
-                                    <CheckBox Grid.Column="1" Content="Concluída" IsChecked="{Binding ModalTaskIsCompleted}" VerticalAlignment="Bottom" Margin="18,0,0,6" />
+                                    <CheckBox Grid.Column="2" Content="Destacar ★" IsChecked="{Binding ModalTaskIsStarred}" VerticalAlignment="Bottom" Margin="0,0,0,6" />
                                 </Grid>
+
+                                <!-- Atalhos rápidos de agendamento opcional -->
+                                <Border Style="{StaticResource SubGroupCardStyle}" Padding="12" Margin="0,0,0,12">
+                                    <StackPanel>
+                                        <DockPanel Margin="0,0,0,8">
+                                            <WrapPanel DockPanel.Dock="Right">
+                                                <Button Content="Sem prazo" Style="{StaticResource SmallIconActionButtonStyle}" MinHeight="26" Padding="8,2" FontSize="11" Margin="0,0,4,0"
+                                                        Command="{Binding SetModalTaskDuePresetCommand}" CommandParameter="None" />
+                                                <Button Content="Hoje" Style="{StaticResource SmallIconActionButtonStyle}" MinHeight="26" Padding="8,2" FontSize="11" Margin="0,0,4,0"
+                                                        Command="{Binding SetModalTaskDuePresetCommand}" CommandParameter="Today" />
+                                                <Button Content="Amanhã" Style="{StaticResource SmallIconActionButtonStyle}" MinHeight="26" Padding="8,2" FontSize="11" Margin="0,0,4,0"
+                                                        Command="{Binding SetModalTaskDuePresetCommand}" CommandParameter="Tomorrow" />
+                                                <Button Content="Próx. semana" Style="{StaticResource SmallIconActionButtonStyle}" MinHeight="26" Padding="8,2" FontSize="11"
+                                                        Command="{Binding SetModalTaskDuePresetCommand}" CommandParameter="NextWeek" />
+                                            </WrapPanel>
+                                            <TextBlock Text="Quando realizar (opcional)" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" />
+                                        </DockPanel>
+
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="1.2*" />
+                                                <ColumnDefinition Width="10" />
+                                                <ColumnDefinition Width="0.9*" />
+                                                <ColumnDefinition Width="10" />
+                                                <ColumnDefinition Width="1.1*" />
+                                            </Grid.ColumnDefinitions>
+                                            <StackPanel Grid.Column="0">
+                                                <TextBlock Text="Data (DD/MM/AAAA)" Style="{StaticResource FormLabelStyle}" />
+                                                <TextBox Text="{Binding ModalTaskDueDate, UpdateSourceTrigger=PropertyChanged}" conv:InputAssist.Placeholder="Sem prazo" />
+                                            </StackPanel>
+                                            <StackPanel Grid.Column="2">
+                                                <TextBlock Text="Horário" Style="{StaticResource FormLabelStyle}" />
+                                                <TextBox Text="{Binding ModalTaskReminderTime, UpdateSourceTrigger=PropertyChanged}" conv:InputAssist.Placeholder="HH:mm" />
+                                            </StackPanel>
+                                            <StackPanel Grid.Column="4">
+                                                <TextBlock Text="Repetição" Style="{StaticResource FormLabelStyle}" />
+                                                <ComboBox ItemsSource="{Binding TaskRecurrenceOptions}"
+                                                          SelectedValue="{Binding ModalTaskRecurrence}"
+                                                          SelectedValuePath="Kind"
+                                                          DisplayMemberPath="Label" />
+                                            </StackPanel>
+                                        </Grid>
+                                    </StackPanel>
+                                </Border>
+
+                                <!-- Subtarefas / Checklist -->
+                                <Border Style="{StaticResource SubGroupCardStyle}" Padding="12" Margin="0,0,0,12">
+                                    <StackPanel>
+                                        <TextBlock Text="Subtarefas / etapas" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,8" />
+                                        <Grid Margin="0,0,0,8">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="8" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBox Grid.Column="0"
+                                                     Text="{Binding ModalNewSubtaskTitle, UpdateSourceTrigger=PropertyChanged}"
+                                                     conv:InputAssist.Placeholder="Adicionar etapa..." />
+                                            <Button Grid.Column="2"
+                                                    Content="+ Etapa"
+                                                    Style="{StaticResource SecondaryButtonStyle}"
+                                                    Command="{Binding AddModalTaskSubtaskCommand}" />
+                                        </Grid>
+                                        <ItemsControl ItemsSource="{Binding ModalTaskSubtasks}"
+                                                      Visibility="{Binding ModalTaskSubtasks.Count, Converter={StaticResource NonEmptyCountToVis}}">
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate>
+                                                    <DockPanel Margin="0,2">
+                                                        <Button DockPanel.Dock="Right"
+                                                                Content="✕"
+                                                                Style="{StaticResource SmallIconActionButtonStyle}"
+                                                                MinHeight="24"
+                                                                Padding="6,2"
+                                                                Command="{Binding DataContext.RemoveModalTaskSubtaskCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                                CommandParameter="{Binding}" />
+                                                        <CheckBox Content="{Binding Title}"
+                                                                  IsChecked="{Binding IsDone}"
+                                                                  Margin="0,2,8,2" />
+                                                    </DockPanel>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                    </StackPanel>
+                                </Border>
 
                                 <TextBlock Text="Observações" Style="{StaticResource FormLabelStyle}" />
                                 <TextBox Text="{Binding ModalTaskNotes, UpdateSourceTrigger=PropertyChanged}"
                                          AcceptsReturn="True"
                                          TextWrapping="Wrap"
-                                         MinHeight="88"
+                                         MinHeight="70"
                                          ScrollViewer.VerticalScrollBarVisibility="Auto"
-                                         conv:InputAssist.Placeholder="Detalhes opcionais..." />
+                                         conv:InputAssist.Placeholder="Detalhes opcionais..."
+                                         Margin="0,0,0,10" />
+
+                                <CheckBox Content="Tarefa já concluída" IsChecked="{Binding ModalTaskIsCompleted}" Margin="0" />
                             </StackPanel>
 
                             <!-- 3. Modal: Evento -->
@@ -2858,6 +3095,32 @@
                                          ScrollViewer.VerticalScrollBarVisibility="Auto"
                                          conv:InputAssist.Placeholder="Escreva aqui..." />
                             </StackPanel>
+
+                            <!-- 10. Modal: Confirmar Remoção de Alerta -->
+                            <StackPanel Visibility="{Binding ActiveModal, Converter={StaticResource EnumToVis}, ConverterParameter=ConfirmRemoveAlert}">
+                                <Border Background="{DynamicResource DangerBgBrush}"
+                                        BorderBrush="{DynamicResource DangerBorderBrush}"
+                                        BorderThickness="1"
+                                        CornerRadius="8"
+                                        Padding="14"
+                                        Margin="0,0,0,14">
+                                    <StackPanel>
+                                        <TextBlock Text="Deseja remover este alerta da fila ativa?" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource DangerBrush}" />
+                                        <TextBlock Text="{Binding ModalRemoveAlertTitle}" FontSize="14.5" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,6,0,2" TextWrapping="Wrap" />
+                                        <TextBlock Text="{Binding ModalRemoveAlertSubtitle}" FontSize="12" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap" />
+                                    </StackPanel>
+                                </Border>
+
+                                <TextBlock Text="O registro continuará disponível na aba Histórico caso precise restaurá-lo depois."
+                                           FontSize="12"
+                                           Foreground="{DynamicResource TextMutedBrush}"
+                                           TextWrapping="Wrap"
+                                           Margin="0,0,0,12" />
+
+                                <TextBlock Text="Motivo da remoção (opcional)" Style="{StaticResource FormLabelStyle}" />
+                                <TextBox Text="{Binding ModalRemoveAlertReason, UpdateSourceTrigger=PropertyChanged}"
+                                         conv:InputAssist.Placeholder="Ex: já tratado fora do prazo, aviso duplicado..." />
+                            </StackPanel>
                         </StackPanel>
                     </ScrollViewer>
 
@@ -2865,7 +3128,17 @@
                     <Border Grid.Row="2" Background="{DynamicResource SurfaceSubtleBrush}" BorderBrush="{DynamicResource BorderBrushLight}" BorderThickness="0,1,0,0" CornerRadius="0,0,12,12" Padding="20,12">
                         <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
                             <Button Content="Cancelar" Style="{StaticResource SecondaryButtonStyle}" Command="{Binding CloseModalCommand}" Margin="0,0,8,0" />
-                            <Button Content="Salvar" Style="{StaticResource PrimaryButtonStyle}" Command="{Binding SaveActiveModalCommand}" IsDefault="True" />
+                            <Button Content="{Binding ModalPrimaryActionText}" Command="{Binding SaveActiveModalCommand}" IsDefault="True">
+                                <Button.Style>
+                                    <Style TargetType="Button" BasedOn="{StaticResource PrimaryButtonStyle}">
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding ActiveModal}" Value="ConfirmRemoveAlert">
+                                                <Setter Property="Background" Value="{DynamicResource DangerBrush}" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Button.Style>
+                            </Button>
                         </StackPanel>
                     </Border>
                 </Grid>

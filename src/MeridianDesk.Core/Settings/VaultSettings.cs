@@ -19,6 +19,8 @@ public sealed class VaultSettings
     public bool FloatingBannerEnabled { get; set; } = true;
     public int TodayHorizonDays { get; set; } = 7;
     public string? BackupDirectory { get; set; }
+    public string? GoogleOAuthClientId { get; set; }
+    public string? GoogleOAuthClientSecret { get; set; }
 
     public TimeZoneInfo ResolveTimeZone()
     {

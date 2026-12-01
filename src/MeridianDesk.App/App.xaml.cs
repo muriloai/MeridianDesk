@@ -40,7 +40,9 @@ public partial class App : System.Windows.Application
         builder.Services.AddSingleton<INotificationChannel>(_tray);
         builder.Services.AddSingleton<IStartupRegistrationService, WindowsStartupService>();
         builder.Services.AddSingleton(new HttpClient());
-        builder.Services.AddSingleton(new GoogleOAuthClientOptions(Environment.GetEnvironmentVariable("MERIDIAN_GOOGLE_CLIENT_ID") ?? ""));
+        builder.Services.AddSingleton(new GoogleOAuthClientOptions(
+            Environment.GetEnvironmentVariable("MERIDIAN_GOOGLE_CLIENT_ID") ?? "",
+            Environment.GetEnvironmentVariable("MERIDIAN_GOOGLE_CLIENT_SECRET")));
         builder.Services.AddSingleton<IGoogleAuthPort, GoogleOAuthDesktopAdapter>();
         builder.Services.AddSingleton<IGoogleSyncPort, GoogleRestSyncAdapter>();
 

@@ -99,6 +99,11 @@ public partial class MainViewModel : ObservableObject
     [ObservableProperty] private string? _statusMessage;
     [ObservableProperty] private AppSection _currentSection = AppSection.Today;
 
+    public bool ShowQuickActionBar => CurrentSection is not (AppSection.Settings or AppSection.About);
+
+    partial void OnCurrentSectionChanged(AppSection value) =>
+        OnPropertyChanged(nameof(ShowQuickActionBar));
+
     // Today
     [ObservableProperty] private bool _showWeekView;
     [ObservableProperty] private bool _showPeriodOverviewTab;
@@ -133,6 +138,7 @@ public partial class MainViewModel : ObservableObject
     // Schedule & Tasks (Google Calendar style + Tasks Tab)
     [ObservableProperty] private bool _showTasksTabInSchedule;
     [ObservableProperty] private string _tasksFilterMode = "Pending";
+    [ObservableProperty] private string _selectedTaskListFilter = "Todas";
     [ObservableProperty] private int _calendarDisplayYear;
     [ObservableProperty] private int _calendarDisplayMonth;
     [ObservableProperty] private string _calendarMonthTitle = string.Empty;
@@ -146,6 +152,8 @@ public partial class MainViewModel : ObservableObject
     public ObservableCollection<CalendarDayCell> CalendarDays { get; } = [];
     public ObservableCollection<TodoTask> TasksList { get; } = [];
     public ObservableCollection<TodoTask> FilteredTasksList { get; } = [];
+    public ObservableCollection<string> TaskListNames { get; } = ["Minhas tarefas", "Trabalho", "Pessoal", "Projetos"];
+    public ObservableCollection<string> TaskListFilterOptions { get; } = ["Todas", "Minhas tarefas"];
 
     // Finance
     [ObservableProperty] private int _selectedFinanceYear;
@@ -188,8 +196,12 @@ public partial class MainViewModel : ObservableObject
     [ObservableProperty] private bool _isCreatingBackup;
     [ObservableProperty] private bool _isSyncingGoogle;
     [ObservableProperty] private int _selectedTodayHorizonDays = 7;
+    [ObservableProperty] private bool _isGoogleOAuthConfigured;
+    [ObservableProperty] private bool _isGoogleOAuthPanelExpanded;
+    [ObservableProperty] private string _googleOAuthStatusText = "Client ID pendente";
     public ObservableCollection<AlertItem> ActiveAlerts { get; } = [];
     public ObservableCollection<AlertHistoryEntry> AlertHistory { get; } = [];
+    public ObservableCollection<AlertHistoryDisplayItem> AlertHistoryDisplay { get; } = [];
     public ObservableCollection<ConnectedAccount> ConnectedAccounts { get; } = [];
     public ObservableCollection<Person> MutedPeople { get; } = [];
     [ObservableProperty] private VaultSettings _settings = new();
@@ -417,6 +429,15 @@ public partial class MainViewModel : ObservableObject
         TasksFilterMode = mode;
         RebuildFilteredTasks();
     }
+
+    [RelayCommand]
+    public void SetTaskListFilter(string listName)
+    {
+        SelectedTaskListFilter = string.IsNullOrWhiteSpace(listName) ? "Todas" : listName;
+        RebuildFilteredTasks();
+    }
+
+    partial void OnSelectedTaskListFilterChanged(string value) => RebuildFilteredTasks();
 
     [RelayCommand]
     public void PreviousCalendarMonth()
@@ -709,13 +730,20 @@ public partial class MainViewModel : ObservableObject
         using var db = _vaultSession.CreateDbContext();
         var evs = (await db.ScheduleEvents.AsNoTracking().Where(e => !e.IsCancelled).ToListAsync())
             .OrderBy(e => e.StartAtUtc).ToList();
-        var tks = await db.TodoTasks.AsNoTracking().OrderBy(t => t.IsCompleted).ThenBy(t => t.DueDate).ToListAsync();
+        var tks = await db.TodoTasks.AsNoTracking()
+            .OrderBy(t => t.IsCompleted)
+            .ThenByDescending(t => t.IsStarred)
+            .ThenBy(t => t.DueDate == null)
+            .ThenBy(t => t.DueDate)
+            .ToListAsync();
 
         var prevTaskId = SelectedTask?.Id;
         EventsList.Clear();
         foreach (var e in evs) EventsList.Add(e);
         TasksList.Clear();
         foreach (var t in tks) TasksList.Add(t);
+
+        RefreshTaskListMetadata(tks);
 
         if (prevTaskId.HasValue)
         {
@@ -726,12 +754,50 @@ public partial class MainViewModel : ObservableObject
         RebuildCalendarGrid();
     }
 
+    private void RefreshTaskListMetadata(IEnumerable<TodoTask> tasks)
+    {
+        var defaults = new[] { "Minhas tarefas", "Trabalho", "Pessoal", "Projetos" };
+        var fromDb = tasks
+            .Select(t => string.IsNullOrWhiteSpace(t.ListName) ? "Minhas tarefas" : t.ListName.Trim())
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        TaskListNames.Clear();
+        foreach (var d in defaults) TaskListNames.Add(d);
+        foreach (var custom in fromDb.Where(n => !TaskListNames.Contains(n, StringComparer.OrdinalIgnoreCase)).OrderBy(n => n))
+        {
+            TaskListNames.Add(custom);
+        }
+
+        TaskListFilterOptions.Clear();
+        TaskListFilterOptions.Add("Todas");
+        foreach (var used in fromDb.OrderBy(n => string.Equals(n, "Minhas tarefas", StringComparison.OrdinalIgnoreCase) ? 0 : 1).ThenBy(n => n))
+        {
+            TaskListFilterOptions.Add(used);
+        }
+        if (!TaskListFilterOptions.Contains(SelectedTaskListFilter, StringComparer.OrdinalIgnoreCase))
+        {
+            SelectedTaskListFilter = "Todas";
+        }
+    }
+
     private void RebuildFilteredTasks()
     {
         IEnumerable<TodoTask> query = TasksList;
+
+        if (!string.Equals(SelectedTaskListFilter, "Todas", StringComparison.OrdinalIgnoreCase))
+        {
+            query = query.Where(t => string.Equals(
+                string.IsNullOrWhiteSpace(t.ListName) ? "Minhas tarefas" : t.ListName,
+                SelectedTaskListFilter,
+                StringComparison.OrdinalIgnoreCase));
+        }
+
         query = TasksFilterMode switch
         {
             "Pending" => query.Where(t => !t.IsCompleted),
+            "Starred" => query.Where(t => !t.IsCompleted && t.IsStarred),
+            "Unscheduled" => query.Where(t => !t.IsCompleted && !t.DueDate.HasValue),
             "Completed" => query.Where(t => t.IsCompleted),
             _ => query
         };
@@ -944,13 +1010,65 @@ public partial class MainViewModel : ObservableObject
         foreach (var a in active) ActiveAlerts.Add(a);
 
         using var db = _vaultSession.CreateDbContext();
+        var today = DateOnly.FromDateTime(_timeProvider.GetLocalNow().DateTime);
+        var alertsById = (await db.AlertItems.AsNoTracking().ToListAsync())
+            .ToDictionary(a => a.Id);
+
         var history = (await db.AlertHistoryEntries.AsNoTracking().ToListAsync())
             .OrderByDescending(h => h.OccurredAtUtc)
+            .ThenByDescending(h => h.Action)
             .Take(100)
             .ToList();
+
+        var latestActionableIdByAlert = history
+            .Where(h => h.Action is AlertHistoryAction.DismissedOccurrence or AlertHistoryAction.Removed)
+            .GroupBy(h => h.AlertItemId)
+            .ToDictionary(g => g.Key, g => g.First().Id);
+
         AlertHistory.Clear();
-        foreach (var h in history) AlertHistory.Add(h);
+        AlertHistoryDisplay.Clear();
+        foreach (var h in history)
+        {
+            AlertHistory.Add(h);
+            alertsById.TryGetValue(h.AlertItemId, out var alert);
+            var title = alert?.Title ?? "Alerta";
+            var actionLabel = FormatHistoryActionLabel(h.Action);
+            var detailsText = string.IsNullOrWhiteSpace(h.Details)
+                ? $"{actionLabel}: {title}"
+                : h.Details.Trim();
+
+            var canRestore = alert is not null
+                && (alert.Status == AlertStatus.DismissedForOccurrence || alert.Status == AlertStatus.Removed)
+                && alert.OccurrenceDate >= today.AddDays(-1)
+                && latestActionableIdByAlert.TryGetValue(h.AlertItemId, out var latestId)
+                && latestId == h.Id;
+
+            AlertHistoryDisplay.Add(new AlertHistoryDisplayItem(
+                h.Id,
+                h.AlertItemId,
+                alert?.SourceKind ?? AlertSourceKind.Task,
+                title,
+                actionLabel,
+                detailsText,
+                h.OccurredAtUtc.ToLocalTime(),
+                canRestore));
+        }
     }
+
+    private static string FormatHistoryActionLabel(AlertHistoryAction action) =>
+        action switch
+        {
+            AlertHistoryAction.Created => "Alerta gerado",
+            AlertHistoryAction.DeliveredWindows => "Notificação enviada",
+            AlertHistoryAction.DeliveredBanner => "Aviso exibido",
+            AlertHistoryAction.BannerClosed => "Banner fechado",
+            AlertHistoryAction.DismissedOccurrence => "Ignorado desta vez",
+            AlertHistoryAction.Undismissed => "Restaurado",
+            AlertHistoryAction.Removed => "Removido",
+            AlertHistoryAction.SourceCompletedOrCancelled => "Concluído na origem",
+            AlertHistoryAction.SourceUpdated => "Origem atualizada",
+            _ => "Registro"
+        };
 
     [RelayCommand]
     public async Task DismissAlertAsync(Guid alertId)
@@ -964,8 +1082,9 @@ public partial class MainViewModel : ObservableObject
     public async Task UndismissAlertAsync(Guid alertId)
     {
         var res = await _alertEngine.UndismissAsync(alertId);
-        StatusMessage = res.IsSuccess ? "Dispensa desfeita." : res.ErrorMessage;
+        StatusMessage = res.IsSuccess ? "Alerta restaurado para os alertas ativos." : res.ErrorMessage;
         await LoadAlertsAsync();
+        await RefreshDashboardIndicatorsAsync();
     }
 
     public async Task LoadSettingsAsync()
@@ -980,6 +1099,16 @@ public partial class MainViewModel : ObservableObject
         var muted = await db.People.AsNoTracking().Where(p => p.MuteBirthdays).OrderBy(p => p.FullName).ToListAsync();
         MutedPeople.Clear();
         foreach (var p in muted) MutedPeople.Add(p);
+
+        RefreshGoogleOAuthStatus();
+    }
+
+    private void RefreshGoogleOAuthStatus()
+    {
+        var configured = !string.IsNullOrWhiteSpace(Settings.GoogleOAuthClientId)
+            || !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("MERIDIAN_GOOGLE_CLIENT_ID"));
+        IsGoogleOAuthConfigured = configured;
+        GoogleOAuthStatusText = configured ? "Credencial configurada" : "Client ID pendente";
     }
 
     public async Task SaveSettingsAsync(VaultSettings updated)
@@ -1008,10 +1137,13 @@ public partial class MainViewModel : ObservableObject
             existing.FloatingBannerEnabled = updated.FloatingBannerEnabled;
             existing.TodayHorizonDays = updated.TodayHorizonDays;
             existing.BackupDirectory = updated.BackupDirectory;
+            existing.GoogleOAuthClientId = string.IsNullOrWhiteSpace(updated.GoogleOAuthClientId) ? null : updated.GoogleOAuthClientId.Trim();
+            existing.GoogleOAuthClientSecret = string.IsNullOrWhiteSpace(updated.GoogleOAuthClientSecret) ? null : updated.GoogleOAuthClientSecret.Trim();
         }
         await db.SaveChangesAsync();
         Settings = updated;
         SelectedTodayHorizonDays = updated.TodayHorizonDays switch { 15 => 15, 30 => 30, _ => 7 };
+        RefreshGoogleOAuthStatus();
         StatusMessage = "Configurações salvas.";
     }
 

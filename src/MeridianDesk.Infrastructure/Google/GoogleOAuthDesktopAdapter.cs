@@ -5,6 +5,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using MeridianDesk.Core.Ports;
+using Microsoft.EntityFrameworkCore;
 
 namespace MeridianDesk.Infrastructure.Google;
 
@@ -13,15 +14,17 @@ public sealed record GoogleOAuthClientOptions(string ClientId, string? ClientSec
 public sealed class GoogleOAuthDesktopAdapter(
     GoogleOAuthClientOptions options,
     HttpClient httpClient,
-    Action<Uri>? openBrowser = null) : IGoogleAuthPort
+    Action<Uri>? openBrowser = null,
+    Vault.IVaultSession? vaultSession = null) : IGoogleAuthPort
 {
     public async Task<OAuthTokenResult> AuthorizeInteractiveAsync(
         IReadOnlyList<string> scopes,
         CancellationToken cancellationToken = default)
     {
-        if (string.IsNullOrWhiteSpace(options.ClientId))
+        var (clientId, clientSecret) = await ResolveCredentialsAsync(cancellationToken);
+        if (string.IsNullOrWhiteSpace(clientId))
         {
-            throw new InvalidOperationException("O ClientId OAuth do aplicativo não está configurado.");
+            throw new InvalidOperationException("Configure o Client ID OAuth em Configurações > Contas Google (ou importe o arquivo JSON de credenciais do Google Cloud).");
         }
 
         var port = GetAvailableLoopbackPort();
@@ -32,7 +35,7 @@ public sealed class GoogleOAuthDesktopAdapter(
 
         var scopeParam = Uri.EscapeDataString(string.Join(' ', scopes));
         var authUrl =
-            $"https://accounts.google.com/o/oauth2/v2/auth?client_id={Uri.EscapeDataString(options.ClientId)}" +
+            $"https://accounts.google.com/o/oauth2/v2/auth?client_id={Uri.EscapeDataString(clientId)}" +
             $"&redirect_uri={Uri.EscapeDataString(redirectUri)}" +
             $"&response_type=code&scope={scopeParam}" +
             $"&code_challenge={codeChallenge}&code_challenge_method=S256" +
@@ -70,20 +73,26 @@ public sealed class GoogleOAuthDesktopAdapter(
             throw new InvalidOperationException("Retorno OAuth inválido ou estado divergente.");
         }
 
-        return await ExchangeCodeAsync(code, codeVerifier, redirectUri, string.Join(' ', scopes), cancellationToken);
+        return await ExchangeCodeAsync(clientId, clientSecret, code, codeVerifier, redirectUri, string.Join(' ', scopes), cancellationToken);
     }
 
     public async Task<OAuthTokenResult> RefreshTokenAsync(string refreshToken, CancellationToken cancellationToken = default)
     {
+        var (clientId, clientSecret) = await ResolveCredentialsAsync(cancellationToken);
+        if (string.IsNullOrWhiteSpace(clientId))
+        {
+            throw new InvalidOperationException("Configure o Client ID OAuth em Configurações > Contas Google (ou importe o arquivo JSON de credenciais do Google Cloud).");
+        }
+
         var form = new Dictionary<string, string>
         {
-            ["client_id"] = options.ClientId,
+            ["client_id"] = clientId,
             ["refresh_token"] = refreshToken,
             ["grant_type"] = "refresh_token"
         };
-        if (!string.IsNullOrWhiteSpace(options.ClientSecret))
+        if (!string.IsNullOrWhiteSpace(clientSecret))
         {
-            form["client_secret"] = options.ClientSecret;
+            form["client_secret"] = clientSecret;
         }
 
         using var res = await httpClient.PostAsync("https://oauth2.googleapis.com/token", new FormUrlEncodedContent(form), cancellationToken);
@@ -101,6 +110,8 @@ public sealed class GoogleOAuthDesktopAdapter(
     }
 
     private async Task<OAuthTokenResult> ExchangeCodeAsync(
+        string clientId,
+        string? clientSecret,
         string code,
         string codeVerifier,
         string redirectUri,
@@ -109,15 +120,15 @@ public sealed class GoogleOAuthDesktopAdapter(
     {
         var form = new Dictionary<string, string>
         {
-            ["client_id"] = options.ClientId,
+            ["client_id"] = clientId,
             ["code"] = code,
             ["code_verifier"] = codeVerifier,
             ["redirect_uri"] = redirectUri,
             ["grant_type"] = "authorization_code"
         };
-        if (!string.IsNullOrWhiteSpace(options.ClientSecret))
+        if (!string.IsNullOrWhiteSpace(clientSecret))
         {
-            form["client_secret"] = options.ClientSecret;
+            form["client_secret"] = clientSecret;
         }
 
         using var res = await httpClient.PostAsync("https://oauth2.googleapis.com/token", new FormUrlEncodedContent(form), cancellationToken);
@@ -133,6 +144,70 @@ public sealed class GoogleOAuthDesktopAdapter(
 
         var (sub, email, name) = await FetchUserInfoAsync(accessToken, cancellationToken);
         return new OAuthTokenResult(sub, email, name, accessToken, refreshToken, DateTimeOffset.UtcNow.AddSeconds(expiresIn), scope);
+    }
+
+    private async Task<(string ClientId, string? ClientSecret)> ResolveCredentialsAsync(CancellationToken cancellationToken)
+    {
+        if (vaultSession is not null && vaultSession.IsVaultOpened)
+        {
+            using var db = vaultSession.CreateDbContext();
+            var settings = await db.Settings.AsNoTracking().FirstOrDefaultAsync(cancellationToken);
+            if (!string.IsNullOrWhiteSpace(settings?.GoogleOAuthClientId))
+            {
+                return (settings.GoogleOAuthClientId.Trim(),
+                    string.IsNullOrWhiteSpace(settings.GoogleOAuthClientSecret) ? null : settings.GoogleOAuthClientSecret.Trim());
+            }
+        }
+
+        var envOrOptionId = Environment.GetEnvironmentVariable("MERIDIAN_GOOGLE_CLIENT_ID");
+        var clientId = !string.IsNullOrWhiteSpace(options.ClientId) ? options.ClientId : envOrOptionId ?? string.Empty;
+        var clientSecret = !string.IsNullOrWhiteSpace(options.ClientSecret)
+            ? options.ClientSecret
+            : Environment.GetEnvironmentVariable("MERIDIAN_GOOGLE_CLIENT_SECRET");
+        return (clientId.Trim(), string.IsNullOrWhiteSpace(clientSecret) ? null : clientSecret.Trim());
+    }
+
+    public static bool TryParseClientSecretsJson(string json, out string clientId, out string? clientSecret)
+    {
+        clientId = string.Empty;
+        clientSecret = null;
+        if (string.IsNullOrWhiteSpace(json))
+        {
+            return false;
+        }
+
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            var root = doc.RootElement;
+            if (root.TryGetProperty("installed", out var installed))
+            {
+                root = installed;
+            }
+            else if (root.TryGetProperty("web", out var web))
+            {
+                root = web;
+            }
+
+            if (root.TryGetProperty("client_id", out var idProp))
+            {
+                var id = idProp.GetString()?.Trim();
+                if (!string.IsNullOrWhiteSpace(id))
+                {
+                    clientId = id;
+                    clientSecret = root.TryGetProperty("client_secret", out var secProp)
+                        ? secProp.GetString()?.Trim()
+                        : null;
+                    return true;
+                }
+            }
+        }
+        catch
+        {
+            return false;
+        }
+
+        return false;
     }
 
     private async Task<(string Sub, string Email, string Name)> FetchUserInfoAsync(string accessToken, CancellationToken cancellationToken)

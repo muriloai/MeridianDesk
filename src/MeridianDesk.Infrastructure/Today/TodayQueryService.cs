@@ -165,9 +165,11 @@ public sealed class TodayQueryService(IVaultSession vaultSession, TimeProvider t
             if (d > horizonEnd) continue;
 
             alertBySource.TryGetValue((AlertSourceKind.Task, t.Id), out var alertId);
+            var timePart = t.LocalReminderTime.HasValue ? $" · {t.LocalReminderTime.Value:HH:mm}" : string.Empty;
+            var listPart = !string.IsNullOrWhiteSpace(t.ListName) ? $" · {t.ListName}" : string.Empty;
             attentionItems.Add(new TodayAttentionItem(
                 t.Id, t.TaskListSourceId, AlertSourceKind.Task, t.Title,
-                d < today ? $"Atrasada ({d:dd/MM})" : $"Prazo {d:dd/MM}",
+                (d < today ? $"Atrasada ({d:dd/MM})" : $"Prazo {d:dd/MM}") + timePart + listPart,
                 d, d <= today, d < today, alertId == Guid.Empty ? null : alertId));
         }
 

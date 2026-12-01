@@ -274,20 +274,24 @@ public sealed class MainViewModelTests
                         win.Arrange(new System.Windows.Rect(0, 0, 1340, 860));
                         win.UpdateLayout();
 
-                        if (!string.IsNullOrWhiteSpace(dir) && win.Content is System.Windows.FrameworkElement rootEl)
+                        if (win.Content is System.Windows.FrameworkElement rootEl)
                         {
-                            Directory.CreateDirectory(dir);
                             rootEl.Width = 1340;
                             rootEl.Height = 860;
                             rootEl.Measure(new System.Windows.Size(1340, 860));
                             rootEl.Arrange(new System.Windows.Rect(0, 0, 1340, 860));
                             rootEl.UpdateLayout();
-                            var rtb = new System.Windows.Media.Imaging.RenderTargetBitmap(1340, 860, 96, 96, System.Windows.Media.PixelFormats.Pbgra32);
-                            rtb.Render(rootEl);
-                            var enc = new System.Windows.Media.Imaging.PngBitmapEncoder();
-                            enc.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(rtb));
-                            using var fs = File.Create(Path.Combine(dir, fileName));
-                            enc.Save(fs);
+
+                            if (!string.IsNullOrWhiteSpace(dir))
+                            {
+                                Directory.CreateDirectory(dir);
+                                var rtb = new System.Windows.Media.Imaging.RenderTargetBitmap(1340, 860, 96, 96, System.Windows.Media.PixelFormats.Pbgra32);
+                                rtb.Render(rootEl);
+                                var enc = new System.Windows.Media.Imaging.PngBitmapEncoder();
+                                enc.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(rtb));
+                                using var fs = File.Create(Path.Combine(dir, fileName));
+                                enc.Save(fs);
+                            }
                         }
                     }
 
@@ -315,12 +319,51 @@ public sealed class MainViewModelTests
                     vm.ShowTasksTabInSchedule = true;
                     if (vm.TasksList.Count > 0) vm.SelectedTask = vm.TasksList[0];
                     Capture(window, screenshotDir, "section_Schedule_Tasks.png");
+
+                    vm.OpenNewTaskModal();
+                    vm.ModalTaskListName = "Trabalho";
+                    vm.ModalTaskIsStarred = true;
+                    vm.SetModalTaskDuePreset("Tomorrow");
+                    vm.ModalTaskReminderTime = "14:30";
+                    vm.ModalTaskRecurrence = MeridianDesk.Core.Schedule.TaskRecurrenceKind.Weekly;
+                    vm.ModalNewSubtaskTitle = "Consolidar números da diretoria";
+                    vm.AddModalTaskSubtask();
+                    Capture(window, screenshotDir, "modal_Task.png");
+                    vm.CloseModal();
                     vm.ShowTasksTabInSchedule = false;
 
                     vm.NavigateAsync(AppSection.Subscriptions).GetAwaiter().GetResult();
                     vm.OpenNewSubscriptionModal();
                     Capture(window, screenshotDir, "modal_Subscription.png");
                     vm.CloseModal();
+
+                    vm.NavigateAsync(AppSection.Alerts).GetAwaiter().GetResult();
+                    if (vm.ActiveAlerts.Count > 0)
+                    {
+                        var firstAlert = vm.ActiveAlerts[0];
+                        vm.OpenConfirmRemoveAlertModal(firstAlert);
+                        Capture(window, screenshotDir, "modal_ConfirmRemoveAlert.png");
+                        vm.SaveActiveModalAsync().GetAwaiter().GetResult();
+                    }
+                    vm.ShowHistoryAlertsTab();
+                    Capture(window, screenshotDir, "section_Alerts_History.png");
+                    vm.ShowActiveAlertsTab();
+
+                    vm.NavigateAsync(AppSection.Settings).GetAwaiter().GetResult();
+                    vm.IsGoogleOAuthPanelExpanded = true;
+                    Capture(window, screenshotDir, "section_Settings_ExpandedOAuth.png");
+                    vm.IsGoogleOAuthPanelExpanded = false;
+
+                    // Verificar alinhamento pixel-a-pixel entre o cursor real (index 0) e o placeholder do TextBox
+                    vm.NavigateAsync(AppSection.People).GetAwaiter().GetResult();
+                    Capture(window, screenshotDir, "section_People_Check.png");
+                    var tb = (System.Windows.Controls.TextBox)window.FindName("PeopleSearchBox");
+                    var watermark = (System.Windows.Controls.TextBlock)tb.Template.FindName("watermark", tb);
+                    var caretRect = tb.GetRectFromCharacterIndex(0);
+                    var wmOrigin = watermark.TransformToAncestor(tb).Transform(new System.Windows.Point(0, 0));
+                    var wmTextStartX = wmOrigin.X + watermark.Padding.Left;
+                    Assert.IsLessThanOrEqualTo(2.0, Math.Abs(caretRect.Left - wmTextStartX),
+                        $"Real caret Left={caretRect.Left:F2} drifted from watermark text start X={wmTextStartX:F2}");
 
                     var alert = new MeridianDesk.Core.Alerts.AlertItem { Title = "Título", Subtitle = "Mensagem" };
                     var banner = new MeridianDesk.App.FloatingBannerWindow(alert, false, _ => { });
@@ -341,6 +384,132 @@ public sealed class MainViewModelTests
             {
                 Assert.Fail($"Window layout/render threw exception: {threadEx}");
             }
+        }
+        finally
+        {
+            session.Dispose();
+            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [TestMethod]
+    public async Task GoogleTasks_Lists_Starred_Unscheduled_Recurrence_And_Subtasks_Work()
+    {
+        var (vm, session, root) = CreateVm(new DateTimeOffset(2026, 11, 15, 12, 0, 0, TimeSpan.Zero));
+        try
+        {
+            await vm.CreateVaultAsync("SenhaTasks123", "SenhaTasks123", Argon2Parameters.FastForTests);
+            vm.HasConfirmedRecoverySaved = true;
+            await vm.ConfirmRecoveryKeySavedCommand.ExecuteAsync(null);
+
+            // 1. Nova tarefa abre sem prazo obrigatório, lista padrão "Minhas tarefas"
+            vm.OpenNewTaskModal();
+            Assert.AreEqual(string.Empty, vm.ModalTaskDueDate);
+            Assert.AreEqual("Minhas tarefas", vm.ModalTaskListName);
+
+            vm.ModalTaskTitle = "Estudar arquitetura";
+            vm.ModalTaskListName = "Pessoal";
+            vm.ModalTaskIsStarred = true;
+            await vm.SaveActiveModalAsync();
+
+            // Filtro "Com estrela" e "Sem prazo" encontram a tarefa mesmo sem DueDate fixo
+            vm.SetTasksFilter("Starred");
+            Assert.HasCount(1, vm.FilteredTasksList);
+            Assert.IsNull(vm.FilteredTasksList[0].DueDate);
+
+            vm.SetTasksFilter("Unscheduled");
+            Assert.HasCount(1, vm.FilteredTasksList);
+
+            // 2. Tarefa recorrente semanal com subtarefas e lembrete
+            vm.OpenNewTaskModal();
+            vm.ModalTaskTitle = "Revisão semanal";
+            vm.ModalTaskListName = "Trabalho";
+            vm.SetModalTaskDuePreset("Today");
+            vm.ModalTaskReminderTime = "09:30";
+            vm.ModalTaskRecurrence = MeridianDesk.Core.Schedule.TaskRecurrenceKind.Weekly;
+            vm.ModalNewSubtaskTitle = "Checar pendências";
+            vm.AddModalTaskSubtask();
+            vm.ModalTaskSubtasks[0].IsDone = true;
+            await vm.SaveActiveModalAsync();
+
+            var recurring = vm.TasksList.Single(t => t.Title == "Revisão semanal");
+            Assert.AreEqual(new DateOnly(2026, 11, 15), recurring.DueDate);
+            Assert.AreEqual(new TimeOnly(9, 30), recurring.LocalReminderTime);
+            Assert.AreEqual("Trabalho", recurring.ListName);
+
+            // Ao concluir tarefa recorrente, avança +7 dias e reseta subtarefas para o próximo ciclo
+            await vm.ToggleTaskCompletedAsync(recurring.Id);
+            var advanced = vm.TasksList.Single(t => t.Id == recurring.Id);
+            Assert.IsFalse(advanced.IsCompleted);
+            Assert.AreEqual(new DateOnly(2026, 11, 22), advanced.DueDate);
+            var parsedSubs = MeridianDesk.Core.Schedule.TodoTaskHelper.ParseSubtasks(advanced.SubtasksJson);
+            Assert.HasCount(1, parsedSubs);
+            Assert.IsFalse(parsedSubs[0].IsDone);
+
+            // Filtro por lista
+            vm.SetTasksFilter("Pending");
+            vm.SetTaskListFilter("Trabalho");
+            Assert.HasCount(1, vm.FilteredTasksList);
+            Assert.AreEqual("Revisão semanal", vm.FilteredTasksList[0].Title);
+
+            // 3. Configuração de credencial OAuth Google no cofre e parse do JSON Desktop App
+            var sampleJson = """{"installed":{"client_id":"12345.apps.googleusercontent.com","client_secret":"sec-abc"}}""";
+            Assert.IsTrue(GoogleOAuthDesktopAdapter.TryParseClientSecretsJson(sampleJson, out var parsedId, out var parsedSecret));
+            Assert.AreEqual("12345.apps.googleusercontent.com", parsedId);
+            Assert.AreEqual("sec-abc", parsedSecret);
+
+            vm.Settings.GoogleOAuthClientId = parsedId;
+            vm.Settings.GoogleOAuthClientSecret = parsedSecret;
+            await vm.SaveGoogleOAuthCredentialsAsync();
+            await vm.LoadSettingsAsync();
+            Assert.IsTrue(vm.IsGoogleOAuthConfigured);
+            Assert.AreEqual("12345.apps.googleusercontent.com", vm.Settings.GoogleOAuthClientId);
+
+            // 4. Barra rápida oculta em Configurações e Sobre
+            await vm.NavigateAsync(AppSection.Settings);
+            Assert.IsFalse(vm.ShowQuickActionBar);
+            await vm.NavigateAsync(AppSection.About);
+            Assert.IsFalse(vm.ShowQuickActionBar);
+            await vm.NavigateAsync(AppSection.Today);
+            Assert.IsTrue(vm.ShowQuickActionBar);
+
+            // 5. Confirmação de remoção de alerta, histórico legível e restauração idempotente
+            await vm.LoadAlertsAsync();
+            var targetAlert = vm.ActiveAlerts.First();
+            vm.OpenConfirmRemoveAlertModal(targetAlert);
+            Assert.IsTrue(vm.IsModalOpen);
+            Assert.AreEqual(ActiveModalKind.ConfirmRemoveAlert, vm.ActiveModal);
+
+            vm.ModalRemoveAlertReason = "Teste de confirmação";
+            await vm.SaveActiveModalAsync();
+            Assert.IsFalse(vm.IsModalOpen);
+            Assert.IsFalse(vm.ActiveAlerts.Any(a => a.Id == targetAlert.Id));
+
+            var removedEntry = vm.AlertHistoryDisplay.First(h => h.AlertItemId == targetAlert.Id && h.ActionLabel == "Removido");
+            Assert.AreEqual(targetAlert.Title, removedEntry.AlertTitle);
+            Assert.IsTrue(removedEntry.CanRestore);
+            Assert.AreEqual(1, vm.AlertHistoryDisplay.Count(h => h.AlertItemId == targetAlert.Id && h.CanRestore));
+
+            // Restaurar devolve à lista ativa e desabilita restauração repetida
+            await vm.UndismissAlertAsync(targetAlert.Id);
+            Assert.IsTrue(vm.ActiveAlerts.Any(a => a.Id == targetAlert.Id));
+            Assert.IsTrue(vm.AlertHistoryDisplay.Where(h => h.AlertItemId == targetAlert.Id).All(h => !h.CanRestore));
+
+            // 6. GoogleOAuthDesktopAdapter sem ClientId gera orientação clara ao usuário
+            vm.Settings.GoogleOAuthClientId = null;
+            vm.Settings.GoogleOAuthClientSecret = null;
+            await vm.SaveGoogleOAuthCredentialsAsync();
+            Assert.IsFalse(vm.IsGoogleOAuthConfigured);
+
+            using var http = new System.Net.Http.HttpClient();
+            var oauthAdapter = new GoogleOAuthDesktopAdapter(
+                new GoogleOAuthClientOptions(""),
+                http,
+                openBrowser: _ => { },
+                vaultSession: session);
+            var oauthEx = await Assert.ThrowsExactlyAsync<InvalidOperationException>(() =>
+                oauthAdapter.AuthorizeInteractiveAsync(["openid"]));
+            Assert.Contains("Client ID OAuth", oauthEx.Message);
         }
         finally
         {

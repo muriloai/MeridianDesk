@@ -115,6 +115,7 @@
     <conv:EnumToVisibilityConverter x:Key="EnumToVis" />
     <conv:NullToBoolConverter x:Key="IsNullBoolConv" />
     <conv:IdsEqualConverter x:Key="IdsEqualConv" />
+    <conv:TaskMetaSummaryConverter x:Key="TaskMetaSummaryConv" />
 
     <!-- Group Converters -->
     <conv:InitialLetterGroupConverter x:Key="InitialLetterGroupConv" />
@@ -743,15 +744,16 @@
                                        Foreground="{StaticResource TextDimBrush}"
                                        FontSize="{TemplateBinding FontSize}"
                                        Margin="{TemplateBinding Padding}"
+                                       Padding="2,0,0,0"
                                        VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
                                        IsHitTestVisible="False"
                                        TextTrimming="CharacterEllipsis"
                                        Visibility="Collapsed" />
                             <ScrollViewer x:Name="PART_ContentHost"
                                           Focusable="False"
+                                          Margin="0"
                                           HorizontalScrollBarVisibility="Hidden"
                                           VerticalScrollBarVisibility="{TemplateBinding ScrollViewer.VerticalScrollBarVisibility}"
-                                          Margin="{TemplateBinding Padding}"
                                           VerticalAlignment="{TemplateBinding VerticalContentAlignment}" />
                         </Grid>
                     </Border>
@@ -804,9 +806,9 @@
                             CornerRadius="6">
                         <ScrollViewer x:Name="PART_ContentHost"
                                       Focusable="False"
+                                      Margin="0"
                                       HorizontalScrollBarVisibility="Hidden"
                                       VerticalScrollBarVisibility="Hidden"
-                                      Margin="{TemplateBinding Padding}"
                                       VerticalAlignment="Center" />
                     </Border>
                     <ControlTemplate.Triggers>

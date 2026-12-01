@@ -534,31 +534,42 @@ public sealed class VaultSessionService(TimeProvider timeProvider, VaultPaths? i
         try
         {
             using var conn = SqlCipherConnectionFactory.OpenEncryptedConnection(dbPath, masterKey);
-            var hasColumn = false;
-            using (var info = conn.CreateCommand())
-            {
-                info.CommandText = "PRAGMA table_info('Settings');";
-                using var reader = info.ExecuteReader();
-                while (reader.Read())
-                {
-                    if (string.Equals(reader["name"]?.ToString(), "TodayHorizonDays", StringComparison.OrdinalIgnoreCase))
-                    {
-                        hasColumn = true;
-                        break;
-                    }
-                }
-            }
-
-            if (!hasColumn)
-            {
-                using var alter = conn.CreateCommand();
-                alter.CommandText = "ALTER TABLE Settings ADD COLUMN TodayHorizonDays INTEGER NOT NULL DEFAULT 7;";
-                alter.ExecuteNonQuery();
-            }
+            EnsureColumnExists(conn, "Settings", "TodayHorizonDays", "INTEGER NOT NULL DEFAULT 7");
+            EnsureColumnExists(conn, "Settings", "GoogleOAuthClientId", "TEXT NULL");
+            EnsureColumnExists(conn, "Settings", "GoogleOAuthClientSecret", "TEXT NULL");
+            EnsureColumnExists(conn, "TodoTasks", "ListName", "TEXT NOT NULL DEFAULT 'Minhas tarefas'");
+            EnsureColumnExists(conn, "TodoTasks", "IsStarred", "INTEGER NOT NULL DEFAULT 0");
+            EnsureColumnExists(conn, "TodoTasks", "Recurrence", "INTEGER NOT NULL DEFAULT 0");
+            EnsureColumnExists(conn, "TodoTasks", "SubtasksJson", "TEXT NULL");
         }
         finally
         {
             SqliteConnection.ClearAllPools();
+        }
+    }
+
+    private static void EnsureColumnExists(Microsoft.Data.Sqlite.SqliteConnection conn, string table, string column, string sqlDefinition)
+    {
+        var existing = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        using (var info = conn.CreateCommand())
+        {
+            info.CommandText = $"PRAGMA table_info('{table}');";
+            using var reader = info.ExecuteReader();
+            while (reader.Read())
+            {
+                var colName = reader["name"]?.ToString();
+                if (!string.IsNullOrEmpty(colName))
+                {
+                    existing.Add(colName);
+                }
+            }
+        }
+
+        if (!existing.Contains(column))
+        {
+            using var alter = conn.CreateCommand();
+            alter.CommandText = $"ALTER TABLE {table} ADD COLUMN {column} {sqlDefinition};";
+            alter.ExecuteNonQuery();
         }
     }
 

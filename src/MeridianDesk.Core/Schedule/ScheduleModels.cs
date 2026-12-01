@@ -76,21 +76,91 @@ public sealed class TaskListSource
     public bool IsVisible { get; set; } = true;
 }
 
+public enum TaskRecurrenceKind
+{
+    None = 0,
+    Daily = 1,
+    Weekly = 2,
+    Monthly = 3,
+    Yearly = 4
+}
+
+public sealed record TodoTaskSubtask(string Title, bool IsDone);
+
 public sealed class TodoTask
 {
     public Guid Id { get; set; } = Guid.NewGuid();
     public Guid? TaskListSourceId { get; set; }
     public string? ExternalTaskId { get; set; }
     public string? RemoteETag { get; set; }
+    public string ListName { get; set; } = "Minhas tarefas";
     public string Title { get; set; } = string.Empty;
     public string? Notes { get; set; }
     public DateOnly? DueDate { get; set; }
     public TimeOnly? LocalReminderTime { get; set; }
+    public bool IsStarred { get; set; }
+    public TaskRecurrenceKind Recurrence { get; set; } = TaskRecurrenceKind.None;
+    public string? SubtasksJson { get; set; }
     public bool IsCompleted { get; set; }
     public DateTimeOffset? CompletedAtUtc { get; set; }
     public MeridianDesk.Core.People.SyncState SyncState { get; set; } = MeridianDesk.Core.People.SyncState.Synced;
     public string? ConflictSummary { get; set; }
     public DateTimeOffset UpdatedAtUtc { get; set; }
+}
+
+public static class TodoTaskHelper
+{
+    public static IReadOnlyList<TodoTaskSubtask> ParseSubtasks(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json))
+        {
+            return [];
+        }
+
+        try
+        {
+            return System.Text.Json.JsonSerializer.Deserialize<List<TodoTaskSubtask>>(json) ?? [];
+        }
+        catch
+        {
+            return [];
+        }
+    }
+
+    public static string? SerializeSubtasks(IEnumerable<TodoTaskSubtask>? subtasks)
+    {
+        if (subtasks is null)
+        {
+            return null;
+        }
+
+        var clean = subtasks
+            .Where(s => !string.IsNullOrWhiteSpace(s.Title))
+            .Select(s => new TodoTaskSubtask(s.Title.Trim(), s.IsDone))
+            .ToList();
+
+        return clean.Count == 0 ? null : System.Text.Json.JsonSerializer.Serialize(clean);
+    }
+
+    public static DateOnly ComputeNextOccurrenceDate(DateOnly baseDate, TaskRecurrenceKind recurrence) =>
+        recurrence switch
+        {
+            TaskRecurrenceKind.Daily => baseDate.AddDays(1),
+            TaskRecurrenceKind.Weekly => baseDate.AddDays(7),
+            TaskRecurrenceKind.Monthly => baseDate.AddMonths(1),
+            TaskRecurrenceKind.Yearly => baseDate.AddYears(1),
+            _ => baseDate
+        };
+
+    public static string FormatRecurrenceLabel(TaskRecurrenceKind recurrence) =>
+        recurrence switch
+        {
+            TaskRecurrenceKind.Daily => "Diária",
+            TaskRecurrenceKind.Weekly => "Semanal",
+            TaskRecurrenceKind.Monthly => "Mensal",
+            TaskRecurrenceKind.Yearly => "Anual",
+            _ => "Não repete"
+        };
 }
 
 public enum OutboxOperationKind

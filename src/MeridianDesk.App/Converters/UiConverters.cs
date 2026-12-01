@@ -606,3 +606,51 @@ public sealed class IdsEqualConverter : IMultiValueConverter
     public object[] ConvertBack(object value, Type[] targetTypes, object parameter, CultureInfo culture) =>
         throw new NotSupportedException();
 }
+
+public sealed class TaskMetaSummaryConverter : IValueConverter
+{
+    public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture)
+    {
+        if (value is not TodoTask task)
+        {
+            return string.Empty;
+        }
+
+        var parts = new List<string>(4);
+        if (!string.IsNullOrWhiteSpace(task.ListName))
+        {
+            parts.Add(task.ListName);
+        }
+
+        if (task.DueDate.HasValue)
+        {
+            var dateStr = task.DueDate.Value.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture);
+            if (task.LocalReminderTime.HasValue)
+            {
+                dateStr += $" às {task.LocalReminderTime.Value:HH:mm}";
+            }
+            parts.Add(dateStr);
+        }
+        else
+        {
+            parts.Add("Sem prazo");
+        }
+
+        if (task.Recurrence != TaskRecurrenceKind.None)
+        {
+            parts.Add($"↻ {TodoTaskHelper.FormatRecurrenceLabel(task.Recurrence)}");
+        }
+
+        var subtasks = TodoTaskHelper.ParseSubtasks(task.SubtasksJson);
+        if (subtasks.Count > 0)
+        {
+            var done = subtasks.Count(s => s.IsDone);
+            parts.Add($"{done}/{subtasks.Count} subtarefas");
+        }
+
+        return string.Join("  ·  ", parts);
+    }
+
+    public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
+        Binding.DoNothing;
+}

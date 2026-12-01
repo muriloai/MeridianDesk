@@ -1,3 +1,4 @@
+using System.Collections.ObjectModel;
 using System.Globalization;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -17,6 +18,13 @@ public partial class MainViewModel
     [ObservableProperty] private bool _isModalOpen;
     [ObservableProperty] private string _modalTitle = string.Empty;
     [ObservableProperty] private string _modalErrorMessage = string.Empty;
+    [ObservableProperty] private string _modalPrimaryActionText = "Salvar";
+
+    // --- Modal: Confirmação de remoção de alerta ---
+    private Guid? _modalRemoveAlertId;
+    [ObservableProperty] private string _modalRemoveAlertTitle = string.Empty;
+    [ObservableProperty] private string _modalRemoveAlertSubtitle = string.Empty;
+    [ObservableProperty] private string _modalRemoveAlertReason = string.Empty;
 
     // --- Modal: Pessoa ---
     private Guid? _modalPersonEditId;
@@ -29,12 +37,27 @@ public partial class MainViewModel
     [ObservableProperty] private string _modalPersonNotes = string.Empty;
     [ObservableProperty] private bool _modalPersonMuteBirthdays;
 
-    // --- Modal: Tarefa ---
+    // --- Modal: Tarefa (estilo Google Tasks: lista, estrela, prazo opcional, hora, recorrência e subtarefas) ---
     private Guid? _modalTaskEditId;
     [ObservableProperty] private string _modalTaskTitle = string.Empty;
+    [ObservableProperty] private string _modalTaskListName = "Minhas tarefas";
     [ObservableProperty] private string _modalTaskDueDate = string.Empty;
+    [ObservableProperty] private string _modalTaskReminderTime = string.Empty;
+    [ObservableProperty] private bool _modalTaskIsStarred;
+    [ObservableProperty] private TaskRecurrenceKind _modalTaskRecurrence = TaskRecurrenceKind.None;
+    [ObservableProperty] private string _modalNewSubtaskTitle = string.Empty;
     [ObservableProperty] private string _modalTaskNotes = string.Empty;
     [ObservableProperty] private bool _modalTaskIsCompleted;
+    public ObservableCollection<TodoSubtaskDraft> ModalTaskSubtasks { get; } = [];
+
+    public IReadOnlyList<TaskRecurrenceOption> TaskRecurrenceOptions { get; } =
+    [
+        new(TaskRecurrenceKind.None, "Não repete"),
+        new(TaskRecurrenceKind.Daily, "Diária"),
+        new(TaskRecurrenceKind.Weekly, "Semanal"),
+        new(TaskRecurrenceKind.Monthly, "Mensal"),
+        new(TaskRecurrenceKind.Yearly, "Anual")
+    ];
 
     // --- Modal: Evento ---
     private Guid? _modalEventEditId;
@@ -180,11 +203,12 @@ public partial class MainViewModel
         ModalAccountPreviewText = "Próximos ciclos: " + string.Join("  |  ", cycles.Select(c => $"fecha {c.ClosingDate:dd/MM}, vence {c.DueDate:dd/MM}"));
     }
 
-    private void OpenModal(ActiveModalKind kind, string title)
+    private void OpenModal(ActiveModalKind kind, string title, string primaryActionText = "Salvar")
     {
         ModalErrorMessage = string.Empty;
         ActiveModal = kind;
         ModalTitle = title;
+        ModalPrimaryActionText = primaryActionText;
         IsModalOpen = true;
     }
 
@@ -194,6 +218,18 @@ public partial class MainViewModel
         IsModalOpen = false;
         ActiveModal = ActiveModalKind.None;
         ModalErrorMessage = string.Empty;
+        ModalPrimaryActionText = "Salvar";
+    }
+
+    [RelayCommand]
+    public void OpenConfirmRemoveAlertModal(MeridianDesk.Core.Alerts.AlertItem? alert)
+    {
+        if (alert is null) return;
+        _modalRemoveAlertId = alert.Id;
+        ModalRemoveAlertTitle = alert.Title;
+        ModalRemoveAlertSubtitle = alert.Subtitle ?? $"Data: {alert.OccurrenceDate:dd/MM/yyyy}";
+        ModalRemoveAlertReason = string.Empty;
+        OpenModal(ActiveModalKind.ConfirmRemoveAlert, "Confirmar remoção de alerta", "Confirmar remoção");
     }
 
     [RelayCommand]
@@ -237,9 +273,17 @@ public partial class MainViewModel
     {
         _modalTaskEditId = null;
         ModalTaskTitle = string.Empty;
-        ModalTaskDueDate = DateOnly.FromDateTime(_timeProvider.GetLocalNow().DateTime).ToString("dd/MM/yyyy", CultureInfo.InvariantCulture);
+        ModalTaskListName = string.Equals(SelectedTaskListFilter, "Todas", StringComparison.OrdinalIgnoreCase)
+            ? "Minhas tarefas"
+            : SelectedTaskListFilter;
+        ModalTaskDueDate = string.Empty;
+        ModalTaskReminderTime = string.Empty;
+        ModalTaskIsStarred = false;
+        ModalTaskRecurrence = TaskRecurrenceKind.None;
+        ModalNewSubtaskTitle = string.Empty;
         ModalTaskNotes = string.Empty;
         ModalTaskIsCompleted = false;
+        ModalTaskSubtasks.Clear();
         OpenModal(ActiveModalKind.TaskForm, "Nova tarefa");
     }
 
@@ -249,10 +293,54 @@ public partial class MainViewModel
         if (task is null) return;
         _modalTaskEditId = task.Id;
         ModalTaskTitle = task.Title;
+        ModalTaskListName = string.IsNullOrWhiteSpace(task.ListName) ? "Minhas tarefas" : task.ListName;
         ModalTaskDueDate = task.DueDate?.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture) ?? string.Empty;
+        ModalTaskReminderTime = task.LocalReminderTime?.ToString("HH:mm", CultureInfo.InvariantCulture) ?? string.Empty;
+        ModalTaskIsStarred = task.IsStarred;
+        ModalTaskRecurrence = task.Recurrence;
+        ModalNewSubtaskTitle = string.Empty;
         ModalTaskNotes = task.Notes ?? string.Empty;
         ModalTaskIsCompleted = task.IsCompleted;
+        ModalTaskSubtasks.Clear();
+        foreach (var sub in TodoTaskHelper.ParseSubtasks(task.SubtasksJson))
+        {
+            ModalTaskSubtasks.Add(new TodoSubtaskDraft { Title = sub.Title, IsDone = sub.IsDone });
+        }
         OpenModal(ActiveModalKind.TaskForm, "Editar tarefa");
+    }
+
+    [RelayCommand]
+    public void SetModalTaskDuePreset(string preset)
+    {
+        var today = DateOnly.FromDateTime(_timeProvider.GetLocalNow().DateTime);
+        ModalTaskDueDate = preset switch
+        {
+            "Today" => today.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture),
+            "Tomorrow" => today.AddDays(1).ToString("dd/MM/yyyy", CultureInfo.InvariantCulture),
+            "NextWeek" => today.AddDays(7).ToString("dd/MM/yyyy", CultureInfo.InvariantCulture),
+            _ => string.Empty
+        };
+    }
+
+    [RelayCommand]
+    public void AddModalTaskSubtask()
+    {
+        if (string.IsNullOrWhiteSpace(ModalNewSubtaskTitle))
+        {
+            return;
+        }
+
+        ModalTaskSubtasks.Add(new TodoSubtaskDraft { Title = ModalNewSubtaskTitle.Trim(), IsDone = false });
+        ModalNewSubtaskTitle = string.Empty;
+    }
+
+    [RelayCommand]
+    public void RemoveModalTaskSubtask(TodoSubtaskDraft? item)
+    {
+        if (item is not null)
+        {
+            ModalTaskSubtasks.Remove(item);
+        }
     }
 
     [RelayCommand]
@@ -427,7 +515,34 @@ public partial class MainViewModel
             case ActiveModalKind.NoteForm:
                 await SaveNoteModalAsync();
                 break;
+            case ActiveModalKind.ConfirmRemoveAlert:
+                await ConfirmRemoveAlertModalAsync();
+                break;
         }
+    }
+
+    private async Task ConfirmRemoveAlertModalAsync()
+    {
+        if (!_modalRemoveAlertId.HasValue)
+        {
+            CloseModal();
+            return;
+        }
+
+        var reason = string.IsNullOrWhiteSpace(ModalRemoveAlertReason)
+            ? "Removido manualmente pelo usuário"
+            : ModalRemoveAlertReason.Trim();
+        var res = await _alertEngine.RemoveAlertAsync(_modalRemoveAlertId.Value, reason);
+        if (!res.IsSuccess)
+        {
+            ModalErrorMessage = res.ErrorMessage ?? "Não foi possível remover o alerta.";
+            return;
+        }
+
+        await LoadAlertsAsync();
+        await RefreshDashboardIndicatorsAsync();
+        StatusMessage = $"Alerta '{ModalRemoveAlertTitle}' removido. Você pode restaurá-lo pelo Histórico.";
+        CloseModal();
     }
 
     private async Task SavePersonModalAsync()
@@ -558,7 +673,21 @@ public partial class MainViewModel
             }
             else
             {
-                ModalErrorMessage = "Prazo inválido. Use DD/MM/AAAA.";
+                ModalErrorMessage = "Data inválida. Use DD/MM/AAAA ou deixe em branco para sem prazo.";
+                return;
+            }
+        }
+
+        TimeOnly? reminderTime = null;
+        if (!string.IsNullOrWhiteSpace(ModalTaskReminderTime))
+        {
+            if (TimeOnly.TryParseExact(ModalTaskReminderTime.Trim(), ["HH:mm", "H:mm"], CultureInfo.InvariantCulture, DateTimeStyles.None, out var tm))
+            {
+                reminderTime = tm;
+            }
+            else
+            {
+                ModalErrorMessage = "Horário inválido. Use HH:mm (ex.: 14:30).";
                 return;
             }
         }
@@ -579,7 +708,13 @@ public partial class MainViewModel
         }
 
         task.Title = ModalTaskTitle.Trim();
+        task.ListName = string.IsNullOrWhiteSpace(ModalTaskListName) ? "Minhas tarefas" : ModalTaskListName.Trim();
         task.DueDate = dueDate;
+        task.LocalReminderTime = reminderTime;
+        task.IsStarred = ModalTaskIsStarred;
+        task.Recurrence = ModalTaskRecurrence;
+        task.SubtasksJson = TodoTaskHelper.SerializeSubtasks(
+            ModalTaskSubtasks.Select(s => new TodoTaskSubtask(s.Title, s.IsDone)));
         task.Notes = string.IsNullOrWhiteSpace(ModalTaskNotes) ? null : ModalTaskNotes;
         task.IsCompleted = ModalTaskIsCompleted;
         task.CompletedAtUtc = ModalTaskIsCompleted ? (task.CompletedAtUtc ?? now) : null;

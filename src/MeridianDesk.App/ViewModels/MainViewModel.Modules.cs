@@ -174,8 +174,51 @@ public partial class MainViewModel
         using var db = _vaultSession.CreateDbContext();
         var task = await db.TodoTasks.FirstOrDefaultAsync(t => t.Id == taskId);
         if (task is null) return;
+
+        var now = _timeProvider.GetUtcNow();
+        var today = DateOnly.FromDateTime(_timeProvider.GetLocalNow().DateTime);
+
+        if (!task.IsCompleted && task.Recurrence != TaskRecurrenceKind.None)
+        {
+            var nextDate = TodoTaskHelper.ComputeNextOccurrenceDate(task.DueDate ?? today, task.Recurrence);
+            task.DueDate = nextDate;
+            task.IsCompleted = false;
+            task.CompletedAtUtc = now;
+            var subtasks = TodoTaskHelper.ParseSubtasks(task.SubtasksJson);
+            if (subtasks.Count > 0)
+            {
+                task.SubtasksJson = TodoTaskHelper.SerializeSubtasks(subtasks.Select(s => s with { IsDone = false }));
+            }
+            task.UpdatedAtUtc = now;
+            await db.SaveChangesAsync();
+            await LoadScheduleAsync();
+            if (SelectedTask?.Id == taskId) SelectedTask = TasksList.FirstOrDefault(t => t.Id == taskId);
+            await RefreshDashboardIndicatorsAsync();
+            StatusMessage = $"Ocorrência concluída. Próxima agendada para {nextDate:dd/MM/yyyy}.";
+            return;
+        }
+
         task.IsCompleted = !task.IsCompleted;
-        task.CompletedAtUtc = task.IsCompleted ? _timeProvider.GetUtcNow() : null;
+        task.CompletedAtUtc = task.IsCompleted ? now : null;
+        task.UpdatedAtUtc = now;
+        await db.SaveChangesAsync();
+        await LoadScheduleAsync();
+        if (SelectedTask?.Id == taskId)
+        {
+            SelectedTask = TasksList.FirstOrDefault(t => t.Id == taskId);
+        }
+        await RefreshDashboardIndicatorsAsync();
+        StatusMessage = task.IsCompleted ? "Tarefa concluída." : "Tarefa reaberta.";
+    }
+
+    [RelayCommand]
+    public async Task ToggleTaskStarredAsync(Guid taskId)
+    {
+        using var db = _vaultSession.CreateDbContext();
+        var task = await db.TodoTasks.FirstOrDefaultAsync(t => t.Id == taskId);
+        if (task is null) return;
+
+        task.IsStarred = !task.IsStarred;
         task.UpdatedAtUtc = _timeProvider.GetUtcNow();
         await db.SaveChangesAsync();
         await LoadScheduleAsync();
@@ -183,10 +226,7 @@ public partial class MainViewModel
         {
             SelectedTask = TasksList.FirstOrDefault(t => t.Id == taskId);
         }
-        var active = await _alertEngine.ReconcileAndDeliverAsync(deliverExternal: false);
-        ActiveAlertsCount = active.Count;
-        ActiveAlertsBadge = active.Count > 0 ? active.Count.ToString(CultureInfo.InvariantCulture) : string.Empty;
-        StatusMessage = task.IsCompleted ? "Tarefa concluída." : "Tarefa reaberta.";
+        StatusMessage = task.IsStarred ? "Tarefa destacada com estrela." : "Destaque removido da tarefa.";
     }
 
     [RelayCommand]
@@ -530,6 +570,31 @@ public partial class MainViewModel
     }
 
     [RelayCommand]
+    public async Task SaveGoogleOAuthCredentialsAsync()
+    {
+        await SaveSettingsAsync(Settings);
+        StatusMessage = IsGoogleOAuthConfigured
+            ? "Credencial OAuth Google salva no cofre."
+            : "Credencial OAuth limpa.";
+    }
+
+    public async Task ImportGoogleOAuthJsonAsync(string filePath)
+    {
+        var json = await System.IO.File.ReadAllTextAsync(filePath);
+        if (!MeridianDesk.Infrastructure.Google.GoogleOAuthDesktopAdapter.TryParseClientSecretsJson(json, out var clientId, out var clientSecret))
+        {
+            StatusMessage = "Arquivo JSON OAuth inválido. Use o JSON baixado do Google Cloud Console (Desktop App).";
+            return;
+        }
+
+        Settings.GoogleOAuthClientId = clientId;
+        Settings.GoogleOAuthClientSecret = clientSecret;
+        await SaveSettingsAsync(Settings);
+        OnPropertyChanged(nameof(Settings));
+        StatusMessage = "Credencial OAuth importada e salva no cofre.";
+    }
+
+    [RelayCommand]
     public async Task ConnectGoogleAccountAsync()
     {
         try
@@ -546,6 +611,10 @@ public partial class MainViewModel
 
             if (!res.IsSuccess)
             {
+                if (!IsGoogleOAuthConfigured)
+                {
+                    IsGoogleOAuthPanelExpanded = true;
+                }
                 StatusMessage = res.ErrorMessage;
                 return;
             }
@@ -555,6 +624,10 @@ public partial class MainViewModel
         }
         catch (Exception ex)
         {
+            if (!IsGoogleOAuthConfigured)
+            {
+                IsGoogleOAuthPanelExpanded = true;
+            }
             StatusMessage = ex.Message;
         }
     }
