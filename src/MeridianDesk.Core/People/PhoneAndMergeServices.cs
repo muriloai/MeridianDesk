@@ -78,18 +78,18 @@ public static class PhoneNormalizer
     {
         if (!phone.IsWhatsApp)
         {
-            return Result<Uri>.Fail("Este telefone nao esta marcado para receber WhatsApp.");
+            return Result<Uri>.Fail("Este telefone não está marcado para receber WhatsApp.");
         }
 
         if (phone.NeedsRegionCorrection || string.IsNullOrWhiteSpace(phone.NormalizedE164))
         {
-            return Result<Uri>.Fail("Complete o codigo do pais e o codigo regional do numero antes de abrir o WhatsApp.");
+            return Result<Uri>.Fail("Complete o código do país e o código regional do número antes de abrir o WhatsApp.");
         }
 
         var digits = ExtractDigits(phone.NormalizedE164);
         if (digits.Length < 10)
         {
-            return Result<Uri>.Fail("Numero internacional incompleto para WhatsApp.");
+            return Result<Uri>.Fail("Número internacional incompleto para WhatsApp.");
         }
 
         return Result<Uri>.Ok(new Uri($"https://wa.me/{digits}"));

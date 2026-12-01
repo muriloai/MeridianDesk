@@ -28,7 +28,7 @@ public static class VaultSchemaMigrator
         if (metadata.SchemaVersion > targetVersion)
         {
             return Result<VaultMetadata>.Fail(
-                $"O cofre usa o esquema v{metadata.SchemaVersion}, mais recente que esta versao do aplicativo (v{targetVersion}). Atualize o executavel antes de abrir.");
+                $"O cofre usa o esquema v{metadata.SchemaVersion}, mais recente que esta versão do aplicativo (v{targetVersion}). Atualize o executável antes de abrir.");
         }
 
         if (metadata.SchemaVersion == targetVersion)
@@ -45,7 +45,7 @@ public static class VaultSchemaMigrator
             if (drive.AvailableFreeSpace < requiredBytes)
             {
                 return Result<VaultMetadata>.Fail(
-                    "Espaco em disco insuficiente para preparar a copia segura de migracao.");
+                    "Espaço em disco insuficiente para preparar a cópia segura de migração.");
             }
         }
 
@@ -119,7 +119,7 @@ public static class VaultSchemaMigrator
                     var integrity = integrityCmd.ExecuteScalar()?.ToString();
                     if (!string.Equals(integrity, "ok", StringComparison.OrdinalIgnoreCase))
                     {
-                        throw new InvalidOperationException($"Falha na verificacao de integridade: {integrity}");
+                        throw new InvalidOperationException($"Falha na verificação de integridade: {integrity}");
                     }
                 }
 
@@ -129,14 +129,14 @@ public static class VaultSchemaMigrator
                     using var reader = fkCmd.ExecuteReader();
                     if (reader.Read())
                     {
-                        throw new InvalidOperationException("Falha na verificacao de chaves estrangeiras apos migracao.");
+                        throw new InvalidOperationException("Falha na verificação de chaves estrangeiras após migração.");
                     }
                 }
 
                 var (postPeopleCount, postObligationSum) = ReadVerificationMetrics(workConn);
                 if (postPeopleCount != prePeopleCount || postObligationSum != preObligationSum)
                 {
-                    throw new InvalidOperationException("Divergencia de contagens ou totais financeiros detectada durante a verificacao da migracao.");
+                    throw new InvalidOperationException("Divergência de contagens ou totais financeiros detectada durante a verificação da migração.");
                 }
             }
 
@@ -185,7 +185,7 @@ public static class VaultSchemaMigrator
                 // Preserve original files above all else
             }
 
-            return Result<VaultMetadata>.Fail($"Falha na migracao do cofre. Os arquivos originais foram preservados: {ex.Message}");
+            return Result<VaultMetadata>.Fail($"Falha na migração do cofre. Os arquivos originais foram preservados: {ex.Message}");
         }
     }
 

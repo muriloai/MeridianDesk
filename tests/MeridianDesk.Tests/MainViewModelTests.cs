@@ -101,7 +101,7 @@ public sealed class MainViewModelTests
             await vm.NavigateAsync(AppSection.Finance);
             await vm.AddPaymentAccountAsync("Nubank", PaymentAccountKind.CreditCard, 10, ClosingRuleKind.DaysBeforeDueDate, 7, ClosingDayPurchaseRule.NextCycle);
             Assert.HasCount(1, vm.PaymentAccounts);
-            Assert.Contains("Proximos ciclos:", vm.CyclePreviewText);
+            Assert.Contains("Próximos ciclos:", vm.CyclePreviewText);
 
             var accId = vm.PaymentAccounts[0].Id;
             vm.UpdatePurchasePreview(10000, new DateOnly(2026, 11, 5), accId, PurchaseModality.Installments, 3);
@@ -165,6 +165,73 @@ public sealed class MainViewModelTests
     }
 
     [TestMethod]
+    public async Task SubscriptionModal_PaidBySelf_Intelligence_TodayHorizon_And_FinanceChart_Work()
+    {
+        var (vm, session, root) = CreateVm(new DateTimeOffset(2026, 11, 15, 12, 0, 0, TimeSpan.Zero));
+        try
+        {
+            await vm.CreateVaultAsync("SenhaModal123", "SenhaModal123", Argon2Parameters.FastForTests);
+            vm.HasConfirmedRecoverySaved = true;
+            await vm.ConfirmRecoveryKeySavedCommand.ExecuteAsync(null);
+
+            // 1. Modal Assinatura: valor vazio, "Pago por mim" ligado trava "Quem paga" em "Eu"
+            vm.OpenNewSubscriptionModal();
+            Assert.IsTrue(vm.IsModalOpen);
+            Assert.AreEqual(ActiveModalKind.SubscriptionForm, vm.ActiveModal);
+            Assert.AreEqual(string.Empty, vm.ModalSubAmount);
+            Assert.IsTrue(vm.ModalSubIsPaidBySelf);
+            Assert.AreEqual("Eu", vm.ModalSubPaidBy);
+            Assert.IsFalse(vm.IsModalSubPaidByEditable);
+
+            // Desmarcar "Pago por mim" limpa "Eu" e destrava o campo "Quem paga"
+            vm.ModalSubIsPaidBySelf = false;
+            Assert.AreEqual(string.Empty, vm.ModalSubPaidBy);
+            Assert.IsTrue(vm.IsModalSubPaidByEditable);
+
+            vm.ModalSubService = "Figma Team";
+            vm.ModalSubAmount = "79,00";
+            vm.ModalSubPaidBy = "Empresa";
+            await vm.SaveActiveModalAsync();
+
+            Assert.IsFalse(vm.IsModalOpen);
+            Assert.HasCount(1, vm.SubscriptionsList);
+            Assert.AreEqual("Empresa", vm.SubscriptionsList[0].PaidBy);
+            Assert.IsFalse(vm.SubscriptionsList[0].IsPaidBySelf);
+
+            // 2. Horizonte Hoje: 7 -> 15 -> 30 dias + navegação por dias
+            await vm.SetTodayHorizonDaysAsync("15");
+            await vm.LoadTodayAsync();
+            Assert.AreEqual(15, vm.Settings.TodayHorizonDays);
+            Assert.AreEqual("15 dias", vm.DashboardPeriodTabLabel);
+            Assert.IsTrue(vm.CanNavigateDashboardNext);
+
+            await vm.NextDashboardDayAsync();
+            Assert.IsFalse(vm.IsDashboardOnToday);
+            Assert.IsTrue(vm.CanNavigateDashboardPrev);
+            await vm.ResetDashboardDayToTodayAsync();
+            Assert.IsTrue(vm.IsDashboardOnToday);
+
+            // 3. Financeiro: gráfico diário registra entradas e obrigações
+            await vm.SetInitialBalanceAsync(100_000, new DateOnly(2026, 11, 1));
+            await vm.AddPaymentAccountAsync("Corporativo", PaymentAccountKind.CreditCard, 25, ClosingRuleKind.DaysBeforeDueDate, 7, ClosingDayPurchaseRule.NextCycle);
+            await vm.AddExpectedIncomeAsync("Repasse", 250_000, new DateOnly(2026, 11, 20));
+            await vm.AddPurchaseAsync("Equipamento", 120_000, new DateOnly(2026, 11, 10), "Dell", vm.PaymentAccounts[0].Id, PurchaseModality.CashOrSingle, 1);
+            await vm.LoadFinanceAsync();
+
+            Assert.IsGreaterThanOrEqualTo(28, vm.FinanceDailyBars.Count);
+            Assert.IsTrue(vm.HasFinanceActivityInMonth);
+            Assert.IsTrue(vm.FinanceDailyBars.Any(b => b.InflowCents == 250_000 && b.Date.Day == 20));
+            Assert.IsTrue(vm.FinanceDailyBars.Any(b => b.OutflowCents == 120_000));
+            Assert.IsFalse(vm.HasInsufficiencyWarning);
+        }
+        finally
+        {
+            session.Dispose();
+            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [TestMethod]
     public async Task MainWindow_And_FloatingBannerWindow_CanBeInstantiatedAndRenderedAcrossAllSections()
     {
         var (vm, session, root) = CreateVm(new DateTimeOffset(2026, 11, 15, 12, 0, 0, TimeSpan.Zero));
@@ -177,7 +244,11 @@ public sealed class MainViewModelTests
             await vm.AddQuickPersonAsync("Beatriz Almeida", "+5511988887777", 15, 11);
             await vm.AddQuickTaskAsync("Revisar balancete", new DateOnly(2026, 11, 15));
             await vm.AddEventAsync("Reunião Diretoria", new DateOnly(2026, 11, 15), new TimeOnly(10, 0), false);
-            await vm.AddPaymentAccountAsync("Itaú", PaymentAccountKind.CreditCard, 10, ClosingRuleKind.DaysBeforeDueDate, 7, ClosingDayPurchaseRule.NextCycle);
+            await vm.AddEventAsync("Almoço executivo", new DateOnly(2026, 11, 18), new TimeOnly(12, 30), false);
+            await vm.AddPaymentAccountAsync("Itaú", PaymentAccountKind.CreditCard, 25, ClosingRuleKind.DaysBeforeDueDate, 7, ClosingDayPurchaseRule.NextCycle);
+            await vm.SetInitialBalanceAsync(150_000, new DateOnly(2026, 11, 1));
+            await vm.AddExpectedIncomeAsync("Recebimento projeto", 300_000, new DateOnly(2026, 11, 20));
+            await vm.AddPurchaseAsync("Servidores Nuvem", 180_000, new DateOnly(2026, 11, 10), "CloudCorp", vm.PaymentAccounts[0].Id, PurchaseModality.CashOrSingle, 1);
             await vm.AddSubscriptionAsync("GitHub Copilot", "Eu", true, 5500, new DateOnly(2026, 12, 15));
             await vm.AddNoteGroupAsync("Estratégia");
             await vm.AddNoteAsync("Plano Anual", "Metas consolidadas", vm.NoteGroups[0].Id);
@@ -196,6 +267,30 @@ public sealed class MainViewModelTests
 
                     var screenshotDir = Environment.GetEnvironmentVariable("MERIDIAN_SCREENSHOT_DIR");
                     var window = new MeridianDesk.App.MainWindow(vm, () => false);
+
+                    static void Capture(System.Windows.Window win, string? dir, string fileName)
+                    {
+                        win.Measure(new System.Windows.Size(1340, 860));
+                        win.Arrange(new System.Windows.Rect(0, 0, 1340, 860));
+                        win.UpdateLayout();
+
+                        if (!string.IsNullOrWhiteSpace(dir) && win.Content is System.Windows.FrameworkElement rootEl)
+                        {
+                            Directory.CreateDirectory(dir);
+                            rootEl.Width = 1340;
+                            rootEl.Height = 860;
+                            rootEl.Measure(new System.Windows.Size(1340, 860));
+                            rootEl.Arrange(new System.Windows.Rect(0, 0, 1340, 860));
+                            rootEl.UpdateLayout();
+                            var rtb = new System.Windows.Media.Imaging.RenderTargetBitmap(1340, 860, 96, 96, System.Windows.Media.PixelFormats.Pbgra32);
+                            rtb.Render(rootEl);
+                            var enc = new System.Windows.Media.Imaging.PngBitmapEncoder();
+                            enc.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(rtb));
+                            using var fs = File.Create(Path.Combine(dir, fileName));
+                            enc.Save(fs);
+                        }
+                    }
+
                     foreach (var section in Enum.GetValues<AppSection>())
                     {
                         vm.NavigateAsync(section).GetAwaiter().GetResult();
@@ -207,30 +302,25 @@ public sealed class MainViewModelTests
                         {
                             vm.SelectedNote = vm.NotesList[0];
                         }
-                        if (section == AppSection.Schedule && vm.TasksList.Count > 0)
-                        {
-                            vm.SelectedTask = vm.TasksList[0];
-                        }
-                        window.Measure(new System.Windows.Size(1320, 850));
-                        window.Arrange(new System.Windows.Rect(0, 0, 1320, 850));
-                        window.UpdateLayout();
-
-                        if (!string.IsNullOrWhiteSpace(screenshotDir) && window.Content is System.Windows.FrameworkElement rootEl)
-                        {
-                            Directory.CreateDirectory(screenshotDir);
-                            rootEl.Width = 1320;
-                            rootEl.Height = 850;
-                            rootEl.Measure(new System.Windows.Size(1320, 850));
-                            rootEl.Arrange(new System.Windows.Rect(0, 0, 1320, 850));
-                            rootEl.UpdateLayout();
-                            var rtb = new System.Windows.Media.Imaging.RenderTargetBitmap(1320, 850, 96, 96, System.Windows.Media.PixelFormats.Pbgra32);
-                            rtb.Render(rootEl);
-                            var enc = new System.Windows.Media.Imaging.PngBitmapEncoder();
-                            enc.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(rtb));
-                            using var fs = File.Create(Path.Combine(screenshotDir, $"section_{section}.png"));
-                            enc.Save(fs);
-                        }
+                        Capture(window, screenshotDir, $"section_{section}.png");
                     }
+
+                    // Capturas adicionais de subabas e modal desfocado
+                    vm.NavigateAsync(AppSection.Today).GetAwaiter().GetResult();
+                    vm.ShowPeriodOverviewTab = true;
+                    Capture(window, screenshotDir, "section_Today_Period.png");
+                    vm.ShowPeriodOverviewTab = false;
+
+                    vm.NavigateAsync(AppSection.Schedule).GetAwaiter().GetResult();
+                    vm.ShowTasksTabInSchedule = true;
+                    if (vm.TasksList.Count > 0) vm.SelectedTask = vm.TasksList[0];
+                    Capture(window, screenshotDir, "section_Schedule_Tasks.png");
+                    vm.ShowTasksTabInSchedule = false;
+
+                    vm.NavigateAsync(AppSection.Subscriptions).GetAwaiter().GetResult();
+                    vm.OpenNewSubscriptionModal();
+                    Capture(window, screenshotDir, "modal_Subscription.png");
+                    vm.CloseModal();
 
                     var alert = new MeridianDesk.Core.Alerts.AlertItem { Title = "Título", Subtitle = "Mensagem" };
                     var banner = new MeridianDesk.App.FloatingBannerWindow(alert, false, _ => { });

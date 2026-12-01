@@ -68,7 +68,7 @@ public sealed class ContactImportService(IVaultSession vaultSession, TimeProvide
             {
                 existingCount++;
                 evaluations.Add(new ImportCandidateEvaluation(
-                    c, ImportMatchCategory.ExistingLink, [linkedPerson.Id], "Vinculo externo ja registrado."));
+                    c, ImportMatchCategory.ExistingLink, [linkedPerson.Id], "Vínculo externo já registrado."));
                 continue;
             }
 
@@ -188,7 +188,7 @@ public sealed class ContactImportService(IVaultSession vaultSession, TimeProvide
             .Include(p => p.SocialProfiles)
             .Include(p => p.Provenances)
             .FirstOrDefaultAsync(p => p.Id == localPersonId, cancellationToken)
-            ?? throw new InvalidOperationException("Contato local nao encontrado.");
+            ?? throw new InvalidOperationException("Contato local não encontrado.");
 
         ContactMergeRules.ApplyMerge(person, candidate, mergeRequest, now);
 

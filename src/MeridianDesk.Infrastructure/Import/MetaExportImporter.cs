@@ -16,7 +16,7 @@ public static class MetaExportImporter
     {
         if (!File.Exists(path))
         {
-            throw new FileNotFoundException("Arquivo de exportacao Meta nao encontrado.", path);
+            throw new FileNotFoundException("Arquivo de exportação Meta não encontrado.", path);
         }
 
         var ext = Path.GetExtension(path).ToLowerInvariant();
@@ -32,7 +32,7 @@ public static class MetaExportImporter
         }
 
         return new MetaParseResult(
-            "Formato nao suportado",
+            "Formato não suportado",
             [],
             [Path.GetFileName(path)],
             []);
@@ -63,7 +63,7 @@ public static class MetaExportImporter
         }
 
         return new MetaParseResult(
-            "Exportacao ZIP Meta",
+            "Exportação ZIP Meta",
             recognizedFields.OrderBy(x => x).ToList(),
             incompatible,
             candidates);

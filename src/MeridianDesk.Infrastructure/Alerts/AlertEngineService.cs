@@ -38,7 +38,7 @@ public sealed class AlertEngineService(
                     a.Status == AlertStatus.Active))
                 {
                     active.Status = AlertStatus.CompletedBySource;
-                    active.RemovalReason = "Aniversarios silenciados para este contato.";
+                    active.RemovalReason = "Aniversários silenciados para este contato.";
                     active.UpdatedAtUtc = nowUtc;
                     db.AlertHistoryEntries.Add(new AlertHistoryEntry
                     {
@@ -72,13 +72,13 @@ public sealed class AlertEngineService(
 
                 var key = $"birthday:{person.Id:N}:{year}";
                 var subtitle = bdayDate == today
-                    ? "Faz aniversario hoje"
+                    ? "Faz aniversário hoje"
                     : bdayDate == today.AddDays(-1)
-                        ? "Fez aniversario ontem"
-                        : $"Aniversario em {bdayDate:dd/MM}";
+                        ? "Fez aniversário ontem"
+                        : $"Aniversário em {bdayDate:dd/MM}";
 
                 UpsertAlert(db, existingAlerts, newAlertsToDeliver, key, AlertSourceKind.Birthday,
-                    person.Id, null, $"Aniversario: {person.FullName}", subtitle, bdayDate, null, nowUtc);
+                    person.Id, null, $"Aniversário: {person.FullName}", subtitle, bdayDate, null, nowUtc);
             }
         }
 
@@ -119,7 +119,7 @@ public sealed class AlertEngineService(
             var key = $"task:{task.Id:N}:{task.DueDate.Value:yyyyMMdd}";
             if (task.IsCompleted)
             {
-                CompleteAlertIfActive(db, existingAlerts, key, "Tarefa concluida.", nowUtc);
+                CompleteAlertIfActive(db, existingAlerts, key, "Tarefa concluída.", nowUtc);
                 continue;
             }
 
@@ -227,7 +227,7 @@ public sealed class AlertEngineService(
             AlertItemId = alert.Id,
             StableKey = alert.StableKey,
             Action = AlertHistoryAction.DismissedOccurrence,
-            Details = "Ignorado para esta ocorrencia.",
+            Details = "Ignorado para esta ocorrência.",
             OccurredAtUtc = now
         });
         await db.SaveChangesAsync(cancellationToken);
@@ -241,10 +241,10 @@ public sealed class AlertEngineService(
         var today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(now, settings.ResolveTimeZone()).DateTime);
 
         var alert = await db.AlertItems.FirstOrDefaultAsync(a => a.Id == alertId, cancellationToken);
-        if (alert is null) return Result.Fail("Alerta nao encontrado.");
+        if (alert is null) return Result.Fail("Alerta não encontrado.");
         if (alert.OccurrenceDate < today.AddDays(-1))
         {
-            return Result.Fail("Esta ocorrencia ja perdeu relevancia.");
+            return Result.Fail("Esta ocorrência já perdeu relevância.");
         }
 
         alert.Status = AlertStatus.Active;
@@ -265,13 +265,13 @@ public sealed class AlertEngineService(
     {
         if (string.IsNullOrWhiteSpace(reason))
         {
-            return Result.Fail("Informe um motivo para remover a pendencia.");
+            return Result.Fail("Informe um motivo para remover a pendência.");
         }
 
         var now = timeProvider.GetUtcNow();
         using var db = vaultSession.CreateDbContext();
         var alert = await db.AlertItems.FirstOrDefaultAsync(a => a.Id == alertId, cancellationToken);
-        if (alert is null) return Result.Fail("Alerta nao encontrado.");
+        if (alert is null) return Result.Fail("Alerta não encontrado.");
 
         alert.Status = AlertStatus.Removed;
         alert.RemovalReason = reason.Trim();
@@ -307,7 +307,7 @@ public sealed class AlertEngineService(
             foreach (var alert in activeBirthdayAlerts)
             {
                 alert.Status = AlertStatus.CompletedBySource;
-                alert.RemovalReason = "Aniversarios desativados na ficha do contato.";
+                alert.RemovalReason = "Aniversários desativados na ficha do contato.";
                 alert.UpdatedAtUtc = now;
                 db.AlertHistoryEntries.Add(new AlertHistoryEntry
                 {

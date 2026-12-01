@@ -28,15 +28,26 @@ public sealed record TodayAttentionItem(
 
 public sealed record TodayDashboardSnapshot(
     DateOnly Today,
+    DateOnly FocusedDate,
     DateOnly WeekStart,
     DateOnly WeekEnd,
+    DateOnly HorizonEnd,
+    int HorizonDays,
     IReadOnlyList<TodayBirthdayCard> Birthdays,
+    IReadOnlyList<TodayBirthdayCard> FocusedDayBirthdays,
     IReadOnlyList<TodayAttentionItem> TodayItems,
-    IReadOnlyList<TodayAttentionItem> WeekItems);
+    IReadOnlyList<TodayAttentionItem> WeekItems,
+    IReadOnlyList<TodayAttentionItem> FocusedDayItems,
+    IReadOnlyList<TodayAttentionItem> PeriodItems);
 
 public sealed class TodayQueryService(IVaultSession vaultSession, TimeProvider timeProvider)
 {
-    public async Task<TodayDashboardSnapshot> BuildSnapshotAsync(CancellationToken cancellationToken = default)
+    public Task<TodayDashboardSnapshot> BuildSnapshotAsync(CancellationToken cancellationToken = default) =>
+        BuildSnapshotAsync(null, cancellationToken);
+
+    public async Task<TodayDashboardSnapshot> BuildSnapshotAsync(
+        DateOnly? focusedDate,
+        CancellationToken cancellationToken = default)
     {
         var nowUtc = timeProvider.GetUtcNow();
         using var db = vaultSession.CreateDbContext();
@@ -45,6 +56,25 @@ public sealed class TodayQueryService(IVaultSession vaultSession, TimeProvider t
         var today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(nowUtc, tz).DateTime);
         var weekStart = DomainPrimitives.GetStartOfWeek(today, settings.FirstDayOfWeek);
         var weekEnd = weekStart.AddDays(6);
+
+        var horizonDays = settings.TodayHorizonDays switch
+        {
+            15 => 15,
+            30 => 30,
+            _ => 7
+        };
+
+        var horizonEnd = horizonDays switch
+        {
+            15 => today.AddDays(14),
+            30 => today.AddDays(29),
+            _ => weekEnd
+        };
+
+        var minNavDate = today.AddDays(-1);
+        var targetDate = focusedDate ?? today;
+        if (targetDate < minNavDate) targetDate = minNavDate;
+        if (targetDate > horizonEnd) targetDate = horizonEnd;
 
         var activeAlerts = await db.AlertItems
             .AsNoTracking()
@@ -55,10 +85,11 @@ public sealed class TodayQueryService(IVaultSession vaultSession, TimeProvider t
             .GroupBy(a => (a.SourceKind, a.SourceEntityId))
             .ToDictionary(g => g.Key, g => g.First().Id);
 
-        // Birthdays: yesterday (even across week boundary!), today, and rest of the week
+        // Birthdays: yesterday up to horizon end
         var people = await db.People.AsNoTracking().Where(p => !p.MuteBirthdays).ToListAsync(cancellationToken);
         var birthdays = new List<TodayBirthdayCard>();
         var yesterday = today.AddDays(-1);
+        var tomorrow = today.AddDays(1);
         var years = new[] { today.Year - 1, today.Year, today.Year + 1 }.Distinct().ToArray();
 
         foreach (var person in people)
@@ -75,13 +106,7 @@ public sealed class TodayQueryService(IVaultSession vaultSession, TimeProvider t
                     person.BirthdayDay.Value,
                     year);
 
-                if (date < yesterday || date > weekEnd)
-                {
-                    continue;
-                }
-
-                // Skip past days earlier in the week before yesterday
-                if (date < yesterday)
+                if (date < yesterday || date > horizonEnd)
                 {
                     continue;
                 }
@@ -90,7 +115,9 @@ public sealed class TodayQueryService(IVaultSession vaultSession, TimeProvider t
                     ? "Hoje"
                     : date == yesterday
                         ? "Ontem"
-                        : date.ToString("ddd dd/MM", DomainPrimitives.PtBrCulture);
+                        : date == tomorrow
+                            ? "Amanhã"
+                            : date.ToString("ddd dd/MM", DomainPrimitives.PtBrCulture);
 
                 alertBySource.TryGetValue((AlertSourceKind.Birthday, person.Id), out var alertId);
                 birthdays.Add(new TodayBirthdayCard(
@@ -119,7 +146,7 @@ public sealed class TodayQueryService(IVaultSession vaultSession, TimeProvider t
                 ? ev.AllDayStartDate.Value
                 : DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(ev.StartAtUtc, tz).DateTime);
 
-            if (evDate < today || evDate > weekEnd) continue;
+            if (evDate < yesterday || evDate > horizonEnd) continue;
 
             alertBySource.TryGetValue((AlertSourceKind.Event, ev.Id), out var alertId);
             var sub = ev.IsAllDay
@@ -135,35 +162,35 @@ public sealed class TodayQueryService(IVaultSession vaultSession, TimeProvider t
         foreach (var t in tasks)
         {
             var d = t.DueDate!.Value;
-            if (d > weekEnd) continue;
+            if (d > horizonEnd) continue;
 
             alertBySource.TryGetValue((AlertSourceKind.Task, t.Id), out var alertId);
             attentionItems.Add(new TodayAttentionItem(
                 t.Id, t.TaskListSourceId, AlertSourceKind.Task, t.Title,
-                d < today ? $"Atrasada ({d:dd/MM})" : $"Tarefa {d:dd/MM}",
+                d < today ? $"Atrasada ({d:dd/MM})" : $"Prazo {d:dd/MM}",
                 d, d <= today, d < today, alertId == Guid.Empty ? null : alertId));
         }
 
         var obligations = await db.FinancialObligations.AsNoTracking().Where(o => !o.IsCancelled).ToListAsync(cancellationToken);
         foreach (var ob in obligations.Where(o => !o.IsSettled))
         {
-            if (ob.DueDate > weekEnd) continue;
+            if (ob.DueDate > horizonEnd) continue;
 
             alertBySource.TryGetValue((AlertSourceKind.FinanceObligation, ob.Id), out var alertId);
             attentionItems.Add(new TodayAttentionItem(
                 ob.Id, ob.PaymentAccountId, AlertSourceKind.FinanceObligation, ob.Description,
-                $"{DomainPrimitives.FormatBrl(ob.RemainingCents)} - {ob.DueDate:dd/MM}",
+                $"{DomainPrimitives.FormatBrl(ob.RemainingCents)} · {ob.DueDate:dd/MM}",
                 ob.DueDate, ob.DueDate <= today, ob.DueDate < today, alertId == Guid.Empty ? null : alertId));
         }
 
         var subs = await db.Subscriptions.AsNoTracking().Where(s => s.IsActive).ToListAsync(cancellationToken);
         foreach (var s in subs)
         {
-            if (s.NextRenewalDate < today || s.NextRenewalDate > weekEnd) continue;
+            if (s.NextRenewalDate < today || s.NextRenewalDate > horizonEnd) continue;
 
             alertBySource.TryGetValue((AlertSourceKind.Subscription, s.Id), out var alertId);
             attentionItems.Add(new TodayAttentionItem(
-                s.Id, null, AlertSourceKind.Subscription, $"Renovacao: {s.ServiceName}",
+                s.Id, null, AlertSourceKind.Subscription, $"Renovação: {s.ServiceName}",
                 $"{DomainPrimitives.FormatBrl(s.InformativeAmountCents)} ({s.PaidBy})",
                 s.NextRenewalDate, s.NextRenewalDate == today, false, alertId == Guid.Empty ? null : alertId));
         }
@@ -179,6 +206,37 @@ public sealed class TodayQueryService(IVaultSession vaultSession, TimeProvider t
             .OrderBy(i => i.Date)
             .ToList();
 
-        return new TodayDashboardSnapshot(today, weekStart, weekEnd, birthdays, todayList, weekList);
+        var periodList = attentionItems
+            .Where(i => i.Date >= today || i.IsOverdue)
+            .OrderByDescending(i => i.IsOverdue)
+            .ThenBy(i => i.Date)
+            .ThenBy(i => i.SourceKind)
+            .ToList();
+
+        var focusedItems = targetDate == today
+            ? todayList
+            : attentionItems
+                .Where(i => i.Date == targetDate)
+                .OrderBy(i => i.SourceKind)
+                .ThenBy(i => i.Title)
+                .ToList();
+
+        var focusedBirthdays = birthdays
+            .Where(b => b.BirthdayDate == targetDate || (targetDate == today && b.IsYesterday))
+            .ToList();
+
+        return new TodayDashboardSnapshot(
+            today,
+            targetDate,
+            weekStart,
+            weekEnd,
+            horizonEnd,
+            horizonDays,
+            birthdays,
+            focusedBirthdays,
+            todayList,
+            weekList,
+            focusedItems,
+            periodList);
     }
 }

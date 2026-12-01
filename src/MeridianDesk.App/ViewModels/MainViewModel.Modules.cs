@@ -47,7 +47,7 @@ public partial class MainViewModel
         await _alertEngine.MutePersonBirthdaysAsync(SelectedPerson.Id, next);
         await LoadPeopleAsync();
         SelectedPerson = PeopleList.FirstOrDefault(p => p.Id == SelectedPerson.Id);
-        StatusMessage = next ? "Aniversarios silenciados para este contato." : "Aniversarios reativados para este contato.";
+        StatusMessage = next ? "Aniversários silenciados para este contato." : "Aniversários reativados para este contato.";
     }
 
     public Result<Uri> TryGetSelectedWhatsAppUri()
@@ -59,7 +59,7 @@ public partial class MainViewModel
         var phone = SelectedPerson.Phones.FirstOrDefault(p => p.IsWhatsApp) ?? SelectedPerson.Phones.FirstOrDefault();
         if (phone is null)
         {
-            return Result<Uri>.Fail("Este contato nao possui telefone cadastrado.");
+            return Result<Uri>.Fail("Este contato não possui telefone cadastrado.");
         }
         if (!phone.IsWhatsApp)
         {
@@ -91,7 +91,7 @@ public partial class MainViewModel
 
         SelectedImportEvaluation = PendingImportEvaluations.FirstOrDefault();
         ImportPreviewSummaryText =
-            $"{summary.FormatName}: {created} novos importados, {summary.ExistingLinkCount} ja vinculados, {PendingImportEvaluations.Count} para revisao.";
+            $"{summary.FormatName}: {created} novos importados, {summary.ExistingLinkCount} já vinculados, {PendingImportEvaluations.Count} para revisão.";
         StatusMessage = ImportPreviewSummaryText;
         await LoadPeopleAsync();
     }
@@ -127,7 +127,7 @@ public partial class MainViewModel
         PendingImportEvaluations.Remove(SelectedImportEvaluation);
         SelectedImportEvaluation = PendingImportEvaluations.FirstOrDefault();
         await LoadPeopleAsync();
-        StatusMessage = "Contato mesclado com preservacao de procedencia.";
+        StatusMessage = "Contato mesclado com preservação de procedência.";
     }
 
     [RelayCommand]
@@ -239,11 +239,24 @@ public partial class MainViewModel
     [RelayCommand]
     public async Task SyncGoogleNowAsync()
     {
-        var reports = await _googleSync.SyncAllAccountsAsync();
-        await RefreshCurrentSectionAsync();
-        StatusMessage = reports.Count == 0
-            ? "Nenhuma conta Google conectada."
-            : $"Sincronizacao concluida para {reports.Count} conta(s).";
+        if (IsSyncingGoogle)
+        {
+            return;
+        }
+
+        try
+        {
+            IsSyncingGoogle = true;
+            var reports = await _googleSync.SyncAllAccountsAsync();
+            await RefreshCurrentSectionAsync();
+            StatusMessage = reports.Count == 0
+                ? "Nenhuma conta Google conectada."
+                : $"Sincronização concluída para {reports.Count} conta(s).";
+        }
+        finally
+        {
+            IsSyncingGoogle = false;
+        }
     }
 
     // --- Finance ---
@@ -264,7 +277,7 @@ public partial class MainViewModel
 
         var dummy = new Purchase
         {
-            Description = "Previa",
+            Description = "Prévia",
             TotalAmountCents = totalCents,
             PurchaseDate = purchaseDate,
             PaymentAccountId = accountId,
@@ -281,8 +294,8 @@ public partial class MainViewModel
         var first = obs[0];
         var last = obs[^1];
         PurchasePreviewText = modality == PurchaseModality.Installments
-            ? $"1a parcela: {DomainPrimitives.FormatBrl(first.AmountCents)} em {first.DueDate:dd/MM/yyyy} | Ultima: {DomainPrimitives.FormatBrl(last.AmountCents)} em {last.DueDate:dd/MM/yyyy}"
-            : $"Primeira cobranca: {DomainPrimitives.FormatBrl(first.AmountCents)} em {first.DueDate:dd/MM/yyyy}";
+            ? $"1ª parcela: {DomainPrimitives.FormatBrl(first.AmountCents)} em {first.DueDate:dd/MM/yyyy} | Última: {DomainPrimitives.FormatBrl(last.AmountCents)} em {last.DueDate:dd/MM/yyyy}"
+            : $"Primeira cobrança: {DomainPrimitives.FormatBrl(first.AmountCents)} em {first.DueDate:dd/MM/yyyy}";
     }
 
     public async Task AddPaymentAccountAsync(
@@ -309,7 +322,7 @@ public partial class MainViewModel
         await db.SaveChangesAsync();
 
         var cycles = BillingCycleCalculator.PreviewNextCycles(acc, DateOnly.FromDateTime(_timeProvider.GetLocalNow().DateTime), 3);
-        CyclePreviewText = "Proximos ciclos: " + string.Join(" | ", cycles.Select(c => $"fecha {c.ClosingDate:dd/MM}, vence {c.DueDate:dd/MM}"));
+        CyclePreviewText = "Próximos ciclos: " + string.Join(" | ", cycles.Select(c => $"fecha {c.ClosingDate:dd/MM}, vence {c.DueDate:dd/MM}"));
 
         await LoadFinanceAsync();
         StatusMessage = $"Conta '{acc.Name}' cadastrada.";
@@ -503,8 +516,8 @@ public partial class MainViewModel
     [RelayCommand]
     public async Task RemoveAlertAsync(Guid alertId)
     {
-        var res = await _alertEngine.RemoveAlertAsync(alertId, "Removido manualmente pelo usuario.");
-        StatusMessage = res.IsSuccess ? "Pendencia removida." : res.ErrorMessage;
+        var res = await _alertEngine.RemoveAlertAsync(alertId, "Removido manualmente pelo usuário.");
+        StatusMessage = res.IsSuccess ? "Pendência removida." : res.ErrorMessage;
         await LoadAlertsAsync();
     }
 
@@ -513,7 +526,7 @@ public partial class MainViewModel
     {
         await _alertEngine.MutePersonBirthdaysAsync(personId, false);
         await LoadSettingsAsync();
-        StatusMessage = "Aniversarios reativados.";
+        StatusMessage = "Aniversários reativados.";
     }
 
     [RelayCommand]
@@ -583,7 +596,7 @@ public partial class MainViewModel
 
         if (!VaultPaths.CanWriteToDirectory(newDirectory))
         {
-            StatusMessage = "Sem permissao de escrita na pasta escolhida.";
+            StatusMessage = "Sem permissão de escrita na pasta escolhida.";
             return Result.Fail(StatusMessage);
         }
 

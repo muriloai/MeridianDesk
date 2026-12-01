@@ -21,7 +21,7 @@ public sealed class GoogleOAuthDesktopAdapter(
     {
         if (string.IsNullOrWhiteSpace(options.ClientId))
         {
-            throw new InvalidOperationException("O ClientId OAuth do aplicativo nao esta configurado.");
+            throw new InvalidOperationException("O ClientId OAuth do aplicativo não está configurado.");
         }
 
         var port = GetAvailableLoopbackPort();
@@ -51,8 +51,8 @@ public sealed class GoogleOAuthDesktopAdapter(
         var error = query["error"];
 
         var responseHtml = string.IsNullOrEmpty(error)
-            ? "<html><body><h3>Autorizacao concluida. Voce pode fechar esta aba e voltar ao Meridian Desk.</h3></body></html>"
-            : $"<html><body><h3>Autorizacao cancelada ou recusada ({WebUtility.HtmlEncode(error)}).</h3></body></html>";
+            ? "<html><body><h3>Autorização concluída. Você pode fechar esta aba e voltar ao Meridian Desk.</h3></body></html>"
+            : $"<html><body><h3>Autorização cancelada ou recusada ({WebUtility.HtmlEncode(error)}).</h3></body></html>";
 
         var buffer = Encoding.UTF8.GetBytes(responseHtml);
         context.Response.ContentLength64 = buffer.Length;
@@ -62,12 +62,12 @@ public sealed class GoogleOAuthDesktopAdapter(
 
         if (!string.IsNullOrEmpty(error))
         {
-            throw new InvalidOperationException($"Autorizacao Google recusada: {error}");
+            throw new InvalidOperationException($"Autorização Google recusada: {error}");
         }
 
         if (!string.Equals(state, returnedState, StringComparison.Ordinal) || string.IsNullOrWhiteSpace(code))
         {
-            throw new InvalidOperationException("Retorno OAuth invalido ou estado divergente.");
+            throw new InvalidOperationException("Retorno OAuth inválido ou estado divergente.");
         }
 
         return await ExchangeCodeAsync(code, codeVerifier, redirectUri, string.Join(' ', scopes), cancellationToken);

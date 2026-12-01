@@ -80,6 +80,10 @@ public partial class MainViewModel : ObservableObject
         var now = DateOnly.FromDateTime(nowLocal);
         SelectedFinanceYear = now.Year;
         SelectedFinanceMonth = now.Month;
+        CalendarDisplayYear = now.Year;
+        CalendarDisplayMonth = now.Month;
+        SelectedCalendarDate = now;
+        FocusedDashboardDate = now;
         TodayDateDisplay = FormatDateHeader(nowLocal);
     }
 
@@ -97,14 +101,26 @@ public partial class MainViewModel : ObservableObject
 
     // Today
     [ObservableProperty] private bool _showWeekView;
+    [ObservableProperty] private bool _showPeriodOverviewTab;
     [ObservableProperty] private string _todayDateDisplay = string.Empty;
-    [ObservableProperty] private string _todayAttentionSummary = "Sem pendências";
+    [ObservableProperty] private string _todayAttentionSummary = "Tudo em ordem hoje";
+    [ObservableProperty] private DateOnly _focusedDashboardDate;
+    [ObservableProperty] private DateOnly _todayMinDate;
+    [ObservableProperty] private DateOnly _todayMaxDate;
+    [ObservableProperty] private string _focusedDashboardDateLabel = "Hoje";
+    [ObservableProperty] private bool _canNavigateDashboardPrev;
+    [ObservableProperty] private bool _canNavigateDashboardNext;
+    [ObservableProperty] private bool _isDashboardOnToday = true;
+    [ObservableProperty] private string _dashboardPeriodTabLabel = "Esta semana";
     public ObservableCollection<TodayBirthdayCard> TodayBirthdays { get; } = [];
+    public ObservableCollection<TodayBirthdayCard> TodayPeriodBirthdays { get; } = [];
     public ObservableCollection<TodayAttentionItem> TodayItems { get; } = [];
     public ObservableCollection<TodayAttentionItem> WeekItems { get; } = [];
+    public ObservableCollection<TodayAttentionItem> TodayPeriodItems { get; } = [];
 
     // People & Merge Review
     [ObservableProperty] private string _peopleSearch = string.Empty;
+    [ObservableProperty] private string _peopleFilterMode = "All";
     [ObservableProperty] private Person? _selectedPerson;
     [ObservableProperty] private string _importPreviewSummaryText = string.Empty;
     [ObservableProperty] private ImportCandidateEvaluation? _selectedImportEvaluation;
@@ -114,12 +130,22 @@ public partial class MainViewModel : ObservableObject
     public ObservableCollection<Person> PeopleList { get; } = [];
     public ObservableCollection<ImportCandidateEvaluation> PendingImportEvaluations { get; } = [];
 
-    // Schedule & Tasks
+    // Schedule & Tasks (Google Calendar style + Tasks Tab)
+    [ObservableProperty] private bool _showTasksTabInSchedule;
+    [ObservableProperty] private string _tasksFilterMode = "Pending";
+    [ObservableProperty] private int _calendarDisplayYear;
+    [ObservableProperty] private int _calendarDisplayMonth;
+    [ObservableProperty] private string _calendarMonthTitle = string.Empty;
+    [ObservableProperty] private DateOnly _selectedCalendarDate;
+    [ObservableProperty] private string _selectedCalendarDateLabel = string.Empty;
     [ObservableProperty] private TodoTask? _selectedTask;
     [ObservableProperty] private string _selectedTaskDueDateText = string.Empty;
     [ObservableProperty] private ScheduleEvent? _selectedEvent;
     public ObservableCollection<ScheduleEvent> EventsList { get; } = [];
+    public ObservableCollection<ScheduleEvent> SelectedDayEvents { get; } = [];
+    public ObservableCollection<CalendarDayCell> CalendarDays { get; } = [];
     public ObservableCollection<TodoTask> TasksList { get; } = [];
+    public ObservableCollection<TodoTask> FilteredTasksList { get; } = [];
 
     // Finance
     [ObservableProperty] private int _selectedFinanceYear;
@@ -132,12 +158,16 @@ public partial class MainViewModel : ObservableObject
     [ObservableProperty] private string _expectedIncomeDisplay = "R$ 0,00";
     [ObservableProperty] private string _obligationsDisplay = "R$ 0,00";
     [ObservableProperty] private string _projectedEndDisplay = "R$ 0,00";
+    [ObservableProperty] private string _financeLowestBalanceDisplay = "R$ 0,00";
+    [ObservableProperty] private string _financeCoverageSummary = string.Empty;
+    [ObservableProperty] private bool _hasFinanceActivityInMonth;
     [ObservableProperty] private bool _hasInsufficiencyWarning;
     [ObservableProperty] private string _insufficiencyWarning = "Sem insuficiência prevista no período.";
     [ObservableProperty] private string _purchasePreviewText = string.Empty;
     [ObservableProperty] private string _cyclePreviewText = string.Empty;
     public ObservableCollection<AccountGroupSummary> FinanceGroups { get; } = [];
     public ObservableCollection<PaymentAccount> PaymentAccounts { get; } = [];
+    public ObservableCollection<FinanceCashFlowDayBar> FinanceDailyBars { get; } = [];
 
     // Subscriptions & Notes
     [ObservableProperty] private string _subscriptionsSelfTotalDisplay = "R$ 0,00";
@@ -149,11 +179,15 @@ public partial class MainViewModel : ObservableObject
     public ObservableCollection<NoteItem> NotesList { get; } = [];
     [ObservableProperty] private NoteItem? _selectedNote;
     [ObservableProperty] private string _notesSearch = string.Empty;
+    [ObservableProperty] private Guid? _selectedNoteGroupFilterId;
 
     // Alerts & Settings
     [ObservableProperty] private int _activeAlertsCount;
     [ObservableProperty] private string _activeAlertsBadge = string.Empty;
     [ObservableProperty] private bool _showAlertHistory;
+    [ObservableProperty] private bool _isCreatingBackup;
+    [ObservableProperty] private bool _isSyncingGoogle;
+    [ObservableProperty] private int _selectedTodayHorizonDays = 7;
     public ObservableCollection<AlertItem> ActiveAlerts { get; } = [];
     public ObservableCollection<AlertHistoryEntry> AlertHistory { get; } = [];
     public ObservableCollection<ConnectedAccount> ConnectedAccounts { get; } = [];
@@ -174,7 +208,7 @@ public partial class MainViewModel : ObservableObject
     {
         if (password != confirmPassword)
         {
-            StatusMessage = "As senhas informadas nao coincidem.";
+            StatusMessage = "As senhas informadas não coincidem.";
             return Result.Fail(StatusMessage);
         }
 
@@ -190,7 +224,7 @@ public partial class MainViewModel : ObservableObject
         HasConfirmedRecoverySaved = false;
         AwaitingRecoveryConfirmation = true;
         IsLocked = true;
-        StatusMessage = "Cofre criado. Guarde sua chave de recuperacao antes de continuar.";
+        StatusMessage = "Cofre criado. Guarde sua chave de recuperação antes de continuar.";
         return Result.Ok();
     }
 
@@ -199,7 +233,7 @@ public partial class MainViewModel : ObservableObject
     {
         if (!HasConfirmedRecoverySaved)
         {
-            StatusMessage = "Marque a confirmacao de que salvou a chave em local seguro.";
+            StatusMessage = "Marque a confirmação de que salvou a chave em local seguro.";
             return;
         }
 
@@ -236,7 +270,7 @@ public partial class MainViewModel : ObservableObject
         }
 
         IsLocked = false;
-        StatusMessage = "Senha redefinida com a chave de recuperacao.";
+        StatusMessage = "Senha redefinida com a chave de recuperação.";
         await RefreshCurrentSectionAsync();
         return Result.Ok();
     }
@@ -246,11 +280,15 @@ public partial class MainViewModel : ObservableObject
     {
         _vaultSession.LockUi();
         IsLocked = true;
+        CloseModal();
         TodayBirthdays.Clear();
+        TodayPeriodBirthdays.Clear();
         TodayItems.Clear();
         WeekItems.Clear();
+        TodayPeriodItems.Clear();
         PeopleList.Clear();
         FinanceGroups.Clear();
+        FinanceDailyBars.Clear();
         NotesList.Clear();
         ActiveAlerts.Clear();
         ActiveAlertsCount = 0;
@@ -324,6 +362,113 @@ public partial class MainViewModel : ObservableObject
     public void ShowHistoryAlertsTab() => ShowAlertHistory = true;
 
     [RelayCommand]
+    public void ShowDashboardDayTab() => ShowPeriodOverviewTab = false;
+
+    [RelayCommand]
+    public void ShowDashboardPeriodTab() => ShowPeriodOverviewTab = true;
+
+    [RelayCommand]
+    public async Task PreviousDashboardDayAsync()
+    {
+        if (!CanNavigateDashboardPrev) return;
+        FocusedDashboardDate = FocusedDashboardDate.AddDays(-1);
+        await LoadTodayAsync();
+    }
+
+    [RelayCommand]
+    public async Task NextDashboardDayAsync()
+    {
+        if (!CanNavigateDashboardNext) return;
+        FocusedDashboardDate = FocusedDashboardDate.AddDays(1);
+        await LoadTodayAsync();
+    }
+
+    [RelayCommand]
+    public async Task ResetDashboardDayToTodayAsync()
+    {
+        FocusedDashboardDate = DateOnly.FromDateTime(_timeProvider.GetLocalNow().DateTime);
+        ShowPeriodOverviewTab = false;
+        await LoadTodayAsync();
+    }
+
+    [RelayCommand]
+    public async Task SetPeopleFilterAsync(string mode)
+    {
+        PeopleFilterMode = mode;
+        await LoadPeopleAsync();
+    }
+
+    [RelayCommand]
+    public async Task SetNotesGroupFilterAsync(object? groupIdObj)
+    {
+        SelectedNoteGroupFilterId = groupIdObj is Guid id ? id : null;
+        await LoadNotesAsync();
+    }
+
+    [RelayCommand]
+    public void ShowScheduleCalendarTab() => ShowTasksTabInSchedule = false;
+
+    [RelayCommand]
+    public void ShowScheduleTasksTab() => ShowTasksTabInSchedule = true;
+
+    [RelayCommand]
+    public void SetTasksFilter(string mode)
+    {
+        TasksFilterMode = mode;
+        RebuildFilteredTasks();
+    }
+
+    [RelayCommand]
+    public void PreviousCalendarMonth()
+    {
+        var d = new DateOnly(CalendarDisplayYear, CalendarDisplayMonth, 1).AddMonths(-1);
+        CalendarDisplayYear = d.Year;
+        CalendarDisplayMonth = d.Month;
+        RebuildCalendarGrid();
+    }
+
+    [RelayCommand]
+    public void NextCalendarMonth()
+    {
+        var d = new DateOnly(CalendarDisplayYear, CalendarDisplayMonth, 1).AddMonths(1);
+        CalendarDisplayYear = d.Year;
+        CalendarDisplayMonth = d.Month;
+        RebuildCalendarGrid();
+    }
+
+    [RelayCommand]
+    public void GoToCalendarToday()
+    {
+        var today = DateOnly.FromDateTime(_timeProvider.GetLocalNow().DateTime);
+        CalendarDisplayYear = today.Year;
+        CalendarDisplayMonth = today.Month;
+        SelectedCalendarDate = today;
+        RebuildCalendarGrid();
+    }
+
+    [RelayCommand]
+    public void SelectCalendarDay(DateOnly day)
+    {
+        SelectedCalendarDate = day;
+        if (day.Year != CalendarDisplayYear || day.Month != CalendarDisplayMonth)
+        {
+            CalendarDisplayYear = day.Year;
+            CalendarDisplayMonth = day.Month;
+        }
+        RebuildCalendarGrid();
+    }
+
+    [RelayCommand]
+    public async Task SetTodayHorizonDaysAsync(string daysText)
+    {
+        if (!int.TryParse(daysText, out var days)) return;
+        days = days switch { 15 => 15, 30 => 30, _ => 7 };
+        SelectedTodayHorizonDays = days;
+        Settings.TodayHorizonDays = days;
+        await SaveSettingsAsync(Settings);
+    }
+
+    [RelayCommand]
     public async Task NavigateAsync(AppSection section)
     {
         CurrentSection = section;
@@ -382,14 +527,27 @@ public partial class MainViewModel : ObservableObject
                 SelectedPerson = PeopleList.FirstOrDefault(p => p.Id == alert.SourceEntityId);
                 break;
             case AlertSourceKind.Event:
+                ShowTasksTabInSchedule = false;
                 await NavigateAsync(AppSection.Schedule);
                 SelectedTask = null;
                 SelectedEvent = EventsList.FirstOrDefault(e => e.Id == alert.SourceEntityId);
+                if (SelectedEvent is not null)
+                {
+                    var evDate = SelectedEvent.IsAllDay && SelectedEvent.AllDayStartDate.HasValue
+                        ? SelectedEvent.AllDayStartDate.Value
+                        : DateOnly.FromDateTime(SelectedEvent.StartAtUtc.ToLocalTime().DateTime);
+                    SelectCalendarDay(evDate);
+                }
                 break;
             case AlertSourceKind.Task:
+                ShowTasksTabInSchedule = true;
                 await NavigateAsync(AppSection.Schedule);
                 SelectedEvent = null;
                 SelectedTask = TasksList.FirstOrDefault(t => t.Id == alert.SourceEntityId);
+                if (SelectedTask is not null && SelectedTask.IsCompleted && TasksFilterMode == "Pending")
+                {
+                    SetTasksFilter("All");
+                }
                 break;
             case AlertSourceKind.FinanceObligation:
                 if (alert.OccurrenceDate != default)
@@ -412,23 +570,60 @@ public partial class MainViewModel : ObservableObject
         ActiveAlertsCount = active.Count;
         ActiveAlertsBadge = active.Count > 0 ? active.Count.ToString(CultureInfo.InvariantCulture) : string.Empty;
 
-        var snap = await _todayService.BuildSnapshotAsync();
+        var requestedDate = FocusedDashboardDate == default
+            ? DateOnly.FromDateTime(_timeProvider.GetLocalNow().DateTime)
+            : FocusedDashboardDate;
+        var snap = await _todayService.BuildSnapshotAsync(requestedDate);
 
-        TodayBirthdays.Clear();
-        foreach (var b in snap.Birthdays) TodayBirthdays.Add(b);
+        TodayMinDate = snap.Today.AddDays(-1);
+        TodayMaxDate = snap.HorizonEnd;
+        FocusedDashboardDate = snap.FocusedDate;
+        IsDashboardOnToday = snap.FocusedDate == snap.Today;
+        CanNavigateDashboardPrev = snap.FocusedDate > TodayMinDate;
+        CanNavigateDashboardNext = snap.FocusedDate < TodayMaxDate;
+        FocusedDashboardDateLabel = FormatFocusedDayPill(snap.FocusedDate, snap.Today);
+        DashboardPeriodTabLabel = snap.HorizonDays switch
+        {
+            15 => "15 dias",
+            30 => "1 mês",
+            _ => "Esta semana"
+        };
 
         TodayItems.Clear();
-        foreach (var i in snap.TodayItems) TodayItems.Add(i);
+        foreach (var i in snap.FocusedDayItems) TodayItems.Add(i);
+
+        TodayBirthdays.Clear();
+        foreach (var b in snap.FocusedDayBirthdays) TodayBirthdays.Add(b);
 
         WeekItems.Clear();
         foreach (var i in snap.WeekItems) WeekItems.Add(i);
 
-        TodayAttentionSummary = BuildAttentionSummary(snap.TodayItems);
+        TodayPeriodItems.Clear();
+        foreach (var i in snap.PeriodItems) TodayPeriodItems.Add(i);
+
+        TodayPeriodBirthdays.Clear();
+        foreach (var b in snap.Birthdays) TodayPeriodBirthdays.Add(b);
+
+        TodayAttentionSummary = BuildAttentionSummary(snap.FocusedDayItems);
+    }
+
+    private static string FormatFocusedDayPill(DateOnly focused, DateOnly today)
+    {
+        var dayName = DomainPrimitives.PtBrCulture.DateTimeFormat.GetAbbreviatedDayName(focused.DayOfWeek);
+        if (!string.IsNullOrEmpty(dayName))
+        {
+            dayName = char.ToUpper(dayName[0], DomainPrimitives.PtBrCulture) + dayName[1..].TrimEnd('.');
+        }
+
+        if (focused == today) return $"Hoje · {dayName}, {focused:dd/MM}";
+        if (focused == today.AddDays(-1)) return $"Ontem · {dayName}, {focused:dd/MM}";
+        if (focused == today.AddDays(1)) return $"Amanhã · {dayName}, {focused:dd/MM}";
+        return $"{dayName}, {focused:dd/MM}";
     }
 
     private static string BuildAttentionSummary(IReadOnlyList<TodayAttentionItem> items)
     {
-        if (items.Count == 0) return "Tudo em ordem hoje";
+        if (items.Count == 0) return "Tudo em ordem no dia";
 
         var parts = new List<string>(4);
         var tasks = items.Count(i => i.SourceKind == AlertSourceKind.Task);
@@ -462,6 +657,13 @@ public partial class MainViewModel : ObservableObject
                 p.FullName.Contains(PeopleSearch, StringComparison.OrdinalIgnoreCase) ||
                 (p.Nickname?.Contains(PeopleSearch, StringComparison.OrdinalIgnoreCase) ?? false)).ToList();
         }
+
+        list = PeopleFilterMode switch
+        {
+            "Birthdays" => list.Where(p => p.BirthdayDay.HasValue && p.BirthdayMonth.HasValue && !p.MuteBirthdays).ToList(),
+            "Muted" => list.Where(p => p.MuteBirthdays).ToList(),
+            _ => list
+        };
 
         var prevId = SelectedPerson?.Id;
         PeopleList.Clear();
@@ -509,10 +711,93 @@ public partial class MainViewModel : ObservableObject
             .OrderBy(e => e.StartAtUtc).ToList();
         var tks = await db.TodoTasks.AsNoTracking().OrderBy(t => t.IsCompleted).ThenBy(t => t.DueDate).ToListAsync();
 
+        var prevTaskId = SelectedTask?.Id;
         EventsList.Clear();
         foreach (var e in evs) EventsList.Add(e);
         TasksList.Clear();
         foreach (var t in tks) TasksList.Add(t);
+
+        if (prevTaskId.HasValue)
+        {
+            SelectedTask = TasksList.FirstOrDefault(t => t.Id == prevTaskId.Value);
+        }
+
+        RebuildFilteredTasks();
+        RebuildCalendarGrid();
+    }
+
+    private void RebuildFilteredTasks()
+    {
+        IEnumerable<TodoTask> query = TasksList;
+        query = TasksFilterMode switch
+        {
+            "Pending" => query.Where(t => !t.IsCompleted),
+            "Completed" => query.Where(t => t.IsCompleted),
+            _ => query
+        };
+
+        FilteredTasksList.Clear();
+        foreach (var t in query) FilteredTasksList.Add(t);
+    }
+
+    private void RebuildCalendarGrid()
+    {
+        if (CalendarDisplayYear <= 0 || CalendarDisplayMonth <= 0)
+        {
+            var now = DateOnly.FromDateTime(_timeProvider.GetLocalNow().DateTime);
+            CalendarDisplayYear = now.Year;
+            CalendarDisplayMonth = now.Month;
+            if (SelectedCalendarDate == default) SelectedCalendarDate = now;
+        }
+
+        var today = DateOnly.FromDateTime(_timeProvider.GetLocalNow().DateTime);
+        var firstOfMonth = new DateOnly(CalendarDisplayYear, CalendarDisplayMonth, 1);
+        var monthName = DomainPrimitives.PtBrCulture.DateTimeFormat.GetMonthName(CalendarDisplayMonth);
+        if (!string.IsNullOrEmpty(monthName))
+        {
+            monthName = char.ToUpper(monthName[0], DomainPrimitives.PtBrCulture) + monthName[1..];
+        }
+        CalendarMonthTitle = $"{monthName} de {CalendarDisplayYear}";
+
+        var firstDayOfWeek = Settings.FirstDayOfWeek;
+        var offset = ((int)firstOfMonth.DayOfWeek - (int)firstDayOfWeek + 7) % 7;
+        var gridStart = firstOfMonth.AddDays(-offset);
+
+        var eventsByDate = EventsList
+            .GroupBy(e => e.IsAllDay && e.AllDayStartDate.HasValue
+                ? e.AllDayStartDate.Value
+                : DateOnly.FromDateTime(e.StartAtUtc.ToLocalTime().DateTime))
+            .ToDictionary(g => g.Key, g => g.OrderBy(x => x.StartAtUtc).ToList());
+
+        CalendarDays.Clear();
+        for (var i = 0; i < 42; i++)
+        {
+            var d = gridStart.AddDays(i);
+            eventsByDate.TryGetValue(d, out var dayEvents);
+            dayEvents ??= [];
+            var overflow = Math.Max(0, dayEvents.Count - 2);
+            CalendarDays.Add(new CalendarDayCell(
+                d,
+                d.Day.ToString(CultureInfo.InvariantCulture),
+                d.Month == CalendarDisplayMonth && d.Year == CalendarDisplayYear,
+                d == today,
+                d == SelectedCalendarDate,
+                dayEvents,
+                overflow));
+        }
+
+        SelectedDayEvents.Clear();
+        if (eventsByDate.TryGetValue(SelectedCalendarDate, out var selectedList))
+        {
+            foreach (var ev in selectedList) SelectedDayEvents.Add(ev);
+        }
+
+        var selDayName = DomainPrimitives.PtBrCulture.DateTimeFormat.GetDayName(SelectedCalendarDate.DayOfWeek);
+        if (!string.IsNullOrEmpty(selDayName))
+        {
+            selDayName = char.ToUpper(selDayName[0], DomainPrimitives.PtBrCulture) + selDayName[1..];
+        }
+        SelectedCalendarDateLabel = $"{selDayName}, {SelectedCalendarDate:dd/MM/yyyy}";
     }
 
     public async Task AddQuickTaskAsync(string title, DateOnly? dueDate)
@@ -547,10 +832,43 @@ public partial class MainViewModel : ObservableObject
         ExpectedIncomeDisplay = DomainPrimitives.FormatBrl(report.ExpectedIncomeCents);
         ObligationsDisplay = DomainPrimitives.FormatBrl(report.TotalObligationsCents);
         ProjectedEndDisplay = DomainPrimitives.FormatBrl(report.ProjectedEndBalanceCents);
+        FinanceLowestBalanceDisplay = DomainPrimitives.FormatBrl(report.LowestProjectedBalanceCents);
         HasInsufficiencyWarning = report.FirstInsufficientDate.HasValue;
         InsufficiencyWarning = report.FirstInsufficientDate.HasValue
             ? $"Alerta de caixa: saldo insuficiente previsto em {report.FirstInsufficientDate.Value:dd/MM/yyyy} (déficit de {DomainPrimitives.FormatBrl(report.FirstInsufficientDeficitCents)})."
-            : "Fluxo de caixa equilibrado: nenhuma insuficiência projetada neste período.";
+            : "Fluxo de caixa equilibrado neste período.";
+
+        FinanceCoverageSummary = report.FirstInsufficientDate.HasValue
+            ? $"Risco de descoberto em {report.FirstInsufficientDate.Value:dd/MM/yyyy} (faltam {DomainPrimitives.FormatBrl(report.FirstInsufficientDeficitCents)})"
+            : report.TotalObligationsCents > 0
+                ? $"Cobertura integral: menor saldo projetado no mês será de {DomainPrimitives.FormatBrl(report.LowestProjectedBalanceCents)}"
+                : "Sem vencimentos previstos neste mês.";
+
+        FinanceDailyBars.Clear();
+        var maxVol = report.DailyTimeline.Count == 0
+            ? 1L
+            : Math.Max(1L, report.DailyTimeline.Max(d => Math.Max(d.OutflowCents, d.InflowCents)));
+        HasFinanceActivityInMonth = report.DailyTimeline.Any(d => d.OutflowCents > 0 || d.InflowCents > 0);
+
+        foreach (var pt in report.DailyTimeline)
+        {
+            var outH = pt.OutflowCents > 0 ? Math.Max(6.0, (double)pt.OutflowCents / maxVol * 64.0) : 0.0;
+            var inH = pt.InflowCents > 0 ? Math.Max(6.0, (double)pt.InflowCents / maxVol * 64.0) : 0.0;
+            var tip = $"Dia {pt.Date:dd/MM/yyyy}\nEntradas: {DomainPrimitives.FormatBrl(pt.InflowCents)}\nObrigações: {DomainPrimitives.FormatBrl(pt.OutflowCents)}\nSaldo projetado: {DomainPrimitives.FormatBrl(pt.RunningBalanceCents)}";
+            FinanceDailyBars.Add(new FinanceCashFlowDayBar(
+                pt.Date,
+                pt.DayNumber.ToString("D2", CultureInfo.InvariantCulture),
+                pt.OutflowCents,
+                pt.InflowCents,
+                pt.RunningBalanceCents,
+                outH,
+                inH,
+                pt.IsDeficit,
+                pt.OutflowCents > 0 || pt.InflowCents > 0,
+                pt.OutflowCents > 0,
+                pt.InflowCents > 0,
+                tip));
+        }
 
         FinanceGroups.Clear();
         foreach (var g in report.GroupedByCollector) FinanceGroups.Add(g);
@@ -605,6 +923,10 @@ public partial class MainViewModel : ObservableObject
 
         var prevId = SelectedNote?.Id;
         var notes = await _notesService.SearchAsync(NotesSearch);
+        if (SelectedNoteGroupFilterId.HasValue)
+        {
+            notes = notes.Where(n => n.GroupId == SelectedNoteGroupFilterId.Value).ToList();
+        }
         NotesList.Clear();
         foreach (var n in notes) NotesList.Add(n);
         if (prevId.HasValue)
@@ -650,6 +972,7 @@ public partial class MainViewModel : ObservableObject
     {
         using var db = _vaultSession.CreateDbContext();
         Settings = await db.Settings.AsNoTracking().FirstOrDefaultAsync() ?? new VaultSettings();
+        SelectedTodayHorizonDays = Settings.TodayHorizonDays switch { 15 => 15, 30 => 30, _ => 7 };
         var accs = await db.ConnectedAccounts.AsNoTracking().ToListAsync();
         ConnectedAccounts.Clear();
         foreach (var a in accs) ConnectedAccounts.Add(a);
@@ -683,18 +1006,31 @@ public partial class MainViewModel : ObservableObject
             existing.WindowsNotificationsEnabled = updated.WindowsNotificationsEnabled;
             existing.GenericExternalNotifications = updated.GenericExternalNotifications;
             existing.FloatingBannerEnabled = updated.FloatingBannerEnabled;
+            existing.TodayHorizonDays = updated.TodayHorizonDays;
             existing.BackupDirectory = updated.BackupDirectory;
         }
         await db.SaveChangesAsync();
         Settings = updated;
-        StatusMessage = "Configuracoes salvas.";
+        SelectedTodayHorizonDays = updated.TodayHorizonDays switch { 15 => 15, 30 => 30, _ => 7 };
+        StatusMessage = "Configurações salvas.";
     }
 
+    [RelayCommand]
     public async Task<Result<string>> CreateBackupAsync()
     {
-        var res = await _vaultSession.CreateEncryptedBackupAsync(Settings.BackupDirectory);
-        StatusMessage = res.IsSuccess ? $"Backup criado em: {res.Value}" : res.ErrorMessage;
-        return res;
+        if (IsCreatingBackup) return Result<string>.Fail("Backup já está em andamento.");
+        IsCreatingBackup = true;
+        StatusMessage = "Gerando backup criptografado...";
+        try
+        {
+            var res = await _vaultSession.CreateEncryptedBackupAsync(Settings.BackupDirectory);
+            StatusMessage = res.IsSuccess ? $"Backup criado em: {res.Value}" : res.ErrorMessage;
+            return res;
+        }
+        finally
+        {
+            IsCreatingBackup = false;
+        }
     }
 
     public async Task<string> ImportMetaFileAsync(string filePath)
@@ -711,7 +1047,7 @@ public partial class MainViewModel : ObservableObject
         }
 
         await LoadPeopleAsync();
-        var msg = $"Importacao '{summary.FormatName}': {created} novos, {summary.ExistingLinkCount} existentes, {summary.PossibleDuplicateCount} para revisao.";
+        var msg = $"Importação '{summary.FormatName}': {created} novos, {summary.ExistingLinkCount} existentes, {summary.PossibleDuplicateCount} para revisão.";
         StatusMessage = msg;
         return msg;
     }

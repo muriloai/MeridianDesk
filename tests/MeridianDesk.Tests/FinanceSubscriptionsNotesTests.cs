@@ -160,7 +160,7 @@ public sealed class FinanceSubscriptionsNotesTests
 
             var (csv, json) = await fin.ExportPeriodAsync(2026, 12);
             Assert.Contains("Nubank", csv);
-            Assert.Contains("legiveis", json);
+            Assert.Contains("legíveis", json);
         }
         finally
         {

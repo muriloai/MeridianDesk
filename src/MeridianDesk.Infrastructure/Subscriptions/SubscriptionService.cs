@@ -61,10 +61,10 @@ public sealed class SubscriptionService(IVaultSession vaultSession, FinanceServi
     {
         using var db = vaultSession.CreateDbContext();
         var sub = await db.Subscriptions.FirstOrDefaultAsync(s => s.Id == subscriptionId, cancellationToken);
-        if (sub is null) return Result.Fail("Assinatura nao encontrada.");
+        if (sub is null) return Result.Fail("Assinatura não encontrada.");
         if (!sub.IsPaidBySelf)
         {
-            return Result.Fail("Assinaturas pagas por terceiros geram apenas lembrete e nao entram na sua projecao financeira.");
+            return Result.Fail("Assinaturas pagas por terceiros geram apenas lembrete e não entram na sua projeção financeira.");
         }
 
         if (existingPurchaseId.HasValue)

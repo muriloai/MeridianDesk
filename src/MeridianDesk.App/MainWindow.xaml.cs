@@ -2,8 +2,8 @@
 using System.Diagnostics;
 using System.IO;
 using System.Windows;
+using System.Windows.Input;
 using MeridianDesk.App.ViewModels;
-using MeridianDesk.Core.Finance;
 using MeridianDesk.Infrastructure.Finance;
 
 namespace MeridianDesk.App;
@@ -31,6 +31,15 @@ public partial class MainWindow : Window
         _vm.PropertyChanged += OnVmPropertyChanged;
         UpdateLockPanels();
         UpdateActiveSection();
+    }
+
+    private void OnWindowPreviewKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
+    {
+        if (e.Key == Key.Escape && _vm.IsModalOpen)
+        {
+            _vm.CloseModal();
+            e.Handled = true;
+        }
     }
 
     protected override void OnClosing(CancelEventArgs e)
@@ -137,7 +146,7 @@ public partial class MainWindow : Window
         if (!string.IsNullOrWhiteSpace(_vm.PendingRecoveryKey))
         {
             System.Windows.Clipboard.SetText(_vm.PendingRecoveryKey);
-            _vm.StatusMessage = "Chave de recuperacao copiada para a area de transferencia.";
+            _vm.StatusMessage = "Chave de recuperação copiada para a área de transferência.";
         }
     }
 
@@ -173,6 +182,7 @@ public partial class MainWindow : Window
 
     private async void OnTodayAttentionKpiClick(object sender, RoutedEventArgs e)
     {
+        _vm.ShowPeriodOverviewTab = false;
         if (_vm.TodayItems.Count == 1)
         {
             await _vm.OpenTodayItemAsync(_vm.TodayItems[0]);
@@ -183,8 +193,8 @@ public partial class MainWindow : Window
 
     private void OnTodayWeekKpiClick(object sender, RoutedEventArgs e)
     {
-        _vm.ShowWeekView = true;
-        Dispatcher.BeginInvoke(() => WeekItemsCard?.BringIntoView(), System.Windows.Threading.DispatcherPriority.Loaded);
+        _vm.ShowPeriodOverviewTab = true;
+        Dispatcher.BeginInvoke(() => TodayPeriodItemsCard?.BringIntoView(), System.Windows.Threading.DispatcherPriority.Loaded);
     }
 
     private void OnOpenVaultFolderClick(object sender, RoutedEventArgs e)
@@ -204,52 +214,19 @@ public partial class MainWindow : Window
         }
     }
 
-    private async void OnQuickNewPersonNavClick(object sender, RoutedEventArgs e)
-    {
-        await _vm.NavigateAsync(AppSection.People);
-        QuickPersonNameBox.Focus();
-    }
+    private void OnQuickNewPersonNavClick(object sender, RoutedEventArgs e) => _vm.OpenNewPersonModal();
 
-    private async void OnQuickNewTaskNavClick(object sender, RoutedEventArgs e)
-    {
-        await _vm.NavigateAsync(AppSection.Schedule);
-        QuickTaskTitleBox.Focus();
-    }
+    private void OnQuickNewTaskNavClick(object sender, RoutedEventArgs e) => _vm.OpenNewTaskModal();
 
-    private async void OnQuickNewPurchaseNavClick(object sender, RoutedEventArgs e)
-    {
-        await _vm.NavigateAsync(AppSection.Finance);
-        PurchaseDescBox.Focus();
-    }
+    private async void OnQuickNewPurchaseNavClick(object sender, RoutedEventArgs e) => await _vm.OpenNewPurchaseModalAsync();
 
-    private async void OnQuickNewNoteNavClick(object sender, RoutedEventArgs e)
-    {
-        await _vm.NavigateAsync(AppSection.Notes);
-        NewNoteTitleBox.Focus();
-    }
+    private async void OnQuickNewNoteNavClick(object sender, RoutedEventArgs e) => await _vm.OpenNewNoteModalAsync();
 
     private async void OnSearchPeopleClick(object sender, RoutedEventArgs e) => await _vm.LoadPeopleAsync();
 
-    private async void OnAddQuickPersonClick(object sender, RoutedEventArgs e)
-    {
-        int? day = null;
-        int? month = null;
-        var parts = QuickPersonBdayBox.Text.Split('/', StringSplitOptions.RemoveEmptyEntries);
-        if (parts.Length == 2 && int.TryParse(parts[0], out var d) && int.TryParse(parts[1], out var m) && d is >= 1 and <= 31 && m is >= 1 and <= 12)
-        {
-            day = d;
-            month = m;
-        }
-
-        await _vm.AddQuickPersonAsync(QuickPersonNameBox.Text, QuickPersonPhoneBox.Text, day, month);
-        QuickPersonNameBox.Clear();
-        QuickPersonPhoneBox.Clear();
-        QuickPersonBdayBox.Clear();
-    }
-
     private async void OnImportMetaClick(object sender, RoutedEventArgs e)
     {
-        var dialog = new Microsoft.Win32.OpenFileDialog { Filter = "Exportacao Meta (*.json;*.zip)|*.json;*.zip" };
+        var dialog = new Microsoft.Win32.OpenFileDialog { Filter = "Exportação Meta (*.json;*.zip)|*.json;*.zip" };
         if (dialog.ShowDialog() == true)
         {
             await _vm.EvaluateMetaImportForReviewAsync(dialog.FileName);
@@ -270,56 +247,6 @@ public partial class MainWindow : Window
         Process.Start(new ProcessStartInfo { FileName = res.Value!.ToString(), UseShellExecute = true });
     }
 
-    private async void OnAddQuickTaskClick(object sender, RoutedEventArgs e)
-    {
-        await _vm.AddQuickTaskAsync(QuickTaskTitleBox.Text, DateOnly.FromDateTime(DateTime.Today));
-        QuickTaskTitleBox.Clear();
-    }
-
-    private async void OnAddQuickEventClick(object sender, RoutedEventArgs e)
-    {
-        await _vm.AddEventAsync(QuickTaskTitleBox.Text, DateOnly.FromDateTime(DateTime.Today), new TimeOnly(9, 0), isAllDay: false);
-        QuickTaskTitleBox.Clear();
-    }
-
-    private async void OnAddPaymentAccountClick(object sender, RoutedEventArgs e)
-    {
-        _ = int.TryParse(AccountDueDayBox.Text, out var due);
-        _ = int.TryParse(AccountClosingOffsetBox.Text, out var offset);
-        await _vm.AddPaymentAccountAsync(
-            AccountNameBox.Text, PaymentAccountKind.CreditCard,
-            due <= 0 ? 10 : due, ClosingRuleKind.DaysBeforeDueDate, offset <= 0 ? 7 : offset,
-            ClosingDayPurchaseRule.NextCycle);
-        AccountNameBox.Clear();
-    }
-
-    private async void OnSetBalanceClick(object sender, RoutedEventArgs e)
-    {
-        if (MainViewModel.TryParseBrlToCents(InitialBalanceBox.Text, out var cents))
-        {
-            await _vm.SetInitialBalanceAsync(cents, DateOnly.FromDateTime(DateTime.Today));
-            InitialBalanceBox.Clear();
-        }
-        else
-        {
-            _vm.StatusMessage = "Valor de saldo invalido.";
-        }
-    }
-
-    private async void OnAddExpectedIncomeClick(object sender, RoutedEventArgs e)
-    {
-        if (MainViewModel.TryParseBrlToCents(ExpectedIncomeAmountBox.Text, out var cents))
-        {
-            await _vm.AddExpectedIncomeAsync(ExpectedIncomeDescBox.Text, cents, DateOnly.FromDateTime(DateTime.Today));
-            ExpectedIncomeDescBox.Clear();
-            ExpectedIncomeAmountBox.Clear();
-        }
-        else
-        {
-            _vm.StatusMessage = "Valor de recebimento invalido.";
-        }
-    }
-
     private async void OnChangePasswordClick(object sender, RoutedEventArgs e)
     {
         var current = CurrentPwdBox.Password;
@@ -327,37 +254,6 @@ public partial class MainWindow : Window
         CurrentPwdBox.Clear();
         NewPwdBox.Clear();
         await _vm.ChangePasswordAsync(current, next);
-    }
-
-    private void OnPreviewPurchaseClick(object sender, RoutedEventArgs e)
-    {
-        if (PurchaseAccountCombo.SelectedItem is not PaymentAccount acc ||
-            !MainViewModel.TryParseBrlToCents(PurchaseAmountBox.Text, out var cents))
-        {
-            _vm.StatusMessage = "Selecione a conta e informe um valor valido.";
-            return;
-        }
-
-        _ = int.TryParse(PurchaseInstallmentsBox.Text, out var inst);
-        var modality = inst > 1 ? PurchaseModality.Installments : PurchaseModality.CashOrSingle;
-        _vm.UpdatePurchasePreview(cents, DateOnly.FromDateTime(DateTime.Today), acc.Id, modality, Math.Max(1, inst));
-    }
-
-    private async void OnAddPurchaseClick(object sender, RoutedEventArgs e)
-    {
-        if (PurchaseAccountCombo.SelectedItem is not PaymentAccount acc ||
-            !MainViewModel.TryParseBrlToCents(PurchaseAmountBox.Text, out var cents))
-        {
-            _vm.StatusMessage = "Selecione a conta e informe um valor valido.";
-            return;
-        }
-
-        _ = int.TryParse(PurchaseInstallmentsBox.Text, out var inst);
-        var modality = inst > 1 ? PurchaseModality.Installments : PurchaseModality.CashOrSingle;
-        await _vm.AddPurchaseAsync(PurchaseDescBox.Text, cents, DateOnly.FromDateTime(DateTime.Today), PurchaseVendorBox.Text, acc.Id, modality, Math.Max(1, inst));
-        PurchaseDescBox.Clear();
-        PurchaseAmountBox.Clear();
-        PurchaseVendorBox.Clear();
     }
 
     private async void OnExportFinanceClick(object sender, RoutedEventArgs e)
@@ -373,28 +269,8 @@ public partial class MainWindow : Window
             var (csv, json) = await _financeService.ExportPeriodAsync(_vm.SelectedFinanceYear, _vm.SelectedFinanceMonth);
             await File.WriteAllTextAsync(dialog.FileName, csv);
             await File.WriteAllTextAsync(Path.ChangeExtension(dialog.FileName, ".json"), json);
-            _vm.StatusMessage = "Exportacoes CSV e JSON gravadas (contem dados legiveis).";
+            _vm.StatusMessage = "Exportações CSV e JSON gravadas (contém dados legíveis).";
         }
-    }
-
-    private async void OnAddSubscriptionClick(object sender, RoutedEventArgs e)
-    {
-        MainViewModel.TryParseBrlToCents(SubAmountBox.Text, out var cents);
-        await _vm.AddSubscriptionAsync(SubServiceBox.Text, SubPaidByBox.Text, SubSelfCheck.IsChecked == true, cents, DateOnly.FromDateTime(DateTime.Today.AddMonths(1)));
-        SubServiceBox.Clear();
-    }
-
-    private async void OnAddNoteGroupClick(object sender, RoutedEventArgs e)
-    {
-        await _vm.AddNoteGroupAsync(NoteGroupNameBox.Text);
-        NoteGroupNameBox.Clear();
-    }
-
-    private async void OnAddNoteClick(object sender, RoutedEventArgs e)
-    {
-        var groupId = (NewNoteGroupCombo.SelectedItem as MeridianDesk.Core.Notes.NoteGroup)?.Id;
-        await _vm.AddNoteAsync(NewNoteTitleBox.Text, "", groupId);
-        NewNoteTitleBox.Clear();
     }
 
     private async void OnMoveNoteToGroupClick(object sender, RoutedEventArgs e)

@@ -159,7 +159,7 @@ public sealed class GoogleRestSyncAdapter(HttpClient httpClient) : IGoogleSyncPo
                 var id = item.GetProperty("id").GetString() ?? "";
                 var etag = item.TryGetProperty("etag", out var et) ? et.GetString() ?? "" : "";
                 var status = item.TryGetProperty("status", out var st) ? st.GetString() : "confirmed";
-                var title = item.TryGetProperty("summary", out var sm) ? sm.GetString() ?? "(Sem titulo)" : "(Sem titulo)";
+                var title = item.TryGetProperty("summary", out var sm) ? sm.GetString() ?? "(Sem título)" : "(Sem título)";
                 var desc = item.TryGetProperty("description", out var ds) ? ds.GetString() : null;
                 var loc = item.TryGetProperty("location", out var lc) ? lc.GetString() : null;
                 var recId = item.TryGetProperty("recurringEventId", out var rc) ? rc.GetString() : null;
@@ -293,7 +293,7 @@ public sealed class GoogleRestSyncAdapter(HttpClient httpClient) : IGoogleSyncPo
             {
                 var id = item.GetProperty("id").GetString() ?? "";
                 var etag = item.TryGetProperty("etag", out var et) ? et.GetString() ?? "" : "";
-                var title = item.TryGetProperty("title", out var t) ? t.GetString() ?? "(Sem titulo)" : "(Sem titulo)";
+                var title = item.TryGetProperty("title", out var t) ? t.GetString() ?? "(Sem título)" : "(Sem título)";
                 var notes = item.TryGetProperty("notes", out var n) ? n.GetString() : null;
                 var status = item.TryGetProperty("status", out var s) ? s.GetString() : "needsAction";
                 DateOnly? due = null;

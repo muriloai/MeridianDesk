@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using System.Text.Encodings.Web;
 using System.Text.Json;
 using MeridianDesk.Core.Common;
 using MeridianDesk.Core.Finance;
@@ -7,6 +8,14 @@ using MeridianDesk.Infrastructure.Vault;
 using Microsoft.EntityFrameworkCore;
 
 namespace MeridianDesk.Infrastructure.Finance;
+
+public sealed record DailyCashFlowPoint(
+    DateOnly Date,
+    int DayNumber,
+    long OutflowCents,
+    long InflowCents,
+    long RunningBalanceCents,
+    bool IsDeficit);
 
 public sealed record AccountGroupSummary(
     Guid PaymentAccountId,
@@ -23,10 +32,12 @@ public sealed record MonthlyProjectionReport(
     long ExpectedIncomeCents,
     long TotalObligationsCents,
     long ProjectedEndBalanceCents,
+    long LowestProjectedBalanceCents,
     DateOnly? FirstInsufficientDate,
     long FirstInsufficientDeficitCents,
     bool IncludedExpectedIncomes,
-    IReadOnlyList<AccountGroupSummary> GroupedByCollector);
+    IReadOnlyList<AccountGroupSummary> GroupedByCollector,
+    IReadOnlyList<DailyCashFlowPoint> DailyTimeline);
 
 public sealed class FinanceService(IVaultSession vaultSession, TimeProvider timeProvider)
 {
@@ -49,7 +60,7 @@ public sealed class FinanceService(IVaultSession vaultSession, TimeProvider time
         using var tx = await db.Database.BeginTransactionAsync(cancellationToken);
 
         var account = await db.PaymentAccounts.FirstOrDefaultAsync(a => a.Id == paymentAccountId, cancellationToken)
-            ?? throw new InvalidOperationException("Conta ou meio de cobranca nao encontrado.");
+            ?? throw new InvalidOperationException("Conta ou meio de cobrança não encontrado.");
 
         account.LastUsedAtUtc = now;
 
@@ -86,7 +97,7 @@ public sealed class FinanceService(IVaultSession vaultSession, TimeProvider time
     {
         using var db = vaultSession.CreateDbContext();
         var ob = await db.FinancialObligations.FirstOrDefaultAsync(o => o.Id == obligationId, cancellationToken);
-        if (ob is null) return Result.Fail("Obrigacao nao encontrada.");
+        if (ob is null) return Result.Fail("Obrigação não encontrada.");
 
         ob.DueDate = newDueDate;
         ob.InvoiceReferenceMonth = new DateOnly(newDueDate.Year, newDueDate.Month, 1);
@@ -110,10 +121,10 @@ public sealed class FinanceService(IVaultSession vaultSession, TimeProvider time
         using var tx = await db.Database.BeginTransactionAsync(cancellationToken);
 
         var ob = await db.FinancialObligations.FirstOrDefaultAsync(o => o.Id == obligationId, cancellationToken);
-        if (ob is null) return Result.Fail("Obrigacao nao encontrada.");
+        if (ob is null) return Result.Fail("Obrigação não encontrada.");
         if (paidAmountCents > ob.RemainingCents)
         {
-            return Result.Fail("O valor informado excede o saldo em aberto desta obrigacao.");
+            return Result.Fail("O valor informado excede o saldo em aberto desta obrigação.");
         }
 
         ob.PaidAmountCents += paidAmountCents;
@@ -150,7 +161,7 @@ public sealed class FinanceService(IVaultSession vaultSession, TimeProvider time
             .ThenBy(o => o.InstallmentNumber)
             .ToListAsync(cancellationToken);
 
-        if (obligations.Count == 0) return Result.Fail("Nenhuma obrigacao selecionada.");
+        if (obligations.Count == 0) return Result.Fail("Nenhuma obrigação selecionada.");
 
         var batchId = Guid.NewGuid();
         var remainingToApply = totalPaymentCents;
@@ -196,7 +207,7 @@ public sealed class FinanceService(IVaultSession vaultSession, TimeProvider time
         using var tx = await db.Database.BeginTransactionAsync(cancellationToken);
 
         var income = await db.ExpectedIncomes.FirstOrDefaultAsync(i => i.Id == expectedIncomeId, cancellationToken);
-        if (income is null) return Result.Fail("Recebimento esperado nao encontrado.");
+        if (income is null) return Result.Fail("Recebimento esperado não encontrado.");
 
         income.ReceivedAmountCents += receivedAmountCents;
         db.SettlementEntries.Add(new SettlementEntry
@@ -265,29 +276,41 @@ public sealed class FinanceService(IVaultSession vaultSession, TimeProvider time
         var expectedIncomeTotal = includeExpectedIncomes ? periodExpectedIncomes.Sum(i => i.RemainingCents) : 0;
         var totalObligationsRemaining = periodObligations.Sum(o => o.RemainingCents);
 
-        // Daily cash-flow simulation to find the very first date of insufficiency
+        // Daily cash-flow simulation to find insufficiency dates and build daily chart series
         var runningBalance = availableBalance;
+        var lowestBalance = availableBalance;
         DateOnly? firstInsufficientDate = null;
         long firstDeficit = 0;
+        var dailyTimeline = new List<DailyCashFlowPoint>(periodEnd.Day);
 
         for (var day = periodStart; day <= periodEnd; day = day.AddDays(1))
         {
-            if (includeExpectedIncomes)
-            {
-                runningBalance += periodExpectedIncomes
-                    .Where(i => i.ExpectedDate == day)
-                    .Sum(i => i.RemainingCents);
-            }
+            var inflow = includeExpectedIncomes
+                ? periodExpectedIncomes.Where(i => i.ExpectedDate == day).Sum(i => i.RemainingCents)
+                : 0L;
+            var outflow = periodObligations.Where(o => o.DueDate == day).Sum(o => o.RemainingCents);
 
-            runningBalance -= periodObligations
-                .Where(o => o.DueDate == day)
-                .Sum(o => o.RemainingCents);
+            runningBalance += inflow;
+            runningBalance -= outflow;
+
+            if (runningBalance < lowestBalance)
+            {
+                lowestBalance = runningBalance;
+            }
 
             if (runningBalance < 0 && firstInsufficientDate is null)
             {
                 firstInsufficientDate = day;
                 firstDeficit = Math.Abs(runningBalance);
             }
+
+            dailyTimeline.Add(new DailyCashFlowPoint(
+                day,
+                day.Day,
+                outflow,
+                inflow,
+                runningBalance,
+                runningBalance < 0));
         }
 
         var grouped = periodObligations
@@ -313,10 +336,12 @@ public sealed class FinanceService(IVaultSession vaultSession, TimeProvider time
             expectedIncomeTotal,
             totalObligationsRemaining,
             runningBalance,
+            lowestBalance,
             firstInsufficientDate,
             firstDeficit,
             includeExpectedIncomes,
-            grouped);
+            grouped,
+            dailyTimeline);
     }
 
     public async Task<(string Csv, string Json)> ExportPeriodAsync(
@@ -326,8 +351,8 @@ public sealed class FinanceService(IVaultSession vaultSession, TimeProvider time
     {
         var report = await BuildMonthlyProjectionAsync(year, month, includeExpectedIncomes: true, cancellationToken: cancellationToken);
         var sb = new StringBuilder();
-        sb.AppendLine("Aviso: este arquivo contem dados financeiros legiveis fora do cofre.");
-        sb.AppendLine("Conta;Descricao;Fornecedor;Vencimento;ValorBRL;PagoBRL;EmAbertoBRL");
+        sb.AppendLine("Aviso: este arquivo contém dados financeiros legíveis fora do cofre.");
+        sb.AppendLine("Conta;Descrição;Fornecedor;Vencimento;ValorBRL;PagoBRL;EmAbertoBRL");
 
         foreach (var group in report.GroupedByCollector)
         {
@@ -342,7 +367,7 @@ public sealed class FinanceService(IVaultSession vaultSession, TimeProvider time
 
         var json = JsonSerializer.Serialize(new
         {
-            Warning = "Exportacao com dados legiveis fora do cofre.",
+            Warning = "Exportação com dados legíveis fora do cofre.",
             report.Year,
             report.Month,
             report.AvailableBalanceCents,
@@ -350,7 +375,11 @@ public sealed class FinanceService(IVaultSession vaultSession, TimeProvider time
             report.FirstInsufficientDate,
             report.FirstInsufficientDeficitCents,
             Groups = report.GroupedByCollector
-        }, new JsonSerializerOptions { WriteIndented = true });
+        }, new JsonSerializerOptions
+        {
+            WriteIndented = true,
+            Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping
+        });
 
         return (sb.ToString(), json);
     }

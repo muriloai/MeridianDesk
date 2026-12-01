@@ -19,7 +19,7 @@ public partial class FloatingBannerWindow : Window
 
         TitleText.Text = genericMode ? "Meridian Desk" : alert.Title;
         BodyText.Text = genericMode
-            ? "Voce tem um aviso pendente. Clique para abrir."
+            ? "Você tem um aviso pendente. Clique para abrir."
             : (alert.Subtitle ?? alert.Title);
 
         var workArea = SystemParameters.WorkArea;

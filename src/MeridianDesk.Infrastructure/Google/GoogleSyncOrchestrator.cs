@@ -110,7 +110,7 @@ public sealed class GoogleSyncOrchestrator(
         var account = await db.ConnectedAccounts.FirstOrDefaultAsync(a => a.Id == accountId, cancellationToken);
         if (account is null)
         {
-            return new AccountSyncReport(accountId, "", 0, 0, 0, 0, 0, AccountStatus.Revoked, "Conta nao encontrada.");
+            return new AccountSyncReport(accountId, "", 0, 0, 0, 0, 0, AccountStatus.Revoked, "Conta não encontrada.");
         }
 
         var outboxCount = 0;
@@ -280,7 +280,7 @@ public sealed class GoogleSyncOrchestrator(
         catch (HttpRequestException ex) when (ex.StatusCode == (HttpStatusCode)429)
         {
             account.Status = AccountStatus.RateLimited;
-            account.LastError = "Limite de requisicoes da API Google atingido para esta conta.";
+            account.LastError = "Limite de requisições da API Google atingido para esta conta.";
             await db.SaveChangesAsync(cancellationToken);
             return new AccountSyncReport(
                 account.Id, account.Email, outboxCount, contactsCount, eventsCount, tasksCount, conflicts,
@@ -506,7 +506,7 @@ public sealed class GoogleSyncOrchestrator(
         if (prov.SyncState == SyncState.Pending && !string.Equals(prov.RemoteETag, remote.ETag, StringComparison.Ordinal))
         {
             prov.SyncState = SyncState.NeedsAttention;
-            prov.ConflictSummary = $"Alteracao simultanea no Google ({remote.FullName}). Edicao local preservada.";
+            prov.ConflictSummary = $"Alteração simultânea no Google ({remote.FullName}). Edição local preservada.";
             return true;
         }
 
