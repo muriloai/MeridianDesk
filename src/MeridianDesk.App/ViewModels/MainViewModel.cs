@@ -244,15 +244,23 @@ public partial class MainViewModel : ObservableObject
     [ObservableProperty] private NoteGroup? _selectedNoteFilterGroup;
 
     // Alerts & Settings
+    private string? _pendingGoogleOAuthClientId;
+    private string? _pendingGoogleOAuthClientSecret;
+    public event EventHandler? GoogleOAuthDraftCleared;
+
     [ObservableProperty] private int _activeAlertsCount;
     [ObservableProperty] private string _activeAlertsBadge = string.Empty;
     [ObservableProperty] private bool _showAlertHistory;
     [ObservableProperty] private bool _isCreatingBackup;
     [ObservableProperty] private bool _isSyncingGoogle;
     [ObservableProperty] private int _selectedTodayHorizonDays = 7;
+    [ObservableProperty] private bool _hasSavedGoogleOAuthCredentials;
+    [ObservableProperty] private bool _hasPendingGoogleOAuthDraft;
+    [ObservableProperty] private bool _isGoogleOAuthDraftFromJson;
+    [ObservableProperty] private string _googleOAuthDraftSummaryText = string.Empty;
     [ObservableProperty] private bool _isGoogleOAuthConfigured;
     [ObservableProperty] private bool _isGoogleOAuthPanelExpanded;
-    [ObservableProperty] private string _googleOAuthStatusText = "Client ID pendente";
+    [ObservableProperty] private string _googleOAuthStatusText = "Credencial OAuth pendente";
     [ObservableProperty] private bool _connectGoogleScopeContacts = true;
     [ObservableProperty] private bool _connectGoogleScopeCalendar = true;
     [ObservableProperty] private bool _connectGoogleScopeTasks = true;
@@ -345,8 +353,35 @@ public partial class MainViewModel : ObservableObject
     }
 
     [RelayCommand]
+    public void RequestLock()
+    {
+        if (!IsLocked && HasPendingGoogleOAuthDraft)
+        {
+            OpenConfirmActionModal(
+                "Descartar credencial não conectada?",
+                "Você preencheu ou importou uma credencial OAuth que ainda não foi conectada.",
+                [
+                    "A credencial só é salva automaticamente após concluir 'Conectar Google' com sucesso.",
+                    "Ao bloquear o cofre agora, os dados preenchidos e não conectados serão descartados."
+                ],
+                "Descartar e bloquear",
+                isDanger: true,
+                () =>
+                {
+                    DiscardPendingGoogleOAuthDraft();
+                    Lock();
+                    return Task.CompletedTask;
+                });
+            return;
+        }
+
+        Lock();
+    }
+
+    [RelayCommand]
     public void Lock()
     {
+        DiscardPendingGoogleOAuthDraft();
         _vaultSession.LockUi();
         IsLocked = true;
         CloseModal();
@@ -641,6 +676,30 @@ public partial class MainViewModel : ObservableObject
     [RelayCommand]
     public async Task NavigateAsync(AppSection section)
     {
+        if (CurrentSection == AppSection.Settings && section != AppSection.Settings && HasPendingGoogleOAuthDraft)
+        {
+            OpenConfirmActionModal(
+                "Descartar credencial não conectada?",
+                "Existem dados de credencial OAuth preenchidos que ainda não foram conectados a uma conta Google.",
+                [
+                    "A credencial só é salva automaticamente após concluir 'Conectar Google' com sucesso.",
+                    "Se sair das Configurações agora, os dados preenchidos e não conectados serão descartados."
+                ],
+                "Descartar e sair",
+                isDanger: true,
+                async () =>
+                {
+                    DiscardPendingGoogleOAuthDraft();
+                    await NavigateCoreAsync(section);
+                });
+            return;
+        }
+
+        await NavigateCoreAsync(section);
+    }
+
+    private async Task NavigateCoreAsync(AppSection section)
+    {
         SelectedPerson = null;
         SelectedNote = null;
         SelectedTask = null;
@@ -877,9 +936,22 @@ public partial class MainViewModel : ObservableObject
         {
             var settings = await db.Settings.AsNoTracking().FirstOrDefaultAsync();
             var accounts = await db.ConnectedAccounts.AsNoTracking().OrderBy(a => a.Email).ToListAsync();
-            Settings = settings ?? Settings;
+            if (settings is not null)
+            {
+                HasSavedGoogleOAuthCredentials = !string.IsNullOrWhiteSpace(settings.EncryptedGoogleOAuthClientId);
+                settings.EncryptedGoogleOAuthClientId = null;
+                settings.EncryptedGoogleOAuthClientSecret = null;
+                Settings = settings;
+                RefreshGoogleOAuthStatus();
+            }
+
             ConnectedAccounts.Clear();
-            foreach (var a in accounts) ConnectedAccounts.Add(a);
+            foreach (var a in accounts)
+            {
+                a.EncryptedAccessToken = null;
+                a.EncryptedRefreshToken = null;
+                ConnectedAccounts.Add(a);
+            }
 
             var chosen = Settings.GoogleContactsAccountId.HasValue
                 ? accounts.FirstOrDefault(a => a.Id == Settings.GoogleContactsAccountId.Value && a.EnableContactsSync)
@@ -1330,11 +1402,22 @@ public partial class MainViewModel : ObservableObject
     public async Task LoadSettingsAsync()
     {
         using var db = _vaultSession.CreateDbContext();
-        Settings = await db.Settings.AsNoTracking().FirstOrDefaultAsync() ?? new VaultSettings();
+        var loadedSettings = await db.Settings.AsNoTracking().FirstOrDefaultAsync() ?? new VaultSettings();
+        HasSavedGoogleOAuthCredentials = !string.IsNullOrWhiteSpace(loadedSettings.EncryptedGoogleOAuthClientId);
+        // Nunca expor nem manter textos cifrados de credenciais OAuth no objeto Settings da UI
+        loadedSettings.EncryptedGoogleOAuthClientId = null;
+        loadedSettings.EncryptedGoogleOAuthClientSecret = null;
+        Settings = loadedSettings;
+
         SelectedTodayHorizonDays = Settings.TodayHorizonDays switch { 15 => 15, 30 => 30, _ => 7 };
         var accs = await db.ConnectedAccounts.AsNoTracking().ToListAsync();
         ConnectedAccounts.Clear();
-        foreach (var a in accs) ConnectedAccounts.Add(a);
+        foreach (var a in accs)
+        {
+            a.EncryptedAccessToken = null;
+            a.EncryptedRefreshToken = null;
+            ConnectedAccounts.Add(a);
+        }
 
         var muted = await db.People.AsNoTracking().Where(p => p.MuteBirthdays).OrderBy(p => p.FullName).ToListAsync();
         MutedPeople.Clear();
@@ -1346,10 +1429,25 @@ public partial class MainViewModel : ObservableObject
 
     private void RefreshGoogleOAuthStatus()
     {
-        var configured = !string.IsNullOrWhiteSpace(Settings.GoogleOAuthClientId)
-            || !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("MERIDIAN_GOOGLE_CLIENT_ID"));
+        var hasEnvFallback = !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("MERIDIAN_GOOGLE_CLIENT_ID"));
+        var configured = HasSavedGoogleOAuthCredentials || hasEnvFallback;
         IsGoogleOAuthConfigured = configured;
-        GoogleOAuthStatusText = configured ? "Credencial configurada" : "Client ID pendente";
+
+        if (HasPendingGoogleOAuthDraft)
+        {
+            GoogleOAuthStatusText = HasSavedGoogleOAuthCredentials
+                ? "Nova credencial preenchida · conecte para substituir"
+                : "Credencial preenchida · conecte para salvar";
+
+            GoogleOAuthDraftSummaryText = IsGoogleOAuthDraftFromJson
+                ? "Arquivo JSON carregado de forma oculta. Clique em 'Conectar Google' para validar e salvar automaticamente."
+                : "Dados preenchidos de forma oculta. Clique em 'Conectar Google' para validar e salvar automaticamente.";
+        }
+        else
+        {
+            GoogleOAuthDraftSummaryText = string.Empty;
+            GoogleOAuthStatusText = configured ? "Credencial criptografada ativa" : "Credencial OAuth pendente";
+        }
     }
 
     public async Task SaveSettingsAsync(VaultSettings updated)
@@ -1358,7 +1456,10 @@ public partial class MainViewModel : ObservableObject
         var existing = await db.Settings.FirstOrDefaultAsync();
         if (existing is null)
         {
+            updated.EncryptedGoogleOAuthClientId = null;
+            updated.EncryptedGoogleOAuthClientSecret = null;
             db.Settings.Add(updated);
+            HasSavedGoogleOAuthCredentials = false;
         }
         else
         {
@@ -1378,11 +1479,12 @@ public partial class MainViewModel : ObservableObject
             existing.FloatingBannerEnabled = updated.FloatingBannerEnabled;
             existing.TodayHorizonDays = updated.TodayHorizonDays;
             existing.BackupDirectory = updated.BackupDirectory;
-            existing.GoogleOAuthClientId = string.IsNullOrWhiteSpace(updated.GoogleOAuthClientId) ? null : updated.GoogleOAuthClientId.Trim();
-            existing.GoogleOAuthClientSecret = string.IsNullOrWhiteSpace(updated.GoogleOAuthClientSecret) ? null : updated.GoogleOAuthClientSecret.Trim();
             existing.GoogleContactsAccountId = updated.GoogleContactsAccountId;
+            HasSavedGoogleOAuthCredentials = !string.IsNullOrWhiteSpace(existing.EncryptedGoogleOAuthClientId);
         }
         await db.SaveChangesAsync();
+        updated.EncryptedGoogleOAuthClientId = null;
+        updated.EncryptedGoogleOAuthClientSecret = null;
         Settings = updated;
         SelectedTodayHorizonDays = updated.TodayHorizonDays switch { 15 => 15, 30 => 30, _ => 7 };
         RefreshGoogleOAuthStatus();

@@ -22,7 +22,9 @@ namespace MeridianDesk.Tests;
 [TestClass]
 public sealed class MainViewModelTests
 {
-    private static (MainViewModel Vm, VaultSessionService Session, string Root) CreateVm(DateTimeOffset nowUtc)
+    private static (MainViewModel Vm, VaultSessionService Session, string Root) CreateVm(
+        DateTimeOffset nowUtc,
+        FakeGoogleAuthPort? authPort = null)
     {
         var root = Path.Combine(Path.GetTempPath(), $"md_vm_{Guid.NewGuid():N}");
         var paths = VaultPaths.CreateDefault(Path.Combine(root, "data"), Path.Combine(root, "backups"));
@@ -35,7 +37,7 @@ public sealed class MainViewModelTests
         var finance = new FinanceService(session, time);
         var subs = new SubscriptionService(session, finance, time);
         var notes = new NotesService(session, time);
-        var google = new GoogleSyncOrchestrator(session, new FakeGoogleAuthPort(), new FakeGoogleSyncPort(), time);
+        var google = new GoogleSyncOrchestrator(session, authPort ?? new FakeGoogleAuthPort(), new FakeGoogleSyncPort(), time);
 
         var vm = new MainViewModel(session, today, alertEngine, import, finance, subs, notes, google, time);
         return (vm, session, root);
@@ -402,7 +404,8 @@ public sealed class MainViewModelTests
     [TestMethod]
     public async Task GoogleTasks_Lists_Starred_Unscheduled_Recurrence_And_Subtasks_Work()
     {
-        var (vm, session, root) = CreateVm(new DateTimeOffset(2026, 11, 15, 12, 0, 0, TimeSpan.Zero));
+        var fakeAuth = new FakeGoogleAuthPort();
+        var (vm, session, root) = CreateVm(new DateTimeOffset(2026, 11, 15, 12, 0, 0, TimeSpan.Zero), fakeAuth);
         try
         {
             await vm.CreateVaultAsync("SenhaTasks123", "SenhaTasks123", Argon2Parameters.FastForTests);
@@ -459,18 +462,73 @@ public sealed class MainViewModelTests
             Assert.HasCount(1, vm.FilteredTasksList);
             Assert.AreEqual("Revisão semanal", vm.FilteredTasksList[0].Title);
 
-            // 3. Configuração de credencial OAuth Google no cofre e parse do JSON Desktop App
+            // 3. Configuração segura de credencial OAuth Google: rascunho oculto, aviso ao sair, auto-save criptografado somente no sucesso e remoção
             var sampleJson = """{"installed":{"client_id":"12345.apps.googleusercontent.com","client_secret":"sec-abc"}}""";
             Assert.IsTrue(GoogleOAuthDesktopAdapter.TryParseClientSecretsJson(sampleJson, out var parsedId, out var parsedSecret));
             Assert.AreEqual("12345.apps.googleusercontent.com", parsedId);
             Assert.AreEqual("sec-abc", parsedSecret);
 
-            vm.Settings.GoogleOAuthClientId = parsedId;
-            vm.Settings.GoogleOAuthClientSecret = parsedSecret;
-            await vm.SaveGoogleOAuthCredentialsAsync();
-            await vm.LoadSettingsAsync();
+            await vm.NavigateAsync(AppSection.Settings);
+            var tempJsonPath = Path.Combine(root, "client_secret_test.json");
+            await File.WriteAllTextAsync(tempJsonPath, sampleJson);
+            await vm.ImportGoogleOAuthJsonAsync(tempJsonPath);
+
+            // Rascunho carregado ainda NÃO é salvo no cofre antes da conexão
+            Assert.IsTrue(vm.HasPendingGoogleOAuthDraft);
+            Assert.IsFalse(vm.HasSavedGoogleOAuthCredentials);
+            Assert.IsFalse(vm.IsGoogleOAuthConfigured);
+
+            // Tentar sair de Configurações com credencial não conectada exige confirmação de descarte
+            await vm.NavigateAsync(AppSection.Today);
+            Assert.AreEqual(AppSection.Settings, vm.CurrentSection);
+            Assert.IsTrue(vm.IsModalOpen);
+            Assert.AreEqual(ActiveModalKind.ConfirmAction, vm.ActiveModal);
+            vm.CloseModal(); // Cancela saída -> permanece em Configurações com rascunho preservado
+            Assert.IsTrue(vm.HasPendingGoogleOAuthDraft);
+
+            // Falha na conexão OAuth NÃO deve salvar a credencial no banco
+            fakeAuth.SimulateAuthorizeFailure = true;
+            await vm.ConnectGoogleAccountCommand.ExecuteAsync(null);
+            fakeAuth.SimulateAuthorizeFailure = false;
+            Assert.IsFalse(vm.HasSavedGoogleOAuthCredentials);
+            Assert.IsTrue(vm.HasPendingGoogleOAuthDraft);
+
+            // Conexão OAuth com sucesso salva automaticamente a credencial criptografada e limpa o rascunho e os segredos da UI
+            await vm.ConnectGoogleAccountCommand.ExecuteAsync(null);
+            Assert.IsFalse(vm.HasPendingGoogleOAuthDraft);
+            Assert.IsTrue(vm.HasSavedGoogleOAuthCredentials);
             Assert.IsTrue(vm.IsGoogleOAuthConfigured);
-            Assert.AreEqual("12345.apps.googleusercontent.com", vm.Settings.GoogleOAuthClientId);
+            Assert.IsNull(vm.Settings.EncryptedGoogleOAuthClientId);
+            Assert.IsNull(vm.Settings.EncryptedGoogleOAuthClientSecret);
+            Assert.IsNull(vm.ConnectedAccounts.Single().EncryptedAccessToken);
+
+            await using (var dbSec = session.CreateDbContext())
+            {
+                var persistedSettings = await dbSec.Settings.AsNoTracking().SingleAsync();
+                Assert.IsNotNull(persistedSettings.EncryptedGoogleOAuthClientId);
+                Assert.StartsWith(VaultCrypto.SecretCipherPrefix, persistedSettings.EncryptedGoogleOAuthClientId);
+                Assert.DoesNotContain("12345.apps.googleusercontent.com", persistedSettings.EncryptedGoogleOAuthClientId);
+                Assert.AreEqual("12345.apps.googleusercontent.com",
+                    session.UnprotectSecret(persistedSettings.EncryptedGoogleOAuthClientId, VaultCrypto.GoogleOAuthClientIdPurpose));
+                Assert.AreEqual("sec-abc",
+                    session.UnprotectSecret(persistedSettings.EncryptedGoogleOAuthClientSecret, VaultCrypto.GoogleOAuthClientSecretPurpose));
+            }
+
+            // Substituição (overwrite) funciona apenas preenchendo nova credencial completa e conectando novamente
+            vm.StageGoogleOAuthDraft(null, "apenas-segredo-sem-id");
+            await vm.ConnectGoogleAccountCommand.ExecuteAsync(null);
+            Assert.Contains("Client ID", vm.StatusMessage ?? string.Empty);
+
+            vm.StageGoogleOAuthDraft("99999.apps.googleusercontent.com", "sec-xyz");
+            await vm.ConnectGoogleAccountCommand.ExecuteAsync(null);
+            await using (var dbReplaced = session.CreateDbContext())
+            {
+                var replacedSettings = await dbReplaced.Settings.AsNoTracking().SingleAsync();
+                Assert.AreEqual("99999.apps.googleusercontent.com",
+                    session.UnprotectSecret(replacedSettings.EncryptedGoogleOAuthClientId, VaultCrypto.GoogleOAuthClientIdPurpose));
+                Assert.AreEqual("sec-xyz",
+                    session.UnprotectSecret(replacedSettings.EncryptedGoogleOAuthClientSecret, VaultCrypto.GoogleOAuthClientSecretPurpose));
+            }
 
             // 4. Barra rápida oculta em Configurações e Sobre
             await vm.NavigateAsync(AppSection.Settings);
@@ -502,11 +560,23 @@ public sealed class MainViewModelTests
             Assert.IsTrue(vm.ActiveAlerts.Any(a => a.Id == targetAlert.Id));
             Assert.IsTrue(vm.AlertHistoryDisplay.Where(h => h.AlertItemId == targetAlert.Id).All(h => !h.CanRestore));
 
-            // 6. GoogleOAuthDesktopAdapter sem ClientId gera orientação clara ao usuário
-            vm.Settings.GoogleOAuthClientId = null;
-            vm.Settings.GoogleOAuthClientSecret = null;
-            await vm.SaveGoogleOAuthCredentialsAsync();
+            // 6. Remover credencial OAuth salva (com confirmação) limpa cofre e GoogleOAuthDesktopAdapter sem credencial orienta o usuário
+            await vm.NavigateAsync(AppSection.Settings);
+            vm.RequestRemoveGoogleOAuthCredential();
+            Assert.IsTrue(vm.IsModalOpen);
+            Assert.AreEqual(ActiveModalKind.ConfirmAction, vm.ActiveModal);
+            await vm.SaveActiveModalAsync();
+            Assert.IsFalse(vm.HasSavedGoogleOAuthCredentials);
             Assert.IsFalse(vm.IsGoogleOAuthConfigured);
+            Assert.IsEmpty(vm.ConnectedAccounts);
+
+            // Confirmar descarte ao sair de Configurações com rascunho não conectado
+            vm.StageGoogleOAuthDraft("temp-discard.apps.googleusercontent.com", "temp-sec");
+            await vm.NavigateAsync(AppSection.Today);
+            Assert.AreEqual(AppSection.Settings, vm.CurrentSection);
+            await vm.SaveActiveModalAsync(); // Confirma "Descartar e sair"
+            Assert.AreEqual(AppSection.Today, vm.CurrentSection);
+            Assert.IsFalse(vm.HasPendingGoogleOAuthDraft);
 
             using var http = new System.Net.Http.HttpClient();
             var oauthAdapter = new GoogleOAuthDesktopAdapter(
@@ -516,7 +586,7 @@ public sealed class MainViewModelTests
                 vaultSession: session);
             var oauthEx = await Assert.ThrowsExactlyAsync<InvalidOperationException>(() =>
                 oauthAdapter.AuthorizeInteractiveAsync(["openid"]));
-            Assert.Contains("Client ID OAuth", oauthEx.Message);
+            Assert.Contains("credencial OAuth", oauthEx.Message);
         }
         finally
         {
@@ -652,7 +722,13 @@ public sealed class MainViewModelTests
             Assert.IsTrue(vm.IsGoogleContactsSyncAvailable); // Re-enabled via service toggle
 
             // Seed one remote Google contact ready to pull
-            var accToken = vm.ConnectedAccounts.Single().EncryptedAccessToken!;
+            Guid connectedId = vm.ConnectedAccounts.Single().Id;
+            string accToken;
+            await using (var dbTok = session.CreateDbContext())
+            {
+                var dbAcc = await dbTok.ConnectedAccounts.AsNoTracking().SingleAsync(a => a.Id == connectedId);
+                accToken = session.UnprotectSecret(dbAcc.EncryptedAccessToken, VaultCrypto.GoogleAccountAccessTokenPurpose)!;
+            }
             fakeSync.ContactsByToken[accToken] =
             [
                 new RemoteContactPayload("people/g-1", "etag-g-1", "Carlos Google", "Carlinhos", 4, 12, 1990,
@@ -849,7 +925,12 @@ public sealed class MainViewModelTests
                 await google.SetContactExcludeFromGoogleAsync(p.Id, exclude: true);
             }
 
-            var accToken = vm.ConnectedAccounts.Single().EncryptedAccessToken!;
+            string accToken;
+            await using (var dbTok2 = session.CreateDbContext())
+            {
+                var dbAcc2 = await dbTok2.ConnectedAccounts.AsNoTracking().SingleAsync();
+                accToken = session.UnprotectSecret(dbAcc2.EncryptedAccessToken, VaultCrypto.GoogleAccountAccessTokenPurpose)!;
+            }
             fakeSync.ContactsByToken[accToken] =
             [
                 new RemoteContactPayload(

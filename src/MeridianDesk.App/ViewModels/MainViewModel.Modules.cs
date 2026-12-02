@@ -1088,13 +1088,85 @@ public partial class MainViewModel
         StatusMessage = "Aniversários reativados.";
     }
 
-    [RelayCommand]
-    public async Task SaveGoogleOAuthCredentialsAsync()
+    public void StageGoogleOAuthDraft(string? clientId, string? clientSecret, bool fromJson = false)
     {
-        await SaveSettingsAsync(Settings);
-        StatusMessage = IsGoogleOAuthConfigured
-            ? "Credencial OAuth Google salva no cofre."
-            : "Credencial OAuth limpa.";
+        _pendingGoogleOAuthClientId = string.IsNullOrWhiteSpace(clientId) ? null : clientId.Trim();
+        _pendingGoogleOAuthClientSecret = string.IsNullOrWhiteSpace(clientSecret) ? null : clientSecret.Trim();
+        HasPendingGoogleOAuthDraft = _pendingGoogleOAuthClientId is not null || _pendingGoogleOAuthClientSecret is not null;
+        IsGoogleOAuthDraftFromJson = fromJson && HasPendingGoogleOAuthDraft;
+        RefreshGoogleOAuthStatus();
+    }
+
+    [RelayCommand]
+    public void DiscardPendingGoogleOAuthDraft()
+    {
+        var hadDraft = HasPendingGoogleOAuthDraft || _pendingGoogleOAuthClientId is not null || _pendingGoogleOAuthClientSecret is not null;
+        _pendingGoogleOAuthClientId = null;
+        _pendingGoogleOAuthClientSecret = null;
+        HasPendingGoogleOAuthDraft = false;
+        IsGoogleOAuthDraftFromJson = false;
+        RefreshGoogleOAuthStatus();
+        if (hadDraft)
+        {
+            GoogleOAuthDraftCleared?.Invoke(this, EventArgs.Empty);
+        }
+    }
+
+    public void RequestDiscardOAuthDraftOnClose(Action continueCloseAction)
+    {
+        OpenConfirmActionModal(
+            "Descartar credencial não conectada?",
+            "Existem dados de credencial OAuth preenchidos que ainda não foram conectados a uma conta Google.",
+            [
+                "A credencial só é salva automaticamente após concluir 'Conectar Google' com sucesso.",
+                "Ao sair agora, os dados preenchidos e não conectados serão descartados."
+            ],
+            "Descartar e sair",
+            isDanger: true,
+            () =>
+            {
+                DiscardPendingGoogleOAuthDraft();
+                continueCloseAction();
+                return Task.CompletedTask;
+            });
+    }
+
+    [RelayCommand]
+    public void RequestRemoveGoogleOAuthCredential()
+    {
+        if (!HasSavedGoogleOAuthCredentials) return;
+
+        var bullets = new List<string>
+        {
+            "Remove permanentemente o Client ID e o Client Secret criptografados no cofre."
+        };
+
+        if (ConnectedAccounts.Count > 0)
+        {
+            bullets.Add($"Desconecta {ConnectedAccounts.Count} conta(s) Google vinculada(s) e remove seus tokens locais, pois dependem desta credencial.");
+            bullets.Add("Seus contatos, eventos e tarefas já salvos localmente permanecem intactos no cofre.");
+        }
+        else
+        {
+            bullets.Add("Para vincular novas contas Google depois, basta preencher ou importar uma nova credencial e conectar.");
+        }
+
+        OpenConfirmActionModal(
+            "Remover credencial OAuth",
+            "Deseja remover a credencial OAuth do aplicativo salva neste cofre?",
+            bullets,
+            "Remover credencial",
+            isDanger: true,
+            RemoveGoogleOAuthCredentialAsync);
+    }
+
+    public async Task RemoveGoogleOAuthCredentialAsync()
+    {
+        await _googleSync.RemoveOAuthCredentialsAsync();
+        DiscardPendingGoogleOAuthDraft();
+        await LoadSettingsAsync();
+        await RefreshSyncAuditIndicatorsAsync();
+        StatusMessage = "Credencial OAuth removida do cofre.";
     }
 
     public async Task ImportGoogleOAuthJsonAsync(string filePath)
@@ -1106,11 +1178,9 @@ public partial class MainViewModel
             return;
         }
 
-        Settings.GoogleOAuthClientId = clientId;
-        Settings.GoogleOAuthClientSecret = clientSecret;
-        await SaveSettingsAsync(Settings);
-        OnPropertyChanged(nameof(Settings));
-        StatusMessage = "Credencial OAuth importada e salva no cofre.";
+        GoogleOAuthDraftCleared?.Invoke(this, EventArgs.Empty);
+        StageGoogleOAuthDraft(clientId, clientSecret, fromJson: true);
+        StatusMessage = "Credencial JSON carregada e oculta. Clique em 'Conectar Google' para validar e salvar automaticamente.";
     }
 
     [RelayCommand]
@@ -1121,6 +1191,19 @@ public partial class MainViewModel
             StatusMessage = "Selecione ao menos um serviço (Contatos, Agenda ou Tarefas) antes de conectar.";
             return;
         }
+
+        if (HasPendingGoogleOAuthDraft && string.IsNullOrWhiteSpace(_pendingGoogleOAuthClientId))
+        {
+            IsGoogleOAuthPanelExpanded = true;
+            StatusMessage = HasSavedGoogleOAuthCredentials
+                ? "Para substituir a credencial atual, informe também o novo Client ID (ou importe o arquivo JSON completo)."
+                : "Informe o Client ID OAuth (ou importe o arquivo JSON) antes de conectar.";
+            return;
+        }
+
+        var pendingCredentials = !string.IsNullOrWhiteSpace(_pendingGoogleOAuthClientId)
+            ? new MeridianDesk.Core.Ports.GoogleOAuthClientCredentials(_pendingGoogleOAuthClientId, _pendingGoogleOAuthClientSecret)
+            : null;
 
         try
         {
@@ -1133,11 +1216,12 @@ public partial class MainViewModel
                 scopes,
                 enableContacts: ConnectGoogleScopeContacts,
                 enableCalendar: ConnectGoogleScopeCalendar,
-                enableTasks: ConnectGoogleScopeTasks);
+                enableTasks: ConnectGoogleScopeTasks,
+                pendingCredentials: pendingCredentials);
 
             if (!res.IsSuccess)
             {
-                if (!IsGoogleOAuthConfigured)
+                if (!IsGoogleOAuthConfigured && !HasPendingGoogleOAuthDraft)
                 {
                     IsGoogleOAuthPanelExpanded = true;
                 }
@@ -1145,13 +1229,18 @@ public partial class MainViewModel
                 return;
             }
 
+            var savedNewCred = pendingCredentials is not null;
+            DiscardPendingGoogleOAuthDraft();
+            IsGoogleOAuthPanelExpanded = false;
             await LoadSettingsAsync();
             await RefreshSyncAuditIndicatorsAsync();
-            StatusMessage = $"Conta Google '{res.Value!.Email}' conectada.";
+            StatusMessage = savedNewCred
+                ? $"Conta Google '{res.Value!.Email}' conectada e credencial salva com segurança."
+                : $"Conta Google '{res.Value!.Email}' conectada.";
         }
         catch (Exception ex)
         {
-            if (!IsGoogleOAuthConfigured)
+            if (!IsGoogleOAuthConfigured && !HasPendingGoogleOAuthDraft)
             {
                 IsGoogleOAuthPanelExpanded = true;
             }

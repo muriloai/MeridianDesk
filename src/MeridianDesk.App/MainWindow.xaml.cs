@@ -15,6 +15,7 @@ public partial class MainWindow : Window
     private readonly Func<bool> _isExiting;
     private readonly FinanceService? _financeService;
     private readonly Action? _onMinimizedToTray;
+    private bool _isClearingOAuthBoxes;
 
     public MainWindow(
         MainViewModel vm,
@@ -30,6 +31,7 @@ public partial class MainWindow : Window
         DataContext = _vm;
 
         _vm.PropertyChanged += OnVmPropertyChanged;
+        _vm.GoogleOAuthDraftCleared += (_, _) => ClearOAuthDraftBoxes();
         Loaded += (_, _) => FocusActiveGateControl();
         UpdateLockPanels();
         UpdateActiveSection();
@@ -53,6 +55,26 @@ public partial class MainWindow : Window
 
     protected override void OnClosing(CancelEventArgs e)
     {
+        if (!_vm.IsLocked && _vm.HasPendingGoogleOAuthDraft)
+        {
+            e.Cancel = true;
+            Show();
+            Activate();
+            _vm.RequestDiscardOAuthDraftOnClose(() =>
+            {
+                if (!_isExiting() && _vm.Settings.MinimizeToTrayOnClose)
+                {
+                    Hide();
+                    _onMinimizedToTray?.Invoke();
+                }
+                else
+                {
+                    Close();
+                }
+            });
+            return;
+        }
+
         if (!_isExiting() && _vm.Settings.MinimizeToTrayOnClose)
         {
             e.Cancel = true;
@@ -351,11 +373,33 @@ public partial class MainWindow : Window
         }
     }
 
+    private void OnOAuthDraftPasswordChanged(object sender, RoutedEventArgs e)
+    {
+        if (_isClearingOAuthBoxes) return;
+        _vm.StageGoogleOAuthDraft(OAuthClientIdBox.Password, OAuthClientSecretBox.Password, fromJson: false);
+    }
+
+    private void ClearOAuthDraftBoxes()
+    {
+        if (OAuthClientIdBox is null || OAuthClientSecretBox is null) return;
+        _isClearingOAuthBoxes = true;
+        try
+        {
+            OAuthClientIdBox.Clear();
+            OAuthClientSecretBox.Clear();
+        }
+        finally
+        {
+            _isClearingOAuthBoxes = false;
+        }
+    }
+
     private async void OnImportGoogleOAuthJsonClick(object sender, RoutedEventArgs e)
     {
         var dialog = new Microsoft.Win32.OpenFileDialog { Filter = "JSON OAuth Google (*.json)|*.json" };
         if (dialog.ShowDialog() == true)
         {
+            ClearOAuthDraftBoxes();
             await _vm.ImportGoogleOAuthJsonAsync(dialog.FileName);
         }
     }

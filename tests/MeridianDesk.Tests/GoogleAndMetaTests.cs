@@ -18,9 +18,22 @@ internal sealed class FakeGoogleAuthPort : IGoogleAuthPort
 {
     private int _counter;
     public Queue<OAuthTokenResult> NextAuthorizeResults { get; } = new();
+    public bool SimulateAuthorizeFailure { get; set; }
+    public GoogleOAuthClientCredentials? LastCredentialOverride { get; private set; }
 
     public Task<OAuthTokenResult> AuthorizeInteractiveAsync(IReadOnlyList<string> scopes, CancellationToken cancellationToken = default)
+        => AuthorizeInteractiveAsync(scopes, credentialOverride: null, cancellationToken);
+
+    public Task<OAuthTokenResult> AuthorizeInteractiveAsync(
+        IReadOnlyList<string> scopes,
+        GoogleOAuthClientCredentials? credentialOverride,
+        CancellationToken cancellationToken = default)
     {
+        LastCredentialOverride = credentialOverride;
+        if (SimulateAuthorizeFailure)
+        {
+            throw new InvalidOperationException("Autorização Google recusada: access_denied");
+        }
         if (NextAuthorizeResults.Count > 0)
         {
             return Task.FromResult(NextAuthorizeResults.Dequeue());
@@ -238,7 +251,9 @@ public sealed class GoogleAndMetaTests
                 await verifyDb.SaveChangesAsync();
             }
 
-            sync.ContactsByToken[acc1.EncryptedAccessToken!] =
+            Assert.StartsWith(VaultCrypto.SecretCipherPrefix, acc1.EncryptedAccessToken!);
+            var acc1PlainToken = session.UnprotectSecret(acc1.EncryptedAccessToken, VaultCrypto.GoogleAccountAccessTokenPurpose)!;
+            sync.ContactsByToken[acc1PlainToken] =
             [
                 new RemoteContactPayload("people/c-rafael", "etag-mobile-3", "Rafael C. Mobile", null, null, null, null, [], [], [], null)
             ];

@@ -298,7 +298,7 @@
                     </ScrollViewer>
 
                     <StackPanel Grid.Row="2" Margin="0,12,0,0">
-                        <Button Content="Bloquear cofre" Style="{StaticResource SidebarFooterButtonStyle}" Command="{Binding LockCommand}" />
+                        <Button Content="Bloquear cofre" Style="{StaticResource SidebarFooterButtonStyle}" Command="{Binding RequestLockCommand}" />
                     </StackPanel>
                 </Grid>
             </Border>
@@ -3578,27 +3578,95 @@
                                                 </StackPanel>
                                             </Border>
 
-                                            <!-- Sanfona recolhida por padrão com explicação do Client ID OAuth -->
+                                            <!-- Sanfona recolhida por padrão com configuração segura OAuth -->
                                             <Border Style="{StaticResource SubGroupCardStyle}" Padding="10,8" Margin="0,0,0,10">
                                                 <Expander IsExpanded="{Binding IsGoogleOAuthPanelExpanded}">
                                                     <Expander.Header>
-                                                        <TextBlock Text="Configuração OAuth do aplicativo (Client ID)"
+                                                        <TextBlock Text="Configuração OAuth do aplicativo"
                                                                    FontSize="12"
                                                                    FontWeight="SemiBold"
                                                                    Foreground="{DynamicResource TextPrimaryBrush}" />
                                                     </Expander.Header>
                                                     <StackPanel Margin="0,10,0,2">
-                                                        <TextBlock Text="Client ID" Style="{StaticResource FormLabelStyle}" />
-                                                        <TextBox Text="{Binding Settings.GoogleOAuthClientId, UpdateSourceTrigger=PropertyChanged}"
-                                                                 conv:InputAssist.Placeholder="xxxx.apps.googleusercontent.com"
-                                                                 Margin="0,0,0,8" />
-                                                        <TextBlock Text="Client Secret (opcional)" Style="{StaticResource FormLabelStyle}" />
-                                                        <TextBox Text="{Binding Settings.GoogleOAuthClientSecret, UpdateSourceTrigger=PropertyChanged}"
-                                                                 conv:InputAssist.Placeholder="Opcional"
-                                                                 Margin="0,0,0,10" />
+                                                        <!-- Estado salvo: nunca exibe nem permite editar os dados existentes, apenas substituir ou remover -->
+                                                        <Border Background="{DynamicResource SuccessBgBrush}"
+                                                                BorderBrush="{DynamicResource SuccessBorderBrush}"
+                                                                BorderThickness="1"
+                                                                CornerRadius="6"
+                                                                Padding="10,8"
+                                                                Margin="0,0,0,10"
+                                                                Visibility="{Binding HasSavedGoogleOAuthCredentials, Converter={StaticResource BoolToVis}}">
+                                                            <DockPanel>
+                                                                <Button DockPanel.Dock="Right"
+                                                                        Content="Remover credencial"
+                                                                        Style="{StaticResource DangerButtonStyle}"
+                                                                        MinHeight="28"
+                                                                        Padding="10,3"
+                                                                        FontSize="11.5"
+                                                                        VerticalAlignment="Center"
+                                                                        Margin="10,0,0,0"
+                                                                        Command="{Binding RequestRemoveGoogleOAuthCredentialCommand}" />
+                                                                <StackPanel VerticalAlignment="Center">
+                                                                    <TextBlock Text="Credencial OAuth criptografada no cofre"
+                                                                               FontSize="11.5"
+                                                                               FontWeight="SemiBold"
+                                                                               Foreground="{DynamicResource SuccessBrush}" />
+                                                                    <TextBlock Text="Oculta permanentemente e não editável. Para substituir, preencha ou importe uma nova credencial abaixo e clique em Conectar Google."
+                                                                               FontSize="11"
+                                                                               Foreground="{DynamicResource TextSecondaryBrush}"
+                                                                               TextWrapping="Wrap"
+                                                                               Margin="0,2,0,0" />
+                                                                </StackPanel>
+                                                            </DockPanel>
+                                                        </Border>
+
+                                                        <!-- Indicador de rascunho preenchido/importado aguardando conexão -->
+                                                        <Border Background="{DynamicResource WarningBgBrush}"
+                                                                BorderBrush="{DynamicResource WarningBorderBrush}"
+                                                                BorderThickness="1"
+                                                                CornerRadius="6"
+                                                                Padding="10,7"
+                                                                Margin="0,0,0,10"
+                                                                Visibility="{Binding HasPendingGoogleOAuthDraft, Converter={StaticResource BoolToVis}}">
+                                                            <DockPanel>
+                                                                <Button DockPanel.Dock="Right"
+                                                                        Content="Limpar"
+                                                                        Style="{StaticResource SmallIconActionButtonStyle}"
+                                                                        MinHeight="24"
+                                                                        Padding="8,2"
+                                                                        FontSize="11"
+                                                                        VerticalAlignment="Center"
+                                                                        Margin="8,0,0,0"
+                                                                        Command="{Binding DiscardPendingGoogleOAuthDraftCommand}" />
+                                                                <TextBlock Text="{Binding GoogleOAuthDraftSummaryText}"
+                                                                           FontSize="11"
+                                                                           FontWeight="SemiBold"
+                                                                           Foreground="{DynamicResource WarningTextBrush}"
+                                                                           TextWrapping="Wrap"
+                                                                           VerticalAlignment="Center" />
+                                                            </DockPanel>
+                                                        </Border>
+
+                                                        <TextBlock Text="Os campos abaixo permanecem sempre ocultos. A credencial é salva automaticamente somente após conectar uma conta Google com sucesso."
+                                                                   FontSize="11"
+                                                                   Foreground="{DynamicResource TextMutedBrush}"
+                                                                   TextWrapping="Wrap"
+                                                                   Margin="0,0,0,8" />
+
+                                                        <TextBlock Text="Client ID (oculto · somente inserção ou substituição)" Style="{StaticResource FormLabelStyle}" />
+                                                        <PasswordBox x:Name="OAuthClientIdBox"
+                                                                     PasswordChanged="OnOAuthDraftPasswordChanged"
+                                                                     ToolTip="Cole o Client ID OAuth aqui. Por segurança, o valor permanece oculto e nunca é reexibido."
+                                                                     Margin="0,0,0,8" />
+
+                                                        <TextBlock Text="Client Secret (opcional · oculto)" Style="{StaticResource FormLabelStyle}" />
+                                                        <PasswordBox x:Name="OAuthClientSecretBox"
+                                                                     PasswordChanged="OnOAuthDraftPasswordChanged"
+                                                                     ToolTip="Cole o Client Secret OAuth aqui (opcional). Permanece oculto e criptografado."
+                                                                     Margin="0,0,0,10" />
+
                                                         <WrapPanel HorizontalAlignment="Right">
-                                                            <Button Content="Importar JSON..." Style="{StaticResource SmallIconActionButtonStyle}" Click="OnImportGoogleOAuthJsonClick" Margin="0,0,6,0" />
-                                                            <Button Content="Salvar credencial" Style="{StaticResource PrimaryButtonStyle}" MinHeight="30" Padding="12,4" Command="{Binding SaveGoogleOAuthCredentialsCommand}" />
+                                                            <Button Content="Importar JSON..." Style="{StaticResource SmallIconActionButtonStyle}" Click="OnImportGoogleOAuthJsonClick" />
                                                         </WrapPanel>
                                                     </StackPanel>
                                                 </Expander>

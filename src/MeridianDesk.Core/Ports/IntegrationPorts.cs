@@ -69,9 +69,18 @@ public sealed record GoogleSyncPageResult<T>(
     string? NextSyncToken,
     bool SyncTokenExpired);
 
+public sealed record GoogleOAuthClientCredentials(string ClientId, string? ClientSecret = null);
+
 public interface IGoogleAuthPort
 {
     Task<OAuthTokenResult> AuthorizeInteractiveAsync(IReadOnlyList<string> scopes, CancellationToken cancellationToken = default);
+
+    Task<OAuthTokenResult> AuthorizeInteractiveAsync(
+        IReadOnlyList<string> scopes,
+        GoogleOAuthClientCredentials? credentialOverride,
+        CancellationToken cancellationToken = default) =>
+        AuthorizeInteractiveAsync(scopes, cancellationToken);
+
     Task<OAuthTokenResult> RefreshTokenAsync(string refreshToken, CancellationToken cancellationToken = default);
 }
 

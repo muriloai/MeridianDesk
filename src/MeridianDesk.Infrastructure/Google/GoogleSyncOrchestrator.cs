@@ -5,6 +5,7 @@ using MeridianDesk.Core.People;
 using MeridianDesk.Core.Ports;
 using MeridianDesk.Core.Schedule;
 using MeridianDesk.Core.Sync;
+using MeridianDesk.Core.Vault;
 using MeridianDesk.Infrastructure.Vault;
 using Microsoft.EntityFrameworkCore;
 
@@ -34,6 +35,7 @@ public sealed class GoogleSyncOrchestrator(
         bool? enableContacts = null,
         bool? enableCalendar = null,
         bool? enableTasks = null,
+        GoogleOAuthClientCredentials? pendingCredentials = null,
         CancellationToken cancellationToken = default)
     {
         using var dbCheck = vaultSession.CreateDbContext();
@@ -46,7 +48,9 @@ public sealed class GoogleSyncOrchestrator(
                 $"Limite de {ConnectedAccount.MaxGoogleAccountsPerVault} contas Google por cofre atingido.");
         }
 
-        var tokenResult = await authPort.AuthorizeInteractiveAsync(scopes, cancellationToken);
+        var tokenResult = pendingCredentials is not null
+            ? await authPort.AuthorizeInteractiveAsync(scopes, pendingCredentials, cancellationToken)
+            : await authPort.AuthorizeInteractiveAsync(scopes, cancellationToken);
 
         var hasContactsScope = scopes.Any(s => s.Contains("contacts", StringComparison.OrdinalIgnoreCase));
         var hasCalendarScope = scopes.Any(s => s.Contains("calendar", StringComparison.OrdinalIgnoreCase));
@@ -56,6 +60,18 @@ public sealed class GoogleSyncOrchestrator(
         var wantCalendar = enableCalendar ?? hasCalendarScope;
         var wantTasks = enableTasks ?? hasTasksScope;
 
+        var encryptedAccess = string.IsNullOrWhiteSpace(tokenResult.AccessToken)
+            ? null
+            : vaultSession.ProtectSecret(tokenResult.AccessToken, VaultCrypto.GoogleAccountAccessTokenPurpose);
+        var encryptedRefresh = string.IsNullOrWhiteSpace(tokenResult.RefreshToken)
+            ? null
+            : vaultSession.ProtectSecret(tokenResult.RefreshToken, VaultCrypto.GoogleAccountRefreshTokenPurpose);
+
+        if (pendingCredentials is not null && !string.IsNullOrWhiteSpace(pendingCredentials.ClientId))
+        {
+            await PersistVerifiedOAuthCredentialsAsync(dbCheck, pendingCredentials, cancellationToken);
+        }
+
         var existing = await dbCheck.ConnectedAccounts.FirstOrDefaultAsync(
             a => a.Provider == AccountProviderKind.Google && a.ExternalAccountId == tokenResult.ExternalAccountId,
             cancellationToken);
@@ -64,10 +80,10 @@ public sealed class GoogleSyncOrchestrator(
         {
             existing.Email = tokenResult.Email;
             existing.DisplayName = tokenResult.DisplayName;
-            existing.EncryptedAccessToken = tokenResult.AccessToken;
-            if (!string.IsNullOrWhiteSpace(tokenResult.RefreshToken))
+            existing.EncryptedAccessToken = encryptedAccess;
+            if (!string.IsNullOrWhiteSpace(encryptedRefresh))
             {
-                existing.EncryptedRefreshToken = tokenResult.RefreshToken;
+                existing.EncryptedRefreshToken = encryptedRefresh;
             }
             existing.TokenExpiresAtUtc = tokenResult.ExpiresAtUtc;
             existing.GrantedScopes = tokenResult.GrantedScopes;
@@ -88,8 +104,8 @@ public sealed class GoogleSyncOrchestrator(
             Email = tokenResult.Email,
             DisplayName = tokenResult.DisplayName,
             ColorHex = colorHex,
-            EncryptedAccessToken = tokenResult.AccessToken,
-            EncryptedRefreshToken = tokenResult.RefreshToken,
+            EncryptedAccessToken = encryptedAccess,
+            EncryptedRefreshToken = encryptedRefresh,
             TokenExpiresAtUtc = tokenResult.ExpiresAtUtc,
             GrantedScopes = tokenResult.GrantedScopes,
             EnableContactsSync = wantContacts,
@@ -104,6 +120,58 @@ public sealed class GoogleSyncOrchestrator(
         await SyncPrimaryContactsAccountSettingAsync(dbCheck, account, cancellationToken);
         await dbCheck.SaveChangesAsync(cancellationToken);
         return Result<ConnectedAccount>.Ok(account);
+    }
+
+    private async Task PersistVerifiedOAuthCredentialsAsync(
+        Persistence.MeridianDeskDbContext db,
+        GoogleOAuthClientCredentials credentials,
+        CancellationToken cancellationToken)
+    {
+        var settings = await db.Settings.FirstOrDefaultAsync(cancellationToken);
+        if (settings is null) return;
+
+        settings.EncryptedGoogleOAuthClientId = vaultSession.ProtectSecret(
+            credentials.ClientId.Trim(),
+            VaultCrypto.GoogleOAuthClientIdPurpose);
+
+        settings.EncryptedGoogleOAuthClientSecret = string.IsNullOrWhiteSpace(credentials.ClientSecret)
+            ? null
+            : vaultSession.ProtectSecret(
+                credentials.ClientSecret.Trim(),
+                VaultCrypto.GoogleOAuthClientSecretPurpose);
+    }
+
+    public async Task RemoveOAuthCredentialsAsync(CancellationToken cancellationToken = default)
+    {
+        using var db = vaultSession.CreateDbContext();
+        var settings = await db.Settings.FirstOrDefaultAsync(cancellationToken);
+        if (settings is not null)
+        {
+            settings.EncryptedGoogleOAuthClientId = null;
+            settings.EncryptedGoogleOAuthClientSecret = null;
+            settings.GoogleContactsAccountId = null;
+        }
+
+        var accounts = await db.ConnectedAccounts
+            .Where(a => a.Provider == AccountProviderKind.Google)
+            .ToListAsync(cancellationToken);
+
+        if (accounts.Count > 0)
+        {
+            var accountIds = accounts.Select(a => a.Id).ToHashSet();
+            var pendingOutbox = await db.SyncOutboxItems
+                .Where(o => accountIds.Contains(o.ConnectedAccountId))
+                .ToListAsync(cancellationToken);
+
+            if (pendingOutbox.Count > 0)
+            {
+                db.SyncOutboxItems.RemoveRange(pendingOutbox);
+            }
+
+            db.ConnectedAccounts.RemoveRange(accounts);
+        }
+
+        await db.SaveChangesAsync(cancellationToken);
     }
 
     private static async Task SyncPrimaryContactsAccountSettingAsync(
@@ -1964,16 +2032,29 @@ public sealed class GoogleSyncOrchestrator(
             account.TokenExpiresAtUtc.HasValue &&
             account.TokenExpiresAtUtc.Value > timeProvider.GetUtcNow().AddMinutes(2))
         {
-            return account.EncryptedAccessToken;
+            var decryptedAccess = account.EncryptedAccessToken.StartsWith(VaultCrypto.SecretCipherPrefix, StringComparison.Ordinal)
+                ? vaultSession.UnprotectSecret(account.EncryptedAccessToken, VaultCrypto.GoogleAccountAccessTokenPurpose)
+                : account.EncryptedAccessToken;
+
+            if (!string.IsNullOrWhiteSpace(decryptedAccess))
+            {
+                return decryptedAccess;
+            }
         }
 
-        if (string.IsNullOrWhiteSpace(account.EncryptedRefreshToken))
+        var decryptedRefresh = !string.IsNullOrWhiteSpace(account.EncryptedRefreshToken)
+            ? (account.EncryptedRefreshToken.StartsWith(VaultCrypto.SecretCipherPrefix, StringComparison.Ordinal)
+                ? vaultSession.UnprotectSecret(account.EncryptedRefreshToken, VaultCrypto.GoogleAccountRefreshTokenPurpose)
+                : account.EncryptedRefreshToken)
+            : null;
+
+        if (string.IsNullOrWhiteSpace(decryptedRefresh))
         {
             throw new HttpRequestException("Refresh token ausente.", null, HttpStatusCode.Unauthorized);
         }
 
-        var refreshed = await authPort.RefreshTokenAsync(account.EncryptedRefreshToken, cancellationToken);
-        account.EncryptedAccessToken = refreshed.AccessToken;
+        var refreshed = await authPort.RefreshTokenAsync(decryptedRefresh, cancellationToken);
+        account.EncryptedAccessToken = vaultSession.ProtectSecret(refreshed.AccessToken, VaultCrypto.GoogleAccountAccessTokenPurpose);
         account.TokenExpiresAtUtc = refreshed.ExpiresAtUtc;
         return refreshed.AccessToken;
     }
