@@ -16,6 +16,8 @@ public partial class MainViewModel
 {
     [ObservableProperty] private ActiveModalKind _activeModal = ActiveModalKind.None;
     [ObservableProperty] private bool _isModalOpen;
+    [ObservableProperty] private bool _isPersonSaveConfirmOpen;
+    [ObservableProperty] private string _personSaveConfirmMessage = string.Empty;
     [ObservableProperty] private string _modalTitle = string.Empty;
     [ObservableProperty] private string _modalErrorMessage = string.Empty;
     [ObservableProperty] private string _modalPrimaryActionText = "Salvar";
@@ -251,6 +253,7 @@ public partial class MainViewModel
     private void OpenModal(ActiveModalKind kind, string title, string primaryActionText = "Salvar")
     {
         ModalErrorMessage = string.Empty;
+        IsPersonSaveConfirmOpen = false;
         ActiveModal = kind;
         ModalTitle = title;
         ModalPrimaryActionText = primaryActionText;
@@ -260,10 +263,79 @@ public partial class MainViewModel
     [RelayCommand]
     public void CloseModal()
     {
+        IsPersonSaveConfirmOpen = false;
         IsModalOpen = false;
         ActiveModal = ActiveModalKind.None;
         ModalErrorMessage = string.Empty;
         ModalPrimaryActionText = "Salvar";
+    }
+
+    [RelayCommand]
+    public async Task RequestModalPrimaryActionAsync()
+    {
+        ModalErrorMessage = string.Empty;
+        if (ActiveModal == ActiveModalKind.PersonForm)
+        {
+            if (!TryValidatePersonModal(out _, out _, out _))
+            {
+                return;
+            }
+            PersonSaveConfirmMessage = $"Deseja salvar as alterações de '{ModalPersonFullName.Trim()}'?";
+            IsPersonSaveConfirmOpen = true;
+            return;
+        }
+
+        await SaveActiveModalAsync();
+    }
+
+    [RelayCommand]
+    public async Task ConfirmPersonSaveAsync()
+    {
+        IsPersonSaveConfirmOpen = false;
+        await SaveActiveModalAsync();
+    }
+
+    [RelayCommand]
+    public void CancelPersonSave()
+    {
+        IsPersonSaveConfirmOpen = false;
+    }
+
+    private bool TryValidatePersonModal(out int? bdayDay, out int? bdayMonth, out int? bdayYear)
+    {
+        bdayDay = null;
+        bdayMonth = null;
+        bdayYear = null;
+
+        if (string.IsNullOrWhiteSpace(ModalPersonFullName))
+        {
+            ModalErrorMessage = "Informe o nome do contato.";
+            return false;
+        }
+
+        if (!string.IsNullOrWhiteSpace(ModalPersonBirthday))
+        {
+            var parts = ModalPersonBirthday.Trim().Split('/', StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length is 2 or 3 &&
+                int.TryParse(parts[0], out var d) &&
+                int.TryParse(parts[1], out var m) &&
+                d is >= 1 and <= 31 && m is >= 1 and <= 12)
+            {
+                bdayDay = d;
+                bdayMonth = m;
+                if (parts.Length == 3 && int.TryParse(parts[2], out var y) && y is >= 1900 and <= 2100)
+                {
+                    bdayYear = y;
+                }
+            }
+            else
+            {
+                ModalErrorMessage = "Aniversário inválido. Use DD/MM ou DD/MM/AAAA.";
+                return false;
+            }
+        }
+
+        return true;
     }
 
     [RelayCommand]
@@ -777,35 +849,9 @@ public partial class MainViewModel
 
     private async Task SavePersonModalAsync()
     {
-        if (string.IsNullOrWhiteSpace(ModalPersonFullName))
+        if (!TryValidatePersonModal(out var bdayDay, out var bdayMonth, out var bdayYear))
         {
-            ModalErrorMessage = "Informe o nome do contato.";
             return;
-        }
-
-        int? bdayDay = null;
-        int? bdayMonth = null;
-        int? bdayYear = null;
-        if (!string.IsNullOrWhiteSpace(ModalPersonBirthday))
-        {
-            var parts = ModalPersonBirthday.Trim().Split('/', StringSplitOptions.RemoveEmptyEntries);
-            if (parts.Length is 2 or 3 &&
-                int.TryParse(parts[0], out var d) &&
-                int.TryParse(parts[1], out var m) &&
-                d is >= 1 and <= 31 && m is >= 1 and <= 12)
-            {
-                bdayDay = d;
-                bdayMonth = m;
-                if (parts.Length == 3 && int.TryParse(parts[2], out var y) && y is >= 1900 and <= 2100)
-                {
-                    bdayYear = y;
-                }
-            }
-            else
-            {
-                ModalErrorMessage = "Aniversário inválido. Use DD/MM ou DD/MM/AAAA.";
-                return;
-            }
         }
 
         var now = _timeProvider.GetUtcNow();

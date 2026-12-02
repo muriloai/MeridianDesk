@@ -137,6 +137,10 @@
     <conv:ContactSyncStateLabelConverter x:Key="ContactSyncStateLabelConv" />
     <conv:ContactSyncStateBrushConverter x:Key="ContactSyncStateBrushConv" />
     <conv:ContactSyncStateBgBrushConverter x:Key="ContactSyncStateBgBrushConv" />
+    <conv:ContactOriginGeometryConverter x:Key="ContactOriginGeomConv" />
+    <conv:SubscriptionModalityBgBrushConverter x:Key="SubscriptionModalityBgConv" />
+    <conv:SubscriptionModalityBrushConverter x:Key="SubscriptionModalityBrushConv" />
+    <conv:SubscriptionRenewalBadgeConverter x:Key="SubscriptionRenewalBadgeConv" />
 
     <!-- Group Converters -->
     <conv:InitialLetterGroupConverter x:Key="InitialLetterGroupConv" />
@@ -225,6 +229,11 @@
     <Geometry x:Key="GeomMail">M4,4 H20 A2,2 0 0,1 22,6 V18 A2,2 0 0,1 20,20 H4 A2,2 0 0,1 2,18 V6 A2,2 0 0,1 4,4 Z M22,6 L12,13 L2,6</Geometry>
     <Geometry x:Key="GeomMapPin">M21,10 C21,17 12,23 12,23 C12,23 3,17 3,10 A9,9 0 0,1 21,10 Z M12,13 A3,3 0 1,0 12,7 A3,3 0 0,0 12,13 Z</Geometry>
     <Geometry x:Key="GeomGlobe">M12,22 A10,10 0 1,0 12,2 A10,10 0 0,0 12,22 Z M2,12 H22 M12,2 A15.3,15.3 0 0,1 16,12 A15.3,15.3 0 0,1 12,22 A15.3,15.3 0 0,1 8,12 A15.3,15.3 0 0,1 12,2 Z</Geometry>
+    <Geometry x:Key="GeomOriginVault">M4,6 C4,3.8 7.6,2 12,2 C16.4,2 20,3.8 20,6 V18 C20,20.2 16.4,22 12,22 C7.6,22 4,20.2 4,18 Z M4,11 C4,13.2 7.6,15 12,15 C16.4,15 20,13.2 20,11</Geometry>
+    <Geometry x:Key="GeomOriginGoogle">M20,12 H12 V15 H16.8 C16.2,17.5 14.3,19 12,19 A7,7 0 1,1 16.6,6.8</Geometry>
+    <Geometry x:Key="GeomOriginMeta">M8.5,8 C5.5,8 3.5,10.2 3.5,12 C3.5,13.8 5.5,16 8.5,16 C11.5,16 12.5,8 15.5,8 C18.5,8 20.5,10.2 20.5,12 C20.5,13.8 18.5,16 15.5,16 C12.5,16 11.5,8 8.5,8 Z</Geometry>
+    <Geometry x:Key="GeomCopy">M9,9 H20 V20 H9 Z M5,15 H4 A2,2 0 0,1 2,13 V4 A2,2 0 0,1 4,2 H13 A2,2 0 0,1 15,4 V5</Geometry>
+    <Geometry x:Key="GeomInfo">M12,22 A10,10 0 1,0 12,2 A10,10 0 0,0 12,22 Z M12,16 V12 M12,8 H12.01</Geometry>
 
     <!-- Animated Spinning Loader ControlTemplate -->
     <ControlTemplate x:Key="SpinningLoaderTemplate" TargetType="Control">
@@ -1106,8 +1115,13 @@
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="CheckBox">
-                    <StackPanel Orientation="Horizontal" Background="Transparent" VerticalAlignment="Center">
+                    <Grid Background="Transparent" VerticalAlignment="Center">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
                         <Border x:Name="track"
+                                Grid.Column="0"
                                 Width="38"
                                 Height="21"
                                 CornerRadius="10.5"
@@ -1131,8 +1145,8 @@
                                 </Border>
                             </Grid>
                         </Border>
-                        <ContentPresenter VerticalAlignment="Center" />
-                    </StackPanel>
+                        <ContentPresenter Grid.Column="1" VerticalAlignment="Center" />
+                    </Grid>
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsMouseOver" Value="True">
                             <Setter TargetName="track" Property="BorderBrush" Value="{StaticResource PrimaryBrush}" />

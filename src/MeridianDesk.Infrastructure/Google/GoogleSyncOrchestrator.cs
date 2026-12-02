@@ -125,14 +125,20 @@ public sealed class GoogleSyncOrchestrator(
     }
 
     public async Task<IReadOnlyList<AccountSyncReport>> SyncAllAccountsAsync(CancellationToken cancellationToken = default) =>
-        await RunAllAccountsAsync(pullOnly: false, pushUnlinkedLocals: true, cancellationToken);
+        await RunAllAccountsAsync(pullOnly: false, pushUnlinkedLocals: true, domainFilter: null, cancellationToken);
+
+    public async Task<IReadOnlyList<AccountSyncReport>> SyncDomainAsync(
+        SyncAuditDomainKind domain,
+        CancellationToken cancellationToken = default) =>
+        await RunAllAccountsAsync(pullOnly: false, pushUnlinkedLocals: true, domainFilter: domain, cancellationToken);
 
     public async Task<IReadOnlyList<AccountSyncReport>> CheckCloudUpdatesOnlyAsync(CancellationToken cancellationToken = default) =>
-        await RunAllAccountsAsync(pullOnly: true, pushUnlinkedLocals: false, cancellationToken);
+        await RunAllAccountsAsync(pullOnly: true, pushUnlinkedLocals: false, domainFilter: null, cancellationToken);
 
     private async Task<IReadOnlyList<AccountSyncReport>> RunAllAccountsAsync(
         bool pullOnly,
         bool pushUnlinkedLocals,
+        SyncAuditDomainKind? domainFilter,
         CancellationToken cancellationToken)
     {
         List<Guid> accountIds;
@@ -148,18 +154,19 @@ public sealed class GoogleSyncOrchestrator(
         var reports = new List<AccountSyncReport>(accountIds.Count);
         foreach (var id in accountIds)
         {
-            reports.Add(await SyncSingleAccountInternalAsync(id, pullOnly, pushUnlinkedLocals, cancellationToken));
+            reports.Add(await SyncSingleAccountInternalAsync(id, pullOnly, pushUnlinkedLocals, domainFilter, cancellationToken));
         }
         return reports;
     }
 
     public Task<AccountSyncReport> SyncSingleAccountAsync(Guid accountId, CancellationToken cancellationToken = default) =>
-        SyncSingleAccountInternalAsync(accountId, pullOnly: false, pushUnlinkedLocals: false, cancellationToken);
+        SyncSingleAccountInternalAsync(accountId, pullOnly: false, pushUnlinkedLocals: false, domainFilter: null, cancellationToken);
 
     private async Task<AccountSyncReport> SyncSingleAccountInternalAsync(
         Guid accountId,
         bool pullOnly,
         bool pushUnlinkedLocals,
+        SyncAuditDomainKind? domainFilter,
         CancellationToken cancellationToken)
     {
         var now = timeProvider.GetUtcNow();
@@ -183,15 +190,18 @@ public sealed class GoogleSyncOrchestrator(
 
             var primaryContactsAccountId = await ResolvePrimaryContactsAccountIdAsync(db, settings, cancellationToken);
             var isContactsEnabledForAccount =
+                (domainFilter is null or SyncAuditDomainKind.Contact) &&
                 account.EnableContactsSync &&
                 (settings?.GoogleContactsAccountId is null || settings.GoogleContactsAccountId == account.Id) &&
                 HasScopeOrEmpty(account.GrantedScopes, "contacts");
 
             var isCalendarEnabledForAccount =
+                (domainFilter is null or SyncAuditDomainKind.Event) &&
                 account.EnableCalendarSync &&
                 HasScopeOrEmpty(account.GrantedScopes, "calendar");
 
             var isTasksEnabledForAccount =
+                (domainFilter is null or SyncAuditDomainKind.Task) &&
                 account.EnableTasksSync &&
                 HasScopeOrEmpty(account.GrantedScopes, "tasks");
 
@@ -1528,7 +1538,7 @@ public sealed class GoogleSyncOrchestrator(
         }
 
         // First fetch latest from cloud to ensure no unseen remote change occurred
-        var preflight = await SyncSingleAccountInternalAsync(entry.ConnectedAccountId, pullOnly: true, pushUnlinkedLocals: false, cancellationToken);
+        var preflight = await SyncSingleAccountInternalAsync(entry.ConnectedAccountId, pullOnly: true, pushUnlinkedLocals: false, entry.Domain, cancellationToken);
         if (preflight.ErrorMessage is not null)
         {
             return Result.Fail(preflight.ErrorMessage);

@@ -42,6 +42,7 @@ internal sealed class FakeGoogleSyncPort : IGoogleSyncPort
     public bool SimulateExpiredSyncTokenOnce { get; set; }
     public Dictionary<string, List<RemoteContactPayload>> ContactsByToken { get; } = new();
     public List<RemoteContactPayload> UpsertedContacts { get; } = [];
+    public List<RemoteTaskPayload> UpsertedTasks { get; } = [];
 
     public Task<GoogleSyncPageResult<RemoteContactPayload>> FetchContactsAsync(string accessToken, string? syncToken, CancellationToken cancellationToken = default)
     {
@@ -83,7 +84,10 @@ internal sealed class FakeGoogleSyncPort : IGoogleSyncPort
         => Task.FromResult<IReadOnlyList<RemoteTaskPayload>>([]);
 
     public Task<(string ExternalTaskId, string ETag)> UpsertTaskAsync(string accessToken, string externalTaskListId, string? existingTaskId, RemoteTaskPayload payload, CancellationToken cancellationToken = default)
-        => Task.FromResult((existingTaskId ?? "task-1", "task-etag-1"));
+    {
+        UpsertedTasks.Add(payload);
+        return Task.FromResult((existingTaskId ?? "task-1", "task-etag-1"));
+    }
 
     public Task DeleteTaskAsync(string accessToken, string externalTaskListId, string externalTaskId, CancellationToken cancellationToken = default)
         => Task.CompletedTask;

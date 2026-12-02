@@ -135,6 +135,38 @@ public partial class MainViewModel
         StatusMessage = next ? "Aniversários silenciados para este contato." : "Aniversários reativados para este contato.";
     }
 
+    [RelayCommand]
+    public async Task ToggleSelectedPersonMuteBirthdaysAsync()
+    {
+        if (SelectedPerson is null) return;
+        var id = SelectedPerson.Id;
+        var next = SelectedPerson.MuteBirthdays;
+        await _alertEngine.MutePersonBirthdaysAsync(id, next);
+        await RefreshDashboardIndicatorsAsync();
+        StatusMessage = next
+            ? "Avisos de aniversário silenciados automaticamente."
+            : "Avisos de aniversário reativados automaticamente.";
+    }
+
+    [RelayCommand]
+    public async Task ToggleSelectedPersonExcludeGoogleSyncAsync()
+    {
+        if (SelectedPerson is null) return;
+        var id = SelectedPerson.Id;
+        var exclude = SelectedPerson.ExcludeFromGoogleSync;
+        using var db = _vaultSession.CreateDbContext();
+        var person = await db.People.FirstOrDefaultAsync(p => p.Id == id);
+        if (person is null) return;
+
+        person.ExcludeFromGoogleSync = exclude;
+        person.UpdatedAtUtc = _timeProvider.GetUtcNow();
+        await db.SaveChangesAsync();
+        await RefreshSyncAuditIndicatorsAsync();
+        StatusMessage = exclude
+            ? "Contato mantido apenas no cofre local (não sincronizar com Google)."
+            : "Contato liberado para sincronização com Google.";
+    }
+
     public Result<Uri> TryGetSelectedWhatsAppUri()
     {
         if (SelectedPerson is null)
@@ -1266,6 +1298,57 @@ public partial class MainViewModel
             : overview.TotalReadyToPush > 0
                 ? overview.TotalReadyToPush.ToString(CultureInfo.InvariantCulture)
                 : string.Empty;
+
+        UpdateDomainBadgesFromEntries(overview.Entries);
+    }
+
+    private void UpdateDomainBadgesFromEntries(IReadOnlyList<SyncAuditEntry> entries)
+    {
+        static string FormatDomainBadge(IEnumerable<SyncAuditEntry> items)
+        {
+            var list = items.ToList();
+            var conflicts = list.Count(e => e.IsConflict);
+            if (conflicts > 0) return $"! {conflicts}";
+            var ready = list.Count(e => e.IsReadyToPush);
+            return ready > 0 ? ready.ToString(CultureInfo.InvariantCulture) : string.Empty;
+        }
+
+        SyncAuditContactsBadgeCount = FormatDomainBadge(entries.Where(e => e.Domain == SyncAuditDomainKind.Contact));
+        SyncAuditEventsBadgeCount = FormatDomainBadge(entries.Where(e => e.Domain == SyncAuditDomainKind.Event));
+        SyncAuditTasksBadgeCount = FormatDomainBadge(entries.Where(e => e.Domain == SyncAuditDomainKind.Task));
+        UpdateActiveDomainCounters(entries);
+    }
+
+    private void UpdateActiveDomainCounters(IEnumerable<SyncAuditEntry>? source = null)
+    {
+        var entries = (source ?? SyncAuditEntries).ToList();
+        IEnumerable<SyncAuditEntry> scoped = SyncAuditDomainFilter switch
+        {
+            "Contact" => entries.Where(e => e.Domain == SyncAuditDomainKind.Contact),
+            "Event" => entries.Where(e => e.Domain == SyncAuditDomainKind.Event),
+            "Task" => entries.Where(e => e.Domain == SyncAuditDomainKind.Task),
+            _ => entries
+        };
+
+        var list = scoped.ToList();
+        ActiveDomainConflictCount = list.Count(e => e.IsConflict);
+        ActiveDomainReadyCount = list.Count(e => e.IsReadyToPush);
+        ActiveDomainActionableCount = ActiveDomainConflictCount + ActiveDomainReadyCount;
+        ActiveDomainSyncedCount = list.Count(e => e.State == SyncAuditItemState.Synced);
+        ActiveDomainAllCount = list.Count;
+        ActiveDomainHasConflicts = ActiveDomainConflictCount > 0;
+
+        var domainTitle = SyncAuditDomainFilter switch
+        {
+            "Event" => "Agenda",
+            "Task" => "Tarefas",
+            _ => "Contatos"
+        };
+        ActiveDomainSyncButtonLabel = ActiveDomainConflictCount > 0
+            ? $"Sincronizar {domainTitle} ({ActiveDomainConflictCount} conflito(s))"
+            : ActiveDomainReadyCount > 0
+                ? $"Sincronizar {domainTitle} ({ActiveDomainReadyCount})"
+                : $"Sincronizar {domainTitle}";
     }
 
     private void PopulateSyncAuditCollections(SyncAuditOverview overview)
@@ -1299,6 +1382,8 @@ public partial class MainViewModel
 
     private void RebuildFilteredSyncAuditEntries()
     {
+        UpdateActiveDomainCounters();
+
         IEnumerable<SyncAuditEntry> query = SyncAuditEntries;
 
         query = SyncAuditStateFilter switch
@@ -1336,9 +1421,82 @@ public partial class MainViewModel
     [RelayCommand]
     public void SetSyncAuditDomainFilter(string domain)
     {
-        SyncAuditDomainFilter = string.IsNullOrWhiteSpace(domain) ? "All" : domain;
+        SyncAuditDomainFilter = string.IsNullOrWhiteSpace(domain) ? "Contact" : domain;
         RebuildFilteredSyncAuditEntries();
-        SelectedSyncAuditEntry = FilteredSyncAuditEntries.FirstOrDefault();
+        SelectedSyncAuditEntry = FilteredSyncAuditEntries.FirstOrDefault(e => e.IsConflict)
+                                   ?? FilteredSyncAuditEntries.FirstOrDefault(e => e.IsReadyToPush)
+                                   ?? FilteredSyncAuditEntries.FirstOrDefault();
+    }
+
+    [RelayCommand]
+    public async Task SyncActiveAuditDomainAsync()
+    {
+        if (IsSyncingGoogle) return;
+
+        var domain = SyncAuditDomainFilter switch
+        {
+            "Event" => SyncAuditDomainKind.Event,
+            "Task" => SyncAuditDomainKind.Task,
+            _ => SyncAuditDomainKind.Contact
+        };
+        var domainLabel = domain switch
+        {
+            SyncAuditDomainKind.Event => "Agenda",
+            SyncAuditDomainKind.Task => "Tarefas",
+            _ => "Contatos"
+        };
+
+        try
+        {
+            IsSyncingGoogle = true;
+            var preCheck = await _googleSync.BuildAuditOverviewAsync();
+            if (!preCheck.HasConnectedAccounts)
+            {
+                StatusMessage = "Nenhuma conta Google conectada.";
+                return;
+            }
+
+            var domainConflicts = preCheck.Entries.Where(e => e.Domain == domain && e.IsConflict).ToList();
+            if (domainConflicts.Count > 0)
+            {
+                await RefreshSyncAuditIndicatorsAsync(preCheck);
+                SyncAuditStateFilter = "Conflicts";
+                RebuildFilteredSyncAuditEntries();
+                SelectedSyncAuditEntry = FilteredSyncAuditEntries.FirstOrDefault();
+                StatusMessage = $"{domainLabel} bloqueada: resolva os {domainConflicts.Count} conflito(s) de {domainLabel} antes de sincronizar este módulo.";
+                return;
+            }
+
+            var reports = await _googleSync.SyncDomainAsync(domain);
+            await RefreshCurrentSectionAsync();
+            var postOverview = await _googleSync.BuildAuditOverviewAsync();
+            await RefreshSyncAuditIndicatorsAsync(postOverview);
+
+            var postDomainConflicts = postOverview.Entries.Count(e => e.Domain == domain && e.IsConflict);
+            if (reports.Any(r => r.BlockedByConflicts) || postDomainConflicts > 0)
+            {
+                SyncAuditStateFilter = "Conflicts";
+                RebuildFilteredSyncAuditEntries();
+                SelectedSyncAuditEntry = FilteredSyncAuditEntries.FirstOrDefault();
+                StatusMessage = $"{domainLabel} bloqueada por {postDomainConflicts} conflito(s) detectado(s) na nuvem Google.";
+                return;
+            }
+
+            var err = reports.FirstOrDefault(r => !string.IsNullOrWhiteSpace(r.ErrorMessage));
+            if (err is not null)
+            {
+                StatusMessage = $"Erro ao sincronizar {domainLabel} ({err.Email}): {err.ErrorMessage}";
+                return;
+            }
+
+            var pushed = reports.Sum(r => r.OutboxProcessed);
+            var pulled = reports.Sum(r => r.ContactsPulled + r.EventsPulled + r.TasksPulled);
+            StatusMessage = $"{domainLabel} sincronizada: {pushed} enviado(s), {pulled} verificado(s).";
+        }
+        finally
+        {
+            IsSyncingGoogle = false;
+        }
     }
 
     [RelayCommand]

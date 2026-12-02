@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Windows;
 using System.Windows.Input;
+using System.Windows.Media.Animation;
 using MeridianDesk.App.ViewModels;
 using MeridianDesk.Infrastructure.Finance;
 
@@ -38,7 +39,14 @@ public partial class MainWindow : Window
     {
         if (e.Key == Key.Escape && _vm.IsModalOpen)
         {
-            _vm.CloseModal();
+            if (_vm.IsPersonSaveConfirmOpen)
+            {
+                _vm.CancelPersonSave();
+            }
+            else
+            {
+                _vm.CloseModal();
+            }
             e.Handled = true;
         }
     }
@@ -65,6 +73,58 @@ public partial class MainWindow : Window
         {
             UpdateActiveSection();
         }
+        else if (e.PropertyName == nameof(MainViewModel.StatusMessage))
+        {
+            TriggerStatusGhostToast(_vm.StatusMessage);
+        }
+    }
+
+    private void TriggerStatusGhostToast(string? message)
+    {
+        if (string.IsNullOrWhiteSpace(message) ||
+            string.Equals(message, "Pronto.", StringComparison.OrdinalIgnoreCase) ||
+            StatusGhostBorder is null ||
+            StatusGhostText is null ||
+            StatusGhostTranslate is null)
+        {
+            return;
+        }
+
+        Dispatcher.BeginInvoke(() =>
+        {
+            StatusGhostText.Text = message;
+            StatusGhostBorder.Visibility = Visibility.Visible;
+
+            StatusGhostBorder.BeginAnimation(OpacityProperty, null);
+            StatusGhostTranslate.BeginAnimation(System.Windows.Media.TranslateTransform.YProperty, null);
+
+            var moveUp = new DoubleAnimation
+            {
+                From = 10,
+                To = -24,
+                Duration = TimeSpan.FromMilliseconds(1850),
+                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+            };
+
+            var fade = new DoubleAnimationUsingKeyFrames
+            {
+                Duration = TimeSpan.FromMilliseconds(1850)
+            };
+            fade.KeyFrames.Add(new LinearDoubleKeyFrame(0.0, KeyTime.FromTimeSpan(TimeSpan.Zero)));
+            fade.KeyFrames.Add(new LinearDoubleKeyFrame(0.98, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(140))));
+            fade.KeyFrames.Add(new LinearDoubleKeyFrame(0.95, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(1100))));
+            fade.KeyFrames.Add(new LinearDoubleKeyFrame(0.0, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(1850))));
+            fade.Completed += (_, _) =>
+            {
+                if (StatusGhostBorder.Opacity <= 0.01)
+                {
+                    StatusGhostBorder.Visibility = Visibility.Collapsed;
+                }
+            };
+
+            StatusGhostTranslate.BeginAnimation(System.Windows.Media.TranslateTransform.YProperty, moveUp);
+            StatusGhostBorder.BeginAnimation(OpacityProperty, fade);
+        });
     }
 
     private void UpdateLockPanels()
@@ -303,15 +363,71 @@ public partial class MainWindow : Window
     private async void OnSaveSelectedPersonClick(object sender, RoutedEventArgs e) => await _vm.SaveSelectedPersonAsync();
     private async void OnToggleMutePersonClick(object sender, RoutedEventArgs e) => await _vm.ToggleMuteSelectedPersonAsync();
 
-    private void OnOpenWhatsAppClick(object sender, RoutedEventArgs e)
+    private async void OnOpenWhatsAppClick(object sender, RoutedEventArgs e)
     {
+        if (_vm.IsOpeningWhatsApp) return;
         var res = _vm.TryGetSelectedWhatsAppUri();
         if (!res.IsSuccess)
         {
             _vm.StatusMessage = res.ErrorMessage;
             return;
         }
-        Process.Start(new ProcessStartInfo { FileName = res.Value!.ToString(), UseShellExecute = true });
+
+        _vm.IsOpeningWhatsApp = true;
+        try
+        {
+            var uri = res.Value!.ToString();
+            await Task.Run(() => Process.Start(new ProcessStartInfo { FileName = uri, UseShellExecute = true }));
+            _vm.StatusMessage = $"WhatsApp aberto para {_vm.SelectedPerson?.FullName ?? "o contato"}.";
+        }
+        catch (Exception ex)
+        {
+            _vm.StatusMessage = $"Erro ao abrir WhatsApp: {ex.Message}";
+        }
+        finally
+        {
+            _vm.IsOpeningWhatsApp = false;
+        }
+    }
+
+    private void OnCopyTextTagClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement fe) return;
+        var value = fe.Tag?.ToString();
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            _vm.StatusMessage = "Nada para copiar neste campo.";
+            return;
+        }
+
+        try
+        {
+            System.Windows.Clipboard.SetText(value);
+            var preview = value.Length > 36 ? value[..36] + "..." : value;
+            _vm.StatusMessage = $"Copiado: {preview}";
+        }
+        catch (Exception ex)
+        {
+            _vm.StatusMessage = $"Falha ao copiar: {ex.Message}";
+        }
+    }
+
+    private void OnGoogleInfoClick(object sender, RoutedEventArgs e)
+    {
+        GoogleInfoPopup.IsOpen = !GoogleInfoPopup.IsOpen;
+    }
+
+    private void OnMetaInfoClick(object sender, RoutedEventArgs e)
+    {
+        MetaInfoPopup.IsOpen = !MetaInfoPopup.IsOpen;
+    }
+
+    private void OnPersonSaveConfirmVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
+    {
+        if (e.NewValue is true)
+        {
+            Dispatcher.BeginInvoke(() => PersonSaveConfirmYesButton.Focus());
+        }
     }
 
     private async void OnChangePasswordClick(object sender, RoutedEventArgs e)

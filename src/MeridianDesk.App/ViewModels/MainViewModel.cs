@@ -131,6 +131,7 @@ public partial class MainViewModel : ObservableObject
     [ObservableProperty] private ContactSearchMatchMode _peopleSearchMatchMode = ContactSearchMatchMode.Contains;
     [ObservableProperty] private string _peopleFilterMode = "All";
     [ObservableProperty] private bool _areContactGroupsExpanded = true;
+    [ObservableProperty] private bool _isOpeningWhatsApp;
     [ObservableProperty] private Person? _selectedPerson;
     [ObservableProperty] private string _selectedPersonBirthdayText = string.Empty;
     [ObservableProperty] private string _importPreviewSummaryText = string.Empty;
@@ -168,7 +169,17 @@ public partial class MainViewModel : ObservableObject
     [ObservableProperty] private string? _syncBlockReason;
     [ObservableProperty] private string _syncLastGlobalSummary = "Nenhuma conta Google conectada (modo 100% offline).";
     [ObservableProperty] private string _syncAuditStateFilter = "Actionable";
-    [ObservableProperty] private string _syncAuditDomainFilter = "All";
+    [ObservableProperty] private string _syncAuditDomainFilter = "Contact";
+    [ObservableProperty] private string _syncAuditContactsBadgeCount = string.Empty;
+    [ObservableProperty] private string _syncAuditEventsBadgeCount = string.Empty;
+    [ObservableProperty] private string _syncAuditTasksBadgeCount = string.Empty;
+    [ObservableProperty] private int _activeDomainActionableCount;
+    [ObservableProperty] private int _activeDomainReadyCount;
+    [ObservableProperty] private int _activeDomainConflictCount;
+    [ObservableProperty] private int _activeDomainSyncedCount;
+    [ObservableProperty] private int _activeDomainAllCount;
+    [ObservableProperty] private bool _activeDomainHasConflicts;
+    [ObservableProperty] private string _activeDomainSyncButtonLabel = "Sincronizar Contatos";
     [ObservableProperty] private SyncAuditEntry? _selectedSyncAuditEntry;
     public ObservableCollection<SyncModulePublicSummary> SyncModuleSummaries { get; } = [];
     public ObservableCollection<SyncAuditEntry> SyncAuditEntries { get; } = [];

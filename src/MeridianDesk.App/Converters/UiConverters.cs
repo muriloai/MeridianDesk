@@ -208,7 +208,7 @@ public sealed class PersonSummaryConverter : IValueConverter
             segments.Add($"Aniv. {p.BirthdayDay.Value:D2}/{p.BirthdayMonth.Value:D2}");
         }
 
-        return segments.Count > 0 ? string.Join("  •  ", segments) : "Registro local";
+        return segments.Count > 0 ? string.Join("  •  ", segments) : string.Empty;
     }
 
     public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
@@ -930,6 +930,94 @@ public sealed class AccountSyncOutcomeBgBrushConverter : IValueConverter
             SyncOutcomeKind.Failed => ErrBg,
             _ => MutedBg
         };
+
+    public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
+        Binding.DoNothing;
+}
+
+public sealed class ContactOriginGeometryConverter : IValueConverter
+{
+    private static readonly Geometry OriginGoogle = Geometry.Parse("M20,12 H12 V15 H16.8 C16.2,17.5 14.3,19 12,19 A7,7 0 1,1 16.6,6.8");
+    private static readonly Geometry OriginMeta = Geometry.Parse("M8.5,8 C5.5,8 3.5,10.2 3.5,12 C3.5,13.8 5.5,16 8.5,16 C11.5,16 12.5,8 15.5,8 C18.5,8 20.5,10.2 20.5,12 C20.5,13.8 18.5,16 15.5,16 C12.5,16 11.5,8 8.5,8 Z");
+    private static readonly Geometry OriginVault = Geometry.Parse("M4,6 C4,3.8 7.6,2 12,2 C16.4,2 20,3.8 20,6 V18 C20,20.2 16.4,22 12,22 C7.6,22 4,20.2 4,18 Z M4,11 C4,13.2 7.6,15 12,15 C16.4,15 20,13.2 20,11");
+
+    public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture) =>
+        value switch
+        {
+            ContactSourceKind.GooglePeople => OriginGoogle,
+            ContactSourceKind.MetaFacebook or ContactSourceKind.MetaInstagram => OriginMeta,
+            _ => OriginVault
+        };
+
+    public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
+        Binding.DoNothing;
+}
+
+public sealed class SubscriptionModalityBrushConverter : IValueConverter
+{
+    private static readonly SolidColorBrush AnnualBrush = BrushFactory.Frozen(109, 40, 217);
+    private static readonly SolidColorBrush MultiMonthBrush = BrushFactory.Frozen(14, 116, 144);
+    private static readonly SolidColorBrush MonthlyBrush = BrushFactory.Frozen(29, 78, 216);
+    private static readonly SolidColorBrush ShortCycleBrush = BrushFactory.Frozen(4, 120, 87);
+
+    public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture)
+    {
+        if (value is not SubscriptionItem sub) return MonthlyBrush;
+        var interval = Math.Max(1, sub.PeriodInterval);
+        if (sub.PeriodUnit == RecurrenceUnit.Years || (sub.PeriodUnit == RecurrenceUnit.Months && interval >= 12))
+            return AnnualBrush;
+        if (sub.PeriodUnit == RecurrenceUnit.Months && interval > 1)
+            return MultiMonthBrush;
+        if (sub.PeriodUnit == RecurrenceUnit.Days)
+            return ShortCycleBrush;
+        return MonthlyBrush;
+    }
+
+    public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
+        Binding.DoNothing;
+}
+
+public sealed class SubscriptionModalityBgBrushConverter : IValueConverter
+{
+    private static readonly SolidColorBrush AnnualBg = BrushFactory.Frozen(245, 243, 255);
+    private static readonly SolidColorBrush MultiMonthBg = BrushFactory.Frozen(236, 254, 255);
+    private static readonly SolidColorBrush MonthlyBg = BrushFactory.Frozen(239, 246, 255);
+    private static readonly SolidColorBrush ShortCycleBg = BrushFactory.Frozen(236, 253, 245);
+
+    public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture)
+    {
+        if (value is not SubscriptionItem sub) return MonthlyBg;
+        var interval = Math.Max(1, sub.PeriodInterval);
+        if (sub.PeriodUnit == RecurrenceUnit.Years || (sub.PeriodUnit == RecurrenceUnit.Months && interval >= 12))
+            return AnnualBg;
+        if (sub.PeriodUnit == RecurrenceUnit.Months && interval > 1)
+            return MultiMonthBg;
+        if (sub.PeriodUnit == RecurrenceUnit.Days)
+            return ShortCycleBg;
+        return MonthlyBg;
+    }
+
+    public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
+        Binding.DoNothing;
+}
+
+public sealed class SubscriptionRenewalBadgeConverter : IValueConverter
+{
+    public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture)
+    {
+        if (value is not SubscriptionItem sub) return string.Empty;
+        var today = DateOnly.FromDateTime(DateTime.Now);
+        var diff = sub.NextRenewalDate.DayNumber - today.DayNumber;
+        return diff switch
+        {
+            < 0 => $"Vencida há {-diff}d",
+            0 => "Renova hoje",
+            1 => "Renova amanhã",
+            <= 7 => $"Em {diff} dias",
+            <= 30 => $"Em {diff}d",
+            _ => string.Empty
+        };
+    }
 
     public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
         Binding.DoNothing;

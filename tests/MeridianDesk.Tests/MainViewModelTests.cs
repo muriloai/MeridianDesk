@@ -4,6 +4,7 @@ using MeridianDesk.Core.Finance;
 using MeridianDesk.Core.People;
 using MeridianDesk.Core.Ports;
 using MeridianDesk.Core.Schedule;
+using MeridianDesk.Core.Subscriptions;
 using MeridianDesk.Core.Sync;
 using MeridianDesk.Core.Vault;
 using MeridianDesk.Infrastructure.Alerts;
@@ -1064,6 +1065,132 @@ public sealed class MainViewModelTests
             Assert.HasCount(1, vm.ModalPersonSocialProfiles);
             Assert.IsTrue(vm.ModalPersonExcludeFromGoogleSync);
             vm.CloseModal();
+        }
+        finally
+        {
+            session.Dispose();
+            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [TestMethod]
+    public async Task PersonConfirmSave_AutoSaveCheckboxes_Converters_And_IndependentDomainSync_Work()
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"md_ux_{Guid.NewGuid():N}");
+        var paths = VaultPaths.CreateDefault(Path.Combine(root, "data"), Path.Combine(root, "backups"));
+        var time = new FakeTimeProvider(new DateTimeOffset(2026, 12, 2, 10, 0, 0, TimeSpan.Zero));
+        var session = new VaultSessionService(time, paths);
+        var alertEngine = new AlertEngineService(session, time);
+        var today = new TodayQueryService(session, time);
+        var import = new ContactImportService(session, time);
+        var finance = new FinanceService(session, time);
+        var subs = new SubscriptionService(session, finance, time);
+        var notes = new NotesService(session, time);
+        var fakeAuth = new FakeGoogleAuthPort();
+        var fakeSync = new FakeGoogleSyncPort();
+        var google = new GoogleSyncOrchestrator(session, fakeAuth, fakeSync, time);
+        var vm = new MainViewModel(session, today, alertEngine, import, finance, subs, notes, google, time);
+        try
+        {
+            await vm.CreateVaultAsync("SenhaUX123", "SenhaUX123", Argon2Parameters.FastForTests);
+            vm.HasConfirmedRecoverySaved = true;
+            await vm.ConfirmRecoveryKeySavedCommand.ExecuteAsync(null);
+
+            // 1. Confirmação Sim/Não ao salvar contato pelo fluxo primário do modal
+            vm.OpenNewPersonModal();
+            vm.ModalPersonFullName = "José Silva";
+            vm.ModalPersonBirthday = "10/04/1985";
+            await vm.RequestModalPrimaryActionCommand.ExecuteAsync(null);
+            Assert.IsTrue(vm.IsPersonSaveConfirmOpen);
+            Assert.IsTrue(vm.IsModalOpen);
+
+            // Escolher "Não" preserva os campos digitados sem fechar o modal
+            vm.CancelPersonSave();
+            Assert.IsFalse(vm.IsPersonSaveConfirmOpen);
+            Assert.IsTrue(vm.IsModalOpen);
+            Assert.AreEqual("José Silva", vm.ModalPersonFullName);
+
+            // Escolher "Sim" grava o contato
+            await vm.RequestModalPrimaryActionCommand.ExecuteAsync(null);
+            await vm.ConfirmPersonSaveCommand.ExecuteAsync(null);
+            Assert.IsFalse(vm.IsModalOpen);
+            Assert.HasCount(1, vm.PeopleList);
+
+            // 2. Auto-save dos checkboxes na ficha sem botão "Salvar alterações"
+            vm.SelectedPerson = vm.PeopleList[0];
+            vm.SelectedPerson.MuteBirthdays = true;
+            await vm.ToggleSelectedPersonMuteBirthdaysCommand.ExecuteAsync(null);
+            vm.SelectedPerson.ExcludeFromGoogleSync = true;
+            await vm.ToggleSelectedPersonExcludeGoogleSyncCommand.ExecuteAsync(null);
+
+            await vm.LoadPeopleAsync();
+            var reloadedPerson = vm.PeopleList.Single(p => p.FullName == "José Silva");
+            Assert.IsTrue(reloadedPerson.MuteBirthdays);
+            Assert.IsTrue(reloadedPerson.ExcludeFromGoogleSync);
+
+            // 3. Conversores: PersonSummaryConv não repete "Registro local" vazio; SubscriptionRenewalBadgeConv avisa renovação
+            var summaryConv = new MeridianDesk.App.Converters.PersonSummaryConverter();
+            var emptyPerson = new Person { FullName = "Sem Extras" };
+            Assert.AreEqual(string.Empty, summaryConv.Convert(emptyPerson, typeof(string), null, System.Globalization.CultureInfo.CurrentCulture));
+
+            var renewalConv = new MeridianDesk.App.Converters.SubscriptionRenewalBadgeConverter();
+            var todayLocal = DateOnly.FromDateTime(DateTime.Now);
+            var subToday = new SubscriptionItem { ServiceName = "Hoje", NextRenewalDate = todayLocal };
+            var subFuture = new SubscriptionItem { ServiceName = "Longe", NextRenewalDate = todayLocal.AddDays(90) };
+            Assert.AreEqual("Renova hoje", renewalConv.Convert(subToday, typeof(string), null, System.Globalization.CultureInfo.CurrentCulture));
+            Assert.AreEqual(string.Empty, renewalConv.Convert(subFuture, typeof(string), null, System.Globalization.CultureInfo.CurrentCulture));
+
+            // 4. Sincronização por aba/domínio independente: Tarefas sincroniza mesmo com conflito em Contatos
+            await vm.NavigateAsync(AppSection.Settings);
+            vm.ConnectGoogleScopeContacts = true;
+            vm.ConnectGoogleScopeCalendar = true;
+            vm.ConnectGoogleScopeTasks = true;
+            await vm.ConnectGoogleAccountCommand.ExecuteAsync(null);
+            var acc = vm.ConnectedAccounts.Single();
+
+            using (var db = session.CreateDbContext())
+            {
+                var contact = new Person { FullName = "Conflito Contato", Nickname = "LocalEdit" };
+                contact.Provenances.Add(new PersonProvenance
+                {
+                    SourceKind = ContactSourceKind.GooglePeople,
+                    ExternalAccountId = acc.Id.ToString(),
+                    ExternalRecordId = "people/c-conflict",
+                    SyncState = SyncState.NeedsAttention
+                });
+                db.People.Add(contact);
+
+                var taskList = new TaskListSource
+                {
+                    ConnectedAccountId = acc.Id,
+                    ExternalTaskListId = "@default",
+                    Name = "Minhas tarefas"
+                };
+                db.TaskListSources.Add(taskList);
+                db.TodoTasks.Add(new TodoTask
+                {
+                    TaskListSourceId = taskList.Id,
+                    Title = "Tarefa livre para subir",
+                    SyncState = SyncState.Pending,
+                    IsStarred = true
+                });
+                await db.SaveChangesAsync();
+            }
+
+            await vm.NavigateAsync(AppSection.SyncAudit);
+            Assert.AreEqual("! 1", vm.SyncAuditContactsBadgeCount);
+            Assert.AreEqual("1", vm.SyncAuditTasksBadgeCount);
+            Assert.IsTrue(vm.ActiveDomainHasConflicts); // Na aba Contatos há conflito
+
+            // Trocar para aba Tarefas -> não bloqueado por Contatos e sincroniza Tarefas!
+            vm.SetSyncAuditDomainFilter("Task");
+            Assert.IsFalse(vm.ActiveDomainHasConflicts);
+            await vm.SyncActiveAuditDomainCommand.ExecuteAsync(null);
+
+            Assert.HasCount(1, fakeSync.UpsertedTasks);
+            Assert.AreEqual("Tarefa livre para subir", fakeSync.UpsertedTasks[0].Title);
+            Assert.AreEqual(string.Empty, vm.SyncAuditTasksBadgeCount);
+            Assert.AreEqual("! 1", vm.SyncAuditContactsBadgeCount); // Conflito de Contato intacto e isolado
         }
         finally
         {
