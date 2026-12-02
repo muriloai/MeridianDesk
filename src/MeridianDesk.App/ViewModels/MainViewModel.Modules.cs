@@ -6,6 +6,7 @@ using MeridianDesk.Core.Finance;
 using MeridianDesk.Core.Notes;
 using MeridianDesk.Core.People;
 using MeridianDesk.Core.Schedule;
+using MeridianDesk.Core.Subscriptions;
 using MeridianDesk.Core.Vault;
 using MeridianDesk.Infrastructure.Finance;
 using MeridianDesk.Infrastructure.Import;
@@ -22,22 +23,98 @@ public partial class MainViewModel
     public async Task SaveSelectedPersonAsync()
     {
         if (SelectedPerson is null) return;
+
+        int? bdayDay = SelectedPerson.BirthdayDay;
+        int? bdayMonth = SelectedPerson.BirthdayMonth;
+        int? bdayYear = SelectedPerson.BirthdayYear;
+        if (!string.IsNullOrWhiteSpace(SelectedPersonBirthdayText))
+        {
+            var parts = SelectedPersonBirthdayText.Trim().Split('/', StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length is 2 or 3 &&
+                int.TryParse(parts[0], out var d) &&
+                int.TryParse(parts[1], out var m) &&
+                d is >= 1 and <= 31 && m is >= 1 and <= 12)
+            {
+                bdayDay = d;
+                bdayMonth = m;
+                bdayYear = parts.Length == 3 && int.TryParse(parts[2], out var y) && y is >= 1900 and <= 2100 ? y : null;
+            }
+            else
+            {
+                StatusMessage = "Aniversário inválido. Use DD/MM ou DD/MM/AAAA.";
+                return;
+            }
+        }
+        else
+        {
+            bdayDay = null;
+            bdayMonth = null;
+            bdayYear = null;
+        }
+
+        var id = SelectedPerson.Id;
         using var db = _vaultSession.CreateDbContext();
-        var person = await db.People.FirstOrDefaultAsync(p => p.Id == SelectedPerson.Id);
+        var person = await db.People
+            .Include(p => p.Provenances)
+            .FirstOrDefaultAsync(p => p.Id == id);
         if (person is null) return;
 
         person.FullName = SelectedPerson.FullName.Trim();
-        person.Nickname = SelectedPerson.Nickname;
-        person.BirthdayDay = SelectedPerson.BirthdayDay;
-        person.BirthdayMonth = SelectedPerson.BirthdayMonth;
-        person.BirthdayYear = SelectedPerson.BirthdayYear;
-        person.Notes = SelectedPerson.Notes;
+        person.Nickname = string.IsNullOrWhiteSpace(SelectedPerson.Nickname) ? null : SelectedPerson.Nickname.Trim();
+        person.BirthdayDay = bdayDay;
+        person.BirthdayMonth = bdayMonth;
+        person.BirthdayYear = bdayYear;
+        person.Notes = string.IsNullOrWhiteSpace(SelectedPerson.Notes) ? null : SelectedPerson.Notes;
         person.MuteBirthdays = SelectedPerson.MuteBirthdays;
         person.UpdatedAtUtc = _timeProvider.GetUtcNow();
 
+        foreach (var prov in person.Provenances.Where(p => p.SourceKind == ContactSourceKind.GooglePeople))
+        {
+            prov.SyncState = SyncState.Pending;
+        }
+
         await db.SaveChangesAsync();
         await LoadPeopleAsync();
+        SelectedPerson = PeopleList.FirstOrDefault(p => p.Id == id);
+        await RefreshDashboardIndicatorsAsync();
         StatusMessage = $"Contato '{person.FullName}' atualizado.";
+    }
+
+    [RelayCommand]
+    public void RequestDeletePerson(Person? person)
+    {
+        var target = person ?? SelectedPerson;
+        if (target is null) return;
+        OpenConfirmActionModal(
+            "Excluir contato",
+            $"Deseja excluir permanentemente o contato '{target.FullName}'?",
+            [
+                "Remove o contato, seus telefones, e-mails e histórico de vínculo local.",
+                "Alertas de aniversário associados a este contato também serão removidos.",
+                "Se o contato estiver vinculado ao Google, o registro no Google Contatos não é apagado automaticamente."
+            ],
+            "Excluir contato",
+            isDanger: true,
+            () => DeletePersonAsync(target.Id));
+    }
+
+    public async Task DeletePersonAsync(Guid personId)
+    {
+        using var db = _vaultSession.CreateDbContext();
+        var person = await db.People.FirstOrDefaultAsync(p => p.Id == personId);
+        if (person is null) return;
+
+        var alerts = await db.AlertItems
+            .Where(a => a.SourceKind == AlertSourceKind.Birthday && a.SourceEntityId == personId)
+            .ToListAsync();
+        if (alerts.Count > 0) db.AlertItems.RemoveRange(alerts);
+
+        db.People.Remove(person);
+        await db.SaveChangesAsync();
+        if (SelectedPerson?.Id == personId) SelectedPerson = null;
+        await LoadPeopleAsync();
+        await RefreshDashboardIndicatorsAsync();
+        StatusMessage = $"Contato '{person.FullName}' excluído.";
     }
 
     public async Task ToggleMuteSelectedPersonAsync()
@@ -277,6 +354,77 @@ public partial class MainViewModel
     public void CloseSelectedTask() => SelectedTask = null;
 
     [RelayCommand]
+    public void RequestDeleteEvent(ScheduleEvent? ev)
+    {
+        if (ev is null) return;
+        OpenConfirmActionModal(
+            "Excluir compromisso",
+            $"Deseja excluir o compromisso '{ev.Title}'?",
+            [
+                "Remove o compromisso da agenda local e da fila de alertas.",
+                "Caso este compromisso tenha origem sincronizada, será necessário sincronizar se desejar refletir na nuvem."
+            ],
+            "Excluir compromisso",
+            isDanger: true,
+            () => DeleteEventAsync(ev.Id));
+    }
+
+    public async Task DeleteEventAsync(Guid eventId)
+    {
+        using var db = _vaultSession.CreateDbContext();
+        var ev = await db.ScheduleEvents.FirstOrDefaultAsync(e => e.Id == eventId);
+        if (ev is null) return;
+
+        var alerts = await db.AlertItems
+            .Where(a => a.SourceKind == AlertSourceKind.Event && a.SourceEntityId == eventId)
+            .ToListAsync();
+        if (alerts.Count > 0) db.AlertItems.RemoveRange(alerts);
+
+        db.ScheduleEvents.Remove(ev);
+        await db.SaveChangesAsync();
+        if (SelectedEvent?.Id == eventId) SelectedEvent = null;
+        await LoadScheduleAsync();
+        await RefreshDashboardIndicatorsAsync();
+        StatusMessage = $"Compromisso '{ev.Title}' excluído.";
+    }
+
+    [RelayCommand]
+    public void RequestDeleteTask(TodoTask? task)
+    {
+        var target = task ?? SelectedTask;
+        if (target is null) return;
+        OpenConfirmActionModal(
+            "Excluir tarefa",
+            $"Deseja excluir a tarefa '{target.Title}'?",
+            [
+                "Remove permanentemente a tarefa e suas subtarefas locais.",
+                "Alertas pendentes vinculados a esta tarefa serão removidos."
+            ],
+            "Excluir tarefa",
+            isDanger: true,
+            () => DeleteTaskAsync(target.Id));
+    }
+
+    public async Task DeleteTaskAsync(Guid taskId)
+    {
+        using var db = _vaultSession.CreateDbContext();
+        var task = await db.TodoTasks.FirstOrDefaultAsync(t => t.Id == taskId);
+        if (task is null) return;
+
+        var alerts = await db.AlertItems
+            .Where(a => a.SourceKind == AlertSourceKind.Task && a.SourceEntityId == taskId)
+            .ToListAsync();
+        if (alerts.Count > 0) db.AlertItems.RemoveRange(alerts);
+
+        db.TodoTasks.Remove(task);
+        await db.SaveChangesAsync();
+        if (SelectedTask?.Id == taskId) SelectedTask = null;
+        await LoadScheduleAsync();
+        await RefreshDashboardIndicatorsAsync();
+        StatusMessage = $"Tarefa '{task.Title}' excluída.";
+    }
+
+    [RelayCommand]
     public async Task SyncGoogleNowAsync()
     {
         if (IsSyncingGoogle)
@@ -514,9 +662,209 @@ public partial class MainViewModel
     public async Task MoveSelectedNoteToGroupAsync(Guid? groupId)
     {
         if (SelectedNote is null) return;
-        await _notesService.MoveAndReorderNoteAsync(SelectedNote.Id, groupId, 0);
+        var noteId = SelectedNote.Id;
+        await _notesService.MoveAndReorderNoteAsync(noteId, groupId, 0);
         await LoadNotesAsync();
-        StatusMessage = "Nota movida para o grupo selecionado.";
+        SelectedNote = NotesList.FirstOrDefault(n => n.Id == noteId);
+        IsNoteGroupManagerExpanded = false;
+        StatusMessage = groupId.HasValue ? "Nota movida para o grupo selecionado." : "Nota removida do grupo (Sem grupo).";
+    }
+
+    [RelayCommand]
+    public void RequestMoveSelectedNoteToGroup()
+    {
+        if (SelectedNote is null) return;
+        if (SelectedNoteEditorGroup is null)
+        {
+            StatusMessage = "Selecione um grupo antes de mover a nota.";
+            return;
+        }
+
+        var targetGroup = SelectedNoteEditorGroup;
+        var noteTitle = SelectedNote.Title;
+        OpenConfirmActionModal(
+            "Alterar grupo da nota",
+            $"Mover a nota '{noteTitle}' para o grupo '{targetGroup.Name}'?",
+            [
+                $"A nota passará a ser exibida na aba '{targetGroup.Name}' e agrupada sob este grupo.",
+                "Você poderá reverter ou mover para outro grupo a qualquer momento."
+            ],
+            "Confirmar mudança",
+            isDanger: false,
+            () => MoveSelectedNoteToGroupAsync(targetGroup.Id));
+    }
+
+    [RelayCommand]
+    public void RequestClearSelectedNoteGroup()
+    {
+        if (SelectedNote is null || !SelectedNote.GroupId.HasValue) return;
+        var noteTitle = SelectedNote.Title;
+        OpenConfirmActionModal(
+            "Remover nota do grupo",
+            $"Remover a nota '{noteTitle}' do grupo atual?",
+            [
+                "A nota continuará salva e visível na aba 'Todas' sob a categoria 'Gerais'.",
+                "Nenhuma nota ou conteúdo será apagado."
+            ],
+            "Remover do grupo",
+            isDanger: false,
+            () => MoveSelectedNoteToGroupAsync(null));
+    }
+
+    [RelayCommand]
+    public void RequestDeleteNote(NoteItem? note)
+    {
+        var target = note ?? SelectedNote;
+        if (target is null) return;
+        OpenConfirmActionModal(
+            "Excluir nota",
+            $"Deseja excluir permanentemente a nota '{target.Title}'?",
+            [
+                "O título e todo o conteúdo desta nota serão apagados do cofre local.",
+                "Esta operação não pode ser desfeita."
+            ],
+            "Excluir nota",
+            isDanger: true,
+            () => DeleteNoteAsync(target.Id));
+    }
+
+    public async Task DeleteNoteAsync(Guid noteId)
+    {
+        var res = await _notesService.DeleteNoteAsync(noteId);
+        if (!res.IsSuccess)
+        {
+            StatusMessage = res.ErrorMessage;
+            return;
+        }
+        if (SelectedNote?.Id == noteId) SelectedNote = null;
+        await LoadNotesAsync();
+        StatusMessage = "Nota excluída.";
+    }
+
+    [RelayCommand]
+    public async Task RequestDeleteSelectedNoteGroupAsync()
+    {
+        if (!SelectedNoteGroupFilterId.HasValue)
+        {
+            StatusMessage = "Selecione a aba de um grupo específico para excluí-lo.";
+            return;
+        }
+
+        var group = NoteGroups.FirstOrDefault(g => g.Id == SelectedNoteGroupFilterId.Value);
+        if (group is null) return;
+
+        using var db = _vaultSession.CreateDbContext();
+        var noteCount = await db.Notes.CountAsync(n => n.GroupId == group.Id);
+        if (noteCount > 0)
+        {
+            OpenNoticeModal(
+                "Grupo não pode ser excluído",
+                $"O grupo '{group.Name}' ainda possui {noteCount} nota(s) dentro dele.",
+                [
+                    "Apenas grupos vazios podem ser excluídos para evitar perda acidental de anotações.",
+                    "Mova as notas para outro grupo (ou para 'Sem grupo') ou exclua-as antes de apagar este grupo."
+                ]);
+            StatusMessage = $"O grupo '{group.Name}' possui {noteCount} nota(s) e não pode ser excluído.";
+            return;
+        }
+
+        OpenConfirmActionModal(
+            "Excluir grupo de notas",
+            $"Deseja excluir o grupo vazio '{group.Name}'?",
+            [
+                "O grupo está vazio e será removido permanentemente da lista de abas."
+            ],
+            "Excluir grupo",
+            isDanger: true,
+            () => DeleteNoteGroupAsync(group.Id));
+    }
+
+    public async Task DeleteNoteGroupAsync(Guid groupId)
+    {
+        var res = await _notesService.DeleteGroupAsync(groupId);
+        if (!res.IsSuccess)
+        {
+            StatusMessage = res.ErrorMessage;
+            return;
+        }
+
+        if (SelectedNoteGroupFilterId == groupId)
+        {
+            SelectedNoteGroupFilterId = null;
+        }
+        await LoadNotesAsync();
+        StatusMessage = "Grupo de notas excluído.";
+    }
+
+    [RelayCommand]
+    public void RequestDeleteObligation(FinancialObligation? ob)
+    {
+        if (ob is null) return;
+        OpenConfirmActionModal(
+            "Excluir lançamento financeiro",
+            $"Deseja excluir '{ob.Description}' ({DomainPrimitives.FormatBrl(ob.AmountCents)})?",
+            [
+                "Remove este lançamento e eventuais baixas associadas da projeção do mês.",
+                "Se for a última parcela da compra, a compra de origem também será removida.",
+                "Alertas financeiros ligados a este vencimento serão limpos."
+            ],
+            "Excluir lançamento",
+            isDanger: true,
+            () => DeleteObligationAsync(ob.Id));
+    }
+
+    public async Task DeleteObligationAsync(Guid obligationId)
+    {
+        var res = await _financeService.DeleteObligationAsync(obligationId);
+        StatusMessage = res.IsSuccess ? "Lançamento financeiro excluído." : res.ErrorMessage;
+        await LoadFinanceAsync();
+        await RefreshDashboardIndicatorsAsync();
+    }
+
+    [RelayCommand]
+    public void RequestDeletePaymentAccount(PaymentAccount? acc)
+    {
+        if (acc is null) return;
+        OpenConfirmActionModal(
+            "Excluir conta ou cartão",
+            $"Deseja excluir '{acc.Name}'?",
+            [
+                "Contas ou cartões que possuam compras/obrigações vinculadas não podem ser excluídos."
+            ],
+            "Excluir conta",
+            isDanger: true,
+            () => DeletePaymentAccountAsync(acc.Id));
+    }
+
+    public async Task DeletePaymentAccountAsync(Guid accountId)
+    {
+        var res = await _financeService.DeletePaymentAccountAsync(accountId);
+        StatusMessage = res.IsSuccess ? "Conta/cartão excluído." : res.ErrorMessage;
+        await LoadFinanceAsync();
+    }
+
+    [RelayCommand]
+    public void RequestDeleteSubscription(SubscriptionItem? sub)
+    {
+        if (sub is null) return;
+        OpenConfirmActionModal(
+            "Excluir assinatura",
+            $"Deseja excluir a assinatura '{sub.ServiceName}'?",
+            [
+                "Remove a assinatura, seu histórico de observações e alertas de renovação associados."
+            ],
+            "Excluir assinatura",
+            isDanger: true,
+            () => DeleteSubscriptionAsync(sub.Id));
+    }
+
+    public async Task DeleteSubscriptionAsync(Guid subscriptionId)
+    {
+        var res = await _subscriptionService.DeleteSubscriptionAsync(subscriptionId);
+        if (SelectedSubscription?.Id == subscriptionId) SelectedSubscription = null;
+        StatusMessage = res.IsSuccess ? "Assinatura excluída." : res.ErrorMessage;
+        await LoadSubscriptionsAsync();
+        await RefreshDashboardIndicatorsAsync();
     }
 
     // --- Alerts & Settings ---
@@ -629,6 +977,315 @@ public partial class MainViewModel
                 IsGoogleOAuthPanelExpanded = true;
             }
             StatusMessage = ex.Message;
+        }
+    }
+
+    [RelayCommand]
+    public async Task SetGoogleContactsAccountAsync(ConnectedAccount? account)
+    {
+        if (account is null) return;
+        Settings.GoogleContactsAccountId = Settings.GoogleContactsAccountId == account.Id ? null : account.Id;
+        await SaveSettingsAsync(Settings);
+        StatusMessage = Settings.GoogleContactsAccountId == account.Id
+            ? $"Conta '{account.Email}' definida para gerenciar Contatos Google."
+            : "Vínculo de conta de Contatos Google removido.";
+    }
+
+    [RelayCommand]
+    public void RequestDisconnectGoogleAccount(ConnectedAccount? account)
+    {
+        if (account is null) return;
+        OpenConfirmActionModal(
+            "Desconectar conta Google",
+            $"Deseja desconectar a conta '{account.Email}'?",
+            [
+                "Remove os tokens OAuth desta conta armazenados no cofre.",
+                "Se ela for a conta ativa de Contatos, a área de sincronização de contatos será desabilitada até escolher outra conta.",
+                "Seus contatos, eventos e tarefas já salvos localmente permanecem no cofre."
+            ],
+            "Desconectar",
+            isDanger: true,
+            () => DisconnectGoogleAccountAsync(account.Id));
+    }
+
+    public async Task DisconnectGoogleAccountAsync(Guid accountId)
+    {
+        using var db = _vaultSession.CreateDbContext();
+        var acc = await db.ConnectedAccounts.FirstOrDefaultAsync(a => a.Id == accountId);
+        if (acc is not null)
+        {
+            db.ConnectedAccounts.Remove(acc);
+            await db.SaveChangesAsync();
+        }
+
+        if (Settings.GoogleContactsAccountId == accountId)
+        {
+            Settings.GoogleContactsAccountId = null;
+            await SaveSettingsAsync(Settings);
+        }
+        await LoadSettingsAsync();
+        StatusMessage = "Conta Google desconectada.";
+    }
+
+    [RelayCommand]
+    public async Task OpenGoogleContactsManagerAsync()
+    {
+        await RefreshGoogleContactsAvailabilityAsync();
+        if (!IsGoogleContactsSyncAvailable)
+        {
+            OpenNoticeModal(
+                "Conta Google para Contatos não definida",
+                "Conecte uma conta Google em Configurações e marque-a como conta para Contatos.",
+                [
+                    "Acesse Configurações > Contas Google.",
+                    "Conecte sua conta e clique em 'Usar para Contatos'.",
+                    "Depois disso, esta tela será habilitada para importar e enviar contatos."
+                ]);
+            return;
+        }
+
+        IsManagingGoogleContacts = true;
+        GoogleContactsFilterMode = "All";
+        await LoadGoogleContactSyncItemsAsync();
+    }
+
+    [RelayCommand]
+    public async Task CloseGoogleContactsManagerAsync()
+    {
+        IsManagingGoogleContacts = false;
+        await LoadPeopleAsync();
+    }
+
+    [RelayCommand]
+    public void SetGoogleContactsFilter(string mode)
+    {
+        GoogleContactsFilterMode = mode;
+        RebuildFilteredGoogleContactSyncItems();
+    }
+
+    public async Task LoadGoogleContactSyncItemsAsync()
+    {
+        if (!Settings.GoogleContactsAccountId.HasValue)
+        {
+            GoogleContactSyncItems.Clear();
+            FilteredGoogleContactSyncItems.Clear();
+            return;
+        }
+
+        var accIdStr = Settings.GoogleContactsAccountId.Value.ToString();
+        using var db = _vaultSession.CreateDbContext();
+        var people = await db.People
+            .Include(p => p.Phones)
+            .Include(p => p.Emails)
+            .Include(p => p.Provenances)
+            .AsNoTracking()
+            .OrderBy(p => p.FullName)
+            .ToListAsync();
+
+        GoogleContactSyncItems.Clear();
+        var synced = 0;
+        var unsynced = 0;
+        var conflicts = 0;
+
+        foreach (var p in people)
+        {
+            var prov = p.Provenances.FirstOrDefault(pr =>
+                pr.SourceKind == ContactSourceKind.GooglePeople &&
+                pr.ExternalAccountId == accIdStr);
+
+            GoogleContactSyncStatus status;
+            string statusLabel;
+            string originLabel;
+            string detailText;
+            bool canSync;
+
+            if (prov is null)
+            {
+                status = GoogleContactSyncStatus.UnsyncedNew;
+                statusLabel = "Não sincronizado (Novo local)";
+                originLabel = "Somente local";
+                detailText = "Pronto para ser criado no Google Contatos.";
+                canSync = true;
+                unsynced++;
+            }
+            else if (prov.SyncState == SyncState.NeedsAttention)
+            {
+                status = GoogleContactSyncStatus.Conflict;
+                statusLabel = "Conflito";
+                originLabel = "Google";
+                detailText = prov.ConflictSummary ?? "Alterado localmente e no Google.";
+                canSync = true;
+                conflicts++;
+            }
+            else if (prov.SyncState == SyncState.Pending)
+            {
+                status = GoogleContactSyncStatus.UnsyncedModified;
+                statusLabel = "Não sincronizado (Alterado)";
+                originLabel = "Google";
+                detailText = "Contato alterado localmente desde a última sincronização.";
+                canSync = true;
+                unsynced++;
+            }
+            else
+            {
+                status = GoogleContactSyncStatus.Synced;
+                statusLabel = "Sincronizado";
+                originLabel = "Google";
+                detailText = $"Sincronizado em {prov.LastSyncedAtUtc.ToLocalTime():dd/MM/yyyy HH:mm}.";
+                canSync = false;
+                synced++;
+            }
+
+            var phonePart = p.Phones.FirstOrDefault() is { } ph
+                ? PhoneNormalizer.FormatBrDisplay(ph.NormalizedE164 ?? ph.RawNumber, ph.Label)
+                : null;
+            var emailPart = p.Emails.FirstOrDefault()?.Email;
+            var summary = string.Join(" · ", new[] { phonePart, emailPart }.Where(x => !string.IsNullOrWhiteSpace(x)));
+            if (string.IsNullOrWhiteSpace(summary)) summary = "Sem telefone ou e-mail";
+
+            GoogleContactSyncItems.Add(new GoogleContactSyncItem(
+                p.Id, p.FullName, summary, status, statusLabel, originLabel, detailText, canSync));
+        }
+
+        GoogleContactsTotalCount = GoogleContactSyncItems.Count;
+        GoogleContactsSyncedCount = synced;
+        GoogleContactsUnsyncedCount = unsynced;
+        GoogleContactsConflictCount = conflicts;
+        RebuildFilteredGoogleContactSyncItems();
+    }
+
+    private void RebuildFilteredGoogleContactSyncItems()
+    {
+        IEnumerable<GoogleContactSyncItem> q = GoogleContactSyncItems;
+        q = GoogleContactsFilterMode switch
+        {
+            "Unsynced" => q.Where(i => i.Status is GoogleContactSyncStatus.UnsyncedNew or GoogleContactSyncStatus.UnsyncedModified),
+            "Synced" => q.Where(i => i.Status == GoogleContactSyncStatus.Synced),
+            "Conflicts" => q.Where(i => i.Status == GoogleContactSyncStatus.Conflict),
+            _ => q
+        };
+
+        FilteredGoogleContactSyncItems.Clear();
+        foreach (var item in q) FilteredGoogleContactSyncItems.Add(item);
+    }
+
+    [RelayCommand]
+    public void RequestPullGoogleContacts()
+    {
+        if (!Settings.GoogleContactsAccountId.HasValue) return;
+        var email = GoogleContactsAccountEmail;
+        OpenConfirmActionModal(
+            "Importar e atualizar do Google",
+            $"Buscar contatos da conta '{email}'?",
+            [
+                "Novos contatos do Google serão trazidos para o cofre e marcados como Sincronizados.",
+                "Contatos importados sem alterações locais serão atualizados automaticamente.",
+                "Contatos modificados localmente terão suas edições preservadas em caso de conflito."
+            ],
+            "Importar do Google",
+            isDanger: false,
+            () => ExecutePullGoogleContactsAsync());
+    }
+
+    public async Task ExecutePullGoogleContactsAsync()
+    {
+        if (!Settings.GoogleContactsAccountId.HasValue || IsSyncingGoogle) return;
+        IsSyncingGoogle = true;
+        try
+        {
+            var report = await _googleSync.SyncContactsForAccountAsync(
+                Settings.GoogleContactsAccountId.Value,
+                specificPersonIds: null,
+                pushPending: false,
+                pullFromGoogle: true);
+
+            await LoadGoogleContactSyncItemsAsync();
+            await LoadPeopleAsync();
+            StatusMessage = report.ErrorMessage is not null
+                ? report.ErrorMessage
+                : $"Importação concluída: {report.ContactsPulled} contato(s) verificado(s), {report.ConflictsFlagged} conflito(s).";
+        }
+        finally
+        {
+            IsSyncingGoogle = false;
+        }
+    }
+
+    [RelayCommand]
+    public void RequestSyncAllPendingContacts()
+    {
+        if (!Settings.GoogleContactsAccountId.HasValue) return;
+        var pending = GoogleContactSyncItems
+            .Where(i => i.Status is GoogleContactSyncStatus.UnsyncedNew or GoogleContactSyncStatus.UnsyncedModified)
+            .ToList();
+
+        if (pending.Count == 0)
+        {
+            OpenNoticeModal(
+                "Nenhum contato pendente",
+                "Todos os contatos já estão sincronizados com o Google.",
+                ["Crie um novo contato local ou edite um contato existente para enviá-lo."]);
+            return;
+        }
+
+        var newCount = pending.Count(i => i.Status == GoogleContactSyncStatus.UnsyncedNew);
+        var modCount = pending.Count(i => i.Status == GoogleContactSyncStatus.UnsyncedModified);
+        OpenConfirmActionModal(
+            "Sincronizar contatos pendentes",
+            $"Enviar {pending.Count} contato(s) pendente(s) para '{GoogleContactsAccountEmail}'?",
+            [
+                $"Criará {newCount} novo(s) contato(s) local(is) diretamente na sua conta Google.",
+                $"Atualizará {modCount} contato(s) já vinculado(s) que sofreram alterações locais.",
+                "Contatos já marcados como Sincronizados não serão reenviados.",
+                "Após o envio, os contatos passarão para o estado Sincronizado."
+            ],
+            $"Sincronizar ({pending.Count})",
+            isDanger: false,
+            () => ExecutePushContactsAsync(null));
+    }
+
+    [RelayCommand]
+    public void RequestSyncSingleContact(GoogleContactSyncItem? item)
+    {
+        if (item is null || !Settings.GoogleContactsAccountId.HasValue) return;
+        var actionDetail = item.Status == GoogleContactSyncStatus.UnsyncedNew
+            ? "Este contato ainda não existe no Google e será criado na sua agenda Google."
+            : "As alterações feitas localmente neste contato serão enviadas e sobrescreverão os campos correspondentes no Google.";
+
+        OpenConfirmActionModal(
+            "Sincronizar contato com o Google",
+            $"Enviar '{item.FullName}' para '{GoogleContactsAccountEmail}'?",
+            [
+                actionDetail,
+                "Inclui nome, apelido, telefones, e-mails, aniversário e observações compatíveis com o Google Contatos.",
+                "Após concluir, o contato ficará marcado como Sincronizado."
+            ],
+            "Sincronizar contato",
+            isDanger: false,
+            () => ExecutePushContactsAsync([item.PersonId]));
+    }
+
+    public async Task ExecutePushContactsAsync(IReadOnlyCollection<Guid>? specificPersonIds)
+    {
+        if (!Settings.GoogleContactsAccountId.HasValue || IsSyncingGoogle) return;
+        IsSyncingGoogle = true;
+        try
+        {
+            var report = await _googleSync.SyncContactsForAccountAsync(
+                Settings.GoogleContactsAccountId.Value,
+                specificPersonIds: specificPersonIds,
+                pushPending: true,
+                pullFromGoogle: false);
+
+            await LoadGoogleContactSyncItemsAsync();
+            await LoadPeopleAsync();
+            StatusMessage = report.ErrorMessage is not null
+                ? report.ErrorMessage
+                : $"Sincronização concluída: {report.OutboxProcessed} contato(s) enviado(s) para o Google.";
+        }
+        finally
+        {
+            IsSyncingGoogle = false;
         }
     }
 

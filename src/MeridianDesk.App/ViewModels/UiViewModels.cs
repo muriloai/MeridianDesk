@@ -22,6 +22,43 @@ public sealed partial class TodoSubtaskDraft : ObservableObject
     [ObservableProperty] private bool _isDone;
 }
 
+public sealed partial class PersonPhoneDraft : ObservableObject
+{
+    [ObservableProperty] private string _label = "Celular";
+    [ObservableProperty] private string _number = string.Empty;
+    [ObservableProperty] private bool _isWhatsApp = true;
+
+    partial void OnLabelChanged(string value)
+    {
+        if (string.Equals(value, "Fixo", StringComparison.OrdinalIgnoreCase))
+        {
+            IsWhatsApp = false;
+        }
+        else if (string.Equals(value, "Celular", StringComparison.OrdinalIgnoreCase) && string.IsNullOrWhiteSpace(Number))
+        {
+            IsWhatsApp = true;
+        }
+    }
+}
+
+public enum GoogleContactSyncStatus
+{
+    Synced = 0,
+    UnsyncedNew = 1,
+    UnsyncedModified = 2,
+    Conflict = 3
+}
+
+public sealed record GoogleContactSyncItem(
+    Guid PersonId,
+    string FullName,
+    string ContactSummary,
+    GoogleContactSyncStatus Status,
+    string StatusLabel,
+    string OriginLabel,
+    string DetailText,
+    bool CanSync);
+
 public enum ActiveModalKind
 {
     None = 0,
@@ -34,7 +71,8 @@ public enum ActiveModalKind
     SubscriptionForm = 7,
     NoteGroupForm = 8,
     NoteForm = 9,
-    ConfirmRemoveAlert = 10
+    ConfirmRemoveAlert = 10,
+    ConfirmAction = 11
 }
 
 public sealed record CalendarDayCell(

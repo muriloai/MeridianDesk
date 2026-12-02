@@ -21,6 +21,7 @@ public sealed class VaultSettings
     public string? BackupDirectory { get; set; }
     public string? GoogleOAuthClientId { get; set; }
     public string? GoogleOAuthClientSecret { get; set; }
+    public Guid? GoogleContactsAccountId { get; set; }
 
     public TimeZoneInfo ResolveTimeZone()
     {

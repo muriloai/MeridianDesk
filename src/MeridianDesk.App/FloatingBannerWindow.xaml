@@ -56,15 +56,19 @@
             </StackPanel>
 
             <Button Grid.Column="2"
-                    Content="✕"
                     VerticalAlignment="Top"
                     Background="Transparent"
                     Foreground="#94A3B8"
                     BorderThickness="0"
-                    FontSize="12"
-                    Padding="5,2"
+                    Width="26"
+                    Height="26"
+                    Padding="5"
                     Cursor="Hand"
+                    ToolTip="Fechar aviso"
                     Click="OnCloseClicked">
+                <Viewbox Width="12" Height="12">
+                    <Path Data="M18,6 L6,18 M6,6 L18,18" Width="24" Height="24" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="2.2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                </Viewbox>
                 <Button.Style>
                     <Style TargetType="Button">
                         <Setter Property="Template">

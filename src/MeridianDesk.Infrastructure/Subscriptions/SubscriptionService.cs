@@ -112,4 +112,26 @@ public sealed class SubscriptionService(IVaultSession vaultSession, FinanceServi
         sub.UpdatedAtUtc = timeProvider.GetUtcNow();
         await db.SaveChangesAsync(cancellationToken);
     }
+
+    public async Task<Result> DeleteSubscriptionAsync(Guid subscriptionId, CancellationToken cancellationToken = default)
+    {
+        using var db = vaultSession.CreateDbContext();
+        var sub = await db.Subscriptions.FirstOrDefaultAsync(s => s.Id == subscriptionId, cancellationToken);
+        if (sub is null)
+        {
+            return Result.Fail("Assinatura não encontrada.");
+        }
+
+        var relatedAlerts = await db.AlertItems
+            .Where(a => a.SourceKind == Core.Alerts.AlertSourceKind.Subscription && a.SourceEntityId == subscriptionId)
+            .ToListAsync(cancellationToken);
+        if (relatedAlerts.Count > 0)
+        {
+            db.AlertItems.RemoveRange(relatedAlerts);
+        }
+
+        db.Subscriptions.Remove(sub);
+        await db.SaveChangesAsync(cancellationToken);
+        return Result.Ok();
+    }
 }

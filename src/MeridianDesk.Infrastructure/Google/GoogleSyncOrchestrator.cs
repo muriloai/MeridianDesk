@@ -122,6 +122,8 @@ public sealed class GoogleSyncOrchestrator(
         try
         {
             var accessToken = await EnsureValidAccessTokenAsync(account, cancellationToken);
+            var settings = await db.Settings.AsNoTracking().FirstOrDefaultAsync(cancellationToken);
+            var isContactsEnabledForAccount = settings?.GoogleContactsAccountId is null || settings.GoogleContactsAccountId == account.Id;
 
             // 1. Process pending outbox items for this account
             var outboxItems = await db.SyncOutboxItems
@@ -130,6 +132,11 @@ public sealed class GoogleSyncOrchestrator(
 
             foreach (var item in outboxItems.OrderBy(o => o.CreatedAtUtc))
             {
+                if (!isContactsEnabledForAccount && item.OperationKind == OutboxOperationKind.UpsertContact)
+                {
+                    continue;
+                }
+
                 try
                 {
                     await ProcessOutboxItemAsync(db, account, accessToken, item, now, cancellationToken);
@@ -155,9 +162,10 @@ public sealed class GoogleSyncOrchestrator(
 
             await db.SaveChangesAsync(cancellationToken);
 
-            // 2. Pull contacts incrementally (if People scope granted)
-            if (account.GrantedScopes.Contains("contacts", StringComparison.OrdinalIgnoreCase) ||
-                string.IsNullOrWhiteSpace(account.GrantedScopes))
+            // 2. Pull contacts incrementally (if People scope granted and account is allowed for Contacts)
+            if (isContactsEnabledForAccount &&
+                (account.GrantedScopes.Contains("contacts", StringComparison.OrdinalIgnoreCase) ||
+                 string.IsNullOrWhiteSpace(account.GrantedScopes)))
             {
                 var peopleRes = await syncPort.FetchContactsAsync(accessToken, account.PeopleSyncToken, cancellationToken);
                 if (peopleRes.SyncTokenExpired)
@@ -293,6 +301,163 @@ public sealed class GoogleSyncOrchestrator(
             return new AccountSyncReport(
                 account.Id, account.Email, outboxCount, contactsCount, eventsCount, tasksCount, conflicts,
                 account.Status, ex.Message);
+        }
+    }
+
+    public async Task<AccountSyncReport> SyncContactsForAccountAsync(
+        Guid accountId,
+        IReadOnlyCollection<Guid>? specificPersonIds = null,
+        bool pushPending = true,
+        bool pullFromGoogle = true,
+        CancellationToken cancellationToken = default)
+    {
+        var now = timeProvider.GetUtcNow();
+        using var db = vaultSession.CreateDbContext();
+        var account = await db.ConnectedAccounts.FirstOrDefaultAsync(a => a.Id == accountId, cancellationToken);
+        if (account is null)
+        {
+            return new AccountSyncReport(accountId, "", 0, 0, 0, 0, 0, AccountStatus.Revoked, "Conta não encontrada.");
+        }
+
+        var pushed = 0;
+        var pulled = 0;
+        var conflicts = 0;
+        var accIdStr = account.Id.ToString();
+
+        try
+        {
+            var accessToken = await EnsureValidAccessTokenAsync(account, cancellationToken);
+
+            if (pushPending)
+            {
+                var allPeople = await db.People
+                    .Include(p => p.Phones)
+                    .Include(p => p.Emails)
+                    .Include(p => p.Addresses)
+                    .Include(p => p.Provenances)
+                    .ToListAsync(cancellationToken);
+
+                var targets = specificPersonIds is { Count: > 0 }
+                    ? allPeople.Where(p => specificPersonIds.Contains(p.Id)).ToList()
+                    : allPeople.Where(p =>
+                    {
+                        var prov = p.Provenances.FirstOrDefault(pr =>
+                            pr.SourceKind == ContactSourceKind.GooglePeople &&
+                            pr.ExternalAccountId == accIdStr);
+                        return prov is null || prov.SyncState == SyncState.Pending;
+                    }).ToList();
+
+                foreach (var person in targets)
+                {
+                    var prov = person.Provenances.FirstOrDefault(p =>
+                        p.SourceKind == ContactSourceKind.GooglePeople &&
+                        p.ExternalAccountId == accIdStr);
+
+                    var payload = new RemoteContactPayload(
+                        prov?.ExternalRecordId ?? "",
+                        prov?.RemoteETag ?? "",
+                        person.FullName,
+                        person.Nickname,
+                        person.BirthdayMonth,
+                        person.BirthdayDay,
+                        person.BirthdayYear,
+                        person.Phones.Select(p => (p.NormalizedE164 ?? p.RawNumber, p.Label)).ToList(),
+                        person.Emails.Select(e => (e.Email, e.Label)).ToList(),
+                        person.Addresses.Select(a => (a.AddressText, a.Label)).ToList(),
+                        person.Notes);
+
+                    var (extId, newEtag) = await syncPort.UpsertContactAsync(
+                        accessToken, prov?.ExternalRecordId, prov?.RemoteETag, payload, cancellationToken);
+
+                    if (prov is null)
+                    {
+                        person.Provenances.Add(new PersonProvenance
+                        {
+                            PersonId = person.Id,
+                            SourceKind = ContactSourceKind.GooglePeople,
+                            ExternalAccountId = accIdStr,
+                            ExternalRecordId = extId,
+                            RemoteETag = newEtag,
+                            SyncState = SyncState.Synced,
+                            LastSyncedAtUtc = now
+                        });
+                    }
+                    else
+                    {
+                        prov.ExternalRecordId = extId;
+                        prov.RemoteETag = newEtag;
+                        prov.SyncState = SyncState.Synced;
+                        prov.ConflictSummary = null;
+                        prov.LastSyncedAtUtc = now;
+                    }
+
+                    var pendingOutbox = await db.SyncOutboxItems
+                        .Where(o => o.ConnectedAccountId == account.Id &&
+                                    o.OperationKind == OutboxOperationKind.UpsertContact &&
+                                    o.EntityId == person.Id &&
+                                    o.Status == OutboxStatus.Pending)
+                        .ToListAsync(cancellationToken);
+                    foreach (var ob in pendingOutbox)
+                    {
+                        ob.Status = OutboxStatus.Completed;
+                        ob.UpdatedAtUtc = now;
+                    }
+
+                    pushed++;
+                }
+
+                await db.SaveChangesAsync(cancellationToken);
+            }
+
+            if (pullFromGoogle &&
+                (account.GrantedScopes.Contains("contacts", StringComparison.OrdinalIgnoreCase) ||
+                 string.IsNullOrWhiteSpace(account.GrantedScopes)))
+            {
+                var peopleRes = await syncPort.FetchContactsAsync(accessToken, account.PeopleSyncToken, cancellationToken);
+                if (peopleRes.SyncTokenExpired)
+                {
+                    account.PeopleSyncToken = null;
+                    peopleRes = await syncPort.FetchContactsAsync(accessToken, null, cancellationToken);
+                }
+
+                foreach (var remote in peopleRes.Items)
+                {
+                    var conflict = await ReconcileRemoteContactAsync(db, account, remote, now, cancellationToken);
+                    if (conflict) conflicts++;
+                    pulled++;
+                }
+
+                account.PeopleSyncToken = peopleRes.NextSyncToken ?? account.PeopleSyncToken;
+            }
+
+            account.Status = AccountStatus.Active;
+            account.LastSyncAtUtc = now;
+            account.LastError = null;
+            await db.SaveChangesAsync(cancellationToken);
+
+            return new AccountSyncReport(
+                account.Id, account.Email, pushed, pulled, 0, 0, conflicts,
+                AccountStatus.Active, null);
+        }
+        catch (HttpRequestException ex) when (ex.StatusCode == HttpStatusCode.Unauthorized)
+        {
+            account.Status = AccountStatus.Revoked;
+            account.LastError = "Credencial revogada ou expirada. Reautorize a conta.";
+            await db.SaveChangesAsync(cancellationToken);
+            return new AccountSyncReport(account.Id, account.Email, pushed, pulled, 0, 0, conflicts, AccountStatus.Revoked, account.LastError);
+        }
+        catch (HttpRequestException ex) when (ex.StatusCode == (HttpStatusCode)429)
+        {
+            account.Status = AccountStatus.RateLimited;
+            account.LastError = "Limite de requisições da API Google atingido para esta conta.";
+            await db.SaveChangesAsync(cancellationToken);
+            return new AccountSyncReport(account.Id, account.Email, pushed, pulled, 0, 0, conflicts, AccountStatus.RateLimited, account.LastError);
+        }
+        catch (Exception ex)
+        {
+            account.LastError = ex.Message;
+            await db.SaveChangesAsync(cancellationToken);
+            return new AccountSyncReport(account.Id, account.Email, pushed, pulled, 0, 0, conflicts, account.Status, ex.Message);
         }
     }
 
@@ -482,11 +647,23 @@ public sealed class GoogleSyncOrchestrator(
             foreach (var (num, label) in remote.Phones)
             {
                 var (norm, fix) = PhoneNormalizer.Normalize(num);
-                newPerson.Phones.Add(new PersonPhone { PersonId = newPerson.Id, RawNumber = num, NormalizedE164 = norm, Label = label, NeedsRegionCorrection = fix });
+                newPerson.Phones.Add(new PersonPhone
+                {
+                    PersonId = newPerson.Id,
+                    RawNumber = num,
+                    NormalizedE164 = norm,
+                    Label = label,
+                    IsWhatsApp = string.Equals(label, "Celular", StringComparison.OrdinalIgnoreCase),
+                    NeedsRegionCorrection = fix
+                });
             }
             foreach (var (email, label) in remote.Emails)
             {
                 newPerson.Emails.Add(new PersonEmail { PersonId = newPerson.Id, Email = email, NormalizedEmail = PhoneNormalizer.NormalizeEmail(email), Label = label });
+            }
+            foreach (var (addr, label) in remote.Addresses)
+            {
+                newPerson.Addresses.Add(new PersonAddress { PersonId = newPerson.Id, AddressText = addr, Label = label });
             }
             newPerson.Provenances.Add(new PersonProvenance
             {
@@ -512,12 +689,65 @@ public sealed class GoogleSyncOrchestrator(
 
         if (prov.SyncState == SyncState.Synced && !string.Equals(prov.RemoteETag, remote.ETag, StringComparison.Ordinal))
         {
-            var person = await db.People.FirstAsync(p => p.Id == prov.PersonId, cancellationToken);
+            var person = await db.People
+                .Include(p => p.Phones)
+                .Include(p => p.Emails)
+                .Include(p => p.Addresses)
+                .FirstAsync(p => p.Id == prov.PersonId, cancellationToken);
             person.FullName = string.IsNullOrWhiteSpace(remote.FullName) ? person.FullName : remote.FullName;
             person.Nickname = remote.Nickname ?? person.Nickname;
             person.BirthdayMonth = remote.BirthdayMonth ?? person.BirthdayMonth;
             person.BirthdayDay = remote.BirthdayDay ?? person.BirthdayDay;
             person.BirthdayYear = remote.BirthdayYear ?? person.BirthdayYear;
+            person.Notes = remote.Notes ?? person.Notes;
+
+            if (remote.Phones.Count > 0)
+            {
+                person.Phones.Clear();
+                foreach (var (num, label) in remote.Phones)
+                {
+                    var (norm, fix) = PhoneNormalizer.Normalize(num);
+                    person.Phones.Add(new PersonPhone
+                    {
+                        PersonId = person.Id,
+                        RawNumber = num,
+                        NormalizedE164 = norm,
+                        Label = label,
+                        IsWhatsApp = string.Equals(label, "Celular", StringComparison.OrdinalIgnoreCase),
+                        NeedsRegionCorrection = fix
+                    });
+                }
+            }
+
+            if (remote.Emails.Count > 0)
+            {
+                person.Emails.Clear();
+                foreach (var (email, label) in remote.Emails)
+                {
+                    person.Emails.Add(new PersonEmail
+                    {
+                        PersonId = person.Id,
+                        Email = email,
+                        NormalizedEmail = PhoneNormalizer.NormalizeEmail(email),
+                        Label = label
+                    });
+                }
+            }
+
+            if (remote.Addresses.Count > 0)
+            {
+                person.Addresses.Clear();
+                foreach (var (addr, label) in remote.Addresses)
+                {
+                    person.Addresses.Add(new PersonAddress
+                    {
+                        PersonId = person.Id,
+                        AddressText = addr,
+                        Label = label
+                    });
+                }
+            }
+
             person.UpdatedAtUtc = now;
             prov.RemoteETag = remote.ETag;
             prov.LastSyncedAtUtc = now;

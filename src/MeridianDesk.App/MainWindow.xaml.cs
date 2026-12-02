@@ -313,17 +313,6 @@ public partial class MainWindow : Window
         }
     }
 
-    private async void OnMoveNoteToGroupClick(object sender, RoutedEventArgs e)
-    {
-        if (EditorNoteGroupCombo.SelectedItem is MeridianDesk.Core.Notes.NoteGroup grp)
-        {
-            await _vm.MoveSelectedNoteToGroupAsync(grp.Id);
-        }
-    }
-
-    private async void OnClearNoteGroupClick(object sender, RoutedEventArgs e) =>
-        await _vm.MoveSelectedNoteToGroupAsync(null);
-
     private async void OnSaveNoteAuto(object sender, RoutedEventArgs e) => await _vm.SaveSelectedNoteAsync();
     private async void OnSaveSettingsClick(object sender, RoutedEventArgs e) => await _vm.SaveSettingsAsync(_vm.Settings);
     private async void OnCreateBackupClick(object sender, RoutedEventArgs e) => await _vm.CreateBackupAsync();

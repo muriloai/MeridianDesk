@@ -537,6 +537,7 @@ public sealed class VaultSessionService(TimeProvider timeProvider, VaultPaths? i
             EnsureColumnExists(conn, "Settings", "TodayHorizonDays", "INTEGER NOT NULL DEFAULT 7");
             EnsureColumnExists(conn, "Settings", "GoogleOAuthClientId", "TEXT NULL");
             EnsureColumnExists(conn, "Settings", "GoogleOAuthClientSecret", "TEXT NULL");
+            EnsureColumnExists(conn, "Settings", "GoogleContactsAccountId", "TEXT NULL");
             EnsureColumnExists(conn, "TodoTasks", "ListName", "TEXT NOT NULL DEFAULT 'Minhas tarefas'");
             EnsureColumnExists(conn, "TodoTasks", "IsStarred", "INTEGER NOT NULL DEFAULT 0");
             EnsureColumnExists(conn, "TodoTasks", "Recurrence", "INTEGER NOT NULL DEFAULT 0");

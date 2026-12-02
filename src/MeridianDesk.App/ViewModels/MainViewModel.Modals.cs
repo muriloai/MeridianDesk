@@ -26,16 +26,24 @@ public partial class MainViewModel
     [ObservableProperty] private string _modalRemoveAlertSubtitle = string.Empty;
     [ObservableProperty] private string _modalRemoveAlertReason = string.Empty;
 
+    // --- Modal: Confirmação genérica de ação / aviso ---
+    private Func<Task>? _confirmActionCallback;
+    [ObservableProperty] private string _confirmActionTitle = string.Empty;
+    [ObservableProperty] private string _confirmActionSubtitle = string.Empty;
+    [ObservableProperty] private bool _confirmActionIsDanger;
+    [ObservableProperty] private bool _confirmActionIsInfoOnly;
+    public ObservableCollection<string> ConfirmActionBulletPoints { get; } = [];
+
     // --- Modal: Pessoa ---
     private Guid? _modalPersonEditId;
     [ObservableProperty] private string _modalPersonFullName = string.Empty;
     [ObservableProperty] private string _modalPersonNickname = string.Empty;
-    [ObservableProperty] private string _modalPersonPhone = string.Empty;
-    [ObservableProperty] private bool _modalPersonPhoneIsWhatsApp = true;
     [ObservableProperty] private string _modalPersonEmail = string.Empty;
     [ObservableProperty] private string _modalPersonBirthday = string.Empty;
     [ObservableProperty] private string _modalPersonNotes = string.Empty;
     [ObservableProperty] private bool _modalPersonMuteBirthdays;
+    public IReadOnlyList<string> PhoneTypeOptions { get; } = ["Celular", "Fixo", "Trabalho", "Outro"];
+    public ObservableCollection<PersonPhoneDraft> ModalPersonPhones { get; } = [];
 
     // --- Modal: Tarefa (estilo Google Tasks: lista, estrela, prazo opcional, hora, recorrência e subtarefas) ---
     private Guid? _modalTaskEditId;
@@ -232,14 +240,53 @@ public partial class MainViewModel
         OpenModal(ActiveModalKind.ConfirmRemoveAlert, "Confirmar remoção de alerta", "Confirmar remoção");
     }
 
+    public void OpenConfirmActionModal(
+        string title,
+        string subtitle,
+        IEnumerable<string> bulletPoints,
+        string primaryActionText,
+        bool isDanger,
+        Func<Task> onConfirm)
+    {
+        _confirmActionCallback = onConfirm;
+        ConfirmActionTitle = title;
+        ConfirmActionSubtitle = subtitle;
+        ConfirmActionIsDanger = isDanger;
+        ConfirmActionIsInfoOnly = false;
+        ConfirmActionBulletPoints.Clear();
+        foreach (var b in bulletPoints)
+        {
+            if (!string.IsNullOrWhiteSpace(b)) ConfirmActionBulletPoints.Add(b);
+        }
+        OpenModal(ActiveModalKind.ConfirmAction, title, primaryActionText);
+    }
+
+    public void OpenNoticeModal(string title, string subtitle, IEnumerable<string>? bulletPoints = null)
+    {
+        _confirmActionCallback = null;
+        ConfirmActionTitle = title;
+        ConfirmActionSubtitle = subtitle;
+        ConfirmActionIsDanger = false;
+        ConfirmActionIsInfoOnly = true;
+        ConfirmActionBulletPoints.Clear();
+        if (bulletPoints is not null)
+        {
+            foreach (var b in bulletPoints)
+            {
+                if (!string.IsNullOrWhiteSpace(b)) ConfirmActionBulletPoints.Add(b);
+            }
+        }
+        OpenModal(ActiveModalKind.ConfirmAction, title, "Entendi");
+    }
+
     [RelayCommand]
     public void OpenNewPersonModal()
     {
         _modalPersonEditId = null;
         ModalPersonFullName = string.Empty;
         ModalPersonNickname = string.Empty;
-        ModalPersonPhone = string.Empty;
-        ModalPersonPhoneIsWhatsApp = true;
+        ModalPersonPhones.Clear();
+        ModalPersonPhones.Add(new PersonPhoneDraft { Label = "Celular", Number = string.Empty, IsWhatsApp = true });
         ModalPersonEmail = string.Empty;
         ModalPersonBirthday = string.Empty;
         ModalPersonNotes = string.Empty;
@@ -254,9 +301,21 @@ public partial class MainViewModel
         _modalPersonEditId = person.Id;
         ModalPersonFullName = person.FullName;
         ModalPersonNickname = person.Nickname ?? string.Empty;
-        var primaryPhone = person.Phones.FirstOrDefault();
-        ModalPersonPhone = primaryPhone?.RawNumber ?? string.Empty;
-        ModalPersonPhoneIsWhatsApp = primaryPhone?.IsWhatsApp ?? true;
+        ModalPersonPhones.Clear();
+        foreach (var phone in person.Phones)
+        {
+            ModalPersonPhones.Add(new PersonPhoneDraft
+            {
+                Label = string.IsNullOrWhiteSpace(phone.Label) ? "Celular" : phone.Label,
+                Number = PhoneNormalizer.FormatBrDisplay(phone.RawNumber, phone.Label),
+                IsWhatsApp = phone.IsWhatsApp
+            });
+        }
+        if (ModalPersonPhones.Count == 0)
+        {
+            ModalPersonPhones.Add(new PersonPhoneDraft { Label = "Celular", Number = string.Empty, IsWhatsApp = true });
+        }
+
         ModalPersonEmail = person.Emails.FirstOrDefault()?.Email ?? string.Empty;
         ModalPersonBirthday = person.BirthdayDay.HasValue && person.BirthdayMonth.HasValue
             ? person.BirthdayYear.HasValue
@@ -266,6 +325,23 @@ public partial class MainViewModel
         ModalPersonNotes = person.Notes ?? string.Empty;
         ModalPersonMuteBirthdays = person.MuteBirthdays;
         OpenModal(ActiveModalKind.PersonForm, "Editar contato");
+    }
+
+    [RelayCommand]
+    public void AddModalPersonPhone()
+    {
+        ModalPersonPhones.Add(new PersonPhoneDraft { Label = "Celular", Number = string.Empty, IsWhatsApp = true });
+    }
+
+    [RelayCommand]
+    public void RemoveModalPersonPhone(PersonPhoneDraft? item)
+    {
+        if (item is null) return;
+        ModalPersonPhones.Remove(item);
+        if (ModalPersonPhones.Count == 0)
+        {
+            ModalPersonPhones.Add(new PersonPhoneDraft { Label = "Celular", Number = string.Empty, IsWhatsApp = true });
+        }
     }
 
     [RelayCommand]
@@ -518,6 +594,20 @@ public partial class MainViewModel
             case ActiveModalKind.ConfirmRemoveAlert:
                 await ConfirmRemoveAlertModalAsync();
                 break;
+            case ActiveModalKind.ConfirmAction:
+                await ConfirmGenericActionModalAsync();
+                break;
+        }
+    }
+
+    private async Task ConfirmGenericActionModalAsync()
+    {
+        var callback = _confirmActionCallback;
+        _confirmActionCallback = null;
+        CloseModal();
+        if (callback is not null)
+        {
+            await callback();
         }
     }
 
@@ -581,12 +671,14 @@ public partial class MainViewModel
         var now = _timeProvider.GetUtcNow();
         using var db = _vaultSession.CreateDbContext();
         Person person;
-        if (_modalPersonEditId.HasValue)
+        var isEdit = _modalPersonEditId.HasValue;
+        if (isEdit)
         {
             person = await db.People
                 .Include(p => p.Phones)
                 .Include(p => p.Emails)
-                .FirstOrDefaultAsync(p => p.Id == _modalPersonEditId.Value)
+                .Include(p => p.Provenances)
+                .FirstOrDefaultAsync(p => p.Id == _modalPersonEditId!.Value)
                 ?? new Person { CreatedAtUtc = now };
             if (person.Id == Guid.Empty) db.People.Add(person);
         }
@@ -605,27 +697,20 @@ public partial class MainViewModel
         person.MuteBirthdays = ModalPersonMuteBirthdays;
         person.UpdatedAtUtc = now;
 
-        if (!string.IsNullOrWhiteSpace(ModalPersonPhone))
+        person.Phones.Clear();
+        foreach (var draft in ModalPersonPhones)
         {
-            var (norm, fix) = PhoneNormalizer.Normalize(ModalPersonPhone);
-            var existingPhone = person.Phones.FirstOrDefault();
-            if (existingPhone is null)
+            if (string.IsNullOrWhiteSpace(draft.Number)) continue;
+            var (norm, fix) = PhoneNormalizer.Normalize(draft.Number);
+            person.Phones.Add(new PersonPhone
             {
-                person.Phones.Add(new PersonPhone
-                {
-                    RawNumber = ModalPersonPhone.Trim(),
-                    NormalizedE164 = norm,
-                    IsWhatsApp = ModalPersonPhoneIsWhatsApp,
-                    NeedsRegionCorrection = fix
-                });
-            }
-            else
-            {
-                existingPhone.RawNumber = ModalPersonPhone.Trim();
-                existingPhone.NormalizedE164 = norm;
-                existingPhone.IsWhatsApp = ModalPersonPhoneIsWhatsApp;
-                existingPhone.NeedsRegionCorrection = fix;
-            }
+                PersonId = person.Id,
+                RawNumber = draft.Number.Trim(),
+                NormalizedE164 = norm,
+                Label = string.IsNullOrWhiteSpace(draft.Label) ? "Celular" : draft.Label.Trim(),
+                IsWhatsApp = draft.IsWhatsApp,
+                NeedsRegionCorrection = fix
+            });
         }
 
         if (!string.IsNullOrWhiteSpace(ModalPersonEmail))
@@ -636,6 +721,7 @@ public partial class MainViewModel
             {
                 person.Emails.Add(new PersonEmail
                 {
+                    PersonId = person.Id,
                     Email = emailClean,
                     NormalizedEmail = PhoneNormalizer.NormalizeEmail(emailClean)
                 });
@@ -644,6 +730,18 @@ public partial class MainViewModel
             {
                 existingEmail.Email = emailClean;
                 existingEmail.NormalizedEmail = PhoneNormalizer.NormalizeEmail(emailClean);
+            }
+        }
+        else if (isEdit)
+        {
+            person.Emails.Clear();
+        }
+
+        if (isEdit)
+        {
+            foreach (var prov in person.Provenances.Where(p => p.SourceKind == ContactSourceKind.GooglePeople))
+            {
+                prov.SyncState = SyncState.Pending;
             }
         }
 

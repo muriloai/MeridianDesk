@@ -13,66 +13,124 @@ public sealed class GoogleRestSyncAdapter(HttpClient httpClient) : IGoogleSyncPo
         string? syncToken,
         CancellationToken cancellationToken = default)
     {
-        var url = "https://people.googleapis.com/v1/people/me/connections?personFields=names,nicknames,birthdays,phoneNumbers,emailAddresses,addresses,biographies&pageSize=200";
-        if (!string.IsNullOrWhiteSpace(syncToken))
-        {
-            url += $"&syncToken={Uri.EscapeDataString(syncToken)}";
-        }
-        else
-        {
-            url += "&requestSyncToken=true";
-        }
-
-        using var req = CreateRequest(HttpMethod.Get, url, accessToken);
-        using var res = await httpClient.SendAsync(req, cancellationToken);
-        if (res.StatusCode == HttpStatusCode.Gone)
-        {
-            return new GoogleSyncPageResult<RemoteContactPayload>([], null, SyncTokenExpired: true);
-        }
-
-        res.EnsureSuccessStatusCode();
-        using var doc = JsonDocument.Parse(await res.Content.ReadAsStringAsync(cancellationToken));
-        var root = doc.RootElement;
         var items = new List<RemoteContactPayload>();
+        string? pageToken = null;
+        string? nextSyncToken = null;
 
-        if (root.TryGetProperty("connections", out var conns) && conns.ValueKind == JsonValueKind.Array)
+        do
         {
-            foreach (var c in conns.EnumerateArray())
+            var url = "https://people.googleapis.com/v1/people/me/connections?personFields=names,nicknames,birthdays,phoneNumbers,emailAddresses,addresses,biographies&pageSize=200";
+            if (!string.IsNullOrWhiteSpace(syncToken))
             {
-                var resourceName = c.TryGetProperty("resourceName", out var rn) ? rn.GetString() ?? "" : "";
-                var etag = c.TryGetProperty("etag", out var et) ? et.GetString() ?? "" : "";
-                var fullName = c.TryGetProperty("names", out var names) && names.GetArrayLength() > 0
-                    ? names[0].TryGetProperty("displayName", out var dn) ? dn.GetString() ?? "" : ""
-                    : "";
+                url += $"&syncToken={Uri.EscapeDataString(syncToken)}";
+            }
+            else
+            {
+                url += "&requestSyncToken=true";
+            }
 
-                var phones = new List<(string, string)>();
-                if (c.TryGetProperty("phoneNumbers", out var pArr))
+            if (!string.IsNullOrWhiteSpace(pageToken))
+            {
+                url += $"&pageToken={Uri.EscapeDataString(pageToken)}";
+            }
+
+            using var req = CreateRequest(HttpMethod.Get, url, accessToken);
+            using var res = await httpClient.SendAsync(req, cancellationToken);
+            if (res.StatusCode == HttpStatusCode.Gone)
+            {
+                return new GoogleSyncPageResult<RemoteContactPayload>([], null, SyncTokenExpired: true);
+            }
+
+            res.EnsureSuccessStatusCode();
+            using var doc = JsonDocument.Parse(await res.Content.ReadAsStringAsync(cancellationToken));
+            var root = doc.RootElement;
+
+            if (root.TryGetProperty("connections", out var conns) && conns.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var c in conns.EnumerateArray())
                 {
-                    foreach (var p in pArr.EnumerateArray())
+                    if (c.TryGetProperty("metadata", out var meta) &&
+                        meta.TryGetProperty("deleted", out var del) &&
+                        del.ValueKind == JsonValueKind.True)
                     {
-                        var val = p.TryGetProperty("value", out var v) ? v.GetString() : null;
-                        var lbl = p.TryGetProperty("type", out var t) ? t.GetString() ?? "Celular" : "Celular";
-                        if (!string.IsNullOrWhiteSpace(val)) phones.Add((val, lbl));
+                        continue;
                     }
-                }
 
-                var emails = new List<(string, string)>();
-                if (c.TryGetProperty("emailAddresses", out var eArr))
-                {
-                    foreach (var e in eArr.EnumerateArray())
+                    var resourceName = c.TryGetProperty("resourceName", out var rn) ? rn.GetString() ?? "" : "";
+                    var etag = c.TryGetProperty("etag", out var et) ? et.GetString() ?? "" : "";
+                    var fullName = c.TryGetProperty("names", out var names) && names.GetArrayLength() > 0
+                        ? names[0].TryGetProperty("displayName", out var dn) ? dn.GetString() ?? "" : ""
+                        : "";
+
+                    var nickname = c.TryGetProperty("nicknames", out var nicks) && nicks.GetArrayLength() > 0
+                        ? nicks[0].TryGetProperty("value", out var nv) ? nv.GetString() : null
+                        : null;
+
+                    int? bMonth = null;
+                    int? bDay = null;
+                    int? bYear = null;
+                    if (c.TryGetProperty("birthdays", out var bdays) && bdays.GetArrayLength() > 0 &&
+                        bdays[0].TryGetProperty("date", out var bDate))
                     {
-                        var val = e.TryGetProperty("value", out var v) ? v.GetString() : null;
-                        var lbl = e.TryGetProperty("type", out var t) ? t.GetString() ?? "Pessoal" : "Pessoal";
-                        if (!string.IsNullOrWhiteSpace(val)) emails.Add((val, lbl));
+                        if (bDate.TryGetProperty("month", out var bm) && bm.TryGetInt32(out var mVal)) bMonth = mVal;
+                        if (bDate.TryGetProperty("day", out var bd) && bd.TryGetInt32(out var dVal)) bDay = dVal;
+                        if (bDate.TryGetProperty("year", out var by) && by.TryGetInt32(out var yVal)) bYear = yVal;
                     }
-                }
 
-                items.Add(new RemoteContactPayload(resourceName, etag, fullName, null, null, null, null, phones, emails, [], null));
+                    var phones = new List<(string, string)>();
+                    if (c.TryGetProperty("phoneNumbers", out var pArr))
+                    {
+                        foreach (var p in pArr.EnumerateArray())
+                        {
+                            var val = p.TryGetProperty("value", out var v) ? v.GetString() : null;
+                            var rawType = p.TryGetProperty("type", out var t) ? t.GetString() : null;
+                            var lbl = MapGooglePhoneTypeToLocal(rawType);
+                            if (!string.IsNullOrWhiteSpace(val)) phones.Add((val, lbl));
+                        }
+                    }
+
+                    var emails = new List<(string, string)>();
+                    if (c.TryGetProperty("emailAddresses", out var eArr))
+                    {
+                        foreach (var e in eArr.EnumerateArray())
+                        {
+                            var val = e.TryGetProperty("value", out var v) ? v.GetString() : null;
+                            var lbl = e.TryGetProperty("type", out var t) ? t.GetString() ?? "Pessoal" : "Pessoal";
+                            if (!string.IsNullOrWhiteSpace(val)) emails.Add((val, lbl));
+                        }
+                    }
+
+                    var addresses = new List<(string, string)>();
+                    if (c.TryGetProperty("addresses", out var aArr))
+                    {
+                        foreach (var a in aArr.EnumerateArray())
+                        {
+                            var val = a.TryGetProperty("formattedValue", out var fv) ? fv.GetString() : null;
+                            var lbl = a.TryGetProperty("type", out var t) ? t.GetString() ?? "Casa" : "Casa";
+                            if (!string.IsNullOrWhiteSpace(val)) addresses.Add((val, lbl));
+                        }
+                    }
+
+                    var notes = c.TryGetProperty("biographies", out var bios) && bios.GetArrayLength() > 0
+                        ? bios[0].TryGetProperty("value", out var bv) ? bv.GetString() : null
+                        : null;
+
+                    items.Add(new RemoteContactPayload(
+                        resourceName, etag, fullName, nickname,
+                        bMonth, bDay, bYear,
+                        phones, emails, addresses, notes));
+                }
+            }
+
+            pageToken = root.TryGetProperty("nextPageToken", out var npt) ? npt.GetString() : null;
+            if (root.TryGetProperty("nextSyncToken", out var nst))
+            {
+                nextSyncToken = nst.GetString();
             }
         }
+        while (!string.IsNullOrWhiteSpace(pageToken));
 
-        var nextSync = root.TryGetProperty("nextSyncToken", out var nst) ? nst.GetString() : null;
-        return new GoogleSyncPageResult<RemoteContactPayload>(items, nextSync, false);
+        return new GoogleSyncPageResult<RemoteContactPayload>(items, nextSyncToken, false);
     }
 
     public async Task<(string ExternalRecordId, string ETag)> UpsertContactAsync(
@@ -82,19 +140,56 @@ public sealed class GoogleRestSyncAdapter(HttpClient httpClient) : IGoogleSyncPo
         RemoteContactPayload contact,
         CancellationToken cancellationToken = default)
     {
-        var payloadObj = new
+        var nameParts = (contact.FullName ?? string.Empty).Trim().Split(' ', 2, StringSplitOptions.RemoveEmptyEntries);
+        var givenName = nameParts.Length > 0 ? nameParts[0] : contact.FullName;
+        var familyName = nameParts.Length > 1 ? nameParts[1] : null;
+
+        var payloadDict = new Dictionary<string, object?>
         {
-            etag = existingETag,
-            names = new[] { new { givenName = contact.FullName } },
-            phoneNumbers = contact.Phones.Select(p => new { value = p.Number, type = p.Label }).ToArray(),
-            emailAddresses = contact.Emails.Select(e => new { value = e.Email, type = e.Label }).ToArray()
+            ["names"] = new[]
+            {
+                familyName is null
+                    ? (object)new { givenName }
+                    : new { givenName, familyName }
+            },
+            ["phoneNumbers"] = contact.Phones.Select(p => new { value = p.Number, type = MapLocalPhoneTypeToGoogle(p.Label) }).ToArray(),
+            ["emailAddresses"] = contact.Emails.Select(e => new { value = e.Email, type = e.Label }).ToArray()
         };
 
-        var json = JsonSerializer.Serialize(payloadObj);
+        if (!string.IsNullOrWhiteSpace(existingETag))
+        {
+            payloadDict["etag"] = existingETag;
+        }
+        if (!string.IsNullOrWhiteSpace(contact.Nickname))
+        {
+            payloadDict["nicknames"] = new[] { new { value = contact.Nickname } };
+        }
+        if (contact.BirthdayMonth.HasValue && contact.BirthdayDay.HasValue)
+        {
+            payloadDict["birthdays"] = new[]
+            {
+                new
+                {
+                    date = contact.BirthdayYear.HasValue
+                        ? (object)new { year = contact.BirthdayYear.Value, month = contact.BirthdayMonth.Value, day = contact.BirthdayDay.Value }
+                        : new { month = contact.BirthdayMonth.Value, day = contact.BirthdayDay.Value }
+                }
+            };
+        }
+        if (contact.Addresses.Count > 0)
+        {
+            payloadDict["addresses"] = contact.Addresses.Select(a => new { formattedValue = a.Address, type = a.Label }).ToArray();
+        }
+        if (!string.IsNullOrWhiteSpace(contact.Notes))
+        {
+            payloadDict["biographies"] = new[] { new { value = contact.Notes, contentType = "TEXT_PLAIN" } };
+        }
+
+        var json = JsonSerializer.Serialize(payloadDict);
         var isUpdate = !string.IsNullOrWhiteSpace(existingResourceName);
         var url = isUpdate
-            ? $"https://people.googleapis.com/v1/{existingResourceName}:updateContact?updatePersonFields=names,phoneNumbers,emailAddresses"
-            : "https://people.googleapis.com/v1/people:createContact";
+            ? $"https://people.googleapis.com/v1/{existingResourceName}:updateContact?updatePersonFields=names,nicknames,birthdays,phoneNumbers,emailAddresses,addresses,biographies&personFields=names,nicknames,birthdays,phoneNumbers,emailAddresses,addresses,biographies"
+            : "https://people.googleapis.com/v1/people:createContact?personFields=names,nicknames,birthdays,phoneNumbers,emailAddresses,addresses,biographies";
 
         using var req = CreateRequest(isUpdate ? HttpMethod.Patch : HttpMethod.Post, url, accessToken, json);
         using var res = await httpClient.SendAsync(req, cancellationToken);
@@ -104,6 +199,24 @@ public sealed class GoogleRestSyncAdapter(HttpClient httpClient) : IGoogleSyncPo
         var etag = doc.RootElement.TryGetProperty("etag", out var e) ? e.GetString() ?? "" : "";
         return (rn, etag);
     }
+
+    private static string MapGooglePhoneTypeToLocal(string? googleType) =>
+        googleType?.Trim().ToLowerInvariant() switch
+        {
+            "mobile" or "cell" or "celular" => "Celular",
+            "home" or "homefax" or "fixo" or "residencial" => "Fixo",
+            "work" or "workmobile" or "trabalho" or "comercial" => "Trabalho",
+            _ => "Celular"
+        };
+
+    private static string MapLocalPhoneTypeToGoogle(string? localLabel) =>
+        localLabel?.Trim().ToLowerInvariant() switch
+        {
+            "fixo" => "home",
+            "trabalho" or "comercial" => "work",
+            "outro" => "other",
+            _ => "mobile"
+        };
 
     public async Task<IReadOnlyList<RemoteCalendarInfo>> ListCalendarsAsync(string accessToken, CancellationToken cancellationToken = default)
     {

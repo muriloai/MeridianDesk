@@ -376,13 +376,13 @@
                                                 IsEnabled="{Binding CanNavigateDashboardPrev}"
                                                 ToolTip="Dia anterior">
                                             <Viewbox Width="14" Height="14">
-                                                <Path Data="{StaticResource GeomChevronLeft}" Width="24" Height="24" Stroke="{DynamicResource TextPrimaryBrush}" StrokeThickness="2.2" />
+                                                <Path Data="{StaticResource GeomChevronLeft}" Width="24" Height="24" Stroke="{DynamicResource PlatformDarkBlueBrush}" StrokeThickness="2.2" />
                                             </Viewbox>
                                         </Button>
                                         <TextBlock Text="{Binding FocusedDashboardDateLabel}"
                                                    FontSize="12.5"
                                                    FontWeight="SemiBold"
-                                                   Foreground="{DynamicResource TextPrimaryBrush}"
+                                                   Foreground="{DynamicResource PlatformDarkBlueBrush}"
                                                    VerticalAlignment="Center"
                                                    Margin="8,0,8,0" />
                                         <Button Style="{StaticResource SegmentedTabButtonStyle}"
@@ -391,7 +391,7 @@
                                                 IsEnabled="{Binding CanNavigateDashboardNext}"
                                                 ToolTip="Próximo dia">
                                             <Viewbox Width="14" Height="14">
-                                                <Path Data="{StaticResource GeomChevronRight}" Width="24" Height="24" Stroke="{DynamicResource TextPrimaryBrush}" StrokeThickness="2.2" />
+                                                <Path Data="{StaticResource GeomChevronRight}" Width="24" Height="24" Stroke="{DynamicResource PlatformDarkBlueBrush}" StrokeThickness="2.2" />
                                             </Viewbox>
                                         </Button>
                                         <Button Content="Hoje"
@@ -762,293 +762,508 @@
                     </Grid>
 
                     <!-- ================================================== -->
-                    <!-- 2. PESSOAS                                         -->
+                    <!-- 2. PESSOAS + GERENCIAMENTO GOOGLE CONTATOS         -->
                     <!-- ================================================== -->
                     <Grid x:Name="PeopleSection" Visibility="Collapsed">
-                        <Grid.RowDefinitions>
-                            <RowDefinition Height="Auto" />
-                            <RowDefinition Height="Auto" />
-                            <RowDefinition Height="Auto" />
-                            <RowDefinition Height="*" />
-                        </Grid.RowDefinitions>
+                        <!-- Subtela A: Lista e Ficha de Pessoas -->
+                        <Grid Visibility="{Binding IsManagingGoogleContacts, Converter={StaticResource InverseBoolToVis}}">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="*" />
+                            </Grid.RowDefinitions>
 
-                        <DockPanel Grid.Row="0" Margin="0,0,0,14">
-                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-                                <Border Background="{DynamicResource SurfaceMutedBrush}"
-                                        BorderBrush="{DynamicResource BorderBrushLight}"
-                                        BorderThickness="1"
-                                        CornerRadius="8"
-                                        Padding="3"
-                                        Margin="0,0,10,0"
-                                        VerticalAlignment="Center">
-                                    <StackPanel Orientation="Horizontal">
-                                        <Button Content="Todos"
-                                                Style="{StaticResource SegmentedTabButtonStyle}"
-                                                conv:NavAssist.IsActive="{Binding PeopleFilterMode, Converter={StaticResource FilterMatchesConv}, ConverterParameter=All}"
-                                                Command="{Binding SetPeopleFilterCommand}"
-                                                CommandParameter="All" />
-                                        <Button Content="Aniversários"
-                                                Style="{StaticResource SegmentedTabButtonStyle}"
-                                                conv:NavAssist.IsActive="{Binding PeopleFilterMode, Converter={StaticResource FilterMatchesConv}, ConverterParameter=Birthdays}"
-                                                Command="{Binding SetPeopleFilterCommand}"
-                                                CommandParameter="Birthdays" />
-                                        <Button Content="Silenciados"
-                                                Style="{StaticResource SegmentedTabButtonStyle}"
-                                                conv:NavAssist.IsActive="{Binding PeopleFilterMode, Converter={StaticResource FilterMatchesConv}, ConverterParameter=Muted}"
-                                                Command="{Binding SetPeopleFilterCommand}"
-                                                CommandParameter="Muted" />
-                                    </StackPanel>
-                                </Border>
-                                <Button Content="Importar Meta" Style="{StaticResource SecondaryButtonStyle}" Click="OnImportMetaClick" Margin="0,0,8,0" ToolTip="Importar arquivo JSON ou ZIP exportado da Meta" />
-                                <Button Content="+ Novo contato" Style="{StaticResource PrimaryButtonStyle}" Command="{Binding OpenNewPersonModalCommand}" />
-                            </StackPanel>
-
-                            <TextBlock Text="Pessoas" Style="{StaticResource PageTitleStyle}" Margin="0" VerticalAlignment="Center" />
-                        </DockPanel>
-
-                        <Border Grid.Row="1" Style="{StaticResource CardBorderStyle}" Padding="12,10" Margin="0,0,0,12">
-                            <Grid>
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="Auto" />
-                                </Grid.ColumnDefinitions>
-                                <TextBox Grid.Column="0"
-                                         x:Name="PeopleSearchBox"
-                                         Text="{Binding PeopleSearch, UpdateSourceTrigger=PropertyChanged}"
-                                         conv:InputAssist.Placeholder="Pesquisar por nome ou apelido..."
-                                         Margin="0,0,10,0" />
-                                <Button Grid.Column="1" Content="Pesquisar" Style="{StaticResource SecondaryButtonStyle}" Click="OnSearchPeopleClick" />
-                            </Grid>
-                        </Border>
-
-                        <Border Grid.Row="2"
-                                Style="{StaticResource CardBorderStyle}"
-                                Background="{DynamicResource PrimarySubtleBrush}"
-                                BorderBrush="{DynamicResource PrimaryBorderBrush}"
-                                Visibility="{Binding SelectedImportEvaluation, Converter={StaticResource NotNullToVis}}">
-                            <Grid>
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="Auto" />
-                                </Grid.ColumnDefinitions>
-                                <StackPanel Grid.Column="0" Margin="0,0,16,0">
-                                    <WrapPanel Margin="0,0,0,6">
-                                        <Border Background="{DynamicResource PrimaryBrush}" CornerRadius="4" Padding="8,2" Margin="0,0,10,0">
-                                            <TextBlock Text="REVISÃO DE IMPORTAÇÃO" Foreground="#FFFFFF" FontSize="10" FontWeight="Bold" />
-                                        </Border>
-                                        <TextBlock Text="{Binding ImportPreviewSummaryText}" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="12" VerticalAlignment="Center" />
-                                    </WrapPanel>
-                                    <TextBlock Text="{Binding SelectedImportEvaluation.Candidate.FullName}" FontWeight="Bold" FontSize="15" Foreground="{DynamicResource TextPrimaryBrush}" />
-                                    <TextBlock Text="{Binding SelectedImportEvaluation.Reason}" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="12" Margin="0,2,0,10" />
-                                    <WrapPanel>
-                                        <CheckBox Content="Usar nome importado" IsChecked="{Binding MergeUseImportedName}" Margin="0,0,18,0" />
-                                        <CheckBox Content="Usar aniversário importado" IsChecked="{Binding MergeUseImportedBirthday}" Margin="0,0,18,0" />
-                                        <CheckBox Content="Enviar ao Google" IsChecked="{Binding MergeQueuePushToGoogle}" Margin="0" />
-                                    </WrapPanel>
+                            <DockPanel Grid.Row="0" Margin="0,0,0,14">
+                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Border Background="{DynamicResource SurfaceMutedBrush}"
+                                            BorderBrush="{DynamicResource BorderBrushLight}"
+                                            BorderThickness="1"
+                                            CornerRadius="8"
+                                            Padding="3"
+                                            Margin="0,0,10,0"
+                                            VerticalAlignment="Center">
+                                        <StackPanel Orientation="Horizontal">
+                                            <Button Content="Todos"
+                                                    Style="{StaticResource SegmentedTabButtonStyle}"
+                                                    conv:NavAssist.IsActive="{Binding PeopleFilterMode, Converter={StaticResource FilterMatchesConv}, ConverterParameter=All}"
+                                                    Command="{Binding SetPeopleFilterCommand}"
+                                                    CommandParameter="All" />
+                                            <Button Content="Aniversários"
+                                                    Style="{StaticResource SegmentedTabButtonStyle}"
+                                                    conv:NavAssist.IsActive="{Binding PeopleFilterMode, Converter={StaticResource FilterMatchesConv}, ConverterParameter=Birthdays}"
+                                                    Command="{Binding SetPeopleFilterCommand}"
+                                                    CommandParameter="Birthdays" />
+                                            <Button Content="Aniv. silenciados"
+                                                    ToolTip="Contatos com alertas de aniversário silenciados"
+                                                    Style="{StaticResource SegmentedTabButtonStyle}"
+                                                    conv:NavAssist.IsActive="{Binding PeopleFilterMode, Converter={StaticResource FilterMatchesConv}, ConverterParameter=Muted}"
+                                                    Command="{Binding SetPeopleFilterCommand}"
+                                                    CommandParameter="Muted" />
+                                        </StackPanel>
+                                    </Border>
+                                    <Button Style="{StaticResource SecondaryButtonStyle}"
+                                            Margin="0,0,8,0"
+                                            IsEnabled="{Binding IsGoogleContactsSyncAvailable}"
+                                            ToolTip="{Binding GoogleContactsButtonTooltip}"
+                                            Command="{Binding OpenGoogleContactsManagerCommand}">
+                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                            <Viewbox Width="13" Height="13" Margin="0,0,6,0">
+                                                <Path Data="{StaticResource GeomSync}" Width="24" Height="24" Stroke="{DynamicResource PlatformDarkBlueBrush}" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" />
+                                            </Viewbox>
+                                            <TextBlock Text="Google Contatos" VerticalAlignment="Center" />
+                                        </StackPanel>
+                                    </Button>
+                                    <Button Content="Importar Meta" Style="{StaticResource SecondaryButtonStyle}" Click="OnImportMetaClick" Margin="0,0,8,0" ToolTip="Importar arquivo JSON ou ZIP exportado da Meta" />
+                                    <Button Content="+ Novo contato" Style="{StaticResource PrimaryButtonStyle}" Command="{Binding OpenNewPersonModalCommand}" />
                                 </StackPanel>
-                                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                                    <Button Content="Mesclar" Style="{StaticResource PrimaryButtonStyle}" Command="{Binding MergeSelectedImportCommand}" Margin="0,0,8,0" />
-                                    <Button Content="Manter separado" Style="{StaticResource SecondaryButtonStyle}" Command="{Binding KeepSeparateSelectedImportCommand}" />
-                                </StackPanel>
-                            </Grid>
-                        </Border>
 
-                        <Grid Grid.Row="3">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="340" />
-                                <ColumnDefinition Width="14" />
-                                <ColumnDefinition Width="*" />
-                            </Grid.ColumnDefinitions>
+                                <TextBlock Text="Pessoas" Style="{StaticResource PageTitleStyle}" Margin="0" VerticalAlignment="Center" />
+                            </DockPanel>
 
-                            <!-- Lista de Contatos -->
-                            <Grid Grid.Column="0">
-                                <ListBox ItemsSource="{Binding Source={StaticResource GroupedPeopleView}}"
-                                         SelectedItem="{Binding SelectedPerson}">
-                                    <ListBox.GroupStyle>
-                                        <GroupStyle ContainerStyle="{StaticResource CorporateGroupHeaderStyle}" />
-                                    </ListBox.GroupStyle>
-                                    <ListBox.ItemTemplate>
-                                        <DataTemplate>
-                                            <Grid>
-                                                <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="Auto" />
-                                                    <ColumnDefinition Width="*" />
-                                                    <ColumnDefinition Width="Auto" />
-                                                </Grid.ColumnDefinitions>
-                                                <Border Grid.Column="0" Width="34" Height="34" CornerRadius="17" Background="{DynamicResource PrimarySubtleBrush}" BorderBrush="{DynamicResource PrimaryBorderBrush}" BorderThickness="1" Margin="0,0,10,0">
-                                                    <TextBlock Text="{Binding FullName, Converter={StaticResource InitialsConv}}" FontWeight="Bold" FontSize="12" Foreground="{DynamicResource PrimaryBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                                                </Border>
-                                                <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                                                    <TextBlock Text="{Binding FullName}" FontWeight="SemiBold" FontSize="13" Foreground="{DynamicResource TextPrimaryBrush}" TextTrimming="CharacterEllipsis" />
-                                                    <TextBlock Text="{Binding Converter={StaticResource PersonSummaryConv}}" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" TextTrimming="CharacterEllipsis" />
-                                                </StackPanel>
-                                                <Border Grid.Column="2" Background="{DynamicResource WarningBgBrush}" BorderBrush="{DynamicResource WarningBorderBrush}" BorderThickness="1" CornerRadius="4" Padding="6,2" VerticalAlignment="Center" Margin="6,0,0,0"
-                                                        Visibility="{Binding MuteBirthdays, Converter={StaticResource BoolToVis}}">
-                                                    <TextBlock Text="Silenciado" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource WarningTextBrush}" />
-                                                </Border>
-                                            </Grid>
-                                        </DataTemplate>
-                                    </ListBox.ItemTemplate>
-                                </ListBox>
-
-                                <TextBlock Text="Nenhum contato encontrado."
-                                           FontSize="12"
-                                           Foreground="{DynamicResource TextMutedBrush}"
-                                           HorizontalAlignment="Center"
-                                           VerticalAlignment="Center"
-                                           IsHitTestVisible="False"
-                                           Visibility="{Binding PeopleList.Count, Converter={StaticResource EmptyCountToVis}}" />
-                            </Grid>
-
-                            <Border Grid.Column="2"
-                                    Style="{StaticResource CardBorderStyle}"
-                                    Margin="0"
-                                    Visibility="{Binding SelectedPerson, Converter={StaticResource NullToVis}}">
-                                <TextBlock Text="Selecione um contato para visualizar ou editar."
-                                           FontSize="13"
-                                           Foreground="{DynamicResource TextMutedBrush}"
-                                           VerticalAlignment="Center"
-                                           HorizontalAlignment="Center" />
+                            <Border Grid.Row="1" Style="{StaticResource CardBorderStyle}" Padding="12,10" Margin="0,0,0,12">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBox Grid.Column="0"
+                                             x:Name="PeopleSearchBox"
+                                             Text="{Binding PeopleSearch, UpdateSourceTrigger=PropertyChanged}"
+                                             conv:InputAssist.Placeholder="Pesquisar por nome ou apelido..."
+                                             Margin="0,0,10,0" />
+                                    <Button Grid.Column="1" Content="Pesquisar" Style="{StaticResource SecondaryButtonStyle}" Click="OnSearchPeopleClick" />
+                                </Grid>
                             </Border>
 
-                            <!-- Ficha do Contato -->
-                            <Border Grid.Column="2"
+                            <Border Grid.Row="2"
                                     Style="{StaticResource CardBorderStyle}"
-                                    Margin="0"
-                                    Visibility="{Binding SelectedPerson, Converter={StaticResource NotNullToVis}}">
+                                    Background="{DynamicResource PrimarySubtleBrush}"
+                                    BorderBrush="{DynamicResource PrimaryBorderBrush}"
+                                    Visibility="{Binding SelectedImportEvaluation, Converter={StaticResource NotNullToVis}}">
                                 <Grid>
-                                    <Grid.RowDefinitions>
-                                        <RowDefinition Height="Auto" />
-                                        <RowDefinition Height="*" />
-                                        <RowDefinition Height="Auto" />
-                                    </Grid.RowDefinitions>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0" Margin="0,0,16,0">
+                                        <WrapPanel Margin="0,0,0,6">
+                                            <Border Background="{DynamicResource PrimaryBrush}" CornerRadius="4" Padding="8,2" Margin="0,0,10,0">
+                                                <TextBlock Text="REVISÃO DE IMPORTAÇÃO" Foreground="#FFFFFF" FontSize="10" FontWeight="Bold" />
+                                            </Border>
+                                            <TextBlock Text="{Binding ImportPreviewSummaryText}" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="12" VerticalAlignment="Center" />
+                                        </WrapPanel>
+                                        <TextBlock Text="{Binding SelectedImportEvaluation.Candidate.FullName}" FontWeight="Bold" FontSize="15" Foreground="{DynamicResource PlatformDarkBlueBrush}" />
+                                        <TextBlock Text="{Binding SelectedImportEvaluation.Reason}" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="12" Margin="0,2,0,10" />
+                                        <WrapPanel>
+                                            <CheckBox Content="Usar nome importado" IsChecked="{Binding MergeUseImportedName}" Margin="0,0,18,0" />
+                                            <CheckBox Content="Usar aniversário importado" IsChecked="{Binding MergeUseImportedBirthday}" Margin="0,0,18,0" />
+                                            <CheckBox Content="Enviar ao Google" IsChecked="{Binding MergeQueuePushToGoogle}" Margin="0" />
+                                        </WrapPanel>
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                        <Button Content="Mesclar" Style="{StaticResource PrimaryButtonStyle}" Command="{Binding MergeSelectedImportCommand}" Margin="0,0,8,0" />
+                                        <Button Content="Manter separado" Style="{StaticResource SecondaryButtonStyle}" Command="{Binding KeepSeparateSelectedImportCommand}" />
+                                    </StackPanel>
+                                </Grid>
+                            </Border>
 
-                                    <Border Grid.Row="0" BorderBrush="{DynamicResource BorderBrushLight}" BorderThickness="0,0,0,1" Padding="0,0,0,14" Margin="0,0,0,14">
-                                        <DockPanel>
-                                            <WrapPanel DockPanel.Dock="Right" VerticalAlignment="Center">
-                                                <Button Content="Abrir WhatsApp" Style="{StaticResource SecondaryButtonStyle}" Click="OnOpenWhatsAppClick" Margin="0,0,8,0" />
-                                                <Button Content="Silenciar/Reativar" Style="{StaticResource SecondaryButtonStyle}" Click="OnToggleMutePersonClick" Margin="0,0,8,0" />
-                                                <Button Content="Editar" Style="{StaticResource SecondaryButtonStyle}" Command="{Binding OpenEditPersonModalCommand}" CommandParameter="{Binding SelectedPerson}" />
-                                            </WrapPanel>
-                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                                <Border Width="44" Height="44" CornerRadius="22" Background="{DynamicResource PrimaryBrush}" Margin="0,0,12,0">
-                                                    <TextBlock Text="{Binding SelectedPerson.FullName, Converter={StaticResource InitialsConv}}" FontWeight="Bold" FontSize="15" Foreground="#FFFFFF" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                                                </Border>
-                                                <StackPanel VerticalAlignment="Center">
-                                                    <TextBlock Text="{Binding SelectedPerson.FullName}" FontSize="16" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" />
-                                                    <TextBlock Text="{Binding SelectedPerson, Converter={StaticResource PersonSummaryConv}}" FontSize="12" Foreground="{DynamicResource TextMutedBrush}" />
+                            <Grid Grid.Row="3">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="340" />
+                                    <ColumnDefinition Width="14" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+
+                                <!-- Lista de Contatos -->
+                                <Grid Grid.Column="0">
+                                    <ListBox ItemsSource="{Binding Source={StaticResource GroupedPeopleView}}"
+                                             SelectedItem="{Binding SelectedPerson}"
+                                             IsSynchronizedWithCurrentItem="False">
+                                        <ListBox.GroupStyle>
+                                            <GroupStyle ContainerStyle="{StaticResource CorporateGroupHeaderStyle}" />
+                                        </ListBox.GroupStyle>
+                                        <ListBox.ItemTemplate>
+                                            <DataTemplate>
+                                                <Grid>
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="Auto" />
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <Border Grid.Column="0" Width="34" Height="34" CornerRadius="17" Background="{DynamicResource PrimarySubtleBrush}" BorderBrush="{DynamicResource PrimaryBorderBrush}" BorderThickness="1" Margin="0,0,10,0">
+                                                        <TextBlock Text="{Binding FullName, Converter={StaticResource InitialsConv}}" FontWeight="Bold" FontSize="12" Foreground="{DynamicResource PrimaryBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                    </Border>
+                                                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                                        <TextBlock Text="{Binding FullName}" FontWeight="SemiBold" FontSize="13" Foreground="{DynamicResource TextPrimaryBrush}" TextTrimming="CharacterEllipsis" />
+                                                        <TextBlock Text="{Binding Converter={StaticResource PersonSummaryConv}}" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" TextTrimming="CharacterEllipsis" />
+                                                    </StackPanel>
+                                                    <Border Grid.Column="2" Background="{DynamicResource WarningBgBrush}" BorderBrush="{DynamicResource WarningBorderBrush}" BorderThickness="1" CornerRadius="4" Padding="6,2" VerticalAlignment="Center" Margin="6,0,0,0"
+                                                            Visibility="{Binding MuteBirthdays, Converter={StaticResource BoolToVis}}">
+                                                        <TextBlock Text="Aniv. silenciado" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource WarningTextBrush}" />
+                                                    </Border>
+                                                </Grid>
+                                            </DataTemplate>
+                                        </ListBox.ItemTemplate>
+                                    </ListBox>
+
+                                    <TextBlock Text="Nenhum contato encontrado."
+                                               FontSize="12"
+                                               Foreground="{DynamicResource TextMutedBrush}"
+                                               HorizontalAlignment="Center"
+                                               VerticalAlignment="Center"
+                                               IsHitTestVisible="False"
+                                               Visibility="{Binding PeopleList.Count, Converter={StaticResource EmptyCountToVis}}" />
+                                </Grid>
+
+                                <!-- Aviso claro quando nenhum contato está selecionado -->
+                                <Border Grid.Column="2"
+                                        Style="{StaticResource CardBorderStyle}"
+                                        Margin="0"
+                                        Visibility="{Binding SelectedPerson, Converter={StaticResource NullToVis}}">
+                                    <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" MaxWidth="360">
+                                        <Border Width="48" Height="48" CornerRadius="24" Background="{DynamicResource PrimarySubtleBrush}" BorderBrush="{DynamicResource PrimaryBorderBrush}" BorderThickness="1" HorizontalAlignment="Center" Margin="0,0,0,12">
+                                            <Viewbox Width="22" Height="22">
+                                                <Path Data="{StaticResource GeomPeople}" Width="24" Height="24" Stroke="{DynamicResource PlatformDarkBlueBrush}" StrokeThickness="1.9" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" />
+                                            </Viewbox>
+                                        </Border>
+                                        <TextBlock Text="Nenhum contato selecionado"
+                                                   FontSize="15"
+                                                   FontWeight="SemiBold"
+                                                   Foreground="{DynamicResource PlatformDarkBlueBrush}"
+                                                   HorizontalAlignment="Center"
+                                                   Margin="0,0,0,4" />
+                                        <TextBlock Text="Clique em um contato na lista ao lado para visualizar telefones, aniversário, sincronização e editar os dados."
+                                                   FontSize="12.5"
+                                                   Foreground="{DynamicResource TextMutedBrush}"
+                                                   TextWrapping="Wrap"
+                                                   TextAlignment="Center" />
+                                    </StackPanel>
+                                </Border>
+
+                                <!-- Ficha do Contato -->
+                                <Border Grid.Column="2"
+                                        Style="{StaticResource CardBorderStyle}"
+                                        Margin="0"
+                                        Visibility="{Binding SelectedPerson, Converter={StaticResource NotNullToVis}}">
+                                    <Grid>
+                                        <Grid.RowDefinitions>
+                                            <RowDefinition Height="Auto" />
+                                            <RowDefinition Height="*" />
+                                            <RowDefinition Height="Auto" />
+                                        </Grid.RowDefinitions>
+
+                                        <Border Grid.Row="0" BorderBrush="{DynamicResource BorderBrushLight}" BorderThickness="0,0,0,1" Padding="0,0,0,14" Margin="0,0,0,14">
+                                            <DockPanel>
+                                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                                                    <Button Content="Abrir WhatsApp" Style="{StaticResource SecondaryButtonStyle}" Click="OnOpenWhatsAppClick" Margin="0,0,6,0" />
+                                                    <Button Content="{Binding SelectedPerson.MuteBirthdays, Converter={StaticResource MuteBirthdayLabelConv}}"
+                                                            ToolTip="Silencia ou reativa apenas os alertas de aniversário deste contato"
+                                                            Style="{StaticResource SecondaryButtonStyle}"
+                                                            Click="OnToggleMutePersonClick"
+                                                            Margin="0,0,6,0" />
+                                                    <Button Style="{StaticResource IconOnlyButtonStyle}"
+                                                            ToolTip="Editar contato (telefones, e-mail, aniversário)"
+                                                            Command="{Binding OpenEditPersonModalCommand}"
+                                                            CommandParameter="{Binding SelectedPerson}"
+                                                            Margin="0,0,6,0">
+                                                        <Viewbox Width="14" Height="14">
+                                                            <Path Data="{StaticResource GeomEdit}" Width="24" Height="24" Stroke="{DynamicResource PlatformDarkBlueBrush}" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" />
+                                                        </Viewbox>
+                                                    </Button>
+                                                    <Button Style="{StaticResource DangerIconOnlyButtonStyle}"
+                                                            ToolTip="Excluir contato"
+                                                            Command="{Binding RequestDeletePersonCommand}"
+                                                            CommandParameter="{Binding SelectedPerson}"
+                                                            Margin="0,0,6,0">
+                                                        <Viewbox Width="14" Height="14">
+                                                            <Path Data="{StaticResource GeomTrash}" Width="24" Height="24" Stroke="{DynamicResource DangerBrush}" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" />
+                                                        </Viewbox>
+                                                    </Button>
+                                                    <Button Style="{StaticResource IconOnlyButtonStyle}"
+                                                            ToolTip="Fechar ficha"
+                                                            Command="{Binding CloseSelectedPersonCommand}">
+                                                        <Viewbox Width="13" Height="13">
+                                                            <Path Data="{StaticResource GeomClose}" Width="24" Height="24" Stroke="{DynamicResource PlatformDarkBlueBrush}" StrokeThickness="2.2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                                                        </Viewbox>
+                                                    </Button>
                                                 </StackPanel>
+                                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,10,0">
+                                                    <Border Width="44" Height="44" CornerRadius="22" Background="{DynamicResource PrimaryBrush}" Margin="0,0,12,0">
+                                                        <TextBlock Text="{Binding SelectedPerson.FullName, Converter={StaticResource InitialsConv}}" FontWeight="Bold" FontSize="15" Foreground="#FFFFFF" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                    </Border>
+                                                    <StackPanel VerticalAlignment="Center">
+                                                        <TextBlock Text="{Binding SelectedPerson.FullName}" FontSize="16" FontWeight="Bold" Foreground="{DynamicResource PlatformDarkBlueBrush}" TextTrimming="CharacterEllipsis" />
+                                                        <TextBlock Text="{Binding SelectedPerson, Converter={StaticResource PersonSummaryConv}}" FontSize="12" Foreground="{DynamicResource TextMutedBrush}" TextTrimming="CharacterEllipsis" />
+                                                    </StackPanel>
+                                                </StackPanel>
+                                            </DockPanel>
+                                        </Border>
+
+                                        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                                            <StackPanel>
+                                                <Border Style="{StaticResource SubGroupCardStyle}" Padding="14">
+                                                    <StackPanel>
+                                                        <TextBlock Text="Dados pessoais" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource PlatformDarkBlueBrush}" Margin="0,0,0,10" />
+                                                        <Grid>
+                                                            <Grid.ColumnDefinitions>
+                                                                <ColumnDefinition Width="1.6*" />
+                                                                <ColumnDefinition Width="1*" />
+                                                                <ColumnDefinition Width="155" />
+                                                            </Grid.ColumnDefinitions>
+                                                            <StackPanel Grid.Column="0" Margin="0,0,10,0">
+                                                                <TextBlock Text="Nome" Style="{StaticResource FormLabelStyle}" />
+                                                                <TextBox Text="{Binding SelectedPerson.FullName, UpdateSourceTrigger=PropertyChanged}" />
+                                                            </StackPanel>
+                                                            <StackPanel Grid.Column="1" Margin="0,0,10,0">
+                                                                <TextBlock Text="Apelido" Style="{StaticResource FormLabelStyle}" />
+                                                                <TextBox Text="{Binding SelectedPerson.Nickname, UpdateSourceTrigger=PropertyChanged}" conv:InputAssist.Placeholder="Opcional" />
+                                                            </StackPanel>
+                                                            <StackPanel Grid.Column="2">
+                                                                <TextBlock Text="Aniversário" Style="{StaticResource FormLabelStyle}" />
+                                                                <TextBox Text="{Binding SelectedPersonBirthdayText, UpdateSourceTrigger=PropertyChanged}"
+                                                                         conv:MaskAssist.Mask="Birthday"
+                                                                         conv:InputAssist.Placeholder="DD/MM/AAAA" />
+                                                            </StackPanel>
+                                                        </Grid>
+                                                    </StackPanel>
+                                                </Border>
+
+                                                <Grid Margin="0,2,0,8" Visibility="{Binding SelectedPerson, Converter={StaticResource PersonHasExtrasVis}}">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+
+                                                    <Border Grid.Column="0" Style="{StaticResource SubGroupCardStyle}" Padding="14" Margin="0"
+                                                            Visibility="{Binding SelectedPerson, Converter={StaticResource PersonHasPhonesVis}}">
+                                                        <StackPanel>
+                                                            <DockPanel Margin="0,0,0,8">
+                                                                <Button DockPanel.Dock="Right"
+                                                                        Content="Gerenciar telefones"
+                                                                        Style="{StaticResource SubtleLinkButtonStyle}"
+                                                                        MinHeight="24"
+                                                                        Padding="6,2"
+                                                                        Command="{Binding OpenEditPersonModalCommand}"
+                                                                        CommandParameter="{Binding SelectedPerson}" />
+                                                                <TextBlock Text="Telefones" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource PlatformDarkBlueBrush}" VerticalAlignment="Center" />
+                                                            </DockPanel>
+                                                            <ItemsControl ItemsSource="{Binding SelectedPerson.Phones}">
+                                                                <ItemsControl.ItemTemplate>
+                                                                    <DataTemplate>
+                                                                        <DockPanel Margin="0,0,0,6">
+                                                                            <Border Background="{DynamicResource SuccessBgBrush}" BorderBrush="{DynamicResource SuccessBorderBrush}" BorderThickness="1" CornerRadius="4" Padding="6,1" DockPanel.Dock="Right"
+                                                                                    Visibility="{Binding IsWhatsApp, Converter={StaticResource BoolToVis}}">
+                                                                                <TextBlock Text="WhatsApp" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource SuccessBrush}" />
+                                                                            </Border>
+                                                                            <Border Background="{DynamicResource PrimarySubtleBrush}" BorderBrush="{DynamicResource PrimaryBorderBrush}" BorderThickness="1" CornerRadius="4" Padding="6,1" Margin="0,0,8,0" VerticalAlignment="Center">
+                                                                                <TextBlock Text="{Binding Label}" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource PlatformDarkBlueBrush}" />
+                                                                            </Border>
+                                                                            <TextBlock Text="{Binding Converter={StaticResource PhoneDisplayConv}}" FontWeight="SemiBold" FontSize="12.5" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" />
+                                                                        </DockPanel>
+                                                                    </DataTemplate>
+                                                                </ItemsControl.ItemTemplate>
+                                                            </ItemsControl>
+                                                        </StackPanel>
+                                                    </Border>
+
+                                                    <Border Grid.Column="1" MinWidth="260" Style="{StaticResource SubGroupCardStyle}" Padding="14" Margin="12,0,0,0"
+                                                            Visibility="{Binding SelectedPerson, Converter={StaticResource PersonHasOriginVis}}">
+                                                        <StackPanel>
+                                                            <TextBlock Text="E-mails e origem" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource PlatformDarkBlueBrush}" Margin="0,0,0,8" />
+                                                            <ItemsControl ItemsSource="{Binding SelectedPerson.Emails}">
+                                                                <ItemsControl.ItemTemplate>
+                                                                    <DataTemplate>
+                                                                        <TextBlock Text="{Binding Email}" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,4" />
+                                                                    </DataTemplate>
+                                                                </ItemsControl.ItemTemplate>
+                                                            </ItemsControl>
+                                                            <ItemsControl ItemsSource="{Binding SelectedPerson.Provenances}">
+                                                                <ItemsControl.ItemTemplate>
+                                                                    <DataTemplate>
+                                                                        <WrapPanel Margin="0,2,0,2">
+                                                                            <Border Background="#DBEAFE" CornerRadius="4" Padding="6,1" Margin="0,0,6,0">
+                                                                                <TextBlock Text="{Binding SourceKind}" FontSize="10.5" FontWeight="SemiBold" Foreground="{DynamicResource PlatformDarkBlueBrush}" />
+                                                                            </Border>
+                                                                            <TextBlock Text="{Binding SyncState}" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
+                                                                        </WrapPanel>
+                                                                    </DataTemplate>
+                                                                </ItemsControl.ItemTemplate>
+                                                            </ItemsControl>
+                                                        </StackPanel>
+                                                    </Border>
+                                                </Grid>
+
+                                                <Border Style="{StaticResource SubGroupCardStyle}" Padding="14" Margin="0">
+                                                    <StackPanel>
+                                                        <TextBlock Text="Observações" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource PlatformDarkBlueBrush}" Margin="0,0,0,8" />
+                                                        <TextBox Text="{Binding SelectedPerson.Notes, UpdateSourceTrigger=PropertyChanged}"
+                                                                 AcceptsReturn="True"
+                                                                 TextWrapping="Wrap"
+                                                                 MinHeight="110"
+                                                                 ScrollViewer.VerticalScrollBarVisibility="Auto"
+                                                                 conv:InputAssist.Placeholder="Anotações sobre este contato..." />
+                                                    </StackPanel>
+                                                </Border>
                                             </StackPanel>
-                                        </DockPanel>
-                                    </Border>
+                                        </ScrollViewer>
 
-                                    <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                                        <StackPanel>
-                                            <Border Style="{StaticResource SubGroupCardStyle}" Padding="14">
-                                                <StackPanel>
-                                                    <TextBlock Text="Dados pessoais" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,10" />
-                                                    <Grid>
-                                                        <Grid.ColumnDefinitions>
-                                                            <ColumnDefinition Width="1.6*" />
-                                                            <ColumnDefinition Width="1*" />
-                                                            <ColumnDefinition Width="72" />
-                                                            <ColumnDefinition Width="72" />
-                                                            <ColumnDefinition Width="82" />
-                                                        </Grid.ColumnDefinitions>
-                                                        <StackPanel Grid.Column="0" Margin="0,0,10,0">
-                                                            <TextBlock Text="Nome" Style="{StaticResource FormLabelStyle}" />
-                                                            <TextBox Text="{Binding SelectedPerson.FullName, UpdateSourceTrigger=PropertyChanged}" />
-                                                        </StackPanel>
-                                                        <StackPanel Grid.Column="1" Margin="0,0,10,0">
-                                                            <TextBlock Text="Apelido" Style="{StaticResource FormLabelStyle}" />
-                                                            <TextBox Text="{Binding SelectedPerson.Nickname, UpdateSourceTrigger=PropertyChanged}" conv:InputAssist.Placeholder="Opcional" />
-                                                        </StackPanel>
-                                                        <StackPanel Grid.Column="2" Margin="0,0,8,0">
-                                                            <TextBlock Text="Dia" Style="{StaticResource FormLabelStyle}" />
-                                                            <TextBox Text="{Binding SelectedPerson.BirthdayDay, UpdateSourceTrigger=PropertyChanged}" conv:InputAssist.Placeholder="DD" />
-                                                        </StackPanel>
-                                                        <StackPanel Grid.Column="3" Margin="0,0,8,0">
-                                                            <TextBlock Text="Mês" Style="{StaticResource FormLabelStyle}" />
-                                                            <TextBox Text="{Binding SelectedPerson.BirthdayMonth, UpdateSourceTrigger=PropertyChanged}" conv:InputAssist.Placeholder="MM" />
-                                                        </StackPanel>
-                                                        <StackPanel Grid.Column="4">
-                                                            <TextBlock Text="Ano" Style="{StaticResource FormLabelStyle}" />
-                                                            <TextBox Text="{Binding SelectedPerson.BirthdayYear, UpdateSourceTrigger=PropertyChanged}" conv:InputAssist.Placeholder="AAAA" />
-                                                        </StackPanel>
-                                                    </Grid>
-                                                </StackPanel>
-                                            </Border>
+                                        <Border Grid.Row="2" BorderBrush="{DynamicResource BorderBrushLight}" BorderThickness="0,1,0,0" Padding="0,12,0,0" Margin="0,12,0,0">
+                                            <Button Content="Salvar alterações" Style="{StaticResource PrimaryButtonStyle}" Click="OnSaveSelectedPersonClick" HorizontalAlignment="Right" />
+                                        </Border>
+                                    </Grid>
+                                </Border>
+                            </Grid>
+                        </Grid>
 
-                                            <Grid Margin="0,2,0,8" Visibility="{Binding SelectedPerson, Converter={StaticResource PersonHasExtrasVis}}">
-                                                <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="*" />
-                                                    <ColumnDefinition Width="Auto" />
-                                                </Grid.ColumnDefinitions>
+                        <!-- Subtela B: Gerenciamento de Sincronização de Contatos Google -->
+                        <Grid Visibility="{Binding IsManagingGoogleContacts, Converter={StaticResource BoolToVis}}">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="*" />
+                            </Grid.RowDefinitions>
 
-                                                <Border Grid.Column="0" Style="{StaticResource SubGroupCardStyle}" Padding="14" Margin="0"
-                                                        Visibility="{Binding SelectedPerson, Converter={StaticResource PersonHasPhonesVis}}">
-                                                    <StackPanel>
-                                                        <TextBlock Text="Telefones" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,8" />
-                                                        <ItemsControl ItemsSource="{Binding SelectedPerson.Phones}">
-                                                            <ItemsControl.ItemTemplate>
-                                                                <DataTemplate>
-                                                                    <DockPanel Margin="0,0,0,4">
-                                                                        <Border Background="{DynamicResource SuccessBgBrush}" BorderBrush="{DynamicResource SuccessBorderBrush}" BorderThickness="1" CornerRadius="4" Padding="6,1" DockPanel.Dock="Right"
-                                                                                Visibility="{Binding IsWhatsApp, Converter={StaticResource BoolToVis}}">
-                                                                            <TextBlock Text="WhatsApp" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource SuccessBrush}" />
-                                                                        </Border>
-                                                                        <TextBlock Text="{Binding RawNumber}" FontWeight="SemiBold" FontSize="12.5" Foreground="{DynamicResource TextPrimaryBrush}" />
-                                                                    </DockPanel>
-                                                                </DataTemplate>
-                                                            </ItemsControl.ItemTemplate>
-                                                        </ItemsControl>
-                                                    </StackPanel>
-                                                </Border>
-
-                                                <Border Grid.Column="1" MinWidth="260" Style="{StaticResource SubGroupCardStyle}" Padding="14" Margin="12,0,0,0"
-                                                        Visibility="{Binding SelectedPerson, Converter={StaticResource PersonHasOriginVis}}">
-                                                    <StackPanel>
-                                                        <TextBlock Text="E-mails e origem" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,8" />
-                                                        <ItemsControl ItemsSource="{Binding SelectedPerson.Emails}">
-                                                            <ItemsControl.ItemTemplate>
-                                                                <DataTemplate>
-                                                                    <TextBlock Text="{Binding Email}" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,4" />
-                                                                </DataTemplate>
-                                                            </ItemsControl.ItemTemplate>
-                                                        </ItemsControl>
-                                                        <ItemsControl ItemsSource="{Binding SelectedPerson.Provenances}">
-                                                            <ItemsControl.ItemTemplate>
-                                                                <DataTemplate>
-                                                                    <WrapPanel Margin="0,2,0,2">
-                                                                        <Border Background="#DBEAFE" CornerRadius="4" Padding="6,1" Margin="0,0,6,0">
-                                                                            <TextBlock Text="{Binding SourceKind}" FontSize="10.5" FontWeight="SemiBold" Foreground="#1E40AF" />
-                                                                        </Border>
-                                                                        <TextBlock Text="{Binding SyncState}" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
-                                                                    </WrapPanel>
-                                                                </DataTemplate>
-                                                            </ItemsControl.ItemTemplate>
-                                                        </ItemsControl>
-                                                    </StackPanel>
-                                                </Border>
-                                            </Grid>
-
-                                            <Border Style="{StaticResource SubGroupCardStyle}" Padding="14" Margin="0">
-                                                <StackPanel>
-                                                    <TextBlock Text="Observações" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,8" />
-                                                    <TextBox Text="{Binding SelectedPerson.Notes, UpdateSourceTrigger=PropertyChanged}"
-                                                             AcceptsReturn="True"
-                                                             TextWrapping="Wrap"
-                                                             MinHeight="110"
-                                                             ScrollViewer.VerticalScrollBarVisibility="Auto"
-                                                             conv:InputAssist.Placeholder="Anotações sobre este contato..." />
-                                                </StackPanel>
-                                            </Border>
+                            <DockPanel Grid.Row="0" Margin="0,0,0,14">
+                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Button Content="Importar do Google"
+                                            Style="{StaticResource SecondaryButtonStyle}"
+                                            Command="{Binding RequestPullGoogleContactsCommand}"
+                                            IsEnabled="{Binding IsSyncingGoogle, Converter={StaticResource InverseBoolConv}}"
+                                            Margin="0,0,8,0" />
+                                    <Button Style="{StaticResource PrimaryButtonStyle}"
+                                            Command="{Binding RequestSyncAllPendingContactsCommand}"
+                                            IsEnabled="{Binding IsSyncingGoogle, Converter={StaticResource InverseBoolConv}}">
+                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                            <Viewbox Width="13" Height="13" Margin="0,0,6,0">
+                                                <Path Data="{StaticResource GeomSync}" Width="24" Height="24" Stroke="#FFFFFF" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" />
+                                            </Viewbox>
+                                            <TextBlock Text="{Binding GoogleContactsUnsyncedCount, StringFormat=Sincronizar pendentes ({0})}" VerticalAlignment="Center" />
                                         </StackPanel>
-                                    </ScrollViewer>
+                                    </Button>
+                                </StackPanel>
 
-                                    <Border Grid.Row="2" BorderBrush="{DynamicResource BorderBrushLight}" BorderThickness="0,1,0,0" Padding="0,12,0,0" Margin="0,12,0,0">
-                                        <Button Content="Salvar alterações" Style="{StaticResource PrimaryButtonStyle}" Click="OnSaveSelectedPersonClick" HorizontalAlignment="Right" />
-                                    </Border>
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Button Style="{StaticResource IconOnlyButtonStyle}"
+                                            ToolTip="Voltar para Pessoas"
+                                            Command="{Binding CloseGoogleContactsManagerCommand}"
+                                            Margin="0,0,10,0">
+                                        <Viewbox Width="14" Height="14">
+                                            <Path Data="{StaticResource GeomChevronLeft}" Width="24" Height="24" Stroke="{DynamicResource PlatformDarkBlueBrush}" StrokeThickness="2.2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                                        </Viewbox>
+                                    </Button>
+                                    <StackPanel>
+                                        <TextBlock Text="Gerenciar Google Contatos" Style="{StaticResource PageTitleStyle}" Margin="0" />
+                                        <TextBlock Text="{Binding GoogleContactsAccountEmail, StringFormat=Conta vinculada: {0}}" FontSize="12" Foreground="{DynamicResource TextMutedBrush}" />
+                                    </StackPanel>
+                                </StackPanel>
+                            </DockPanel>
+
+                            <UniformGrid Grid.Row="1" Columns="4" Margin="0,0,0,12">
+                                <Border Style="{StaticResource MetricCardBorderStyle}" Margin="0,0,6,0">
+                                    <StackPanel>
+                                        <TextBlock Text="TOTAL" FontSize="10" FontWeight="Bold" Foreground="{DynamicResource TextMutedBrush}" />
+                                        <TextBlock Text="{Binding GoogleContactsTotalCount}" FontSize="20" FontWeight="Bold" Foreground="{DynamicResource PlatformDarkBlueBrush}" Margin="0,4,0,0" />
+                                    </StackPanel>
+                                </Border>
+                                <Border Style="{StaticResource MetricCardBorderStyle}" Margin="6,0,6,0">
+                                    <StackPanel>
+                                        <TextBlock Text="SINCRONIZADOS" FontSize="10" FontWeight="Bold" Foreground="{DynamicResource TextMutedBrush}" />
+                                        <TextBlock Text="{Binding GoogleContactsSyncedCount}" FontSize="20" FontWeight="Bold" Foreground="{DynamicResource SuccessBrush}" Margin="0,4,0,0" />
+                                    </StackPanel>
+                                </Border>
+                                <Border Style="{StaticResource MetricCardBorderStyle}" Margin="6,0,6,0">
+                                    <StackPanel>
+                                        <TextBlock Text="NÃO SINCRONIZADOS" FontSize="10" FontWeight="Bold" Foreground="{DynamicResource TextMutedBrush}" />
+                                        <TextBlock Text="{Binding GoogleContactsUnsyncedCount}" FontSize="20" FontWeight="Bold" Foreground="{DynamicResource WarningTextBrush}" Margin="0,4,0,0" />
+                                    </StackPanel>
+                                </Border>
+                                <Border Style="{StaticResource MetricCardBorderStyle}" Margin="6,0,0,0">
+                                    <StackPanel>
+                                        <TextBlock Text="CONFLITOS" FontSize="10" FontWeight="Bold" Foreground="{DynamicResource TextMutedBrush}" />
+                                        <TextBlock Text="{Binding GoogleContactsConflictCount}" FontSize="20" FontWeight="Bold" Foreground="{DynamicResource DangerBrush}" Margin="0,4,0,0" />
+                                    </StackPanel>
+                                </Border>
+                            </UniformGrid>
+
+                            <Border Grid.Row="2" Style="{StaticResource CardBorderStyle}" Padding="10" Margin="0,0,0,12">
+                                <Border Background="{DynamicResource SurfaceMutedBrush}" BorderBrush="{DynamicResource BorderBrushLight}" BorderThickness="1" CornerRadius="8" Padding="3" HorizontalAlignment="Left">
+                                    <StackPanel Orientation="Horizontal">
+                                        <Button Content="Todos" Style="{StaticResource SegmentedTabButtonStyle}"
+                                                conv:NavAssist.IsActive="{Binding GoogleContactsFilterMode, Converter={StaticResource FilterMatchesConv}, ConverterParameter=All}"
+                                                Command="{Binding SetGoogleContactsFilterCommand}" CommandParameter="All" />
+                                        <Button Content="Não sincronizados" Style="{StaticResource SegmentedTabButtonStyle}"
+                                                conv:NavAssist.IsActive="{Binding GoogleContactsFilterMode, Converter={StaticResource FilterMatchesConv}, ConverterParameter=Unsynced}"
+                                                Command="{Binding SetGoogleContactsFilterCommand}" CommandParameter="Unsynced" />
+                                        <Button Content="Sincronizados" Style="{StaticResource SegmentedTabButtonStyle}"
+                                                conv:NavAssist.IsActive="{Binding GoogleContactsFilterMode, Converter={StaticResource FilterMatchesConv}, ConverterParameter=Synced}"
+                                                Command="{Binding SetGoogleContactsFilterCommand}" CommandParameter="Synced" />
+                                        <Button Content="Conflitos" Style="{StaticResource SegmentedTabButtonStyle}"
+                                                conv:NavAssist.IsActive="{Binding GoogleContactsFilterMode, Converter={StaticResource FilterMatchesConv}, ConverterParameter=Conflicts}"
+                                                Command="{Binding SetGoogleContactsFilterCommand}" CommandParameter="Conflicts" />
+                                    </StackPanel>
+                                </Border>
+                            </Border>
+
+                            <Border Grid.Row="3" Style="{StaticResource CardBorderStyle}" Margin="0">
+                                <Grid>
+                                    <TextBlock Text="Nenhum contato nesta categoria."
+                                               FontSize="12.5"
+                                               Foreground="{DynamicResource TextMutedBrush}"
+                                               HorizontalAlignment="Center"
+                                               VerticalAlignment="Center"
+                                               Visibility="{Binding FilteredGoogleContactSyncItems.Count, Converter={StaticResource EmptyCountToVis}}" />
+
+                                    <ScrollViewer VerticalScrollBarVisibility="Auto"
+                                                  HorizontalScrollBarVisibility="Disabled"
+                                                  Visibility="{Binding FilteredGoogleContactSyncItems.Count, Converter={StaticResource NonEmptyCountToVis}}">
+                                        <ItemsControl ItemsSource="{Binding FilteredGoogleContactSyncItems}">
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate>
+                                                    <Border Style="{StaticResource SubGroupCardStyle}" Padding="12,10">
+                                                        <Grid>
+                                                            <Grid.ColumnDefinitions>
+                                                                <ColumnDefinition Width="*" />
+                                                                <ColumnDefinition Width="Auto" />
+                                                                <ColumnDefinition Width="Auto" />
+                                                            </Grid.ColumnDefinitions>
+
+                                                            <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,12,0">
+                                                                <WrapPanel Margin="0,0,0,3">
+                                                                    <TextBlock Text="{Binding FullName}" FontWeight="SemiBold" FontSize="13.5" Foreground="{DynamicResource PlatformDarkBlueBrush}" Margin="0,0,8,0" />
+                                                                    <Border Background="{DynamicResource PrimarySubtleBrush}" BorderBrush="{DynamicResource PrimaryBorderBrush}" BorderThickness="1" CornerRadius="4" Padding="6,1" VerticalAlignment="Center">
+                                                                        <TextBlock Text="{Binding OriginLabel}" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource PlatformDarkBlueBrush}" />
+                                                                    </Border>
+                                                                </WrapPanel>
+                                                                <TextBlock Text="{Binding ContactSummary}" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" />
+                                                                <TextBlock Text="{Binding DetailText}" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" Margin="0,2,0,0" />
+                                                            </StackPanel>
+
+                                                            <Border Grid.Column="1"
+                                                                    Background="{Binding Status, Converter={StaticResource GoogleSyncStatusBgBrushConv}}"
+                                                                    BorderBrush="{Binding Status, Converter={StaticResource GoogleSyncStatusBrushConv}}"
+                                                                    BorderThickness="1"
+                                                                    CornerRadius="5"
+                                                                    Padding="8,3"
+                                                                    VerticalAlignment="Center"
+                                                                    Margin="0,0,10,0">
+                                                                <TextBlock Text="{Binding StatusLabel}" FontSize="11" FontWeight="SemiBold" Foreground="{Binding Status, Converter={StaticResource GoogleSyncStatusBrushConv}}" />
+                                                            </Border>
+
+                                                            <Button Grid.Column="2"
+                                                                    Content="Sincronizar"
+                                                                    Style="{StaticResource SmallIconActionButtonStyle}"
+                                                                    VerticalAlignment="Center"
+                                                                    IsEnabled="{Binding CanSync}"
+                                                                    Command="{Binding DataContext.RequestSyncSingleContactCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                                    CommandParameter="{Binding}" />
+                                                        </Grid>
+                                                    </Border>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                    </ScrollViewer>
                                 </Grid>
                             </Border>
                         </Grid>
@@ -1111,12 +1326,12 @@
                                             <Button Content="Hoje" Style="{StaticResource SmallIconActionButtonStyle}" Command="{Binding GoToCalendarTodayCommand}" Margin="0,0,6,0" />
                                             <Button Style="{StaticResource SmallIconActionButtonStyle}" Command="{Binding PreviousCalendarMonthCommand}" Padding="8,4" Margin="0,0,4,0" ToolTip="Mês anterior">
                                                 <Viewbox Width="13" Height="13">
-                                                    <Path Data="{StaticResource GeomChevronLeft}" Width="24" Height="24" Stroke="{DynamicResource TextPrimaryBrush}" StrokeThickness="2.2" />
+                                                    <Path Data="{StaticResource GeomChevronLeft}" Width="24" Height="24" Stroke="{DynamicResource PlatformDarkBlueBrush}" StrokeThickness="2.2" />
                                                 </Viewbox>
                                             </Button>
                                             <Button Style="{StaticResource SmallIconActionButtonStyle}" Command="{Binding NextCalendarMonthCommand}" Padding="8,4" ToolTip="Próximo mês">
                                                 <Viewbox Width="13" Height="13">
-                                                    <Path Data="{StaticResource GeomChevronRight}" Width="24" Height="24" Stroke="{DynamicResource TextPrimaryBrush}" StrokeThickness="2.2" />
+                                                    <Path Data="{StaticResource GeomChevronRight}" Width="24" Height="24" Stroke="{DynamicResource PlatformDarkBlueBrush}" StrokeThickness="2.2" />
                                                 </Viewbox>
                                             </Button>
                                         </StackPanel>
@@ -1124,7 +1339,7 @@
                                                    FontFamily="Segoe UI Variable Display, Segoe UI, sans-serif"
                                                    FontSize="17"
                                                    FontWeight="SemiBold"
-                                                   Foreground="{DynamicResource TextPrimaryBrush}"
+                                                   Foreground="{DynamicResource PlatformDarkBlueBrush}"
                                                    VerticalAlignment="Center" />
                                     </DockPanel>
 
@@ -1286,13 +1501,25 @@
                                                                 <TextBlock Text="{Binding Location}" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" Margin="0,2,0,0"
                                                                            Visibility="{Binding Location, Converter={StaticResource NotNullToVis}}" />
                                                             </StackPanel>
-                                                            <Button Grid.Column="2"
-                                                                    Content="Editar"
-                                                                    Style="{StaticResource SmallIconActionButtonStyle}"
-                                                                    VerticalAlignment="Center"
-                                                                    Margin="8,0,0,0"
-                                                                    Command="{Binding DataContext.OpenEditEventModalCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                                                                    CommandParameter="{Binding}" />
+                                                            <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" Margin="8,0,0,0">
+                                                                <Button Style="{StaticResource IconOnlyButtonStyle}"
+                                                                        ToolTip="Editar compromisso"
+                                                                        Margin="0,0,4,0"
+                                                                        Command="{Binding DataContext.OpenEditEventModalCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                                        CommandParameter="{Binding}">
+                                                                    <Viewbox Width="13" Height="13">
+                                                                        <Path Data="{StaticResource GeomEdit}" Width="24" Height="24" Stroke="{DynamicResource PlatformDarkBlueBrush}" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" />
+                                                                    </Viewbox>
+                                                                </Button>
+                                                                <Button Style="{StaticResource DangerIconOnlyButtonStyle}"
+                                                                        ToolTip="Excluir compromisso"
+                                                                        Command="{Binding DataContext.RequestDeleteEventCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                                        CommandParameter="{Binding}">
+                                                                    <Viewbox Width="13" Height="13">
+                                                                        <Path Data="{StaticResource GeomTrash}" Width="24" Height="24" Stroke="{DynamicResource DangerBrush}" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" />
+                                                                    </Viewbox>
+                                                                </Button>
+                                                            </StackPanel>
                                                         </Grid>
                                                     </Border>
                                                 </DataTemplate>
@@ -1365,6 +1592,34 @@
                                 </DockPanel>
                             </Border>
 
+                            <!-- Aviso discreto quando nenhuma tarefa está selecionada -->
+                            <Border Grid.Row="1"
+                                    Padding="12,9"
+                                    Margin="0,0,0,10">
+                                <Border.Style>
+                                    <Style TargetType="Border" BasedOn="{StaticResource SubGroupCardStyle}">
+                                        <Setter Property="Visibility" Value="Collapsed" />
+                                        <Style.Triggers>
+                                            <MultiDataTrigger>
+                                                <MultiDataTrigger.Conditions>
+                                                    <Condition Binding="{Binding SelectedTask}" Value="{x:Null}" />
+                                                    <Condition Binding="{Binding FilteredTasksList.Count, Converter={StaticResource NonEmptyCountToVis}}" Value="Visible" />
+                                                </MultiDataTrigger.Conditions>
+                                                <Setter Property="Visibility" Value="Visible" />
+                                            </MultiDataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Border.Style>
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Viewbox Width="14" Height="14" Margin="0,0,8,0">
+                                        <Path Data="{StaticResource GeomSchedule}" Width="24" Height="24" Stroke="{DynamicResource PlatformDarkBlueBrush}" StrokeThickness="2" />
+                                    </Viewbox>
+                                    <TextBlock Text="Clique em uma tarefa na lista abaixo para abrir o editor rápido de título, prazo e observações."
+                                               FontSize="12"
+                                               Foreground="{DynamicResource PlatformDarkBlueBrush}" />
+                                </StackPanel>
+                            </Border>
+
                             <!-- Painel Inline da Tarefa Selecionada (ex.: ao navegar de Alertas/Hoje) -->
                             <Border Grid.Row="1"
                                     Style="{StaticResource CardBorderStyle}"
@@ -1373,7 +1628,24 @@
                                     Visibility="{Binding SelectedTask, Converter={StaticResource NotNullToVis}}">
                                 <StackPanel>
                                     <DockPanel Margin="0,0,0,10">
-                                        <Button Content="Fechar" DockPanel.Dock="Right" Style="{StaticResource SmallIconActionButtonStyle}" Command="{Binding CloseSelectedTaskCommand}" />
+                                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                                            <Button Style="{StaticResource DangerIconOnlyButtonStyle}"
+                                                    ToolTip="Excluir tarefa"
+                                                    Margin="0,0,6,0"
+                                                    Command="{Binding RequestDeleteTaskCommand}"
+                                                    CommandParameter="{Binding SelectedTask}">
+                                                <Viewbox Width="13" Height="13">
+                                                    <Path Data="{StaticResource GeomTrash}" Width="24" Height="24" Stroke="{DynamicResource DangerBrush}" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" />
+                                                </Viewbox>
+                                            </Button>
+                                            <Button Style="{StaticResource IconOnlyButtonStyle}"
+                                                    ToolTip="Fechar painel da tarefa"
+                                                    Command="{Binding CloseSelectedTaskCommand}">
+                                                <Viewbox Width="13" Height="13">
+                                                    <Path Data="{StaticResource GeomClose}" Width="24" Height="24" Stroke="{DynamicResource PlatformDarkBlueBrush}" StrokeThickness="2.2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                                                </Viewbox>
+                                            </Button>
+                                        </StackPanel>
                                         <TextBlock Text="Editar tarefa selecionada" Style="{StaticResource CardTitleStyle}" Margin="0" VerticalAlignment="Center" />
                                     </DockPanel>
                                     <Grid Margin="0,0,0,10">
@@ -1389,7 +1661,7 @@
                                         </StackPanel>
                                         <StackPanel Grid.Column="1" Margin="0,0,10,0">
                                             <TextBlock Text="Prazo (DD/MM/AAAA)" Style="{StaticResource FormLabelStyle}" />
-                                            <TextBox Text="{Binding SelectedTaskDueDateText, UpdateSourceTrigger=PropertyChanged}" conv:InputAssist.Placeholder="DD/MM/AAAA" />
+                                            <TextBox Text="{Binding SelectedTaskDueDateText, UpdateSourceTrigger=PropertyChanged}" conv:MaskAssist.Mask="Date" conv:InputAssist.Placeholder="DD/MM/AAAA" />
                                         </StackPanel>
                                         <Button Grid.Column="2"
                                                 Content="{Binding SelectedTask.IsCompleted, Converter={StaticResource TaskToggleLabelConv}}"
@@ -1424,6 +1696,7 @@
 
                                     <ListBox ItemsSource="{Binding Source={StaticResource GroupedTasksView}}"
                                              SelectedItem="{Binding SelectedTask}"
+                                             IsSynchronizedWithCurrentItem="False"
                                              BorderThickness="0"
                                              Padding="0"
                                              Visibility="{Binding FilteredTasksList.Count, Converter={StaticResource NonEmptyCountToVis}}">
@@ -1434,32 +1707,46 @@
                                             <DataTemplate>
                                                 <DockPanel>
                                                     <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-                                                        <Button Style="{StaticResource SmallIconActionButtonStyle}"
-                                                                Padding="9,4"
+                                                        <Button Style="{StaticResource IconOnlyButtonStyle}"
                                                                 Margin="0,0,6,0"
                                                                 ToolTip="Destacar com estrela"
                                                                 Command="{Binding DataContext.ToggleTaskStarredCommand, RelativeSource={RelativeSource AncestorType=Window}}"
                                                                 CommandParameter="{Binding Id}">
-                                                            <TextBlock FontSize="13.5" VerticalAlignment="Center">
-                                                                <TextBlock.Style>
-                                                                    <Style TargetType="TextBlock">
-                                                                        <Setter Property="Text" Value="☆" />
-                                                                        <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
-                                                                        <Style.Triggers>
-                                                                            <DataTrigger Binding="{Binding IsStarred}" Value="True">
-                                                                                <Setter Property="Text" Value="★" />
-                                                                                <Setter Property="Foreground" Value="#D97706" />
-                                                                            </DataTrigger>
-                                                                        </Style.Triggers>
-                                                                    </Style>
-                                                                </TextBlock.Style>
-                                                            </TextBlock>
+                                                            <Viewbox Width="14" Height="14">
+                                                                <Path Data="{StaticResource GeomStar}" Width="24" Height="24" StrokeThickness="1.9" StrokeLineJoin="Round">
+                                                                    <Path.Style>
+                                                                        <Style TargetType="Path">
+                                                                            <Setter Property="Stroke" Value="{DynamicResource PlatformDarkBlueBrush}" />
+                                                                            <Setter Property="Fill" Value="Transparent" />
+                                                                            <Style.Triggers>
+                                                                                <DataTrigger Binding="{Binding IsStarred}" Value="True">
+                                                                                    <Setter Property="Stroke" Value="#D97706" />
+                                                                                    <Setter Property="Fill" Value="#F59E0B" />
+                                                                                </DataTrigger>
+                                                                            </Style.Triggers>
+                                                                        </Style>
+                                                                    </Path.Style>
+                                                                </Path>
+                                                            </Viewbox>
                                                         </Button>
-                                                        <Button Content="Editar"
-                                                                Style="{StaticResource SmallIconActionButtonStyle}"
+                                                        <Button Style="{StaticResource IconOnlyButtonStyle}"
+                                                                ToolTip="Editar tarefa"
                                                                 Margin="0,0,6,0"
                                                                 Command="{Binding DataContext.OpenEditTaskModalCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                                                                CommandParameter="{Binding}" />
+                                                                CommandParameter="{Binding}">
+                                                            <Viewbox Width="13" Height="13">
+                                                                <Path Data="{StaticResource GeomEdit}" Width="24" Height="24" Stroke="{DynamicResource PlatformDarkBlueBrush}" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" />
+                                                            </Viewbox>
+                                                        </Button>
+                                                        <Button Style="{StaticResource DangerIconOnlyButtonStyle}"
+                                                                ToolTip="Excluir tarefa"
+                                                                Margin="0,0,6,0"
+                                                                Command="{Binding DataContext.RequestDeleteTaskCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                                CommandParameter="{Binding}">
+                                                            <Viewbox Width="13" Height="13">
+                                                                <Path Data="{StaticResource GeomTrash}" Width="24" Height="24" Stroke="{DynamicResource DangerBrush}" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" />
+                                                            </Viewbox>
+                                                        </Button>
                                                         <Button Content="{Binding IsCompleted, Converter={StaticResource TaskToggleLabelConv}}"
                                                                 Style="{StaticResource SmallIconActionButtonStyle}"
                                                                 Command="{Binding DataContext.ToggleTaskCompletedCommand, RelativeSource={RelativeSource AncestorType=Window}}"
@@ -1518,13 +1805,27 @@
                                 </Grid.ColumnDefinitions>
 
                                 <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
-                                    <Button Content="◀ Mês anterior" Style="{StaticResource SecondaryButtonStyle}" Command="{Binding PreviousFinanceMonthCommand}" Margin="0,0,8,0" />
+                                    <Button Style="{StaticResource SecondaryButtonStyle}" Command="{Binding PreviousFinanceMonthCommand}" Margin="0,0,8,0" ToolTip="Mês anterior">
+                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                            <Viewbox Width="13" Height="13" Margin="0,0,6,0">
+                                                <Path Data="{StaticResource GeomChevronLeft}" Width="24" Height="24" Stroke="{DynamicResource PlatformDarkBlueBrush}" StrokeThickness="2.2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                                            </Viewbox>
+                                            <TextBlock Text="Mês anterior" VerticalAlignment="Center" />
+                                        </StackPanel>
+                                    </Button>
                                     <Border Background="{DynamicResource PrimarySubtleBrush}" BorderBrush="{DynamicResource PrimaryBorderBrush}" BorderThickness="1" CornerRadius="6" Padding="14,6" MinHeight="34" Margin="0,0,8,0" VerticalAlignment="Center">
-                                        <TextBlock FontWeight="Bold" FontSize="13.5" Foreground="#1E40AF" VerticalAlignment="Center">
+                                        <TextBlock FontWeight="Bold" FontSize="13.5" Foreground="{DynamicResource PlatformDarkBlueBrush}" VerticalAlignment="Center">
                                             <Run Text="{Binding SelectedFinanceMonth, StringFormat={}{0:D2}}" /><Run Text="/" /><Run Text="{Binding SelectedFinanceYear}" />
                                         </TextBlock>
                                     </Border>
-                                    <Button Content="Próximo mês ▶" Style="{StaticResource SecondaryButtonStyle}" Command="{Binding NextFinanceMonthCommand}" />
+                                    <Button Style="{StaticResource SecondaryButtonStyle}" Command="{Binding NextFinanceMonthCommand}" ToolTip="Próximo mês">
+                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                            <TextBlock Text="Próximo mês" VerticalAlignment="Center" />
+                                            <Viewbox Width="13" Height="13" Margin="6,0,0,0">
+                                                <Path Data="{StaticResource GeomChevronRight}" Width="24" Height="24" Stroke="{DynamicResource PlatformDarkBlueBrush}" StrokeThickness="2.2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                                            </Viewbox>
+                                        </StackPanel>
+                                    </Button>
                                 </StackPanel>
 
                                 <TextBox Grid.Column="1"
@@ -1737,11 +2038,25 @@
                                             <ItemsControl.ItemTemplate>
                                                 <DataTemplate>
                                                     <Border Background="{DynamicResource SurfaceSubtleBrush}" BorderBrush="{DynamicResource BorderBrushMedium}" BorderThickness="1" CornerRadius="5" Padding="9,4" Margin="0,2,6,2">
-                                                        <TextBlock FontSize="11.5" Foreground="{DynamicResource TextPrimaryBrush}">
-                                                            <Run Text="{Binding Name}" FontWeight="SemiBold" />
-                                                            <Run Text=" · venc. dia " Foreground="{DynamicResource TextMutedBrush}" />
-                                                            <Run Text="{Binding DueDayOfMonth}" FontWeight="SemiBold" Foreground="{DynamicResource PrimaryBrush}" />
-                                                        </TextBlock>
+                                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                            <TextBlock FontSize="11.5" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center">
+                                                                <Run Text="{Binding Name}" FontWeight="SemiBold" />
+                                                                <Run Text=" · venc. dia " Foreground="{DynamicResource TextMutedBrush}" />
+                                                                <Run Text="{Binding DueDayOfMonth}" FontWeight="SemiBold" Foreground="{DynamicResource PrimaryBrush}" />
+                                                            </TextBlock>
+                                                            <Button Style="{StaticResource DangerIconOnlyButtonStyle}"
+                                                                    Width="20"
+                                                                    Height="20"
+                                                                    Padding="3"
+                                                                    Margin="8,0,0,0"
+                                                                    ToolTip="Excluir conta ou cartão"
+                                                                    Command="{Binding DataContext.RequestDeletePaymentAccountCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                                    CommandParameter="{Binding}">
+                                                                <Viewbox Width="10" Height="10">
+                                                                    <Path Data="{StaticResource GeomClose}" Width="24" Height="24" Stroke="{DynamicResource DangerBrush}" StrokeThickness="2.4" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                                                                </Viewbox>
+                                                            </Button>
+                                                        </StackPanel>
                                                     </Border>
                                                 </DataTemplate>
                                             </ItemsControl.ItemTemplate>
@@ -1800,6 +2115,7 @@
                                                                             <ColumnDefinition Width="Auto" />
                                                                             <ColumnDefinition Width="Auto" />
                                                                             <ColumnDefinition Width="Auto" />
+                                                                            <ColumnDefinition Width="Auto" />
                                                                         </Grid.ColumnDefinitions>
 
                                                                         <StackPanel Grid.Column="0" VerticalAlignment="Center">
@@ -1822,6 +2138,7 @@
                                                                                 CornerRadius="4"
                                                                                 Padding="8,3"
                                                                                 VerticalAlignment="Center"
+                                                                                Margin="0,0,6,0"
                                                                                 Visibility="{Binding IsSettled, Converter={StaticResource BoolToVis}}">
                                                                             <TextBlock Text="Quitado" FontSize="11" FontWeight="Bold" Foreground="{DynamicResource SuccessBrush}" />
                                                                         </Border>
@@ -1830,9 +2147,21 @@
                                                                                 Content="Dar baixa"
                                                                                 Style="{StaticResource SmallIconActionButtonStyle}"
                                                                                 VerticalAlignment="Center"
+                                                                                Margin="0,0,6,0"
                                                                                 Visibility="{Binding IsSettled, Converter={StaticResource InverseBoolToVis}}"
                                                                                 Command="{Binding DataContext.SettleObligationFullCommand, RelativeSource={RelativeSource AncestorType=Window}}"
                                                                                 CommandParameter="{Binding Id}" />
+
+                                                                        <Button Grid.Column="4"
+                                                                                Style="{StaticResource DangerIconOnlyButtonStyle}"
+                                                                                ToolTip="Excluir lançamento financeiro"
+                                                                                VerticalAlignment="Center"
+                                                                                Command="{Binding DataContext.RequestDeleteObligationCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                                                CommandParameter="{Binding}">
+                                                                            <Viewbox Width="13" Height="13">
+                                                                                <Path Data="{StaticResource GeomTrash}" Width="24" Height="24" Stroke="{DynamicResource DangerBrush}" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" />
+                                                                            </Viewbox>
+                                                                        </Button>
                                                                     </Grid>
                                                                 </Border>
                                                             </DataTemplate>
@@ -1924,14 +2253,27 @@
                                                                VerticalAlignment="Center"
                                                                Margin="14,0,12,0" />
                                                     <Border Grid.Column="2" Background="{DynamicResource PrimarySubtleBrush}" BorderBrush="{DynamicResource PrimaryBorderBrush}" BorderThickness="1" CornerRadius="5" Padding="10,4" VerticalAlignment="Center" Margin="0,0,10,0">
-                                                        <TextBlock Text="{Binding PaidBy}" FontSize="11.5" FontWeight="SemiBold" Foreground="#1E40AF" />
+                                                        <TextBlock Text="{Binding PaidBy}" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource PlatformDarkBlueBrush}" />
                                                     </Border>
-                                                    <Button Grid.Column="3"
-                                                            Content="Editar"
-                                                            Style="{StaticResource SmallIconActionButtonStyle}"
-                                                            VerticalAlignment="Center"
-                                                            Command="{Binding DataContext.OpenEditSubscriptionModalCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                                                            CommandParameter="{Binding}" />
+                                                    <StackPanel Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Center">
+                                                        <Button Style="{StaticResource IconOnlyButtonStyle}"
+                                                                ToolTip="Editar assinatura"
+                                                                Margin="0,0,6,0"
+                                                                Command="{Binding DataContext.OpenEditSubscriptionModalCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                                CommandParameter="{Binding}">
+                                                            <Viewbox Width="13" Height="13">
+                                                                <Path Data="{StaticResource GeomEdit}" Width="24" Height="24" Stroke="{DynamicResource PlatformDarkBlueBrush}" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" />
+                                                            </Viewbox>
+                                                        </Button>
+                                                        <Button Style="{StaticResource DangerIconOnlyButtonStyle}"
+                                                                ToolTip="Excluir assinatura"
+                                                                Command="{Binding DataContext.RequestDeleteSubscriptionCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                                CommandParameter="{Binding}">
+                                                            <Viewbox Width="13" Height="13">
+                                                                <Path Data="{StaticResource GeomTrash}" Width="24" Height="24" Stroke="{DynamicResource DangerBrush}" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" />
+                                                            </Viewbox>
+                                                        </Button>
+                                                    </StackPanel>
                                                 </Grid>
                                             </Border>
                                         </DataTemplate>
@@ -1953,6 +2295,18 @@
 
                         <DockPanel Grid.Row="0" Margin="0,0,0,14">
                             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                                <Button Style="{StaticResource SecondaryButtonStyle}"
+                                        Margin="0,0,8,0"
+                                        Visibility="{Binding SelectedNoteFilterGroup, Converter={StaticResource NotNullToVis}}"
+                                        ToolTip="Excluir o grupo selecionado (permitido apenas para grupos vazios)"
+                                        Command="{Binding RequestDeleteSelectedNoteGroupCommand}">
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <Viewbox Width="13" Height="13" Margin="0,0,6,0">
+                                            <Path Data="{StaticResource GeomTrash}" Width="24" Height="24" Stroke="{DynamicResource DangerBrush}" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" />
+                                        </Viewbox>
+                                        <TextBlock Text="Excluir grupo" Foreground="{DynamicResource DangerBrush}" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </Button>
                                 <Button Content="+ Novo grupo" Style="{StaticResource SecondaryButtonStyle}" Command="{Binding OpenNewNoteGroupModalCommand}" Margin="0,0,8,0" />
                                 <Button Content="+ Nova nota" Style="{StaticResource PrimaryButtonStyle}" Command="{Binding OpenNewNoteModalCommand}" />
                             </StackPanel>
@@ -2021,7 +2375,8 @@
 
                             <Grid Grid.Column="0">
                                 <ListBox ItemsSource="{Binding Source={StaticResource GroupedNotesView}}"
-                                         SelectedItem="{Binding SelectedNote}">
+                                         SelectedItem="{Binding SelectedNote}"
+                                         IsSynchronizedWithCurrentItem="False">
                                     <ListBox.GroupStyle>
                                         <GroupStyle ContainerStyle="{StaticResource CorporateGroupHeaderStyle}" />
                                     </ListBox.GroupStyle>
@@ -2037,12 +2392,20 @@
                                                     <TextBlock Text="{Binding UpdatedAtUtc, StringFormat={}{0:dd/MM HH:mm}}" FontSize="10.5" Foreground="{DynamicResource TextMutedBrush}" Margin="0,2,0,0" />
                                                 </StackPanel>
                                                 <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                                                    <Button Content="▲" Style="{StaticResource SmallIconActionButtonStyle}" Padding="7,2" Margin="0,0,4,0" ToolTip="Subir"
+                                                    <Button Style="{StaticResource IconOnlyButtonStyle}" Width="26" Height="26" Padding="5" Margin="0,0,4,0" ToolTip="Mover para cima"
                                                             Command="{Binding DataContext.MoveNoteUpCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                                                            CommandParameter="{Binding Id}" />
-                                                    <Button Content="▼" Style="{StaticResource SmallIconActionButtonStyle}" Padding="7,2" ToolTip="Descer"
+                                                            CommandParameter="{Binding Id}">
+                                                        <Viewbox Width="12" Height="12">
+                                                            <Path Data="{StaticResource GeomChevronUp}" Width="24" Height="24" Stroke="{DynamicResource PlatformDarkBlueBrush}" StrokeThickness="2.2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                                                        </Viewbox>
+                                                    </Button>
+                                                    <Button Style="{StaticResource IconOnlyButtonStyle}" Width="26" Height="26" Padding="5" ToolTip="Mover para baixo"
                                                             Command="{Binding DataContext.MoveNoteDownCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                                                            CommandParameter="{Binding Id}" />
+                                                            CommandParameter="{Binding Id}">
+                                                        <Viewbox Width="12" Height="12">
+                                                            <Path Data="{StaticResource GeomChevronDown}" Width="24" Height="24" Stroke="{DynamicResource PlatformDarkBlueBrush}" StrokeThickness="2.2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                                                        </Viewbox>
+                                                    </Button>
                                                 </StackPanel>
                                             </Grid>
                                         </DataTemplate>
@@ -2062,11 +2425,24 @@
                                     Style="{StaticResource CardBorderStyle}"
                                     Margin="0"
                                     Visibility="{Binding SelectedNote, Converter={StaticResource NullToVis}}">
-                                <TextBlock Text="Selecione uma nota para editar."
-                                           FontSize="13"
-                                           Foreground="{DynamicResource TextMutedBrush}"
-                                           VerticalAlignment="Center"
-                                           HorizontalAlignment="Center" />
+                                <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" MaxWidth="360">
+                                    <Border Width="48" Height="48" CornerRadius="24" Background="{DynamicResource PrimarySubtleBrush}" BorderBrush="{DynamicResource PrimaryBorderBrush}" BorderThickness="1" HorizontalAlignment="Center" Margin="0,0,0,12">
+                                        <Viewbox Width="22" Height="22">
+                                            <Path Data="{StaticResource GeomNotes}" Width="24" Height="24" Stroke="{DynamicResource PlatformDarkBlueBrush}" StrokeThickness="1.9" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" />
+                                        </Viewbox>
+                                    </Border>
+                                    <TextBlock Text="Nenhuma nota selecionada"
+                                               FontSize="15"
+                                               FontWeight="SemiBold"
+                                               Foreground="{DynamicResource PlatformDarkBlueBrush}"
+                                               HorizontalAlignment="Center"
+                                               Margin="0,0,0,4" />
+                                    <TextBlock Text="Clique em uma nota na lista ao lado para visualizar o conteúdo, editar ou alterar o grupo."
+                                               FontSize="12.5"
+                                               Foreground="{DynamicResource TextMutedBrush}"
+                                               TextWrapping="Wrap"
+                                               TextAlignment="Center" />
+                                </StackPanel>
                             </Border>
 
                             <Border Grid.Column="2"
@@ -2076,14 +2452,15 @@
                                 <Grid>
                                     <Grid.RowDefinitions>
                                         <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
                                         <RowDefinition Height="*" />
                                         <RowDefinition Height="Auto" />
                                     </Grid.RowDefinitions>
 
-                                    <Grid Grid.Row="0" Margin="0,0,0,12">
+                                    <Grid Grid.Row="0" Margin="0,0,0,10">
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="*" />
-                                            <ColumnDefinition Width="160" />
+                                            <ColumnDefinition Width="Auto" />
                                             <ColumnDefinition Width="Auto" />
                                             <ColumnDefinition Width="Auto" />
                                         </Grid.ColumnDefinitions>
@@ -2091,15 +2468,76 @@
                                             <TextBlock Text="Título" Style="{StaticResource FormLabelStyle}" />
                                             <TextBox Text="{Binding SelectedNote.Title, UpdateSourceTrigger=PropertyChanged}" FontWeight="SemiBold" FontSize="14" LostFocus="OnSaveNoteAuto" />
                                         </StackPanel>
-                                        <StackPanel Grid.Column="1" Margin="0,0,6,0">
-                                            <TextBlock Text="Grupo" Style="{StaticResource FormLabelStyle}" />
-                                            <ComboBox x:Name="EditorNoteGroupCombo" ItemsSource="{Binding NoteGroups}" DisplayMemberPath="Name" />
-                                        </StackPanel>
-                                        <Button Grid.Column="2" Content="Mover" Style="{StaticResource SecondaryButtonStyle}" Click="OnMoveNoteToGroupClick" VerticalAlignment="Bottom" Margin="0,0,6,0" />
-                                        <Button Grid.Column="3" Content="Sem grupo" Style="{StaticResource SecondaryButtonStyle}" Click="OnClearNoteGroupClick" VerticalAlignment="Bottom" />
+                                        <Border Grid.Column="1"
+                                                Background="{DynamicResource PrimarySubtleBrush}"
+                                                BorderBrush="{DynamicResource PrimaryBorderBrush}"
+                                                BorderThickness="1"
+                                                CornerRadius="6"
+                                                Padding="10,6"
+                                                VerticalAlignment="Bottom"
+                                                Margin="0,0,8,0">
+                                            <TextBlock FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource PlatformDarkBlueBrush}">
+                                                <Run Text="Grupo: " FontWeight="Normal" Foreground="{DynamicResource TextMutedBrush}" />
+                                                <Run Text="{Binding SelectedNoteCurrentGroupName, Mode=OneWay}" />
+                                            </TextBlock>
+                                        </Border>
+                                        <Button Grid.Column="2"
+                                                Style="{StaticResource DangerIconOnlyButtonStyle}"
+                                                VerticalAlignment="Bottom"
+                                                Margin="0,0,6,2"
+                                                ToolTip="Excluir nota"
+                                                Command="{Binding RequestDeleteNoteCommand}"
+                                                CommandParameter="{Binding SelectedNote}">
+                                            <Viewbox Width="13" Height="13">
+                                                <Path Data="{StaticResource GeomTrash}" Width="24" Height="24" Stroke="{DynamicResource DangerBrush}" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" />
+                                            </Viewbox>
+                                        </Button>
+                                        <Button Grid.Column="3"
+                                                Style="{StaticResource IconOnlyButtonStyle}"
+                                                VerticalAlignment="Bottom"
+                                                Margin="0,0,0,2"
+                                                ToolTip="Fechar nota"
+                                                Command="{Binding CloseSelectedNoteCommand}">
+                                            <Viewbox Width="13" Height="13">
+                                                <Path Data="{StaticResource GeomClose}" Width="24" Height="24" Stroke="{DynamicResource PlatformDarkBlueBrush}" StrokeThickness="2.2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                                            </Viewbox>
+                                        </Button>
                                     </Grid>
 
-                                    <Grid Grid.Row="1">
+                                    <!-- Sanfona fechada por padrão para organizar grupo (com confirmação) -->
+                                    <Border Grid.Row="1" Style="{StaticResource SubGroupCardStyle}" Padding="10,8" Margin="0,0,0,10">
+                                        <Expander IsExpanded="{Binding IsNoteGroupManagerExpanded}">
+                                            <Expander.Header>
+                                                <TextBlock Text="Organizar grupo da nota"
+                                                           FontSize="12"
+                                                           FontWeight="SemiBold"
+                                                           Foreground="{DynamicResource PlatformDarkBlueBrush}" />
+                                            </Expander.Header>
+                                            <DockPanel Margin="0,10,0,2">
+                                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                                                    <Button Content="Mover para grupo"
+                                                            Style="{StaticResource SecondaryButtonStyle}"
+                                                            MinHeight="30"
+                                                            Padding="12,4"
+                                                            Margin="0,0,6,0"
+                                                            IsEnabled="{Binding SelectedNoteEditorGroup, Converter={StaticResource IsNotNullBoolConv}}"
+                                                            Command="{Binding RequestMoveSelectedNoteToGroupCommand}" />
+                                                    <Button Content="Sem grupo"
+                                                            Style="{StaticResource SecondaryButtonStyle}"
+                                                            MinHeight="30"
+                                                            Padding="12,4"
+                                                            IsEnabled="{Binding SelectedNote.GroupId, Converter={StaticResource IsNotNullBoolConv}}"
+                                                            Command="{Binding RequestClearSelectedNoteGroupCommand}" />
+                                                </StackPanel>
+                                                <ComboBox ItemsSource="{Binding NoteGroups}"
+                                                          SelectedItem="{Binding SelectedNoteEditorGroup, Mode=TwoWay}"
+                                                          DisplayMemberPath="Name"
+                                                          Margin="0,0,10,0" />
+                                            </DockPanel>
+                                        </Expander>
+                                    </Border>
+
+                                    <Grid Grid.Row="2">
                                         <Grid.RowDefinitions>
                                             <RowDefinition Height="Auto" />
                                             <RowDefinition Height="*" />
@@ -2115,7 +2553,7 @@
                                                  LostFocus="OnSaveNoteAuto" />
                                     </Grid>
 
-                                    <Button Grid.Row="2" Content="Salvar nota" Style="{StaticResource PrimaryButtonStyle}" Click="OnSaveNoteAuto" HorizontalAlignment="Right" Margin="0,12,0,0" />
+                                    <Button Grid.Row="3" Content="Salvar nota" Style="{StaticResource PrimaryButtonStyle}" Click="OnSaveNoteAuto" HorizontalAlignment="Right" Margin="0,12,0,0" />
                                 </Grid>
                             </Border>
                         </Grid>
@@ -2439,10 +2877,47 @@
                                                     <DataTemplate>
                                                         <Border Style="{StaticResource SubGroupCardStyle}">
                                                             <DockPanel>
-                                                                <Border Background="{DynamicResource PrimarySubtleBrush}" BorderBrush="{DynamicResource PrimaryBorderBrush}" BorderThickness="1" CornerRadius="4" Padding="8,2" DockPanel.Dock="Right" VerticalAlignment="Center">
-                                                                    <TextBlock Text="{Binding Status}" Foreground="#1E40AF" FontWeight="SemiBold" FontSize="11" />
-                                                                </Border>
-                                                                <TextBlock Text="{Binding Email}" FontWeight="SemiBold" FontSize="13" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" />
+                                                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                                                                    <Button Style="{StaticResource SmallIconActionButtonStyle}"
+                                                                            Margin="0,0,6,0"
+                                                                            ToolTip="Definir como conta para gerenciar e sincronizar contatos no módulo Pessoas"
+                                                                            Command="{Binding DataContext.SetGoogleContactsAccountCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                                            CommandParameter="{Binding}">
+                                                                        <Button.Content>
+                                                                            <TextBlock>
+                                                                                <TextBlock.Style>
+                                                                                    <Style TargetType="TextBlock">
+                                                                                        <Setter Property="Text" Value="Usar para Contatos" />
+                                                                                        <Style.Triggers>
+                                                                                            <DataTrigger Value="True">
+                                                                                                <DataTrigger.Binding>
+                                                                                                    <MultiBinding Converter="{StaticResource IdsEqualConv}">
+                                                                                                        <Binding Path="Id" />
+                                                                                                        <Binding Path="DataContext.Settings.GoogleContactsAccountId" RelativeSource="{RelativeSource AncestorType=Window}" />
+                                                                                                    </MultiBinding>
+                                                                                                </DataTrigger.Binding>
+                                                                                                <Setter Property="Text" Value="Conta de Contatos ✓" />
+                                                                                                <Setter Property="Foreground" Value="{DynamicResource SuccessBrush}" />
+                                                                                            </DataTrigger>
+                                                                                        </Style.Triggers>
+                                                                                    </Style>
+                                                                                </TextBlock.Style>
+                                                                            </TextBlock>
+                                                                        </Button.Content>
+                                                                    </Button>
+                                                                    <Border Background="{DynamicResource PrimarySubtleBrush}" BorderBrush="{DynamicResource PrimaryBorderBrush}" BorderThickness="1" CornerRadius="4" Padding="8,2" Margin="0,0,6,0" VerticalAlignment="Center">
+                                                                        <TextBlock Text="{Binding Status}" Foreground="{DynamicResource PlatformDarkBlueBrush}" FontWeight="SemiBold" FontSize="11" />
+                                                                    </Border>
+                                                                    <Button Style="{StaticResource DangerIconOnlyButtonStyle}"
+                                                                            ToolTip="Desconectar conta Google"
+                                                                            Command="{Binding DataContext.RequestDisconnectGoogleAccountCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                                            CommandParameter="{Binding}">
+                                                                        <Viewbox Width="13" Height="13">
+                                                                            <Path Data="{StaticResource GeomTrash}" Width="24" Height="24" Stroke="{DynamicResource DangerBrush}" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" />
+                                                                        </Viewbox>
+                                                                    </Button>
+                                                                </StackPanel>
+                                                                <TextBlock Text="{Binding Email}" FontWeight="SemiBold" FontSize="13" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="0,0,10,0" />
                                                             </DockPanel>
                                                         </Border>
                                                     </DataTemplate>
@@ -2663,17 +3138,18 @@
                     <Border Grid.Row="0" Background="{DynamicResource SurfaceSubtleBrush}" BorderBrush="{DynamicResource BorderBrushLight}" BorderThickness="0,0,0,1" CornerRadius="12,12,0,0" Padding="20,14">
                         <DockPanel>
                             <Button DockPanel.Dock="Right"
-                                    Content="✕"
-                                    Style="{StaticResource SecondaryButtonStyle}"
-                                    MinHeight="30"
-                                    Padding="10,4"
+                                    Style="{StaticResource IconOnlyButtonStyle}"
                                     Command="{Binding CloseModalCommand}"
-                                    ToolTip="Fechar (Esc)" />
+                                    ToolTip="Fechar (Esc)">
+                                <Viewbox Width="13" Height="13">
+                                    <Path Data="{StaticResource GeomClose}" Width="24" Height="24" Stroke="{DynamicResource PlatformDarkBlueBrush}" StrokeThickness="2.2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                                </Viewbox>
+                            </Button>
                             <TextBlock Text="{Binding ModalTitle}"
                                        FontFamily="Segoe UI Variable Display, Segoe UI, sans-serif"
                                        FontSize="16"
                                        FontWeight="SemiBold"
-                                       Foreground="{DynamicResource TextPrimaryBrush}"
+                                       Foreground="{DynamicResource PlatformDarkBlueBrush}"
                                        VerticalAlignment="Center" />
                         </DockPanel>
                     </Border>
@@ -2709,22 +3185,70 @@
                                     </StackPanel>
                                     <StackPanel Grid.Column="2">
                                         <TextBlock Text="Aniversário" Style="{StaticResource FormLabelStyle}" />
-                                        <TextBox Text="{Binding ModalPersonBirthday, UpdateSourceTrigger=PropertyChanged}" conv:InputAssist.Placeholder="DD/MM ou DD/MM/AAAA" />
+                                        <TextBox Text="{Binding ModalPersonBirthday, UpdateSourceTrigger=PropertyChanged}"
+                                                 conv:MaskAssist.Mask="Birthday"
+                                                 conv:InputAssist.Placeholder="DD/MM ou DD/MM/AAAA" />
                                     </StackPanel>
                                 </Grid>
 
-                                <Grid Margin="0,0,0,12">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="12" />
-                                        <ColumnDefinition Width="Auto" />
-                                    </Grid.ColumnDefinitions>
-                                    <StackPanel Grid.Column="0">
-                                        <TextBlock Text="Telefone" Style="{StaticResource FormLabelStyle}" />
-                                        <TextBox Text="{Binding ModalPersonPhone, UpdateSourceTrigger=PropertyChanged}" conv:InputAssist.Placeholder="+55 11 99999-9999" />
+                                <!-- Múltiplos Telefones (Celular com máscara / Fixo flexível) -->
+                                <Border Style="{StaticResource SubGroupCardStyle}" Padding="12" Margin="0,0,0,12">
+                                    <StackPanel>
+                                        <DockPanel Margin="0,0,0,8">
+                                            <Button DockPanel.Dock="Right"
+                                                    Content="+ Adicionar telefone"
+                                                    Style="{StaticResource SmallIconActionButtonStyle}"
+                                                    MinHeight="28"
+                                                    Padding="10,2"
+                                                    Command="{Binding AddModalPersonPhoneCommand}" />
+                                            <TextBlock Text="Telefones (Celular / Fixo / Trabalho)"
+                                                       FontSize="12"
+                                                       FontWeight="SemiBold"
+                                                       Foreground="{DynamicResource PlatformDarkBlueBrush}"
+                                                       VerticalAlignment="Center" />
+                                        </DockPanel>
+
+                                        <ItemsControl ItemsSource="{Binding ModalPersonPhones}">
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate>
+                                                    <Grid Margin="0,0,0,6">
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="112" />
+                                                            <ColumnDefinition Width="8" />
+                                                            <ColumnDefinition Width="*" />
+                                                            <ColumnDefinition Width="8" />
+                                                            <ColumnDefinition Width="Auto" />
+                                                            <ColumnDefinition Width="6" />
+                                                            <ColumnDefinition Width="Auto" />
+                                                        </Grid.ColumnDefinitions>
+                                                        <ComboBox Grid.Column="0"
+                                                                  ItemsSource="{Binding DataContext.PhoneTypeOptions, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                                  SelectedItem="{Binding Label, Mode=TwoWay}" />
+                                                        <TextBox Grid.Column="2"
+                                                                 Text="{Binding Number, UpdateSourceTrigger=PropertyChanged}"
+                                                                 conv:MaskAssist.Mask="Phone"
+                                                                 conv:MaskAssist.PhoneType="{Binding Label}"
+                                                                 conv:InputAssist.Placeholder="(11) 99999-9999" />
+                                                        <CheckBox Grid.Column="4"
+                                                                  Content="WhatsApp"
+                                                                  IsChecked="{Binding IsWhatsApp}"
+                                                                  VerticalAlignment="Center"
+                                                                  Margin="0" />
+                                                        <Button Grid.Column="6"
+                                                                Style="{StaticResource DangerIconOnlyButtonStyle}"
+                                                                ToolTip="Remover telefone"
+                                                                Command="{Binding DataContext.RemoveModalPersonPhoneCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                                CommandParameter="{Binding}">
+                                                            <Viewbox Width="12" Height="12">
+                                                                <Path Data="{StaticResource GeomTrash}" Width="24" Height="24" Stroke="{DynamicResource DangerBrush}" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" />
+                                                            </Viewbox>
+                                                        </Button>
+                                                    </Grid>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
                                     </StackPanel>
-                                    <CheckBox Grid.Column="2" Content="WhatsApp" IsChecked="{Binding ModalPersonPhoneIsWhatsApp}" VerticalAlignment="Bottom" Margin="0,0,0,6" />
-                                </Grid>
+                                </Border>
 
                                 <TextBlock Text="E-mail" Style="{StaticResource FormLabelStyle}" />
                                 <TextBox Text="{Binding ModalPersonEmail, UpdateSourceTrigger=PropertyChanged}" conv:InputAssist.Placeholder="Opcional" Margin="0,0,0,12" />
@@ -2785,11 +3309,11 @@
                                             </Grid.ColumnDefinitions>
                                             <StackPanel Grid.Column="0">
                                                 <TextBlock Text="Data (DD/MM/AAAA)" Style="{StaticResource FormLabelStyle}" />
-                                                <TextBox Text="{Binding ModalTaskDueDate, UpdateSourceTrigger=PropertyChanged}" conv:InputAssist.Placeholder="Sem prazo" />
+                                                <TextBox Text="{Binding ModalTaskDueDate, UpdateSourceTrigger=PropertyChanged}" conv:MaskAssist.Mask="Date" conv:InputAssist.Placeholder="Sem prazo" />
                                             </StackPanel>
                                             <StackPanel Grid.Column="2">
                                                 <TextBlock Text="Horário" Style="{StaticResource FormLabelStyle}" />
-                                                <TextBox Text="{Binding ModalTaskReminderTime, UpdateSourceTrigger=PropertyChanged}" conv:InputAssist.Placeholder="HH:mm" />
+                                                <TextBox Text="{Binding ModalTaskReminderTime, UpdateSourceTrigger=PropertyChanged}" conv:MaskAssist.Mask="Time" conv:InputAssist.Placeholder="HH:mm" />
                                             </StackPanel>
                                             <StackPanel Grid.Column="4">
                                                 <TextBlock Text="Repetição" Style="{StaticResource FormLabelStyle}" />
@@ -2826,12 +3350,17 @@
                                                 <DataTemplate>
                                                     <DockPanel Margin="0,2">
                                                         <Button DockPanel.Dock="Right"
-                                                                Content="✕"
-                                                                Style="{StaticResource SmallIconActionButtonStyle}"
-                                                                MinHeight="24"
-                                                                Padding="6,2"
+                                                                Style="{StaticResource IconOnlyButtonStyle}"
+                                                                Width="24"
+                                                                Height="24"
+                                                                Padding="5"
+                                                                ToolTip="Remover etapa"
                                                                 Command="{Binding DataContext.RemoveModalTaskSubtaskCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                                                                CommandParameter="{Binding}" />
+                                                                CommandParameter="{Binding}">
+                                                            <Viewbox Width="10" Height="10">
+                                                                <Path Data="{StaticResource GeomClose}" Width="24" Height="24" Stroke="{DynamicResource PlatformDarkBlueBrush}" StrokeThickness="2.2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                                                            </Viewbox>
+                                                        </Button>
                                                         <CheckBox Content="{Binding Title}"
                                                                   IsChecked="{Binding IsDone}"
                                                                   Margin="0,2,8,2" />
@@ -2868,11 +3397,12 @@
                                     </Grid.ColumnDefinitions>
                                     <StackPanel Grid.Column="0">
                                         <TextBlock Text="Data (DD/MM/AAAA) *" Style="{StaticResource FormLabelStyle}" />
-                                        <TextBox Text="{Binding ModalEventDate, UpdateSourceTrigger=PropertyChanged}" conv:InputAssist.Placeholder="DD/MM/AAAA" />
+                                        <TextBox Text="{Binding ModalEventDate, UpdateSourceTrigger=PropertyChanged}" conv:MaskAssist.Mask="Date" conv:InputAssist.Placeholder="DD/MM/AAAA" />
                                     </StackPanel>
                                     <StackPanel Grid.Column="2">
                                         <TextBlock Text="Hora (HH:mm)" Style="{StaticResource FormLabelStyle}" />
                                         <TextBox Text="{Binding ModalEventStartTime, UpdateSourceTrigger=PropertyChanged}"
+                                                 conv:MaskAssist.Mask="Time"
                                                  IsEnabled="{Binding ModalEventIsAllDay, Converter={StaticResource InverseBoolConv}}"
                                                  conv:InputAssist.Placeholder="09:00" />
                                     </StackPanel>
@@ -2930,7 +3460,7 @@
                                     </StackPanel>
                                     <StackPanel Grid.Column="4">
                                         <TextBlock Text="Data da compra" Style="{StaticResource FormLabelStyle}" />
-                                        <TextBox Text="{Binding ModalPurchaseDate, UpdateSourceTrigger=PropertyChanged}" conv:InputAssist.Placeholder="DD/MM/AAAA" />
+                                        <TextBox Text="{Binding ModalPurchaseDate, UpdateSourceTrigger=PropertyChanged}" conv:MaskAssist.Mask="Date" conv:InputAssist.Placeholder="DD/MM/AAAA" />
                                     </StackPanel>
                                 </Grid>
 
@@ -3024,7 +3554,7 @@
                                     </StackPanel>
                                     <StackPanel Grid.Column="2">
                                         <TextBlock Text="Data (DD/MM/AAAA)" Style="{StaticResource FormLabelStyle}" />
-                                        <TextBox Text="{Binding ModalBalanceDate, UpdateSourceTrigger=PropertyChanged}" conv:InputAssist.Placeholder="DD/MM/AAAA" />
+                                        <TextBox Text="{Binding ModalBalanceDate, UpdateSourceTrigger=PropertyChanged}" conv:MaskAssist.Mask="Date" conv:InputAssist.Placeholder="DD/MM/AAAA" />
                                     </StackPanel>
                                 </Grid>
                             </StackPanel>
@@ -3060,7 +3590,7 @@
                                 </Border>
 
                                 <TextBlock Text="Próxima renovação (DD/MM/AAAA)" Style="{StaticResource FormLabelStyle}" />
-                                <TextBox Text="{Binding ModalSubNextRenewal, UpdateSourceTrigger=PropertyChanged}" conv:InputAssist.Placeholder="DD/MM/AAAA" />
+                                <TextBox Text="{Binding ModalSubNextRenewal, UpdateSourceTrigger=PropertyChanged}" conv:MaskAssist.Mask="Date" conv:InputAssist.Placeholder="DD/MM/AAAA" />
                             </StackPanel>
 
                             <!-- 8. Modal: Novo Grupo de Notas -->
@@ -3121,18 +3651,87 @@
                                 <TextBox Text="{Binding ModalRemoveAlertReason, UpdateSourceTrigger=PropertyChanged}"
                                          conv:InputAssist.Placeholder="Ex: já tratado fora do prazo, aviso duplicado..." />
                             </StackPanel>
+
+                            <!-- 11. Modal: Confirmação de Ação / Aviso com Impacto -->
+                            <StackPanel Visibility="{Binding ActiveModal, Converter={StaticResource EnumToVis}, ConverterParameter=ConfirmAction}">
+                                <Border CornerRadius="8" Padding="14" Margin="0,0,0,14">
+                                    <Border.Style>
+                                        <Style TargetType="Border">
+                                            <Setter Property="Background" Value="{DynamicResource PrimarySubtleBrush}" />
+                                            <Setter Property="BorderBrush" Value="{DynamicResource PrimaryBorderBrush}" />
+                                            <Setter Property="BorderThickness" Value="1" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding ConfirmActionIsDanger}" Value="True">
+                                                    <Setter Property="Background" Value="{DynamicResource DangerBgBrush}" />
+                                                    <Setter Property="BorderBrush" Value="{DynamicResource DangerBorderBrush}" />
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding ConfirmActionIsInfoOnly}" Value="True">
+                                                    <Setter Property="Background" Value="{DynamicResource WarningBgBrush}" />
+                                                    <Setter Property="BorderBrush" Value="{DynamicResource WarningBorderBrush}" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Border.Style>
+                                    <StackPanel Orientation="Horizontal">
+                                        <Viewbox Width="20" Height="20" VerticalAlignment="Top" Margin="0,2,10,0">
+                                            <Path Data="{StaticResource GeomAlertTriangle}" Width="24" Height="24" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round">
+                                                <Path.Style>
+                                                    <Style TargetType="Path">
+                                                        <Setter Property="Stroke" Value="{DynamicResource PlatformDarkBlueBrush}" />
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding ConfirmActionIsDanger}" Value="True">
+                                                                <Setter Property="Stroke" Value="{DynamicResource DangerBrush}" />
+                                                            </DataTrigger>
+                                                            <DataTrigger Binding="{Binding ConfirmActionIsInfoOnly}" Value="True">
+                                                                <Setter Property="Stroke" Value="{DynamicResource WarningTextBrush}" />
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </Path.Style>
+                                            </Path>
+                                        </Viewbox>
+                                        <TextBlock Text="{Binding ConfirmActionSubtitle}"
+                                                   FontSize="13.5"
+                                                   FontWeight="SemiBold"
+                                                   Foreground="{DynamicResource TextPrimaryBrush}"
+                                                   TextWrapping="Wrap"
+                                                   Width="440" />
+                                    </StackPanel>
+                                </Border>
+
+                                <StackPanel Visibility="{Binding ConfirmActionBulletPoints.Count, Converter={StaticResource NonEmptyCountToVis}}">
+                                    <TextBlock Text="Impacto da ação" Style="{StaticResource FormLabelStyle}" Margin="0,0,0,6" />
+                                    <ItemsControl ItemsSource="{Binding ConfirmActionBulletPoints}">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <DockPanel Margin="0,0,0,6">
+                                                    <Ellipse Width="5" Height="5" Fill="{DynamicResource PrimaryBrush}" VerticalAlignment="Top" Margin="2,7,9,0" DockPanel.Dock="Left" />
+                                                    <TextBlock Text="{Binding}" FontSize="12.5" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" />
+                                                </DockPanel>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </StackPanel>
+                            </StackPanel>
                         </StackPanel>
                     </ScrollViewer>
 
                     <!-- Rodapé do Modal -->
                     <Border Grid.Row="2" Background="{DynamicResource SurfaceSubtleBrush}" BorderBrush="{DynamicResource BorderBrushLight}" BorderThickness="0,1,0,0" CornerRadius="0,0,12,12" Padding="20,12">
                         <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-                            <Button Content="Cancelar" Style="{StaticResource SecondaryButtonStyle}" Command="{Binding CloseModalCommand}" Margin="0,0,8,0" />
+                            <Button Content="Cancelar"
+                                    Style="{StaticResource SecondaryButtonStyle}"
+                                    Command="{Binding CloseModalCommand}"
+                                    Visibility="{Binding ConfirmActionIsInfoOnly, Converter={StaticResource InverseBoolToVis}}"
+                                    Margin="0,0,8,0" />
                             <Button Content="{Binding ModalPrimaryActionText}" Command="{Binding SaveActiveModalCommand}" IsDefault="True">
                                 <Button.Style>
                                     <Style TargetType="Button" BasedOn="{StaticResource PrimaryButtonStyle}">
                                         <Style.Triggers>
                                             <DataTrigger Binding="{Binding ActiveModal}" Value="ConfirmRemoveAlert">
+                                                <Setter Property="Background" Value="{DynamicResource DangerBrush}" />
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding ConfirmActionIsDanger}" Value="True">
                                                 <Setter Property="Background" Value="{DynamicResource DangerBrush}" />
                                             </DataTrigger>
                                         </Style.Triggers>

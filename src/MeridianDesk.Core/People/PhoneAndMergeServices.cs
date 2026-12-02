@@ -94,6 +94,44 @@ public static class PhoneNormalizer
 
         return Result<Uri>.Ok(new Uri($"https://wa.me/{digits}"));
     }
+
+    public static string FormatBrDisplay(string rawNumber, string? label = null)
+    {
+        if (string.IsNullOrWhiteSpace(rawNumber))
+        {
+            return string.Empty;
+        }
+
+        var trimmed = rawNumber.Trim();
+        var digits = ExtractDigits(trimmed);
+        if (string.Equals(label, "Fixo", StringComparison.OrdinalIgnoreCase))
+        {
+            if (digits.Length == 10)
+            {
+                return $"({digits[..2]}) {digits.Substring(2, 4)}-{digits[6..]}";
+            }
+            return trimmed;
+        }
+
+        if (digits.Length == 11)
+        {
+            return $"({digits[..2]}) {digits.Substring(2, 5)}-{digits[7..]}";
+        }
+        if (digits.Length == 10)
+        {
+            return $"({digits[..2]}) {digits.Substring(2, 4)}-{digits[6..]}";
+        }
+        if (digits.StartsWith("55", StringComparison.Ordinal) && digits.Length == 13)
+        {
+            return $"+55 ({digits.Substring(2, 2)}) {digits.Substring(4, 5)}-{digits[9..]}";
+        }
+        if (digits.StartsWith("55", StringComparison.Ordinal) && digits.Length == 12)
+        {
+            return $"+55 ({digits.Substring(2, 2)}) {digits.Substring(4, 4)}-{digits[8..]}";
+        }
+
+        return trimmed;
+    }
 }
 
 public sealed record ImportedContactCandidate(

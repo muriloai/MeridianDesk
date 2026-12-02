@@ -383,4 +383,71 @@ public sealed class FinanceService(IVaultSession vaultSession, TimeProvider time
 
         return (sb.ToString(), json);
     }
+
+    public async Task<Result> DeleteObligationAsync(Guid obligationId, CancellationToken cancellationToken = default)
+    {
+        using var db = vaultSession.CreateDbContext();
+        using var tx = await db.Database.BeginTransactionAsync(cancellationToken);
+
+        var ob = await db.FinancialObligations.FirstOrDefaultAsync(o => o.Id == obligationId, cancellationToken);
+        if (ob is null)
+        {
+            return Result.Fail("Lançamento financeiro não encontrado.");
+        }
+
+        var settlements = await db.SettlementEntries
+            .Where(s => s.FinancialObligationId == obligationId)
+            .ToListAsync(cancellationToken);
+        if (settlements.Count > 0)
+        {
+            db.SettlementEntries.RemoveRange(settlements);
+        }
+
+        var alerts = await db.AlertItems
+            .Where(a => a.SourceKind == Core.Alerts.AlertSourceKind.FinanceObligation && a.SourceEntityId == obligationId)
+            .ToListAsync(cancellationToken);
+        if (alerts.Count > 0)
+        {
+            db.AlertItems.RemoveRange(alerts);
+        }
+
+        var purchaseId = ob.PurchaseId;
+        db.FinancialObligations.Remove(ob);
+        await db.SaveChangesAsync(cancellationToken);
+
+        var hasRemaining = await db.FinancialObligations.AnyAsync(o => o.PurchaseId == purchaseId, cancellationToken);
+        if (!hasRemaining)
+        {
+            var purchase = await db.Purchases.FirstOrDefaultAsync(p => p.Id == purchaseId, cancellationToken);
+            if (purchase is not null)
+            {
+                db.Purchases.Remove(purchase);
+                await db.SaveChangesAsync(cancellationToken);
+            }
+        }
+
+        await tx.CommitAsync(cancellationToken);
+        return Result.Ok();
+    }
+
+    public async Task<Result> DeletePaymentAccountAsync(Guid accountId, CancellationToken cancellationToken = default)
+    {
+        using var db = vaultSession.CreateDbContext();
+        var acc = await db.PaymentAccounts.FirstOrDefaultAsync(a => a.Id == accountId, cancellationToken);
+        if (acc is null)
+        {
+            return Result.Fail("Conta ou cartão não encontrado.");
+        }
+
+        var inUse = await db.FinancialObligations.AnyAsync(o => o.PaymentAccountId == accountId, cancellationToken)
+            || await db.Purchases.AnyAsync(p => p.PaymentAccountId == accountId, cancellationToken);
+        if (inUse)
+        {
+            return Result.Fail($"A conta '{acc.Name}' possui lançamentos vinculados e não pode ser excluída.");
+        }
+
+        db.PaymentAccounts.Remove(acc);
+        await db.SaveChangesAsync(cancellationToken);
+        return Result.Ok();
+    }
 }

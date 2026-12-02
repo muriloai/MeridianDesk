@@ -111,4 +111,39 @@ public sealed class NotesService(IVaultSession vaultSession, TimeProvider timePr
                         n.Body.Contains(query, StringComparison.OrdinalIgnoreCase))
             .ToList();
     }
+
+    public async Task<Core.Common.Result> DeleteNoteAsync(Guid noteId, CancellationToken cancellationToken = default)
+    {
+        using var db = vaultSession.CreateDbContext();
+        var note = await db.Notes.FirstOrDefaultAsync(n => n.Id == noteId, cancellationToken);
+        if (note is null)
+        {
+            return Core.Common.Result.Fail("Nota não encontrada.");
+        }
+
+        db.Notes.Remove(note);
+        await db.SaveChangesAsync(cancellationToken);
+        return Core.Common.Result.Ok();
+    }
+
+    public async Task<Core.Common.Result> DeleteGroupAsync(Guid groupId, CancellationToken cancellationToken = default)
+    {
+        using var db = vaultSession.CreateDbContext();
+        var group = await db.NoteGroups.FirstOrDefaultAsync(g => g.Id == groupId, cancellationToken);
+        if (group is null)
+        {
+            return Core.Common.Result.Fail("Grupo não encontrado.");
+        }
+
+        var noteCount = await db.Notes.CountAsync(n => n.GroupId == groupId, cancellationToken);
+        if (noteCount > 0)
+        {
+            return Core.Common.Result.Fail(
+                $"O grupo '{group.Name}' possui {noteCount} nota(s) vinculada(s). Mova ou exclua as notas antes de apagar o grupo.");
+        }
+
+        db.NoteGroups.Remove(group);
+        await db.SaveChangesAsync(cancellationToken);
+        return Core.Common.Result.Ok();
+    }
 }

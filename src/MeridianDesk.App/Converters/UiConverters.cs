@@ -654,3 +654,69 @@ public sealed class TaskMetaSummaryConverter : IValueConverter
     public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
         Binding.DoNothing;
 }
+
+public sealed class MuteBirthdayButtonLabelConverter : IValueConverter
+{
+    public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture) =>
+        value is true ? "Reativar aniversário" : "Silenciar aniversário";
+
+    public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
+        Binding.DoNothing;
+}
+
+public sealed class IsNotNullToBoolConverter : IValueConverter
+{
+    public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture) =>
+        value is not null;
+
+    public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
+        Binding.DoNothing;
+}
+
+public sealed class PhoneDisplayConverter : IValueConverter
+{
+    public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture)
+    {
+        if (value is not PersonPhone phone) return string.Empty;
+        return PhoneNormalizer.FormatBrDisplay(phone.NormalizedE164 ?? phone.RawNumber, phone.Label);
+    }
+
+    public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
+        Binding.DoNothing;
+}
+
+public sealed class GoogleSyncStatusBrushConverter : IValueConverter
+{
+    private static readonly SolidColorBrush SyncedBrush = BrushFactory.Frozen(5, 150, 105);
+    private static readonly SolidColorBrush PendingBrush = BrushFactory.Frozen(180, 83, 9);
+    private static readonly SolidColorBrush ConflictBrush = BrushFactory.Frozen(220, 38, 38);
+
+    public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture) =>
+        value switch
+        {
+            GoogleContactSyncStatus.Synced => SyncedBrush,
+            GoogleContactSyncStatus.Conflict => ConflictBrush,
+            _ => PendingBrush
+        };
+
+    public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
+        Binding.DoNothing;
+}
+
+public sealed class GoogleSyncStatusBgBrushConverter : IValueConverter
+{
+    private static readonly SolidColorBrush SyncedBg = BrushFactory.Frozen(236, 253, 245);
+    private static readonly SolidColorBrush PendingBg = BrushFactory.Frozen(255, 251, 235);
+    private static readonly SolidColorBrush ConflictBg = BrushFactory.Frozen(254, 242, 242);
+
+    public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture) =>
+        value switch
+        {
+            GoogleContactSyncStatus.Synced => SyncedBg,
+            GoogleContactSyncStatus.Conflict => ConflictBg,
+            _ => PendingBg
+        };
+
+    public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
+        Binding.DoNothing;
+}

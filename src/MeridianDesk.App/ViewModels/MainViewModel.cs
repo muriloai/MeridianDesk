@@ -127,13 +127,25 @@ public partial class MainViewModel : ObservableObject
     [ObservableProperty] private string _peopleSearch = string.Empty;
     [ObservableProperty] private string _peopleFilterMode = "All";
     [ObservableProperty] private Person? _selectedPerson;
+    [ObservableProperty] private string _selectedPersonBirthdayText = string.Empty;
     [ObservableProperty] private string _importPreviewSummaryText = string.Empty;
     [ObservableProperty] private ImportCandidateEvaluation? _selectedImportEvaluation;
     [ObservableProperty] private bool _mergeUseImportedName;
     [ObservableProperty] private bool _mergeUseImportedBirthday = true;
     [ObservableProperty] private bool _mergeQueuePushToGoogle;
+    [ObservableProperty] private bool _isManagingGoogleContacts;
+    [ObservableProperty] private string _googleContactsFilterMode = "All";
+    [ObservableProperty] private bool _isGoogleContactsSyncAvailable;
+    [ObservableProperty] private string _googleContactsAccountEmail = string.Empty;
+    [ObservableProperty] private string _googleContactsButtonTooltip = "Conecte uma conta Google em Configurações e selecione-a como conta de contatos para habilitar.";
+    [ObservableProperty] private int _googleContactsTotalCount;
+    [ObservableProperty] private int _googleContactsSyncedCount;
+    [ObservableProperty] private int _googleContactsUnsyncedCount;
+    [ObservableProperty] private int _googleContactsConflictCount;
     public ObservableCollection<Person> PeopleList { get; } = [];
     public ObservableCollection<ImportCandidateEvaluation> PendingImportEvaluations { get; } = [];
+    public ObservableCollection<GoogleContactSyncItem> GoogleContactSyncItems { get; } = [];
+    public ObservableCollection<GoogleContactSyncItem> FilteredGoogleContactSyncItems { get; } = [];
 
     // Schedule & Tasks (Google Calendar style + Tasks Tab)
     [ObservableProperty] private bool _showTasksTabInSchedule;
@@ -186,8 +198,12 @@ public partial class MainViewModel : ObservableObject
     public ObservableCollection<NoteGroup> NoteGroups { get; } = [];
     public ObservableCollection<NoteItem> NotesList { get; } = [];
     [ObservableProperty] private NoteItem? _selectedNote;
+    [ObservableProperty] private NoteGroup? _selectedNoteEditorGroup;
+    [ObservableProperty] private string _selectedNoteCurrentGroupName = "Sem grupo";
+    [ObservableProperty] private bool _isNoteGroupManagerExpanded;
     [ObservableProperty] private string _notesSearch = string.Empty;
     [ObservableProperty] private Guid? _selectedNoteGroupFilterId;
+    [ObservableProperty] private NoteGroup? _selectedNoteFilterGroup;
 
     // Alerts & Settings
     [ObservableProperty] private int _activeAlertsCount;
@@ -345,6 +361,39 @@ public partial class MainViewModel : ObservableObject
         SelectedTaskDueDateText = value?.DueDate?.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture) ?? string.Empty;
     }
 
+    partial void OnSelectedPersonChanged(Person? value)
+    {
+        SelectedPersonBirthdayText = value is { BirthdayDay: not null, BirthdayMonth: not null }
+            ? value.BirthdayYear.HasValue
+                ? $"{value.BirthdayDay.Value:D2}/{value.BirthdayMonth.Value:D2}/{value.BirthdayYear.Value:D4}"
+                : $"{value.BirthdayDay.Value:D2}/{value.BirthdayMonth.Value:D2}"
+            : string.Empty;
+    }
+
+    partial void OnSelectedNoteChanged(NoteItem? value)
+    {
+        if (value is null)
+        {
+            SelectedNoteEditorGroup = null;
+            SelectedNoteCurrentGroupName = "Sem grupo";
+            IsNoteGroupManagerExpanded = false;
+            return;
+        }
+
+        var matched = value.GroupId.HasValue
+            ? NoteGroups.FirstOrDefault(g => g.Id == value.GroupId.Value)
+            : null;
+        SelectedNoteEditorGroup = matched;
+        SelectedNoteCurrentGroupName = matched?.Name ?? "Sem grupo";
+        IsNoteGroupManagerExpanded = false;
+    }
+
+    [RelayCommand]
+    public void CloseSelectedPerson() => SelectedPerson = null;
+
+    [RelayCommand]
+    public void CloseSelectedNote() => SelectedNote = null;
+
     private static string ExtractFolderLabel(string? directory)
     {
         if (string.IsNullOrWhiteSpace(directory)) return "Cofre padrão";
@@ -407,6 +456,7 @@ public partial class MainViewModel : ObservableObject
     public async Task SetPeopleFilterAsync(string mode)
     {
         PeopleFilterMode = mode;
+        SelectedPerson = null;
         await LoadPeopleAsync();
     }
 
@@ -414,6 +464,7 @@ public partial class MainViewModel : ObservableObject
     public async Task SetNotesGroupFilterAsync(object? groupIdObj)
     {
         SelectedNoteGroupFilterId = groupIdObj is Guid id ? id : null;
+        SelectedNote = null;
         await LoadNotesAsync();
     }
 
@@ -427,6 +478,7 @@ public partial class MainViewModel : ObservableObject
     public void SetTasksFilter(string mode)
     {
         TasksFilterMode = mode;
+        SelectedTask = null;
         RebuildFilteredTasks();
     }
 
@@ -434,10 +486,15 @@ public partial class MainViewModel : ObservableObject
     public void SetTaskListFilter(string listName)
     {
         SelectedTaskListFilter = string.IsNullOrWhiteSpace(listName) ? "Todas" : listName;
+        SelectedTask = null;
         RebuildFilteredTasks();
     }
 
-    partial void OnSelectedTaskListFilterChanged(string value) => RebuildFilteredTasks();
+    partial void OnSelectedTaskListFilterChanged(string value)
+    {
+        SelectedTask = null;
+        RebuildFilteredTasks();
+    }
 
     [RelayCommand]
     public void PreviousCalendarMonth()
@@ -492,6 +549,12 @@ public partial class MainViewModel : ObservableObject
     [RelayCommand]
     public async Task NavigateAsync(AppSection section)
     {
+        SelectedPerson = null;
+        SelectedNote = null;
+        SelectedTask = null;
+        SelectedEvent = null;
+        SelectedSubscription = null;
+        IsManagingGoogleContacts = false;
         CurrentSection = section;
         await RefreshCurrentSectionAsync();
     }
@@ -692,6 +755,40 @@ public partial class MainViewModel : ObservableObject
         if (prevId.HasValue)
         {
             SelectedPerson = PeopleList.FirstOrDefault(p => p.Id == prevId.Value);
+        }
+
+        await RefreshGoogleContactsAvailabilityAsync(db);
+    }
+
+    private async Task RefreshGoogleContactsAvailabilityAsync(MeridianDesk.Infrastructure.Persistence.MeridianDeskDbContext? existingDb = null)
+    {
+        var db = existingDb ?? _vaultSession.CreateDbContext();
+        try
+        {
+            var settings = await db.Settings.AsNoTracking().FirstOrDefaultAsync();
+            var accounts = await db.ConnectedAccounts.AsNoTracking().ToListAsync();
+            Settings = settings ?? Settings;
+            ConnectedAccounts.Clear();
+            foreach (var a in accounts) ConnectedAccounts.Add(a);
+
+            var chosen = Settings.GoogleContactsAccountId.HasValue
+                ? accounts.FirstOrDefault(a => a.Id == Settings.GoogleContactsAccountId.Value)
+                : null;
+
+            IsGoogleContactsSyncAvailable = chosen is not null;
+            GoogleContactsAccountEmail = chosen?.Email ?? string.Empty;
+            GoogleContactsButtonTooltip = chosen is not null
+                ? $"Gerenciar sincronização de contatos com {chosen.Email}"
+                : accounts.Count == 0
+                    ? "Conecte uma conta Google em Configurações e defina-a como conta de contatos."
+                    : "Escolha qual conta Google será usada para Contatos em Configurações.";
+        }
+        finally
+        {
+            if (existingDb is null)
+            {
+                await db.DisposeAsync();
+            }
         }
     }
 
@@ -987,6 +1084,14 @@ public partial class MainViewModel : ObservableObject
             foreach (var g in groups) NoteGroups.Add(g);
         }
 
+        SelectedNoteFilterGroup = SelectedNoteGroupFilterId.HasValue
+            ? NoteGroups.FirstOrDefault(g => g.Id == SelectedNoteGroupFilterId.Value)
+            : null;
+        if (SelectedNoteGroupFilterId.HasValue && SelectedNoteFilterGroup is null)
+        {
+            SelectedNoteGroupFilterId = null;
+        }
+
         var prevId = SelectedNote?.Id;
         var notes = await _notesService.SearchAsync(NotesSearch);
         if (SelectedNoteGroupFilterId.HasValue)
@@ -998,6 +1103,19 @@ public partial class MainViewModel : ObservableObject
         if (prevId.HasValue)
         {
             SelectedNote = NotesList.FirstOrDefault(n => n.Id == prevId.Value);
+        }
+        else
+        {
+            SelectedNote = null;
+        }
+
+        if (SelectedNote is not null)
+        {
+            var matched = SelectedNote.GroupId.HasValue
+                ? NoteGroups.FirstOrDefault(g => g.Id == SelectedNote.GroupId.Value)
+                : null;
+            SelectedNoteEditorGroup = matched;
+            SelectedNoteCurrentGroupName = matched?.Name ?? "Sem grupo";
         }
     }
 
@@ -1101,6 +1219,7 @@ public partial class MainViewModel : ObservableObject
         foreach (var p in muted) MutedPeople.Add(p);
 
         RefreshGoogleOAuthStatus();
+        await RefreshGoogleContactsAvailabilityAsync(db);
     }
 
     private void RefreshGoogleOAuthStatus()
@@ -1139,11 +1258,13 @@ public partial class MainViewModel : ObservableObject
             existing.BackupDirectory = updated.BackupDirectory;
             existing.GoogleOAuthClientId = string.IsNullOrWhiteSpace(updated.GoogleOAuthClientId) ? null : updated.GoogleOAuthClientId.Trim();
             existing.GoogleOAuthClientSecret = string.IsNullOrWhiteSpace(updated.GoogleOAuthClientSecret) ? null : updated.GoogleOAuthClientSecret.Trim();
+            existing.GoogleContactsAccountId = updated.GoogleContactsAccountId;
         }
         await db.SaveChangesAsync();
         Settings = updated;
         SelectedTodayHorizonDays = updated.TodayHorizonDays switch { 15 => 15, 30 => 30, _ => 7 };
         RefreshGoogleOAuthStatus();
+        await RefreshGoogleContactsAvailabilityAsync(db);
         StatusMessage = "Configurações salvas.";
     }
 

@@ -1,5 +1,8 @@
+using MeridianDesk.App.Converters;
 using MeridianDesk.App.ViewModels;
 using MeridianDesk.Core.Finance;
+using MeridianDesk.Core.People;
+using MeridianDesk.Core.Ports;
 using MeridianDesk.Core.Vault;
 using MeridianDesk.Infrastructure.Alerts;
 using MeridianDesk.Infrastructure.Finance;
@@ -515,6 +518,228 @@ public sealed class MainViewModelTests
         {
             session.Dispose();
             if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [TestMethod]
+    public async Task UxFlows_SelectionReset_NoteGroupSafety_Deletions_MultiPhone_And_GoogleContactsSyncManager_Work()
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"md_ux_{Guid.NewGuid():N}");
+        var paths = VaultPaths.CreateDefault(Path.Combine(root, "data"), Path.Combine(root, "backups"));
+        var time = new FakeTimeProvider(new DateTimeOffset(2026, 11, 20, 12, 0, 0, TimeSpan.Zero));
+        var session = new VaultSessionService(time, paths);
+        var alertEngine = new AlertEngineService(session, time);
+        var today = new TodayQueryService(session, time);
+        var import = new ContactImportService(session, time);
+        var finance = new FinanceService(session, time);
+        var subs = new SubscriptionService(session, finance, time);
+        var notes = new NotesService(session, time);
+        var fakeAuth = new FakeGoogleAuthPort();
+        var fakeSync = new FakeGoogleSyncPort();
+        var google = new GoogleSyncOrchestrator(session, fakeAuth, fakeSync, time);
+        var vm = new MainViewModel(session, today, alertEngine, import, finance, subs, notes, google, time);
+
+        try
+        {
+            await vm.CreateVaultAsync("SenhaUx123", "SenhaUx123", Argon2Parameters.FastForTests);
+            vm.HasConfirmedRecoverySaved = true;
+            await vm.ConfirmRecoveryKeySavedCommand.ExecuteAsync(null);
+
+            // 1. Multi-phone contact (Celular + Fixo) + Birthday
+            vm.OpenNewPersonModal();
+            vm.ModalPersonFullName = "Empresa Alfa";
+            vm.ModalPersonBirthday = "15/08/1995";
+            vm.ModalPersonPhones[0].Label = "Celular";
+            vm.ModalPersonPhones[0].Number = "(11) 98888-7777";
+            vm.ModalPersonPhones[0].IsWhatsApp = true;
+            vm.AddModalPersonPhone();
+            vm.ModalPersonPhones[1].Label = "Fixo";
+            vm.ModalPersonPhones[1].Number = "(11) 3333-4444";
+            await vm.SaveActiveModalAsync();
+
+            Assert.HasCount(1, vm.PeopleList);
+            Assert.HasCount(2, vm.PeopleList[0].Phones);
+            Assert.IsTrue(vm.PeopleList[0].Phones.Any(p => p.Label == "Fixo" && !p.IsWhatsApp));
+            Assert.IsTrue(vm.PeopleList[0].Phones.Any(p => p.Label == "Celular" && p.IsWhatsApp));
+
+            // 2. Navigating sections clears previous selection so nothing stays open unnecessarily
+            await vm.NavigateAsync(AppSection.Notes);
+            Assert.IsNull(vm.SelectedPerson);
+            Assert.IsNull(vm.SelectedNote);
+
+            // 3. Notes: group editor sync + confirmation on move/clear + blocking delete on non-empty group
+            await vm.AddNoteGroupAsync("Dev");
+            var devGroup = vm.NoteGroups.Single(g => g.Name == "Dev");
+            await vm.AddNoteAsync("Atualizar NetStatAnalyzer", "- ajustar comandos", devGroup.Id);
+
+            // Selecting note syncs SelectedNoteEditorGroup & SelectedNoteCurrentGroupName, keeping Expander closed
+            vm.SelectedNote = vm.NotesList.Single();
+            Assert.IsNotNull(vm.SelectedNoteEditorGroup);
+            Assert.AreEqual(devGroup.Id, vm.SelectedNoteEditorGroup!.Id);
+            Assert.AreEqual("Dev", vm.SelectedNoteCurrentGroupName);
+            Assert.IsFalse(vm.IsNoteGroupManagerExpanded);
+
+            // Cannot delete non-empty group
+            await vm.SetNotesGroupFilterAsync(devGroup.Id);
+            await vm.RequestDeleteSelectedNoteGroupAsync();
+            Assert.IsTrue(vm.IsModalOpen);
+            Assert.AreEqual(ActiveModalKind.ConfirmAction, vm.ActiveModal);
+            Assert.IsTrue(vm.ConfirmActionIsInfoOnly);
+            await vm.SaveActiveModalAsync(); // "Entendi"
+            Assert.HasCount(1, vm.NoteGroups);
+
+            // Clear note group with confirmation -> moves to Sem grupo -> now Dev is empty and can be deleted
+            vm.SelectedNote = vm.NotesList.Single();
+            vm.RequestClearSelectedNoteGroup();
+            Assert.IsTrue(vm.IsModalOpen);
+            Assert.IsNotEmpty(vm.ConfirmActionBulletPoints);
+            await vm.SaveActiveModalAsync();
+            Assert.AreEqual("Sem grupo", vm.SelectedNoteCurrentGroupName);
+
+            await vm.RequestDeleteSelectedNoteGroupAsync();
+            Assert.IsTrue(vm.IsModalOpen);
+            Assert.IsFalse(vm.ConfirmActionIsInfoOnly);
+            Assert.IsTrue(vm.ConfirmActionIsDanger);
+            await vm.SaveActiveModalAsync();
+            Assert.IsEmpty(vm.NoteGroups);
+
+            // Delete note with confirmation
+            vm.RequestDeleteNote(vm.NotesList.Single());
+            Assert.IsTrue(vm.IsModalOpen);
+            await vm.SaveActiveModalAsync();
+            Assert.IsEmpty(vm.NotesList);
+
+            // 4. Delete flows for Event, Task, Finance Obligation, and Subscription
+            await vm.AddEventAsync("Reunião", new DateOnly(2026, 11, 20), new TimeOnly(14, 0), false);
+            await vm.AddQuickTaskAsync("Tarefa temporária", new DateOnly(2026, 11, 20));
+            await vm.AddPaymentAccountAsync("Cartão Teste", PaymentAccountKind.CreditCard, 10, ClosingRuleKind.DaysBeforeDueDate, 7, ClosingDayPurchaseRule.NextCycle);
+            await vm.AddPurchaseAsync("Item teste", 5000, new DateOnly(2026, 11, 5), null, vm.PaymentAccounts[0].Id, PurchaseModality.CashOrSingle, 1);
+            await vm.AddSubscriptionAsync("Streaming", "Eu", true, 3990, new DateOnly(2026, 12, 1));
+
+            await vm.LoadScheduleAsync();
+            vm.RequestDeleteEvent(vm.EventsList.Single());
+            await vm.SaveActiveModalAsync();
+            Assert.IsEmpty(vm.EventsList);
+
+            vm.RequestDeleteTask(vm.TasksList.Single());
+            await vm.SaveActiveModalAsync();
+            Assert.IsEmpty(vm.TasksList);
+
+            await vm.NextFinanceMonthAsync();
+            var ob = vm.FinanceGroups.SelectMany(g => g.Obligations).Single();
+            vm.RequestDeleteObligation(ob);
+            await vm.SaveActiveModalAsync();
+            Assert.IsEmpty(vm.FinanceGroups);
+
+            await vm.LoadSubscriptionsAsync();
+            vm.RequestDeleteSubscription(vm.SubscriptionsList.Single());
+            await vm.SaveActiveModalAsync();
+            Assert.IsEmpty(vm.SubscriptionsList);
+
+            // 5. Google Contacts account selection & Sync Management screen
+            await vm.ConnectGoogleAccountCommand.ExecuteAsync(null);
+            await vm.NavigateAsync(AppSection.People);
+            Assert.IsFalse(vm.IsGoogleContactsSyncAvailable); // Not chosen yet
+
+            await vm.NavigateAsync(AppSection.Settings);
+            await vm.SetGoogleContactsAccountAsync(vm.ConnectedAccounts.Single());
+            Assert.IsTrue(vm.IsGoogleContactsSyncAvailable);
+
+            // Seed one remote Google contact ready to pull
+            var accToken = vm.ConnectedAccounts.Single().EncryptedAccessToken!;
+            fakeSync.ContactsByToken[accToken] =
+            [
+                new RemoteContactPayload("people/g-1", "etag-g-1", "Carlos Google", "Carlinhos", 4, 12, 1990,
+                    [("+5511977771111", "Celular")], [("carlos@gmail.com", "Pessoal")], [], "Importado")
+            ];
+
+            await vm.NavigateAsync(AppSection.People);
+            await vm.OpenGoogleContactsManagerAsync();
+            Assert.IsTrue(vm.IsManagingGoogleContacts);
+
+            // Pull from Google with confirmation bullet points
+            vm.RequestPullGoogleContacts();
+            Assert.IsTrue(vm.IsModalOpen);
+            Assert.IsNotEmpty(vm.ConfirmActionBulletPoints);
+            await vm.SaveActiveModalAsync();
+
+            // Empresa Alfa (local only -> UnsyncedNew), Carlos Google (imported untouched -> Synced)
+            Assert.AreEqual(2, vm.GoogleContactsTotalCount);
+            Assert.AreEqual(1, vm.GoogleContactsSyncedCount);
+            Assert.AreEqual(1, vm.GoogleContactsUnsyncedCount);
+            Assert.IsTrue(vm.GoogleContactSyncItems.Any(i => i.FullName == "Carlos Google" && i.Status == GoogleContactSyncStatus.Synced));
+            Assert.IsTrue(vm.GoogleContactSyncItems.Any(i => i.FullName == "Empresa Alfa" && i.Status == GoogleContactSyncStatus.UnsyncedNew));
+
+            // Editing Carlos Google locally marks him as UnsyncedModified
+            await vm.CloseGoogleContactsManagerAsync();
+            var carlos = vm.PeopleList.Single(p => p.FullName == "Carlos Google");
+            vm.SelectedPerson = carlos;
+            vm.SelectedPerson.Nickname = "Carlão";
+            await vm.SaveSelectedPersonAsync();
+
+            await vm.OpenGoogleContactsManagerAsync();
+            Assert.AreEqual(2, vm.GoogleContactsUnsyncedCount);
+            Assert.IsTrue(vm.GoogleContactSyncItems.Any(i => i.FullName == "Carlos Google" && i.Status == GoogleContactSyncStatus.UnsyncedModified));
+
+            // Sync all pending with confirmation bullet points -> pushes both to Google and marks Synced
+            vm.RequestSyncAllPendingContacts();
+            Assert.IsTrue(vm.IsModalOpen);
+            Assert.IsGreaterThanOrEqualTo(3, vm.ConfirmActionBulletPoints.Count);
+            await vm.SaveActiveModalAsync();
+
+            Assert.AreEqual(2, vm.GoogleContactsSyncedCount);
+            Assert.AreEqual(0, vm.GoogleContactsUnsyncedCount);
+            Assert.HasCount(2, fakeSync.UpsertedContacts);
+        }
+        finally
+        {
+            session.Dispose();
+            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [TestMethod]
+    public void InputMasks_Format_Dates_Times_And_Phones_Correctly()
+    {
+        Exception? threadEx = null;
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                var dateBox = new System.Windows.Controls.TextBox();
+                MaskAssist.SetMask(dateBox, InputMaskKind.Date);
+                dateBox.Text = "15081990";
+                Assert.AreEqual("15/08/1990", dateBox.Text);
+
+                var timeBox = new System.Windows.Controls.TextBox();
+                MaskAssist.SetMask(timeBox, InputMaskKind.Time);
+                timeBox.Text = "1430";
+                Assert.AreEqual("14:30", timeBox.Text);
+
+                var mobileBox = new System.Windows.Controls.TextBox();
+                MaskAssist.SetPhoneType(mobileBox, "Celular");
+                MaskAssist.SetMask(mobileBox, InputMaskKind.Phone);
+                mobileBox.Text = "11999998888";
+                Assert.AreEqual("(11) 99999-8888", mobileBox.Text);
+
+                var landlineBox = new System.Windows.Controls.TextBox();
+                MaskAssist.SetPhoneType(landlineBox, "Fixo");
+                MaskAssist.SetMask(landlineBox, InputMaskKind.Phone);
+                landlineBox.Text = "08001234567";
+                Assert.AreEqual("08001234567", landlineBox.Text);
+            }
+            catch (Exception ex)
+            {
+                threadEx = ex;
+            }
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        thread.Join();
+
+        if (threadEx is not null)
+        {
+            Assert.Fail($"InputMasks test failed: {threadEx}");
         }
     }
 }
