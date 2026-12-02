@@ -11,6 +11,8 @@ using MeridianDesk.Core.Finance;
 using MeridianDesk.Core.Notes;
 using MeridianDesk.Core.People;
 using MeridianDesk.Core.Schedule;
+using MeridianDesk.Core.Subscriptions;
+using MeridianDesk.Core.Sync;
 using MeridianDesk.Infrastructure.Today;
 
 namespace MeridianDesk.App.Converters;
@@ -233,10 +235,28 @@ public sealed class PersonHasOriginVisibilityConverter : IValueConverter
         Binding.DoNothing;
 }
 
+public sealed class PersonHasAddressesVisibilityConverter : IValueConverter
+{
+    public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture) =>
+        value is Person p && p.Addresses.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+
+    public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
+        Binding.DoNothing;
+}
+
+public sealed class PersonHasSocialVisibilityConverter : IValueConverter
+{
+    public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture) =>
+        value is Person p && p.SocialProfiles.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+
+    public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
+        Binding.DoNothing;
+}
+
 public sealed class PersonHasExtrasVisibilityConverter : IValueConverter
 {
     public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture) =>
-        value is Person p && (p.Phones.Count > 0 || p.Emails.Count > 0 || p.Provenances.Count > 0)
+        value is Person p && (p.Phones.Count > 0 || p.Emails.Count > 0 || p.Addresses.Count > 0 || p.SocialProfiles.Count > 0)
             ? Visibility.Visible
             : Visibility.Collapsed;
 
@@ -455,16 +475,8 @@ public sealed class AlertKindGeometryConverter : IValueConverter
 
 public sealed class InitialLetterGroupConverter : IValueConverter
 {
-    public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture)
-    {
-        if (value is string s && !string.IsNullOrWhiteSpace(s))
-        {
-            var c = char.ToUpperInvariant(s.Trim()[0]);
-            return char.IsLetter(c) ? c.ToString() : "#";
-        }
-
-        return "#";
-    }
+    public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture) =>
+        PhoneNormalizer.GetInitialGroupLetter(value as string);
 
     public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
         Binding.DoNothing;
@@ -515,6 +527,113 @@ public sealed class SubscriptionPayerGroupConverter : IValueConverter
 {
     public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture) =>
         value is true ? "Pagas por mim" : "Pagas por terceiros";
+
+    public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
+        Binding.DoNothing;
+}
+
+public sealed class SubscriptionModalityLabelConverter : IValueConverter
+{
+    public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture)
+    {
+        if (value is not SubscriptionItem sub) return "Mensal";
+
+        return (sub.PeriodUnit, Math.Max(1, sub.PeriodInterval)) switch
+        {
+            (RecurrenceUnit.Days, 7) => "Semanal",
+            (RecurrenceUnit.Days, 15) => "Quinzenal",
+            (RecurrenceUnit.Days, 1) => "Diária",
+            (RecurrenceUnit.Days, var d) => $"A cada {d} dias",
+            (RecurrenceUnit.Months, 1) => "Mensal",
+            (RecurrenceUnit.Months, 2) => "Bimestral",
+            (RecurrenceUnit.Months, 3) => "Trimestral",
+            (RecurrenceUnit.Months, 6) => "Semestral",
+            (RecurrenceUnit.Months, 12) => "Anual",
+            (RecurrenceUnit.Months, var m) => $"A cada {m} meses",
+            (RecurrenceUnit.Years, 1) => "Anual",
+            (RecurrenceUnit.Years, var y) => $"A cada {y} anos",
+            _ => "Mensal"
+        };
+    }
+
+    public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
+        Binding.DoNothing;
+}
+
+public sealed class SubscriptionPayerTooltipConverter : IValueConverter
+{
+    public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture)
+    {
+        if (value is not SubscriptionItem sub) return string.Empty;
+        return sub.IsPaidBySelf
+            ? "Pago por mim (Eu)"
+            : $"Pago por terceiro: {sub.PaidBy}";
+    }
+
+    public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
+        Binding.DoNothing;
+}
+
+public sealed class ContactSourceLabelConverter : IValueConverter
+{
+    public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture) =>
+        value switch
+        {
+            ContactSourceKind.GooglePeople => "Google Contatos",
+            ContactSourceKind.MetaFacebook => "Facebook",
+            ContactSourceKind.MetaInstagram => "Instagram",
+            _ => "Cofre local"
+        };
+
+    public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
+        Binding.DoNothing;
+}
+
+public sealed class ContactSyncStateLabelConverter : IValueConverter
+{
+    public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture) =>
+        value switch
+        {
+            Core.People.SyncState.Synced => "Sincronizado",
+            Core.People.SyncState.NeedsAttention => "Conflito / Atenção",
+            _ => "Pendente de envio"
+        };
+
+    public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
+        Binding.DoNothing;
+}
+
+public sealed class ContactSyncStateBrushConverter : IValueConverter
+{
+    private static readonly SolidColorBrush SyncedBrush = BrushFactory.Frozen(5, 150, 105);
+    private static readonly SolidColorBrush PendingBrush = BrushFactory.Frozen(180, 83, 9);
+    private static readonly SolidColorBrush AttentionBrush = BrushFactory.Frozen(220, 38, 38);
+
+    public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture) =>
+        value switch
+        {
+            Core.People.SyncState.Synced => SyncedBrush,
+            Core.People.SyncState.NeedsAttention => AttentionBrush,
+            _ => PendingBrush
+        };
+
+    public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
+        Binding.DoNothing;
+}
+
+public sealed class ContactSyncStateBgBrushConverter : IValueConverter
+{
+    private static readonly SolidColorBrush SyncedBg = BrushFactory.Frozen(236, 253, 245);
+    private static readonly SolidColorBrush PendingBg = BrushFactory.Frozen(255, 251, 235);
+    private static readonly SolidColorBrush AttentionBg = BrushFactory.Frozen(254, 242, 242);
+
+    public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture) =>
+        value switch
+        {
+            Core.People.SyncState.Synced => SyncedBg,
+            Core.People.SyncState.NeedsAttention => AttentionBg,
+            _ => PendingBg
+        };
 
     public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
         Binding.DoNothing;
@@ -715,6 +834,101 @@ public sealed class GoogleSyncStatusBgBrushConverter : IValueConverter
             GoogleContactSyncStatus.Synced => SyncedBg,
             GoogleContactSyncStatus.Conflict => ConflictBg,
             _ => PendingBg
+        };
+
+    public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
+        Binding.DoNothing;
+}
+
+public sealed class SyncAuditStateBrushConverter : IValueConverter
+{
+    private static readonly SolidColorBrush SyncedBrush = BrushFactory.Frozen(5, 150, 105);
+    private static readonly SolidColorBrush PendingBrush = BrushFactory.Frozen(180, 83, 9);
+    private static readonly SolidColorBrush CreateBrush = BrushFactory.Frozen(37, 99, 235);
+    private static readonly SolidColorBrush ConflictBrush = BrushFactory.Frozen(220, 38, 38);
+
+    public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture) =>
+        value switch
+        {
+            SyncAuditItemState.Synced => SyncedBrush,
+            SyncAuditItemState.Conflict => ConflictBrush,
+            SyncAuditItemState.PendingCreate => CreateBrush,
+            _ => PendingBrush
+        };
+
+    public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
+        Binding.DoNothing;
+}
+
+public sealed class SyncAuditStateBgBrushConverter : IValueConverter
+{
+    private static readonly SolidColorBrush SyncedBg = BrushFactory.Frozen(236, 253, 245);
+    private static readonly SolidColorBrush PendingBg = BrushFactory.Frozen(255, 251, 235);
+    private static readonly SolidColorBrush CreateBg = BrushFactory.Frozen(239, 246, 255);
+    private static readonly SolidColorBrush ConflictBg = BrushFactory.Frozen(254, 242, 242);
+
+    public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture) =>
+        value switch
+        {
+            SyncAuditItemState.Synced => SyncedBg,
+            SyncAuditItemState.Conflict => ConflictBg,
+            SyncAuditItemState.PendingCreate => CreateBg,
+            _ => PendingBg
+        };
+
+    public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
+        Binding.DoNothing;
+}
+
+public sealed class AccountSyncOutcomeLabelConverter : IValueConverter
+{
+    public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture) =>
+        value switch
+        {
+            SyncOutcomeKind.Success => "Sincronizado OK",
+            SyncOutcomeKind.BlockedByConflict => "Bloqueado por conflito",
+            SyncOutcomeKind.Failed => "Falha na sincronização",
+            _ => "Aguardando sync manual"
+        };
+
+    public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
+        Binding.DoNothing;
+}
+
+public sealed class AccountSyncOutcomeBrushConverter : IValueConverter
+{
+    private static readonly SolidColorBrush OkBrush = BrushFactory.Frozen(5, 150, 105);
+    private static readonly SolidColorBrush WarnBrush = BrushFactory.Frozen(180, 83, 9);
+    private static readonly SolidColorBrush ErrBrush = BrushFactory.Frozen(220, 38, 38);
+    private static readonly SolidColorBrush MutedBrush = BrushFactory.Frozen(71, 85, 105);
+
+    public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture) =>
+        value switch
+        {
+            SyncOutcomeKind.Success => OkBrush,
+            SyncOutcomeKind.BlockedByConflict => WarnBrush,
+            SyncOutcomeKind.Failed => ErrBrush,
+            _ => MutedBrush
+        };
+
+    public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
+        Binding.DoNothing;
+}
+
+public sealed class AccountSyncOutcomeBgBrushConverter : IValueConverter
+{
+    private static readonly SolidColorBrush OkBg = BrushFactory.Frozen(236, 253, 245);
+    private static readonly SolidColorBrush WarnBg = BrushFactory.Frozen(255, 251, 235);
+    private static readonly SolidColorBrush ErrBg = BrushFactory.Frozen(254, 242, 242);
+    private static readonly SolidColorBrush MutedBg = BrushFactory.Frozen(241, 245, 249);
+
+    public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture) =>
+        value switch
+        {
+            SyncOutcomeKind.Success => OkBg,
+            SyncOutcomeKind.BlockedByConflict => WarnBg,
+            SyncOutcomeKind.Failed => ErrBg,
+            _ => MutedBg
         };
 
     public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>

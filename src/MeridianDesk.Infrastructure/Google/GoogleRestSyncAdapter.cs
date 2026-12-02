@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
@@ -287,20 +288,20 @@ public sealed class GoogleRestSyncAdapter(HttpClient httpClient) : IGoogleSyncPo
                 DateOnly? allDayEnd = null;
                 var tz = TimeZoneInfo.Local.Id;
 
-                if (isAllDay && DateOnly.TryParse(sd.GetString(), out var d1))
+                if (isAllDay && DateOnly.TryParse(sd.GetString(), CultureInfo.InvariantCulture, DateTimeStyles.None, out var d1))
                 {
                     allDayStart = d1;
-                    if (endEl.TryGetProperty("date", out var ed) && DateOnly.TryParse(ed.GetString(), out var d2))
+                    if (endEl.TryGetProperty("date", out var ed) && DateOnly.TryParse(ed.GetString(), CultureInfo.InvariantCulture, DateTimeStyles.None, out var d2))
                     {
                         allDayEnd = d2;
                     }
                     startUtc = new DateTimeOffset(d1.ToDateTime(TimeOnly.MinValue), TimeSpan.Zero);
                     endUtc = new DateTimeOffset((allDayEnd ?? d1.AddDays(1)).ToDateTime(TimeOnly.MinValue), TimeSpan.Zero);
                 }
-                else if (startEl.TryGetProperty("dateTime", out var sdt) && DateTimeOffset.TryParse(sdt.GetString(), out var parsedStart))
+                else if (startEl.TryGetProperty("dateTime", out var sdt) && DateTimeOffset.TryParse(sdt.GetString(), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var parsedStart))
                 {
                     startUtc = parsedStart.ToUniversalTime();
-                    endUtc = endEl.TryGetProperty("dateTime", out var edt) && DateTimeOffset.TryParse(edt.GetString(), out var parsedEnd)
+                    endUtc = endEl.TryGetProperty("dateTime", out var edt) && DateTimeOffset.TryParse(edt.GetString(), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var parsedEnd)
                         ? parsedEnd.ToUniversalTime()
                         : startUtc.AddHours(1);
                     if (startEl.TryGetProperty("timeZone", out var tzEl)) tz = tzEl.GetString() ?? tz;
@@ -330,12 +331,12 @@ public sealed class GoogleRestSyncAdapter(HttpClient httpClient) : IGoogleSyncPo
             : $"https://www.googleapis.com/calendar/v3/calendars/{calEscaped}/events";
 
         object startObj = payload.IsAllDay && payload.AllDayStartDate.HasValue
-            ? new { date = payload.AllDayStartDate.Value.ToString("yyyy-MM-dd") }
-            : new { dateTime = payload.StartAtUtc.ToString("o"), timeZone = payload.TimeZoneId };
+            ? new { date = payload.AllDayStartDate.Value.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) }
+            : new { dateTime = payload.StartAtUtc.ToString("o", CultureInfo.InvariantCulture), timeZone = payload.TimeZoneId };
 
         object endObj = payload.IsAllDay && payload.AllDayEndDate.HasValue
-            ? new { date = payload.AllDayEndDate.Value.ToString("yyyy-MM-dd") }
-            : new { dateTime = payload.EndAtUtc.ToString("o"), timeZone = payload.TimeZoneId };
+            ? new { date = payload.AllDayEndDate.Value.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) }
+            : new { dateTime = payload.EndAtUtc.ToString("o", CultureInfo.InvariantCulture), timeZone = payload.TimeZoneId };
 
         var json = JsonSerializer.Serialize(new
         {
@@ -410,7 +411,7 @@ public sealed class GoogleRestSyncAdapter(HttpClient httpClient) : IGoogleSyncPo
                 var notes = item.TryGetProperty("notes", out var n) ? n.GetString() : null;
                 var status = item.TryGetProperty("status", out var s) ? s.GetString() : "needsAction";
                 DateOnly? due = null;
-                if (item.TryGetProperty("due", out var d) && DateTimeOffset.TryParse(d.GetString(), out var parsedDue))
+                if (item.TryGetProperty("due", out var d) && DateTimeOffset.TryParse(d.GetString(), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var parsedDue))
                 {
                     due = DateOnly.FromDateTime(parsedDue.UtcDateTime);
                 }
@@ -437,7 +438,7 @@ public sealed class GoogleRestSyncAdapter(HttpClient httpClient) : IGoogleSyncPo
         {
             title = payload.Title,
             notes = payload.Notes,
-            due = payload.DueDate?.ToString("yyyy-MM-dd'T'00:00:00.000'Z'"),
+            due = payload.DueDate is { } d ? $"{d.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)}T00:00:00.000Z" : null,
             status = payload.IsCompleted ? "completed" : "needsAction"
         });
 

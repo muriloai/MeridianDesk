@@ -1,5 +1,7 @@
 using System.IO.Compression;
 using System.Net;
+using System.Net.Http;
+using System.Text;
 using MeridianDesk.Core.People;
 using MeridianDesk.Core.Ports;
 using MeridianDesk.Core.Schedule;
@@ -256,5 +258,39 @@ public sealed class GoogleAndMetaTests
         {
             Cleanup(session, paths);
         }
+    }
+
+    [TestMethod]
+    public async Task GoogleRestSyncAdapter_UpsertTaskWithDueDate_FormatsIsoUtcWithoutFormatException()
+    {
+        string? capturedBody = null;
+        var handler = new StubHttpMessageHandler(async req =>
+        {
+            capturedBody = await req.Content!.ReadAsStringAsync();
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent("""{"id":"task-1","etag":"etag-1"}""", Encoding.UTF8, "application/json")
+            };
+        });
+
+        using var http = new HttpClient(handler);
+        var adapter = new GoogleRestSyncAdapter(http);
+
+        var (id, etag) = await adapter.UpsertTaskAsync(
+            "token-1",
+            "@default",
+            null,
+            new RemoteTaskPayload("", "", "Pagar fatura", "Obs", new DateOnly(2026, 12, 2), false, null));
+
+        Assert.AreEqual("task-1", id);
+        Assert.AreEqual("etag-1", etag);
+        Assert.IsNotNull(capturedBody);
+        Assert.Contains("\"due\":\"2026-12-02T00:00:00.000Z\"", capturedBody);
+    }
+
+    private sealed class StubHttpMessageHandler(Func<HttpRequestMessage, Task<HttpResponseMessage>> responder) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            responder(request);
     }
 }

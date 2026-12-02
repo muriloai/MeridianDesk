@@ -124,6 +124,19 @@
     <conv:PhoneDisplayConverter x:Key="PhoneDisplayConv" />
     <conv:GoogleSyncStatusBrushConverter x:Key="GoogleSyncStatusBrushConv" />
     <conv:GoogleSyncStatusBgBrushConverter x:Key="GoogleSyncStatusBgBrushConv" />
+    <conv:SyncAuditStateBrushConverter x:Key="SyncAuditStateBrushConv" />
+    <conv:SyncAuditStateBgBrushConverter x:Key="SyncAuditStateBgBrushConv" />
+    <conv:AccountSyncOutcomeLabelConverter x:Key="AccountOutcomeLabelConv" />
+    <conv:AccountSyncOutcomeBrushConverter x:Key="AccountOutcomeBrushConv" />
+    <conv:AccountSyncOutcomeBgBrushConverter x:Key="AccountOutcomeBgBrushConv" />
+    <conv:PersonHasAddressesVisibilityConverter x:Key="PersonHasAddressesVis" />
+    <conv:PersonHasSocialVisibilityConverter x:Key="PersonHasSocialVis" />
+    <conv:SubscriptionModalityLabelConverter x:Key="SubscriptionModalityConv" />
+    <conv:SubscriptionPayerTooltipConverter x:Key="SubscriptionPayerTooltipConv" />
+    <conv:ContactSourceLabelConverter x:Key="ContactSourceLabelConv" />
+    <conv:ContactSyncStateLabelConverter x:Key="ContactSyncStateLabelConv" />
+    <conv:ContactSyncStateBrushConverter x:Key="ContactSyncStateBrushConv" />
+    <conv:ContactSyncStateBgBrushConverter x:Key="ContactSyncStateBgBrushConv" />
 
     <!-- Group Converters -->
     <conv:InitialLetterGroupConverter x:Key="InitialLetterGroupConv" />
@@ -205,6 +218,13 @@
     <Geometry x:Key="GeomCheck">M20,6 L9,17 L4,12</Geometry>
     <Geometry x:Key="GeomStar">M12,2 L15.09,8.26 L22,9.27 L17,14.14 L18.18,21.02 L12,17.77 L5.82,21.02 L7,14.14 L2,9.27 L8.91,8.26 Z</Geometry>
     <Geometry x:Key="GeomAlertTriangle">M10.29,3.86 L1.82,18 A2,2 0 0,0 3.53,21 H20.47 A2,2 0 0,0 22.18,18 L13.71,3.86 A2,2 0 0,0 10.29,3.86 Z M12,9 V13 M12,17 H12.01</Geometry>
+    <Geometry x:Key="GeomUserSelf">M20,21 V19 A4,4 0 0,0 16,15 H8 A4,4 0 0,0 4,19 V21 M12,11 A4,4 0 1,0 12,3 A4,4 0 0,0 12,11 Z</Geometry>
+    <Geometry x:Key="GeomUserThirdParty">M17,21 V19 A4,4 0 0,0 13,15 H5 A4,4 0 0,0 1,19 V21 M9,11 A4,4 0 1,0 9,3 A4,4 0 0,0 9,11 Z M23,21 V19 A4,4 0 0,0 20,15.13 M16,3.13 A4,4 0 0,1 16,10.88</Geometry>
+    <Geometry x:Key="GeomExpandAll">M7,9 L12,4 L17,9 M7,15 L12,20 L17,15</Geometry>
+    <Geometry x:Key="GeomCollapseAll">M7,4 L12,9 L17,4 M7,20 L12,15 L17,20</Geometry>
+    <Geometry x:Key="GeomMail">M4,4 H20 A2,2 0 0,1 22,6 V18 A2,2 0 0,1 20,20 H4 A2,2 0 0,1 2,18 V6 A2,2 0 0,1 4,4 Z M22,6 L12,13 L2,6</Geometry>
+    <Geometry x:Key="GeomMapPin">M21,10 C21,17 12,23 12,23 C12,23 3,17 3,10 A9,9 0 0,1 21,10 Z M12,13 A3,3 0 1,0 12,7 A3,3 0 0,0 12,13 Z</Geometry>
+    <Geometry x:Key="GeomGlobe">M12,22 A10,10 0 1,0 12,2 A10,10 0 0,0 12,22 Z M2,12 H22 M12,2 A15.3,15.3 0 0,1 16,12 A15.3,15.3 0 0,1 12,22 A15.3,15.3 0 0,1 8,12 A15.3,15.3 0 0,1 12,2 Z</Geometry>
 
     <!-- Animated Spinning Loader ControlTemplate -->
     <ControlTemplate x:Key="SpinningLoaderTemplate" TargetType="Control">
@@ -607,6 +627,7 @@
                                     Background="#2563EB"
                                     CornerRadius="9"
                                     Padding="7,1"
+                                    Margin="8,0,0,0"
                                     VerticalAlignment="Center"
                                     Visibility="{Binding Path=(conv:NavAssist.BadgeText), RelativeSource={RelativeSource TemplatedParent}, Converter={StaticResource NotNullToVis}}">
                                 <TextBlock Text="{Binding Path=(conv:NavAssist.BadgeText), RelativeSource={RelativeSource TemplatedParent}}"
@@ -773,6 +794,45 @@
                             <Setter TargetName="border" Property="Background" Value="{StaticResource SurfaceBrush}" />
                             <Setter TargetName="border" Property="BorderBrush" Value="{StaticResource PrimaryBorderBrush}" />
                             <Setter Property="Foreground" Value="{StaticResource PlatformDarkBlueBrush}" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- Full-width Left-aligned Underline View Tab Button (embraces section below) -->
+    <Style x:Key="UnderlineTabButtonStyle" TargetType="Button">
+        <Setter Property="FontFamily" Value="Segoe UI, sans-serif" />
+        <Setter Property="FontSize" Value="13" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+        <Setter Property="Foreground" Value="{StaticResource TextMutedBrush}" />
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="BorderBrush" Value="Transparent" />
+        <Setter Property="BorderThickness" Value="0,0,0,2.5" />
+        <Setter Property="Padding" Value="14,7,14,9" />
+        <Setter Property="Margin" Value="0,0,4,0" />
+        <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="SnapsToDevicePixels" Value="True" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Border x:Name="border"
+                            Background="{TemplateBinding Background}"
+                            BorderBrush="{TemplateBinding BorderBrush}"
+                            BorderThickness="{TemplateBinding BorderThickness}"
+                            Padding="{TemplateBinding Padding}">
+                        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter Property="Foreground" Value="{StaticResource PlatformDarkBlueBrush}" />
+                            <Setter TargetName="border" Property="Background" Value="#EEF2F7" />
+                        </Trigger>
+                        <Trigger Property="conv:NavAssist.IsActive" Value="True">
+                            <Setter Property="Foreground" Value="{StaticResource PlatformDarkBlueBrush}" />
+                            <Setter TargetName="border" Property="Background" Value="{StaticResource PrimarySubtleBrush}" />
+                            <Setter TargetName="border" Property="BorderBrush" Value="{StaticResource PrimaryBrush}" />
                         </Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>
@@ -1098,26 +1158,116 @@
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="{x:Type GroupItem}">
-                    <StackPanel Margin="0,2,0,8">
-                        <Border Background="{StaticResource SurfaceMutedBrush}"
-                                BorderBrush="{StaticResource BorderBrushLight}"
-                                BorderThickness="1"
-                                CornerRadius="5"
-                                Padding="10,5"
-                                Margin="2,2,2,6">
-                            <DockPanel>
-                                <Border Background="#DBEAFE" CornerRadius="8" Padding="7,1" DockPanel.Dock="Right" VerticalAlignment="Center">
-                                    <TextBlock Text="{Binding ItemCount}" FontSize="10.5" FontWeight="Bold" Foreground="#1E40AF" />
-                                </Border>
-                                <TextBlock Text="{Binding Name}"
-                                           FontSize="11"
-                                           FontWeight="Bold"
-                                           Foreground="{StaticResource TextSecondaryBrush}"
-                                           VerticalAlignment="Center" />
-                            </DockPanel>
-                        </Border>
-                        <ItemsPresenter />
-                    </StackPanel>
+                    <Border Background="{StaticResource SurfaceSubtleBrush}"
+                            BorderBrush="{StaticResource BorderBrushLight}"
+                            BorderThickness="1"
+                            CornerRadius="8"
+                            Margin="2,2,2,10"
+                            SnapsToDevicePixels="True">
+                        <StackPanel>
+                            <Border Background="#EEF2F7"
+                                    BorderBrush="{StaticResource BorderBrushLight}"
+                                    BorderThickness="0,0,0,1"
+                                    CornerRadius="7,7,0,0"
+                                    Padding="12,7">
+                                <DockPanel>
+                                    <Border Background="#DBEAFE" CornerRadius="8" Padding="7,1" DockPanel.Dock="Right" VerticalAlignment="Center">
+                                        <TextBlock Text="{Binding ItemCount}" FontSize="10.5" FontWeight="Bold" Foreground="#1E40AF" />
+                                    </Border>
+                                    <TextBlock Text="{Binding Name}"
+                                               FontSize="11.5"
+                                               FontWeight="Bold"
+                                               Foreground="{StaticResource PlatformDarkBlueBrush}"
+                                               VerticalAlignment="Center" />
+                                </DockPanel>
+                            </Border>
+                            <ItemsPresenter Margin="6,6,6,3" />
+                        </StackPanel>
+                    </Border>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <Style x:Key="CollapsibleGroupHeaderStyle" TargetType="{x:Type GroupItem}">
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="{x:Type GroupItem}">
+                    <Border Background="{StaticResource SurfaceSubtleBrush}"
+                            BorderBrush="{StaticResource BorderBrushLight}"
+                            BorderThickness="1"
+                            CornerRadius="8"
+                            Margin="2,2,2,8"
+                            SnapsToDevicePixels="True">
+                        <Expander IsExpanded="True">
+                            <Expander.Template>
+                                <ControlTemplate TargetType="Expander">
+                                    <StackPanel>
+                                        <ToggleButton x:Name="HeaderToggle"
+                                                      IsChecked="{Binding IsExpanded, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}"
+                                                      Cursor="Hand"
+                                                      Focusable="False">
+                                            <ToggleButton.Template>
+                                                <ControlTemplate TargetType="ToggleButton">
+                                                    <Border x:Name="hdrBd"
+                                                            Background="#EEF2F7"
+                                                            BorderBrush="{StaticResource BorderBrushLight}"
+                                                            BorderThickness="0"
+                                                            CornerRadius="7"
+                                                            Padding="10,7">
+                                                        <DockPanel>
+                                                            <Border Background="#DBEAFE" CornerRadius="8" Padding="7,1" DockPanel.Dock="Right" VerticalAlignment="Center">
+                                                                <TextBlock Text="{Binding ItemCount}" FontSize="10.5" FontWeight="Bold" Foreground="#1E40AF" />
+                                                            </Border>
+                                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                                <Viewbox Width="12" Height="12" Margin="0,0,7,0" VerticalAlignment="Center">
+                                                                    <Path x:Name="chevronPath"
+                                                                          Data="{StaticResource GeomChevronRight}"
+                                                                          Width="24" Height="24"
+                                                                          Stroke="{StaticResource PlatformDarkBlueBrush}"
+                                                                          StrokeThickness="2.4"
+                                                                          StrokeStartLineCap="Round"
+                                                                          StrokeEndLineCap="Round"
+                                                                          StrokeLineJoin="Round" />
+                                                                </Viewbox>
+                                                                <TextBlock Text="{Binding Name}"
+                                                                           FontSize="11.5"
+                                                                           FontWeight="Bold"
+                                                                           Foreground="{StaticResource PlatformDarkBlueBrush}"
+                                                                           VerticalAlignment="Center" />
+                                                            </StackPanel>
+                                                        </DockPanel>
+                                                    </Border>
+                                                    <ControlTemplate.Triggers>
+                                                        <Trigger Property="IsMouseOver" Value="True">
+                                                            <Setter TargetName="hdrBd" Property="Background" Value="#E2E8F0" />
+                                                        </Trigger>
+                                                        <Trigger Property="IsChecked" Value="True">
+                                                            <Setter TargetName="chevronPath" Property="Data" Value="{StaticResource GeomChevronDown}" />
+                                                            <Setter TargetName="hdrBd" Property="CornerRadius" Value="7,7,0,0" />
+                                                            <Setter TargetName="hdrBd" Property="BorderThickness" Value="0,0,0,1" />
+                                                        </Trigger>
+                                                    </ControlTemplate.Triggers>
+                                                </ControlTemplate>
+                                            </ToggleButton.Template>
+                                        </ToggleButton>
+                                        <ContentPresenter x:Name="ExpandSite"
+                                                          Content="{TemplateBinding Content}"
+                                                          ContentTemplate="{TemplateBinding ContentTemplate}"
+                                                          ContentStringFormat="{TemplateBinding ContentStringFormat}"
+                                                          Margin="6,6,6,3"
+                                                          Visibility="Collapsed" />
+                                    </StackPanel>
+                                    <ControlTemplate.Triggers>
+                                        <Trigger Property="IsExpanded" Value="True">
+                                            <Setter TargetName="ExpandSite" Property="Visibility" Value="Visible" />
+                                        </Trigger>
+                                    </ControlTemplate.Triggers>
+                                </ControlTemplate>
+                            </Expander.Template>
+                            <ItemsPresenter />
+                        </Expander>
+                    </Border>
                 </ControlTemplate>
             </Setter.Value>
         </Setter>

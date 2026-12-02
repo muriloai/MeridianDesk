@@ -11,6 +11,7 @@ using MeridianDesk.Core.People;
 using MeridianDesk.Core.Schedule;
 using MeridianDesk.Core.Settings;
 using MeridianDesk.Core.Subscriptions;
+using MeridianDesk.Core.Sync;
 using MeridianDesk.Core.Vault;
 using MeridianDesk.Infrastructure.Alerts;
 using MeridianDesk.Infrastructure.Finance;
@@ -35,7 +36,8 @@ public enum AppSection
     Notes = 5,
     Alerts = 6,
     Settings = 7,
-    About = 8
+    About = 8,
+    SyncAudit = 9
 }
 
 public partial class MainViewModel : ObservableObject
@@ -99,7 +101,7 @@ public partial class MainViewModel : ObservableObject
     [ObservableProperty] private string? _statusMessage;
     [ObservableProperty] private AppSection _currentSection = AppSection.Today;
 
-    public bool ShowQuickActionBar => CurrentSection is not (AppSection.Settings or AppSection.About);
+    public bool ShowQuickActionBar => CurrentSection is not (AppSection.Settings or AppSection.About or AppSection.SyncAudit);
 
     partial void OnCurrentSectionChanged(AppSection value) =>
         OnPropertyChanged(nameof(ShowQuickActionBar));
@@ -123,9 +125,12 @@ public partial class MainViewModel : ObservableObject
     public ObservableCollection<TodayAttentionItem> WeekItems { get; } = [];
     public ObservableCollection<TodayAttentionItem> TodayPeriodItems { get; } = [];
 
-    // People & Merge Review
+    // Contacts & Merge Review
+    private List<Person> _allPeopleCache = [];
     [ObservableProperty] private string _peopleSearch = string.Empty;
+    [ObservableProperty] private ContactSearchMatchMode _peopleSearchMatchMode = ContactSearchMatchMode.Contains;
     [ObservableProperty] private string _peopleFilterMode = "All";
+    [ObservableProperty] private bool _areContactGroupsExpanded = true;
     [ObservableProperty] private Person? _selectedPerson;
     [ObservableProperty] private string _selectedPersonBirthdayText = string.Empty;
     [ObservableProperty] private string _importPreviewSummaryText = string.Empty;
@@ -137,15 +142,37 @@ public partial class MainViewModel : ObservableObject
     [ObservableProperty] private string _googleContactsFilterMode = "All";
     [ObservableProperty] private bool _isGoogleContactsSyncAvailable;
     [ObservableProperty] private string _googleContactsAccountEmail = string.Empty;
-    [ObservableProperty] private string _googleContactsButtonTooltip = "Conecte uma conta Google em Configurações e selecione-a como conta de contatos para habilitar.";
+    [ObservableProperty] private string _googleContactsButtonTooltip = "Conecte uma conta Google em Configurações e habilite Contatos.";
     [ObservableProperty] private int _googleContactsTotalCount;
     [ObservableProperty] private int _googleContactsSyncedCount;
     [ObservableProperty] private int _googleContactsUnsyncedCount;
     [ObservableProperty] private int _googleContactsConflictCount;
+    public IReadOnlyList<ContactSearchModeOption> ContactSearchModes { get; } =
+    [
+        new(ContactSearchMatchMode.Contains, "Qualquer parte"),
+        new(ContactSearchMatchMode.StartsWith, "Começa com"),
+        new(ContactSearchMatchMode.EndsWith, "Termina com")
+    ];
     public ObservableCollection<Person> PeopleList { get; } = [];
     public ObservableCollection<ImportCandidateEvaluation> PendingImportEvaluations { get; } = [];
     public ObservableCollection<GoogleContactSyncItem> GoogleContactSyncItems { get; } = [];
     public ObservableCollection<GoogleContactSyncItem> FilteredGoogleContactSyncItems { get; } = [];
+
+    // Sync & Audit (3-way Base vs Local vs Google Cloud)
+    [ObservableProperty] private int _syncAuditReadyCount;
+    [ObservableProperty] private int _syncAuditConflictCount;
+    [ObservableProperty] private int _syncAuditSyncedCount;
+    [ObservableProperty] private string _syncAuditBadge = string.Empty;
+    [ObservableProperty] private bool _hasSyncConflicts;
+    [ObservableProperty] private bool _hasGoogleAccountsConnected;
+    [ObservableProperty] private string? _syncBlockReason;
+    [ObservableProperty] private string _syncLastGlobalSummary = "Nenhuma conta Google conectada (modo 100% offline).";
+    [ObservableProperty] private string _syncAuditStateFilter = "Actionable";
+    [ObservableProperty] private string _syncAuditDomainFilter = "All";
+    [ObservableProperty] private SyncAuditEntry? _selectedSyncAuditEntry;
+    public ObservableCollection<SyncModulePublicSummary> SyncModuleSummaries { get; } = [];
+    public ObservableCollection<SyncAuditEntry> SyncAuditEntries { get; } = [];
+    public ObservableCollection<SyncAuditEntry> FilteredSyncAuditEntries { get; } = [];
 
     // Schedule & Tasks (Google Calendar style + Tasks Tab)
     [ObservableProperty] private bool _showTasksTabInSchedule;
@@ -215,6 +242,9 @@ public partial class MainViewModel : ObservableObject
     [ObservableProperty] private bool _isGoogleOAuthConfigured;
     [ObservableProperty] private bool _isGoogleOAuthPanelExpanded;
     [ObservableProperty] private string _googleOAuthStatusText = "Client ID pendente";
+    [ObservableProperty] private bool _connectGoogleScopeContacts = true;
+    [ObservableProperty] private bool _connectGoogleScopeCalendar = true;
+    [ObservableProperty] private bool _connectGoogleScopeTasks = true;
     public ObservableCollection<AlertItem> ActiveAlerts { get; } = [];
     public ObservableCollection<AlertHistoryEntry> AlertHistory { get; } = [];
     public ObservableCollection<AlertHistoryDisplayItem> AlertHistoryDisplay { get; } = [];
@@ -314,14 +344,24 @@ public partial class MainViewModel : ObservableObject
         TodayItems.Clear();
         WeekItems.Clear();
         TodayPeriodItems.Clear();
+        _allPeopleCache.Clear();
         PeopleList.Clear();
         FinanceGroups.Clear();
         FinanceDailyBars.Clear();
         NotesList.Clear();
         ActiveAlerts.Clear();
+        SyncModuleSummaries.Clear();
+        SyncAuditEntries.Clear();
+        FilteredSyncAuditEntries.Clear();
         ActiveAlertsCount = 0;
         ActiveAlertsBadge = string.Empty;
+        SyncAuditReadyCount = 0;
+        SyncAuditConflictCount = 0;
+        SyncAuditSyncedCount = 0;
+        SyncAuditBadge = string.Empty;
+        HasSyncConflicts = false;
         SelectedPerson = null;
+        SelectedSyncAuditEntry = null;
         SelectedNote = null;
         SelectedTask = null;
         SelectedEvent = null;
@@ -333,6 +373,22 @@ public partial class MainViewModel : ObservableObject
     partial void OnIncludeExpectedIncomesChanged(bool value)
     {
         ExpectedIncomesToggleLabel = value ? "Promessas: Incluídas" : "Promessas: Ocultas";
+    }
+
+    partial void OnPeopleSearchChanged(string value)
+    {
+        if (!IsLocked && _vaultSession.IsVaultOpened)
+        {
+            ApplyPeopleFilterFromCache();
+        }
+    }
+
+    partial void OnPeopleSearchMatchModeChanged(ContactSearchMatchMode value)
+    {
+        if (!IsLocked && _vaultSession.IsVaultOpened)
+        {
+            ApplyPeopleFilterFromCache();
+        }
     }
 
     partial void OnNotesSearchChanged(string value)
@@ -457,8 +513,33 @@ public partial class MainViewModel : ObservableObject
     {
         PeopleFilterMode = mode;
         SelectedPerson = null;
-        await LoadPeopleAsync();
+        if (_allPeopleCache.Count > 0)
+        {
+            ApplyPeopleFilterFromCache();
+        }
+        else
+        {
+            await LoadPeopleAsync();
+        }
     }
+
+    [RelayCommand]
+    public void ClearPeopleSearch() => PeopleSearch = string.Empty;
+
+    [RelayCommand]
+    public void SetPeopleSearchMatchMode(string mode)
+    {
+        if (Enum.TryParse<ContactSearchMatchMode>(mode, ignoreCase: true, out var parsed))
+        {
+            PeopleSearchMatchMode = parsed;
+        }
+    }
+
+    [RelayCommand]
+    public void ExpandAllContactGroups() => AreContactGroupsExpanded = true;
+
+    [RelayCommand]
+    public void CollapseAllContactGroups() => AreContactGroupsExpanded = false;
 
     [RelayCommand]
     public async Task SetNotesGroupFilterAsync(object? groupIdObj)
@@ -590,6 +671,14 @@ public partial class MainViewModel : ObservableObject
             case AppSection.Settings:
                 await LoadSettingsAsync();
                 break;
+            case AppSection.SyncAudit:
+                await LoadSyncAuditAsync();
+                break;
+        }
+
+        if (CurrentSection != AppSection.SyncAudit)
+        {
+            await RefreshSyncAuditIndicatorsAsync();
         }
     }
 
@@ -725,7 +814,7 @@ public partial class MainViewModel : ObservableObject
     public async Task LoadPeopleAsync()
     {
         using var db = _vaultSession.CreateDbContext();
-        var list = await db.People
+        _allPeopleCache = await db.People
             .Include(p => p.Phones)
             .Include(p => p.Emails)
             .Include(p => p.Addresses)
@@ -735,29 +824,39 @@ public partial class MainViewModel : ObservableObject
             .OrderBy(p => p.FullName)
             .ToListAsync();
 
+        ApplyPeopleFilterFromCache();
+        await RefreshGoogleContactsAvailabilityAsync(db);
+    }
+
+    private void ApplyPeopleFilterFromCache()
+    {
+        IEnumerable<Person> filtered = _allPeopleCache;
+
         if (!string.IsNullOrWhiteSpace(PeopleSearch))
         {
-            list = list.Where(p =>
-                p.FullName.Contains(PeopleSearch, StringComparison.OrdinalIgnoreCase) ||
-                (p.Nickname?.Contains(PeopleSearch, StringComparison.OrdinalIgnoreCase) ?? false)).ToList();
+            filtered = filtered.Where(p => PhoneNormalizer.MatchesContactSearch(p, PeopleSearch, PeopleSearchMatchMode));
         }
 
-        list = PeopleFilterMode switch
+        filtered = PeopleFilterMode switch
         {
-            "Birthdays" => list.Where(p => p.BirthdayDay.HasValue && p.BirthdayMonth.HasValue && !p.MuteBirthdays).ToList(),
-            "Muted" => list.Where(p => p.MuteBirthdays).ToList(),
-            _ => list
+            "Birthdays" => filtered.Where(p => p.BirthdayDay.HasValue && p.BirthdayMonth.HasValue && !p.MuteBirthdays),
+            "Muted" => filtered.Where(p => p.MuteBirthdays),
+            _ => filtered
         };
 
+        var list = filtered
+            .OrderBy(p => PhoneNormalizer.NormalizeNameForComparison(p.FullName))
+            .ThenBy(p => p.FullName)
+            .ToList();
+
         var prevId = SelectedPerson?.Id;
+        AreContactGroupsExpanded = true;
         PeopleList.Clear();
         foreach (var p in list) PeopleList.Add(p);
         if (prevId.HasValue)
         {
             SelectedPerson = PeopleList.FirstOrDefault(p => p.Id == prevId.Value);
         }
-
-        await RefreshGoogleContactsAvailabilityAsync(db);
     }
 
     private async Task RefreshGoogleContactsAvailabilityAsync(MeridianDesk.Infrastructure.Persistence.MeridianDeskDbContext? existingDb = null)
@@ -766,22 +865,22 @@ public partial class MainViewModel : ObservableObject
         try
         {
             var settings = await db.Settings.AsNoTracking().FirstOrDefaultAsync();
-            var accounts = await db.ConnectedAccounts.AsNoTracking().ToListAsync();
+            var accounts = await db.ConnectedAccounts.AsNoTracking().OrderBy(a => a.Email).ToListAsync();
             Settings = settings ?? Settings;
             ConnectedAccounts.Clear();
             foreach (var a in accounts) ConnectedAccounts.Add(a);
 
             var chosen = Settings.GoogleContactsAccountId.HasValue
-                ? accounts.FirstOrDefault(a => a.Id == Settings.GoogleContactsAccountId.Value)
-                : null;
+                ? accounts.FirstOrDefault(a => a.Id == Settings.GoogleContactsAccountId.Value && a.EnableContactsSync)
+                : accounts.FirstOrDefault(a => a.EnableContactsSync);
 
             IsGoogleContactsSyncAvailable = chosen is not null;
             GoogleContactsAccountEmail = chosen?.Email ?? string.Empty;
             GoogleContactsButtonTooltip = chosen is not null
-                ? $"Gerenciar sincronização de contatos com {chosen.Email}"
+                ? $"Auditoria e sincronização de contatos vinculada a {chosen.Email}"
                 : accounts.Count == 0
-                    ? "Conecte uma conta Google em Configurações e defina-a como conta de contatos."
-                    : "Escolha qual conta Google será usada para Contatos em Configurações.";
+                    ? "Conecte uma conta Google em Configurações e habilite o serviço Contatos."
+                    : "Habilite o serviço Contatos em uma conta Google em Configurações.";
         }
         finally
         {
@@ -1071,7 +1170,19 @@ public partial class MainViewModel : ObservableObject
         var selfItems = list.Where(s => s.IsActive && s.IsPaidBySelf).ToList();
         SubscriptionsSelfCount = selfItems.Count;
         SubscriptionsThirdPartyCount = list.Count(s => s.IsActive && !s.IsPaidBySelf);
-        SubscriptionsSelfTotalDisplay = DomainPrimitives.FormatBrl(selfItems.Sum(s => s.InformativeAmountCents));
+        SubscriptionsSelfTotalDisplay = DomainPrimitives.FormatBrl(selfItems.Sum(ComputeMonthlyEquivalentCents));
+    }
+
+    public static long ComputeMonthlyEquivalentCents(SubscriptionItem sub)
+    {
+        var interval = Math.Max(1, sub.PeriodInterval);
+        return sub.PeriodUnit switch
+        {
+            RecurrenceUnit.Days => (long)Math.Round(sub.InformativeAmountCents * (30.0 / interval), MidpointRounding.AwayFromZero),
+            RecurrenceUnit.Months => (long)Math.Round(sub.InformativeAmountCents / (double)interval, MidpointRounding.AwayFromZero),
+            RecurrenceUnit.Years => (long)Math.Round(sub.InformativeAmountCents / (12.0 * interval), MidpointRounding.AwayFromZero),
+            _ => sub.InformativeAmountCents
+        };
     }
 
     public async Task LoadNotesAsync()

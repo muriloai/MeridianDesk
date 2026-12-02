@@ -128,6 +128,7 @@ public partial class MainWindow : Window
         AlertsSection.Visibility = _vm.CurrentSection == AppSection.Alerts ? Visibility.Visible : Visibility.Collapsed;
         SettingsSection.Visibility = _vm.CurrentSection == AppSection.Settings ? Visibility.Visible : Visibility.Collapsed;
         AboutSection.Visibility = _vm.CurrentSection == AppSection.About ? Visibility.Visible : Visibility.Collapsed;
+        SyncAuditSection.Visibility = _vm.CurrentSection == AppSection.SyncAudit ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private async void OnUnlockClick(object sender, RoutedEventArgs e)
@@ -208,6 +209,7 @@ public partial class MainWindow : Window
     private async void OnNavSubscriptionsClick(object sender, RoutedEventArgs e) => await _vm.NavigateAsync(AppSection.Subscriptions);
     private async void OnNavNotesClick(object sender, RoutedEventArgs e) => await _vm.NavigateAsync(AppSection.Notes);
     private async void OnNavAlertsClick(object sender, RoutedEventArgs e) => await _vm.NavigateAsync(AppSection.Alerts);
+    private async void OnNavSyncAuditClick(object sender, RoutedEventArgs e) => await _vm.NavigateAsync(AppSection.SyncAudit);
     private async void OnNavSettingsClick(object sender, RoutedEventArgs e) => await _vm.NavigateAsync(AppSection.Settings);
     private async void OnNavAboutClick(object sender, RoutedEventArgs e) => await _vm.NavigateAsync(AppSection.About);
 
@@ -254,6 +256,31 @@ public partial class MainWindow : Window
     private async void OnQuickNewNoteNavClick(object sender, RoutedEventArgs e) => await _vm.OpenNewNoteModalAsync();
 
     private async void OnSearchPeopleClick(object sender, RoutedEventArgs e) => await _vm.LoadPeopleAsync();
+
+    private void OnToggleAllContactGroupsClick(object sender, RoutedEventArgs e)
+    {
+        _vm.AreContactGroupsExpanded = !_vm.AreContactGroupsExpanded;
+        SetAllGroupExpanders(PeopleListBox, _vm.AreContactGroupsExpanded);
+    }
+
+    private void OnExpandAllContactGroupsClick(object sender, RoutedEventArgs e) => SetAllGroupExpanders(PeopleListBox, true);
+
+    private void OnCollapseAllContactGroupsClick(object sender, RoutedEventArgs e) => SetAllGroupExpanders(PeopleListBox, false);
+
+    private static void SetAllGroupExpanders(DependencyObject? parent, bool expanded)
+    {
+        if (parent is null) return;
+        var count = System.Windows.Media.VisualTreeHelper.GetChildrenCount(parent);
+        for (var i = 0; i < count; i++)
+        {
+            var child = System.Windows.Media.VisualTreeHelper.GetChild(parent, i);
+            if (child is System.Windows.Controls.Expander exp)
+            {
+                exp.IsExpanded = expanded;
+            }
+            SetAllGroupExpanders(child, expanded);
+        }
+    }
 
     private async void OnImportMetaClick(object sender, RoutedEventArgs e)
     {

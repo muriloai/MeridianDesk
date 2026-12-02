@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text;
 using MeridianDesk.Core.Common;
+using MeridianDesk.Core.Sync;
 
 namespace MeridianDesk.Core.People;
 
@@ -61,7 +62,7 @@ public static class PhoneNormalizer
 
     public static string NormalizeNameForComparison(string name)
     {
-        var decomposed = name.Trim().ToLowerInvariant().Normalize(NormalizationForm.FormD);
+        var decomposed = (name ?? string.Empty).Trim().ToLowerInvariant().Normalize(NormalizationForm.FormD);
         var sb = new StringBuilder(decomposed.Length);
         foreach (var ch in decomposed)
         {
@@ -72,6 +73,84 @@ public static class PhoneNormalizer
             }
         }
         return string.Join(' ', sb.ToString().Split(' ', StringSplitOptions.RemoveEmptyEntries));
+    }
+
+    public static string GetInitialGroupLetter(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return "#";
+        }
+
+        var trimmed = value.Trim();
+        var firstCluster = trimmed[0].ToString().Normalize(NormalizationForm.FormD);
+        foreach (var ch in firstCluster)
+        {
+            if (CharUnicodeInfo.GetUnicodeCategory(ch) != UnicodeCategory.NonSpacingMark)
+            {
+                var upper = char.ToUpperInvariant(ch);
+                return upper is >= 'A' and <= 'Z' ? upper.ToString() : "#";
+            }
+        }
+
+        return "#";
+    }
+
+    public static bool MatchesContactSearch(
+        Person person,
+        string? rawQuery,
+        ContactSearchMatchMode mode = ContactSearchMatchMode.Contains)
+    {
+        if (string.IsNullOrWhiteSpace(rawQuery))
+        {
+            return true;
+        }
+
+        var normQuery = NormalizeNameForComparison(rawQuery);
+        if (string.IsNullOrWhiteSpace(normQuery))
+        {
+            return true;
+        }
+
+        var normName = NormalizeNameForComparison(person.FullName);
+        var normNick = NormalizeNameForComparison(person.Nickname ?? string.Empty);
+
+        return mode switch
+        {
+            ContactSearchMatchMode.StartsWith =>
+                normName.StartsWith(normQuery, StringComparison.Ordinal) ||
+                (normNick.Length > 0 && normNick.StartsWith(normQuery, StringComparison.Ordinal)),
+
+            ContactSearchMatchMode.EndsWith =>
+                normName.EndsWith(normQuery, StringComparison.Ordinal) ||
+                (normNick.Length > 0 && normNick.EndsWith(normQuery, StringComparison.Ordinal)),
+
+            _ => MatchesAllTermsAnywhere(person, normName, normNick, normQuery)
+        };
+    }
+
+    private static bool MatchesAllTermsAnywhere(
+        Person person,
+        string normName,
+        string normNick,
+        string normQuery)
+    {
+        var terms = normQuery.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        foreach (var term in terms)
+        {
+            var matched =
+                normName.Contains(term, StringComparison.Ordinal) ||
+                (normNick.Length > 0 && normNick.Contains(term, StringComparison.Ordinal)) ||
+                person.Emails.Any(e => NormalizeEmail(e.Email).Contains(term, StringComparison.Ordinal)) ||
+                person.Phones.Any(p => ExtractDigits(p.NormalizedE164 ?? p.RawNumber).Contains(term, StringComparison.Ordinal));
+
+            if (!matched)
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     public static Result<Uri> TryBuildWhatsAppUri(PersonPhone phone)

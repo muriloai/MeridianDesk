@@ -1,8 +1,39 @@
 using CommunityToolkit.Mvvm.ComponentModel;
 using MeridianDesk.Core.Alerts;
+using MeridianDesk.Core.Finance;
 using MeridianDesk.Core.Schedule;
+using MeridianDesk.Core.Sync;
 
 namespace MeridianDesk.App.ViewModels;
+
+public sealed record ContactSearchModeOption(ContactSearchMatchMode Mode, string Label);
+
+public sealed record SubscriptionBillingOption(
+    string Key,
+    string Label,
+    RecurrenceUnit Unit,
+    int Interval,
+    bool IsCustom = false);
+
+public sealed record RecurrenceUnitOption(RecurrenceUnit Unit, string Label);
+
+public sealed partial class PersonEmailDraft : ObservableObject
+{
+    [ObservableProperty] private string _label = "Pessoal";
+    [ObservableProperty] private string _email = string.Empty;
+}
+
+public sealed partial class PersonAddressDraft : ObservableObject
+{
+    [ObservableProperty] private string _label = "Casa";
+    [ObservableProperty] private string _addressText = string.Empty;
+}
+
+public sealed partial class PersonSocialProfileDraft : ObservableObject
+{
+    [ObservableProperty] private string _platform = "Instagram";
+    [ObservableProperty] private string _handleOrUrl = string.Empty;
+}
 
 public sealed record AlertHistoryDisplayItem(
     Guid HistoryEntryId,

@@ -202,7 +202,7 @@
         <!-- ============================================================== -->
         <Grid x:Name="WorkspaceGrid" Style="{StaticResource BlurWhenModalStyle}">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="240" />
+                <ColumnDefinition Width="268" />
                 <ColumnDefinition Width="*" />
             </Grid.ColumnDefinitions>
 
@@ -249,7 +249,7 @@
                                     Click="OnNavAlertsClick" />
 
                             <TextBlock Text="ROTINA" Style="{StaticResource NavCategoryHeaderStyle}" />
-                            <Button Content="Pessoas"
+                            <Button Content="Contatos"
                                     Style="{StaticResource NavButtonStyle}"
                                     conv:NavAssist.IconData="{StaticResource GeomPeople}"
                                     conv:NavAssist.IsActive="{Binding CurrentSection, Converter={StaticResource SectionActiveConv}, ConverterParameter=People}"
@@ -277,7 +277,13 @@
                                     conv:NavAssist.IsActive="{Binding CurrentSection, Converter={StaticResource SectionActiveConv}, ConverterParameter=Subscriptions}"
                                     Click="OnNavSubscriptionsClick" />
 
-                            <TextBlock Text="SISTEMA" Style="{StaticResource NavCategoryHeaderStyle}" />
+                            <TextBlock Text="NUVEM E SISTEMA" Style="{StaticResource NavCategoryHeaderStyle}" />
+                            <Button Content="Sincronização e Auditoria"
+                                    Style="{StaticResource NavButtonStyle}"
+                                    conv:NavAssist.IconData="{StaticResource GeomSync}"
+                                    conv:NavAssist.BadgeText="{Binding SyncAuditBadge}"
+                                    conv:NavAssist.IsActive="{Binding CurrentSection, Converter={StaticResource SectionActiveConv}, ConverterParameter=SyncAudit}"
+                                    Click="OnNavSyncAuditClick" />
                             <Button Content="Configurações"
                                     Style="{StaticResource NavButtonStyle}"
                                     conv:NavAssist.IconData="{StaticResource GeomSettings}"
@@ -357,71 +363,52 @@
                     <Grid x:Name="TodaySection">
                         <Grid.RowDefinitions>
                             <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
                             <RowDefinition Height="*" />
                         </Grid.RowDefinitions>
 
-                        <DockPanel Grid.Row="0" Margin="0,0,0,14">
-                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-                                <Border Background="{DynamicResource SurfaceMutedBrush}"
-                                        BorderBrush="{DynamicResource BorderBrushLight}"
-                                        BorderThickness="1"
-                                        CornerRadius="8"
-                                        Padding="3"
-                                        Margin="0,0,10,0"
-                                        Visibility="{Binding ShowPeriodOverviewTab, Converter={StaticResource InverseBoolToVis}}">
-                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                        <Button Style="{StaticResource SegmentedTabButtonStyle}"
-                                                Padding="8,5"
-                                                Command="{Binding PreviousDashboardDayCommand}"
-                                                IsEnabled="{Binding CanNavigateDashboardPrev}"
-                                                ToolTip="Dia anterior">
-                                            <Viewbox Width="14" Height="14">
-                                                <Path Data="{StaticResource GeomChevronLeft}" Width="24" Height="24" Stroke="{DynamicResource PlatformDarkBlueBrush}" StrokeThickness="2.2" />
-                                            </Viewbox>
-                                        </Button>
-                                        <TextBlock Text="{Binding FocusedDashboardDateLabel}"
-                                                   FontSize="12.5"
-                                                   FontWeight="SemiBold"
-                                                   Foreground="{DynamicResource PlatformDarkBlueBrush}"
-                                                   VerticalAlignment="Center"
-                                                   Margin="8,0,8,0" />
-                                        <Button Style="{StaticResource SegmentedTabButtonStyle}"
-                                                Padding="8,5"
-                                                Command="{Binding NextDashboardDayCommand}"
-                                                IsEnabled="{Binding CanNavigateDashboardNext}"
-                                                ToolTip="Próximo dia">
-                                            <Viewbox Width="14" Height="14">
-                                                <Path Data="{StaticResource GeomChevronRight}" Width="24" Height="24" Stroke="{DynamicResource PlatformDarkBlueBrush}" StrokeThickness="2.2" />
-                                            </Viewbox>
-                                        </Button>
-                                        <Button Content="Hoje"
-                                                Style="{StaticResource SegmentedTabButtonStyle}"
-                                                Padding="10,5"
-                                                Margin="4,0,0,0"
-                                                Visibility="{Binding IsDashboardOnToday, Converter={StaticResource InverseBoolToVis}}"
-                                                Command="{Binding ResetDashboardDayToTodayCommand}" />
-                                    </StackPanel>
-                                </Border>
-
-                                <!-- Abas: Do dia | Período (7 / 15 / 30 dias) -->
-                                <Border Background="{DynamicResource SurfaceMutedBrush}"
-                                        BorderBrush="{DynamicResource BorderBrushLight}"
-                                        BorderThickness="1"
-                                        CornerRadius="8"
-                                        Padding="3"
-                                        VerticalAlignment="Center">
-                                    <StackPanel Orientation="Horizontal">
-                                        <Button Content="Do dia"
-                                                Style="{StaticResource SegmentedTabButtonStyle}"
-                                                conv:NavAssist.IsActive="{Binding ShowPeriodOverviewTab, Converter={StaticResource InverseBoolConv}}"
-                                                Command="{Binding ShowDashboardDayTabCommand}" />
-                                        <Button Content="{Binding DashboardPeriodTabLabel}"
-                                                Style="{StaticResource SegmentedTabButtonStyle}"
-                                                conv:NavAssist.IsActive="{Binding ShowPeriodOverviewTab}"
-                                                Command="{Binding ShowDashboardPeriodTabCommand}" />
-                                    </StackPanel>
-                                </Border>
-                            </StackPanel>
+                        <DockPanel Grid.Row="0" Margin="0,0,0,10">
+                            <Border DockPanel.Dock="Right"
+                                    Background="{DynamicResource SurfaceMutedBrush}"
+                                    BorderBrush="{DynamicResource BorderBrushLight}"
+                                    BorderThickness="1"
+                                    CornerRadius="8"
+                                    Padding="3"
+                                    VerticalAlignment="Center"
+                                    Visibility="{Binding ShowPeriodOverviewTab, Converter={StaticResource InverseBoolToVis}}">
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Button Style="{StaticResource SegmentedTabButtonStyle}"
+                                            Padding="8,5"
+                                            Command="{Binding PreviousDashboardDayCommand}"
+                                            IsEnabled="{Binding CanNavigateDashboardPrev}"
+                                            ToolTip="Dia anterior">
+                                        <Viewbox Width="14" Height="14">
+                                            <Path Data="{StaticResource GeomChevronLeft}" Width="24" Height="24" Stroke="{DynamicResource PlatformDarkBlueBrush}" StrokeThickness="2.2" />
+                                        </Viewbox>
+                                    </Button>
+                                    <TextBlock Text="{Binding FocusedDashboardDateLabel}"
+                                               FontSize="12.5"
+                                               FontWeight="SemiBold"
+                                               Foreground="{DynamicResource PlatformDarkBlueBrush}"
+                                               VerticalAlignment="Center"
+                                               Margin="8,0,8,0" />
+                                    <Button Style="{StaticResource SegmentedTabButtonStyle}"
+                                            Padding="8,5"
+                                            Command="{Binding NextDashboardDayCommand}"
+                                            IsEnabled="{Binding CanNavigateDashboardNext}"
+                                            ToolTip="Próximo dia">
+                                        <Viewbox Width="14" Height="14">
+                                            <Path Data="{StaticResource GeomChevronRight}" Width="24" Height="24" Stroke="{DynamicResource PlatformDarkBlueBrush}" StrokeThickness="2.2" />
+                                        </Viewbox>
+                                    </Button>
+                                    <Button Content="Hoje"
+                                            Style="{StaticResource SegmentedTabButtonStyle}"
+                                            Padding="10,5"
+                                            Margin="4,0,0,0"
+                                            Visibility="{Binding IsDashboardOnToday, Converter={StaticResource InverseBoolToVis}}"
+                                            Command="{Binding ResetDashboardDayToTodayCommand}" />
+                                </StackPanel>
+                            </Border>
 
                             <StackPanel>
                                 <TextBlock Text="Hoje" Style="{StaticResource PageTitleStyle}" />
@@ -429,7 +416,21 @@
                             </StackPanel>
                         </DockPanel>
 
-                        <ScrollViewer x:Name="TodayScrollViewer" Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                        <!-- Barra de abas abaixo do título (alinhada à esquerda, abraçando o conteúdo) -->
+                        <Border Grid.Row="1" BorderBrush="{DynamicResource BorderBrushLight}" BorderThickness="0,0,0,1" Margin="0,0,0,14">
+                            <StackPanel Orientation="Horizontal">
+                                <Button Content="Do dia"
+                                        Style="{StaticResource UnderlineTabButtonStyle}"
+                                        conv:NavAssist.IsActive="{Binding ShowPeriodOverviewTab, Converter={StaticResource InverseBoolConv}}"
+                                        Command="{Binding ShowDashboardDayTabCommand}" />
+                                <Button Content="{Binding DashboardPeriodTabLabel}"
+                                        Style="{StaticResource UnderlineTabButtonStyle}"
+                                        conv:NavAssist.IsActive="{Binding ShowPeriodOverviewTab}"
+                                        Command="{Binding ShowDashboardPeriodTabCommand}" />
+                            </StackPanel>
+                        </Border>
+
+                        <ScrollViewer x:Name="TodayScrollViewer" Grid.Row="2" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                             <StackPanel>
                                 <!-- KPIs Clicáveis -->
                                 <UniformGrid Columns="4" Margin="0,0,0,14">
@@ -459,7 +460,7 @@
                                         </DockPanel>
                                     </Button>
 
-                                    <Button Style="{StaticResource MetricCardButtonStyle}" Margin="6,0,6,0" Command="{Binding OpenTodayBirthdaysShortcutCommand}" ToolTip="Abrir aniversários em Pessoas">
+                                    <Button Style="{StaticResource MetricCardButtonStyle}" Margin="6,0,6,0" Command="{Binding OpenTodayBirthdaysShortcutCommand}" ToolTip="Abrir aniversários em Contatos">
                                         <DockPanel>
                                             <Viewbox DockPanel.Dock="Right" Width="14" Height="14" VerticalAlignment="Top">
                                                 <Path Data="{StaticResource GeomChevronRight}" Width="24" Height="24" Stroke="{DynamicResource TextMutedBrush}" StrokeThickness="2" />
@@ -467,7 +468,7 @@
                                             <StackPanel>
                                                 <TextBlock Text="ANIVERSÁRIOS" FontSize="10.5" FontWeight="Bold" Foreground="{DynamicResource TextMutedBrush}" />
                                                 <TextBlock Text="{Binding TodayPeriodBirthdays.Count}" FontSize="22" FontWeight="Bold" Foreground="{DynamicResource SuccessBrush}" Margin="0,4,0,0" />
-                                                <TextBlock Text="Abrir em Pessoas" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" />
+                                                <TextBlock Text="Abrir em Contatos" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" />
                                             </StackPanel>
                                         </DockPanel>
                                     </Button>
@@ -762,81 +763,107 @@
                     </Grid>
 
                     <!-- ================================================== -->
-                    <!-- 2. PESSOAS + GERENCIAMENTO GOOGLE CONTATOS         -->
+                    <!-- 2. CONTATOS (PESSOAS, EMPRESAS E VÍNCULOS LOCAIS)  -->
                     <!-- ================================================== -->
                     <Grid x:Name="PeopleSection" Visibility="Collapsed">
-                        <!-- Subtela A: Lista e Ficha de Pessoas -->
-                        <Grid Visibility="{Binding IsManagingGoogleContacts, Converter={StaticResource InverseBoolToVis}}">
+                        <Grid>
                             <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
                                 <RowDefinition Height="Auto" />
                                 <RowDefinition Height="Auto" />
                                 <RowDefinition Height="Auto" />
                                 <RowDefinition Height="*" />
                             </Grid.RowDefinitions>
 
-                            <DockPanel Grid.Row="0" Margin="0,0,0,14">
+                            <DockPanel Grid.Row="0" Margin="0,0,0,10">
                                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-                                    <Border Background="{DynamicResource SurfaceMutedBrush}"
-                                            BorderBrush="{DynamicResource BorderBrushLight}"
-                                            BorderThickness="1"
-                                            CornerRadius="8"
-                                            Padding="3"
-                                            Margin="0,0,10,0"
-                                            VerticalAlignment="Center">
-                                        <StackPanel Orientation="Horizontal">
-                                            <Button Content="Todos"
-                                                    Style="{StaticResource SegmentedTabButtonStyle}"
-                                                    conv:NavAssist.IsActive="{Binding PeopleFilterMode, Converter={StaticResource FilterMatchesConv}, ConverterParameter=All}"
-                                                    Command="{Binding SetPeopleFilterCommand}"
-                                                    CommandParameter="All" />
-                                            <Button Content="Aniversários"
-                                                    Style="{StaticResource SegmentedTabButtonStyle}"
-                                                    conv:NavAssist.IsActive="{Binding PeopleFilterMode, Converter={StaticResource FilterMatchesConv}, ConverterParameter=Birthdays}"
-                                                    Command="{Binding SetPeopleFilterCommand}"
-                                                    CommandParameter="Birthdays" />
-                                            <Button Content="Aniv. silenciados"
-                                                    ToolTip="Contatos com alertas de aniversário silenciados"
-                                                    Style="{StaticResource SegmentedTabButtonStyle}"
-                                                    conv:NavAssist.IsActive="{Binding PeopleFilterMode, Converter={StaticResource FilterMatchesConv}, ConverterParameter=Muted}"
-                                                    Command="{Binding SetPeopleFilterCommand}"
-                                                    CommandParameter="Muted" />
-                                        </StackPanel>
-                                    </Border>
-                                    <Button Style="{StaticResource SecondaryButtonStyle}"
-                                            Margin="0,0,8,0"
-                                            IsEnabled="{Binding IsGoogleContactsSyncAvailable}"
-                                            ToolTip="{Binding GoogleContactsButtonTooltip}"
-                                            Command="{Binding OpenGoogleContactsManagerCommand}">
-                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                            <Viewbox Width="13" Height="13" Margin="0,0,6,0">
-                                                <Path Data="{StaticResource GeomSync}" Width="24" Height="24" Stroke="{DynamicResource PlatformDarkBlueBrush}" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" />
-                                            </Viewbox>
-                                            <TextBlock Text="Google Contatos" VerticalAlignment="Center" />
-                                        </StackPanel>
-                                    </Button>
                                     <Button Content="Importar Meta" Style="{StaticResource SecondaryButtonStyle}" Click="OnImportMetaClick" Margin="0,0,8,0" ToolTip="Importar arquivo JSON ou ZIP exportado da Meta" />
                                     <Button Content="+ Novo contato" Style="{StaticResource PrimaryButtonStyle}" Command="{Binding OpenNewPersonModalCommand}" />
                                 </StackPanel>
 
-                                <TextBlock Text="Pessoas" Style="{StaticResource PageTitleStyle}" Margin="0" VerticalAlignment="Center" />
+                                <StackPanel VerticalAlignment="Center">
+                                    <TextBlock Text="Contatos" Style="{StaticResource PageTitleStyle}" Margin="0" />
+                                    <TextBlock Text="Pessoas, empresas e organizações no cofre local" FontSize="12" Foreground="{DynamicResource TextMutedBrush}" />
+                                </StackPanel>
                             </DockPanel>
 
-                            <Border Grid.Row="1" Style="{StaticResource CardBorderStyle}" Padding="12,10" Margin="0,0,0,12">
+                            <!-- Barra de abas abaixo do título (alinhada à esquerda, abraçando os dados abaixo) -->
+                            <Border Grid.Row="1" BorderBrush="{DynamicResource BorderBrushLight}" BorderThickness="0,0,0,1" Margin="0,0,0,12">
+                                <StackPanel Orientation="Horizontal">
+                                    <Button Content="Todos"
+                                            Style="{StaticResource UnderlineTabButtonStyle}"
+                                            conv:NavAssist.IsActive="{Binding PeopleFilterMode, Converter={StaticResource FilterMatchesConv}, ConverterParameter=All}"
+                                            Command="{Binding SetPeopleFilterCommand}"
+                                            CommandParameter="All" />
+                                    <Button Content="Aniversários"
+                                            Style="{StaticResource UnderlineTabButtonStyle}"
+                                            conv:NavAssist.IsActive="{Binding PeopleFilterMode, Converter={StaticResource FilterMatchesConv}, ConverterParameter=Birthdays}"
+                                            Command="{Binding SetPeopleFilterCommand}"
+                                            CommandParameter="Birthdays" />
+                                    <Button Content="Silenciados"
+                                            ToolTip="Contatos com alertas de aniversário silenciados"
+                                            Style="{StaticResource UnderlineTabButtonStyle}"
+                                            conv:NavAssist.IsActive="{Binding PeopleFilterMode, Converter={StaticResource FilterMatchesConv}, ConverterParameter=Muted}"
+                                            Command="{Binding SetPeopleFilterCommand}"
+                                            CommandParameter="Muted" />
+                                </StackPanel>
+                            </Border>
+
+                            <Border Grid.Row="2" Style="{StaticResource CardBorderStyle}" Padding="12,10" Margin="0,0,0,12">
                                 <Grid>
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
                                     <TextBox Grid.Column="0"
                                              x:Name="PeopleSearchBox"
+                                             MaxLength="80"
                                              Text="{Binding PeopleSearch, UpdateSourceTrigger=PropertyChanged}"
-                                             conv:InputAssist.Placeholder="Pesquisar por nome ou apelido..."
-                                             Margin="0,0,10,0" />
-                                    <Button Grid.Column="1" Content="Pesquisar" Style="{StaticResource SecondaryButtonStyle}" Click="OnSearchPeopleClick" />
+                                             conv:InputAssist.Placeholder="Filtrar automaticamente por nome, empresa ou apelido (até 80 caracteres)..."
+                                             Margin="0,0,8,0" />
+                                    <Button Grid.Column="1"
+                                            Content="Limpar"
+                                            Style="{StaticResource SmallIconActionButtonStyle}"
+                                            Margin="0,0,10,0"
+                                            Visibility="{Binding PeopleSearch, Converter={StaticResource NotNullToVis}}"
+                                            Command="{Binding ClearPeopleSearchCommand}" />
+                                    <Border Grid.Column="2"
+                                            Background="{DynamicResource SurfaceMutedBrush}"
+                                            BorderBrush="{DynamicResource BorderBrushLight}"
+                                            BorderThickness="1"
+                                            CornerRadius="8"
+                                            Padding="3"
+                                            VerticalAlignment="Center"
+                                            ToolTip="Modo de busca pelos termos digitados">
+                                        <StackPanel Orientation="Horizontal">
+                                            <Button Content="Qualquer parte"
+                                                    Style="{StaticResource SegmentedTabButtonStyle}"
+                                                    Padding="10,4"
+                                                    FontSize="11.5"
+                                                    conv:NavAssist.IsActive="{Binding PeopleSearchMatchMode, Converter={StaticResource FilterMatchesConv}, ConverterParameter=Contains}"
+                                                    Command="{Binding SetPeopleSearchMatchModeCommand}"
+                                                    CommandParameter="Contains" />
+                                            <Button Content="Começa com"
+                                                    Style="{StaticResource SegmentedTabButtonStyle}"
+                                                    Padding="10,4"
+                                                    FontSize="11.5"
+                                                    conv:NavAssist.IsActive="{Binding PeopleSearchMatchMode, Converter={StaticResource FilterMatchesConv}, ConverterParameter=StartsWith}"
+                                                    Command="{Binding SetPeopleSearchMatchModeCommand}"
+                                                    CommandParameter="StartsWith" />
+                                            <Button Content="Termina com"
+                                                    Style="{StaticResource SegmentedTabButtonStyle}"
+                                                    Padding="10,4"
+                                                    FontSize="11.5"
+                                                    conv:NavAssist.IsActive="{Binding PeopleSearchMatchMode, Converter={StaticResource FilterMatchesConv}, ConverterParameter=EndsWith}"
+                                                    Command="{Binding SetPeopleSearchMatchModeCommand}"
+                                                    CommandParameter="EndsWith" />
+                                        </StackPanel>
+                                    </Border>
                                 </Grid>
                             </Border>
 
-                            <Border Grid.Row="2"
+                            <Border Grid.Row="3"
                                     Style="{StaticResource CardBorderStyle}"
                                     Background="{DynamicResource PrimarySubtleBrush}"
                                     BorderBrush="{DynamicResource PrimaryBorderBrush}"
@@ -868,53 +895,115 @@
                                 </Grid>
                             </Border>
 
-                            <Grid Grid.Row="3">
+                            <Grid Grid.Row="4">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="340" />
                                     <ColumnDefinition Width="14" />
                                     <ColumnDefinition Width="*" />
                                 </Grid.ColumnDefinitions>
 
-                                <!-- Lista de Contatos -->
-                                <Grid Grid.Column="0">
-                                    <ListBox ItemsSource="{Binding Source={StaticResource GroupedPeopleView}}"
-                                             SelectedItem="{Binding SelectedPerson}"
-                                             IsSynchronizedWithCurrentItem="False">
-                                        <ListBox.GroupStyle>
-                                            <GroupStyle ContainerStyle="{StaticResource CorporateGroupHeaderStyle}" />
-                                        </ListBox.GroupStyle>
-                                        <ListBox.ItemTemplate>
-                                            <DataTemplate>
-                                                <Grid>
-                                                    <Grid.ColumnDefinitions>
-                                                        <ColumnDefinition Width="Auto" />
-                                                        <ColumnDefinition Width="*" />
-                                                        <ColumnDefinition Width="Auto" />
-                                                    </Grid.ColumnDefinitions>
-                                                    <Border Grid.Column="0" Width="34" Height="34" CornerRadius="17" Background="{DynamicResource PrimarySubtleBrush}" BorderBrush="{DynamicResource PrimaryBorderBrush}" BorderThickness="1" Margin="0,0,10,0">
-                                                        <TextBlock Text="{Binding FullName, Converter={StaticResource InitialsConv}}" FontWeight="Bold" FontSize="12" Foreground="{DynamicResource PrimaryBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                                                    </Border>
-                                                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                                                        <TextBlock Text="{Binding FullName}" FontWeight="SemiBold" FontSize="13" Foreground="{DynamicResource TextPrimaryBrush}" TextTrimming="CharacterEllipsis" />
-                                                        <TextBlock Text="{Binding Converter={StaticResource PersonSummaryConv}}" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" TextTrimming="CharacterEllipsis" />
-                                                    </StackPanel>
-                                                    <Border Grid.Column="2" Background="{DynamicResource WarningBgBrush}" BorderBrush="{DynamicResource WarningBorderBrush}" BorderThickness="1" CornerRadius="4" Padding="6,2" VerticalAlignment="Center" Margin="6,0,0,0"
-                                                            Visibility="{Binding MuteBirthdays, Converter={StaticResource BoolToVis}}">
-                                                        <TextBlock Text="Aniv. silenciado" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource WarningTextBrush}" />
-                                                    </Border>
-                                                </Grid>
-                                            </DataTemplate>
-                                        </ListBox.ItemTemplate>
-                                    </ListBox>
+                                <!-- Lista de Contatos com Barra Superior (Contador + Toggle Expandir/Recolher) -->
+                                <Border Grid.Column="0"
+                                        Background="{DynamicResource SurfaceBrush}"
+                                        BorderBrush="{DynamicResource BorderBrushLight}"
+                                        BorderThickness="1"
+                                        CornerRadius="8">
+                                    <Grid>
+                                        <Grid.RowDefinitions>
+                                            <RowDefinition Height="Auto" />
+                                            <RowDefinition Height="*" />
+                                        </Grid.RowDefinitions>
 
-                                    <TextBlock Text="Nenhum contato encontrado."
-                                               FontSize="12"
-                                               Foreground="{DynamicResource TextMutedBrush}"
-                                               HorizontalAlignment="Center"
-                                               VerticalAlignment="Center"
-                                               IsHitTestVisible="False"
-                                               Visibility="{Binding PeopleList.Count, Converter={StaticResource EmptyCountToVis}}" />
-                                </Grid>
+                                        <Border Grid.Row="0"
+                                                Background="{DynamicResource SurfaceSubtleBrush}"
+                                                BorderBrush="{DynamicResource BorderBrushLight}"
+                                                BorderThickness="0,0,0,1"
+                                                CornerRadius="7,7,0,0"
+                                                Padding="12,7">
+                                            <DockPanel>
+                                                <Button DockPanel.Dock="Right"
+                                                        Width="28"
+                                                        Height="28"
+                                                        Padding="5"
+                                                        Click="OnToggleAllContactGroupsClick">
+                                                    <Button.Style>
+                                                        <Style TargetType="Button" BasedOn="{StaticResource IconOnlyButtonStyle}">
+                                                            <Setter Property="ToolTip" Value="Recolher todos os grupos" />
+                                                            <Style.Triggers>
+                                                                <DataTrigger Binding="{Binding AreContactGroupsExpanded}" Value="False">
+                                                                    <Setter Property="ToolTip" Value="Expandir todos os grupos" />
+                                                                </DataTrigger>
+                                                            </Style.Triggers>
+                                                        </Style>
+                                                    </Button.Style>
+                                                    <Viewbox Width="13" Height="13">
+                                                        <Path Width="24" Height="24" Stroke="{DynamicResource PlatformDarkBlueBrush}" StrokeThickness="2.1" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round">
+                                                            <Path.Style>
+                                                                <Style TargetType="Path">
+                                                                    <Setter Property="Data" Value="{StaticResource GeomCollapseAll}" />
+                                                                    <Style.Triggers>
+                                                                        <DataTrigger Binding="{Binding AreContactGroupsExpanded}" Value="False">
+                                                                            <Setter Property="Data" Value="{StaticResource GeomExpandAll}" />
+                                                                        </DataTrigger>
+                                                                    </Style.Triggers>
+                                                                </Style>
+                                                            </Path.Style>
+                                                        </Path>
+                                                    </Viewbox>
+                                                </Button>
+
+                                                <TextBlock Text="{Binding PeopleList.Count, StringFormat={}{0} contato(s)}"
+                                                           FontSize="11.5"
+                                                           FontWeight="SemiBold"
+                                                           Foreground="{DynamicResource TextSecondaryBrush}"
+                                                           VerticalAlignment="Center" />
+                                            </DockPanel>
+                                        </Border>
+
+                                        <ListBox Grid.Row="1"
+                                                 x:Name="PeopleListBox"
+                                                 BorderThickness="0"
+                                                 Background="Transparent"
+                                                 ItemsSource="{Binding Source={StaticResource GroupedPeopleView}}"
+                                                 SelectedItem="{Binding SelectedPerson}"
+                                                 IsSynchronizedWithCurrentItem="False">
+                                            <ListBox.GroupStyle>
+                                                <GroupStyle ContainerStyle="{StaticResource CollapsibleGroupHeaderStyle}" />
+                                            </ListBox.GroupStyle>
+                                            <ListBox.ItemTemplate>
+                                                <DataTemplate>
+                                                    <Grid>
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="Auto" />
+                                                            <ColumnDefinition Width="*" />
+                                                            <ColumnDefinition Width="Auto" />
+                                                        </Grid.ColumnDefinitions>
+                                                        <Border Grid.Column="0" Width="34" Height="34" CornerRadius="17" Background="{DynamicResource PrimarySubtleBrush}" BorderBrush="{DynamicResource PrimaryBorderBrush}" BorderThickness="1" Margin="0,0,10,0">
+                                                            <TextBlock Text="{Binding FullName, Converter={StaticResource InitialsConv}}" FontWeight="Bold" FontSize="12" Foreground="{DynamicResource PrimaryBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                        </Border>
+                                                        <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                                            <TextBlock Text="{Binding FullName}" FontWeight="SemiBold" FontSize="13" Foreground="{DynamicResource TextPrimaryBrush}" TextTrimming="CharacterEllipsis" />
+                                                            <TextBlock Text="{Binding Converter={StaticResource PersonSummaryConv}}" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" TextTrimming="CharacterEllipsis" />
+                                                        </StackPanel>
+                                                        <Border Grid.Column="2" Background="{DynamicResource WarningBgBrush}" BorderBrush="{DynamicResource WarningBorderBrush}" BorderThickness="1" CornerRadius="4" Padding="6,2" VerticalAlignment="Center" Margin="6,0,0,0"
+                                                                Visibility="{Binding MuteBirthdays, Converter={StaticResource BoolToVis}}">
+                                                            <TextBlock Text="Silenciado" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource WarningTextBrush}" />
+                                                        </Border>
+                                                    </Grid>
+                                                </DataTemplate>
+                                            </ListBox.ItemTemplate>
+                                        </ListBox>
+
+                                        <TextBlock Grid.Row="1"
+                                                   Text="Nenhum contato encontrado."
+                                                   FontSize="12"
+                                                   Foreground="{DynamicResource TextMutedBrush}"
+                                                   HorizontalAlignment="Center"
+                                                   VerticalAlignment="Center"
+                                                   IsHitTestVisible="False"
+                                                   Visibility="{Binding PeopleList.Count, Converter={StaticResource EmptyCountToVis}}" />
+                                    </Grid>
+                                </Border>
 
                                 <!-- Aviso claro quando nenhum contato está selecionado -->
                                 <Border Grid.Column="2"
@@ -963,7 +1052,7 @@
                                                             Click="OnToggleMutePersonClick"
                                                             Margin="0,0,6,0" />
                                                     <Button Style="{StaticResource IconOnlyButtonStyle}"
-                                                            ToolTip="Editar contato (telefones, e-mail, aniversário)"
+                                                            ToolTip="Editar todos os dados do contato"
                                                             Command="{Binding OpenEditPersonModalCommand}"
                                                             CommandParameter="{Binding SelectedPerson}"
                                                             Margin="0,0,6,0">
@@ -989,12 +1078,76 @@
                                                     </Button>
                                                 </StackPanel>
                                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,10,0">
-                                                    <Border Width="44" Height="44" CornerRadius="22" Background="{DynamicResource PrimaryBrush}" Margin="0,0,12,0">
+                                                    <Border Width="44" Height="44" CornerRadius="22" Background="{DynamicResource PrimaryBrush}" Margin="0,0,12,0" VerticalAlignment="Center">
                                                         <TextBlock Text="{Binding SelectedPerson.FullName, Converter={StaticResource InitialsConv}}" FontWeight="Bold" FontSize="15" Foreground="#FFFFFF" HorizontalAlignment="Center" VerticalAlignment="Center" />
                                                     </Border>
                                                     <StackPanel VerticalAlignment="Center">
                                                         <TextBlock Text="{Binding SelectedPerson.FullName}" FontSize="16" FontWeight="Bold" Foreground="{DynamicResource PlatformDarkBlueBrush}" TextTrimming="CharacterEllipsis" />
                                                         <TextBlock Text="{Binding SelectedPerson, Converter={StaticResource PersonSummaryConv}}" FontSize="12" Foreground="{DynamicResource TextMutedBrush}" TextTrimming="CharacterEllipsis" />
+
+                                                        <!-- Camada de Origem & Status na apresentação do contato -->
+                                                        <WrapPanel Margin="0,6,0,0">
+                                                            <ItemsControl ItemsSource="{Binding SelectedPerson.Provenances}"
+                                                                          Visibility="{Binding SelectedPerson.Provenances.Count, Converter={StaticResource NonEmptyCountToVis}}">
+                                                                <ItemsControl.ItemsPanel>
+                                                                    <ItemsPanelTemplate>
+                                                                        <WrapPanel />
+                                                                    </ItemsPanelTemplate>
+                                                                </ItemsControl.ItemsPanel>
+                                                                <ItemsControl.ItemTemplate>
+                                                                    <DataTemplate>
+                                                                        <Border Background="{Binding SyncState, Converter={StaticResource ContactSyncStateBgBrushConv}}"
+                                                                                BorderBrush="{Binding SyncState, Converter={StaticResource ContactSyncStateBrushConv}}"
+                                                                                BorderThickness="1"
+                                                                                CornerRadius="5"
+                                                                                Padding="7,2"
+                                                                                Margin="0,0,6,2"
+                                                                                ToolTip="{Binding ExternalAccountId, StringFormat=Conta: {0}}">
+                                                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                                                <Viewbox Width="11" Height="11" Margin="0,0,5,0" VerticalAlignment="Center">
+                                                                                    <Path Data="{StaticResource GeomGlobe}" Width="24" Height="24" Stroke="{Binding SyncState, Converter={StaticResource ContactSyncStateBrushConv}}" StrokeThickness="2.1" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                                                                                </Viewbox>
+                                                                                <TextBlock Text="{Binding SourceKind, Converter={StaticResource ContactSourceLabelConv}}"
+                                                                                           FontSize="10.5"
+                                                                                           FontWeight="SemiBold"
+                                                                                           Foreground="{DynamicResource PlatformDarkBlueBrush}"
+                                                                                           Margin="0,0,5,0" />
+                                                                                <TextBlock Text="·" FontSize="10.5" Foreground="{DynamicResource TextMutedBrush}" Margin="0,0,5,0" />
+                                                                                <TextBlock Text="{Binding SyncState, Converter={StaticResource ContactSyncStateLabelConv}}"
+                                                                                           FontSize="10.5"
+                                                                                           FontWeight="Bold"
+                                                                                           Foreground="{Binding SyncState, Converter={StaticResource ContactSyncStateBrushConv}}" />
+                                                                            </StackPanel>
+                                                                        </Border>
+                                                                    </DataTemplate>
+                                                                </ItemsControl.ItemTemplate>
+                                                            </ItemsControl>
+
+                                                            <Border Background="{DynamicResource SurfaceMutedBrush}"
+                                                                    BorderBrush="{DynamicResource BorderBrushMedium}"
+                                                                    BorderThickness="1"
+                                                                    CornerRadius="5"
+                                                                    Padding="7,2"
+                                                                    Margin="0,0,6,2"
+                                                                    Visibility="{Binding SelectedPerson.Provenances.Count, Converter={StaticResource EmptyCountToVis}}">
+                                                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                                    <Viewbox Width="11" Height="11" Margin="0,0,5,0" VerticalAlignment="Center">
+                                                                        <Path Data="{StaticResource GeomShield}" Width="24" Height="24" Stroke="{DynamicResource TextSecondaryBrush}" StrokeThickness="2.1" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                                                                    </Viewbox>
+                                                                    <TextBlock Text="Cofre local" FontSize="10.5" FontWeight="SemiBold" Foreground="{DynamicResource TextSecondaryBrush}" />
+                                                                </StackPanel>
+                                                            </Border>
+
+                                                            <Border Background="{DynamicResource WarningBgBrush}"
+                                                                    BorderBrush="{DynamicResource WarningBorderBrush}"
+                                                                    BorderThickness="1"
+                                                                    CornerRadius="5"
+                                                                    Padding="7,2"
+                                                                    Margin="0,0,6,2"
+                                                                    Visibility="{Binding SelectedPerson.ExcludeFromGoogleSync, Converter={StaticResource BoolToVis}}">
+                                                                <TextBlock Text="Somente local (não envia ao Google)" FontSize="10.5" FontWeight="SemiBold" Foreground="{DynamicResource WarningTextBrush}" />
+                                                            </Border>
+                                                        </WrapPanel>
                                                     </StackPanel>
                                                 </StackPanel>
                                             </DockPanel>
@@ -1004,12 +1157,12 @@
                                             <StackPanel>
                                                 <Border Style="{StaticResource SubGroupCardStyle}" Padding="14">
                                                     <StackPanel>
-                                                        <TextBlock Text="Dados pessoais" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource PlatformDarkBlueBrush}" Margin="0,0,0,10" />
-                                                        <Grid>
+                                                        <TextBlock Text="Dados do contato" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource PlatformDarkBlueBrush}" Margin="0,0,0,10" />
+                                                        <Grid Margin="0,0,0,10">
                                                             <Grid.ColumnDefinitions>
                                                                 <ColumnDefinition Width="1.6*" />
                                                                 <ColumnDefinition Width="1*" />
-                                                                <ColumnDefinition Width="155" />
+                                                                <ColumnDefinition Width="165" />
                                                             </Grid.ColumnDefinitions>
                                                             <StackPanel Grid.Column="0" Margin="0,0,10,0">
                                                                 <TextBlock Text="Nome" Style="{StaticResource FormLabelStyle}" />
@@ -1020,27 +1173,32 @@
                                                                 <TextBox Text="{Binding SelectedPerson.Nickname, UpdateSourceTrigger=PropertyChanged}" conv:InputAssist.Placeholder="Opcional" />
                                                             </StackPanel>
                                                             <StackPanel Grid.Column="2">
-                                                                <TextBlock Text="Aniversário" Style="{StaticResource FormLabelStyle}" />
+                                                                <TextBlock Text="Nascimento / Aniversário" Style="{StaticResource FormLabelStyle}" />
                                                                 <TextBox Text="{Binding SelectedPersonBirthdayText, UpdateSourceTrigger=PropertyChanged}"
                                                                          conv:MaskAssist.Mask="Birthday"
                                                                          conv:InputAssist.Placeholder="DD/MM/AAAA" />
                                                             </StackPanel>
                                                         </Grid>
+                                                        <WrapPanel>
+                                                            <CheckBox Content="Silenciar avisos de aniversário" IsChecked="{Binding SelectedPerson.MuteBirthdays}" Margin="0,0,18,0" />
+                                                            <CheckBox Content="Manter apenas no cofre local (não sincronizar com Google)" IsChecked="{Binding SelectedPerson.ExcludeFromGoogleSync}" Margin="0" />
+                                                        </WrapPanel>
                                                     </StackPanel>
                                                 </Border>
 
-                                                <Grid Margin="0,2,0,8" Visibility="{Binding SelectedPerson, Converter={StaticResource PersonHasExtrasVis}}">
+                                                <!-- Telefones e E-mails (exclusivo) -->
+                                                <Grid Margin="0,2,0,8">
                                                     <Grid.ColumnDefinitions>
                                                         <ColumnDefinition Width="*" />
-                                                        <ColumnDefinition Width="Auto" />
+                                                        <ColumnDefinition Width="12" />
+                                                        <ColumnDefinition Width="*" />
                                                     </Grid.ColumnDefinitions>
 
-                                                    <Border Grid.Column="0" Style="{StaticResource SubGroupCardStyle}" Padding="14" Margin="0"
-                                                            Visibility="{Binding SelectedPerson, Converter={StaticResource PersonHasPhonesVis}}">
+                                                    <Border Grid.Column="0" Style="{StaticResource SubGroupCardStyle}" Padding="14" Margin="0">
                                                         <StackPanel>
                                                             <DockPanel Margin="0,0,0,8">
                                                                 <Button DockPanel.Dock="Right"
-                                                                        Content="Gerenciar telefones"
+                                                                        Content="Gerenciar"
                                                                         Style="{StaticResource SubtleLinkButtonStyle}"
                                                                         MinHeight="24"
                                                                         Padding="6,2"
@@ -1048,6 +1206,8 @@
                                                                         CommandParameter="{Binding SelectedPerson}" />
                                                                 <TextBlock Text="Telefones" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource PlatformDarkBlueBrush}" VerticalAlignment="Center" />
                                                             </DockPanel>
+                                                            <TextBlock Text="Nenhum telefone cadastrado." FontSize="12" Foreground="{DynamicResource TextMutedBrush}"
+                                                                       Visibility="{Binding SelectedPerson.Phones.Count, Converter={StaticResource EmptyCountToVis}}" />
                                                             <ItemsControl ItemsSource="{Binding SelectedPerson.Phones}">
                                                                 <ItemsControl.ItemTemplate>
                                                                     <DataTemplate>
@@ -1067,26 +1227,96 @@
                                                         </StackPanel>
                                                     </Border>
 
-                                                    <Border Grid.Column="1" MinWidth="260" Style="{StaticResource SubGroupCardStyle}" Padding="14" Margin="12,0,0,0"
-                                                            Visibility="{Binding SelectedPerson, Converter={StaticResource PersonHasOriginVis}}">
+                                                    <Border Grid.Column="2" Style="{StaticResource SubGroupCardStyle}" Padding="14" Margin="0">
                                                         <StackPanel>
-                                                            <TextBlock Text="E-mails e origem" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource PlatformDarkBlueBrush}" Margin="0,0,0,8" />
+                                                            <DockPanel Margin="0,0,0,8">
+                                                                <Button DockPanel.Dock="Right"
+                                                                        Content="Gerenciar"
+                                                                        Style="{StaticResource SubtleLinkButtonStyle}"
+                                                                        MinHeight="24"
+                                                                        Padding="6,2"
+                                                                        Command="{Binding OpenEditPersonModalCommand}"
+                                                                        CommandParameter="{Binding SelectedPerson}" />
+                                                                <TextBlock Text="E-mails" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource PlatformDarkBlueBrush}" VerticalAlignment="Center" />
+                                                            </DockPanel>
+                                                            <TextBlock Text="Nenhum e-mail cadastrado." FontSize="12" Foreground="{DynamicResource TextMutedBrush}"
+                                                                       Visibility="{Binding SelectedPerson.Emails.Count, Converter={StaticResource EmptyCountToVis}}" />
                                                             <ItemsControl ItemsSource="{Binding SelectedPerson.Emails}">
                                                                 <ItemsControl.ItemTemplate>
                                                                     <DataTemplate>
-                                                                        <TextBlock Text="{Binding Email}" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,4" />
+                                                                        <DockPanel Margin="0,0,0,6">
+                                                                            <Border Background="{DynamicResource PrimarySubtleBrush}" BorderBrush="{DynamicResource PrimaryBorderBrush}" BorderThickness="1" CornerRadius="4" Padding="6,1" Margin="0,0,8,0" VerticalAlignment="Center">
+                                                                                <TextBlock Text="{Binding Label}" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource PlatformDarkBlueBrush}" />
+                                                                            </Border>
+                                                                            <TextBlock Text="{Binding Email}" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                                                        </DockPanel>
                                                                     </DataTemplate>
                                                                 </ItemsControl.ItemTemplate>
                                                             </ItemsControl>
-                                                            <ItemsControl ItemsSource="{Binding SelectedPerson.Provenances}">
+                                                        </StackPanel>
+                                                    </Border>
+                                                </Grid>
+
+                                                <!-- Endereços e Redes Sociais -->
+                                                <Grid Margin="0,0,0,8">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="12" />
+                                                        <ColumnDefinition Width="*" />
+                                                    </Grid.ColumnDefinitions>
+
+                                                    <Border Grid.Column="0" Style="{StaticResource SubGroupCardStyle}" Padding="14" Margin="0">
+                                                        <StackPanel>
+                                                            <DockPanel Margin="0,0,0,8">
+                                                                <Button DockPanel.Dock="Right"
+                                                                        Content="Gerenciar"
+                                                                        Style="{StaticResource SubtleLinkButtonStyle}"
+                                                                        MinHeight="24"
+                                                                        Padding="6,2"
+                                                                        Command="{Binding OpenEditPersonModalCommand}"
+                                                                        CommandParameter="{Binding SelectedPerson}" />
+                                                                <TextBlock Text="Endereços" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource PlatformDarkBlueBrush}" VerticalAlignment="Center" />
+                                                            </DockPanel>
+                                                            <TextBlock Text="Nenhum endereço cadastrado." FontSize="12" Foreground="{DynamicResource TextMutedBrush}"
+                                                                       Visibility="{Binding SelectedPerson.Addresses.Count, Converter={StaticResource EmptyCountToVis}}" />
+                                                            <ItemsControl ItemsSource="{Binding SelectedPerson.Addresses}">
                                                                 <ItemsControl.ItemTemplate>
                                                                     <DataTemplate>
-                                                                        <WrapPanel Margin="0,2,0,2">
-                                                                            <Border Background="#DBEAFE" CornerRadius="4" Padding="6,1" Margin="0,0,6,0">
-                                                                                <TextBlock Text="{Binding SourceKind}" FontSize="10.5" FontWeight="SemiBold" Foreground="{DynamicResource PlatformDarkBlueBrush}" />
+                                                                        <DockPanel Margin="0,0,0,6">
+                                                                            <Border Background="{DynamicResource SurfaceMutedBrush}" BorderBrush="{DynamicResource BorderBrushLight}" BorderThickness="1" CornerRadius="4" Padding="6,1" Margin="0,0,8,0" VerticalAlignment="Top">
+                                                                                <TextBlock Text="{Binding Label}" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource TextSecondaryBrush}" />
                                                                             </Border>
-                                                                            <TextBlock Text="{Binding SyncState}" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
-                                                                        </WrapPanel>
+                                                                            <TextBlock Text="{Binding AddressText}" FontSize="12.5" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap" />
+                                                                        </DockPanel>
+                                                                    </DataTemplate>
+                                                                </ItemsControl.ItemTemplate>
+                                                            </ItemsControl>
+                                                        </StackPanel>
+                                                    </Border>
+
+                                                    <Border Grid.Column="2" Style="{StaticResource SubGroupCardStyle}" Padding="14" Margin="0">
+                                                        <StackPanel>
+                                                            <DockPanel Margin="0,0,0,8">
+                                                                <Button DockPanel.Dock="Right"
+                                                                        Content="Gerenciar"
+                                                                        Style="{StaticResource SubtleLinkButtonStyle}"
+                                                                        MinHeight="24"
+                                                                        Padding="6,2"
+                                                                        Command="{Binding OpenEditPersonModalCommand}"
+                                                                        CommandParameter="{Binding SelectedPerson}" />
+                                                                <TextBlock Text="Redes sociais e links" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource PlatformDarkBlueBrush}" VerticalAlignment="Center" />
+                                                            </DockPanel>
+                                                            <TextBlock Text="Nenhum perfil cadastrado." FontSize="12" Foreground="{DynamicResource TextMutedBrush}"
+                                                                       Visibility="{Binding SelectedPerson.SocialProfiles.Count, Converter={StaticResource EmptyCountToVis}}" />
+                                                            <ItemsControl ItemsSource="{Binding SelectedPerson.SocialProfiles}">
+                                                                <ItemsControl.ItemTemplate>
+                                                                    <DataTemplate>
+                                                                        <DockPanel Margin="0,0,0,6">
+                                                                            <Border Background="{DynamicResource PrimarySubtleBrush}" BorderBrush="{DynamicResource PrimaryBorderBrush}" BorderThickness="1" CornerRadius="4" Padding="6,1" Margin="0,0,8,0" VerticalAlignment="Center">
+                                                                                <TextBlock Text="{Binding Platform}" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource PlatformDarkBlueBrush}" />
+                                                                            </Border>
+                                                                            <TextBlock Text="{Binding HandleOrUrl}" FontSize="12.5" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                                                        </DockPanel>
                                                                     </DataTemplate>
                                                                 </ItemsControl.ItemTemplate>
                                                             </ItemsControl>
@@ -1100,7 +1330,7 @@
                                                         <TextBox Text="{Binding SelectedPerson.Notes, UpdateSourceTrigger=PropertyChanged}"
                                                                  AcceptsReturn="True"
                                                                  TextWrapping="Wrap"
-                                                                 MinHeight="110"
+                                                                 MinHeight="95"
                                                                  ScrollViewer.VerticalScrollBarVisibility="Auto"
                                                                  conv:InputAssist.Placeholder="Anotações sobre este contato..." />
                                                     </StackPanel>
@@ -1115,158 +1345,6 @@
                                 </Border>
                             </Grid>
                         </Grid>
-
-                        <!-- Subtela B: Gerenciamento de Sincronização de Contatos Google -->
-                        <Grid Visibility="{Binding IsManagingGoogleContacts, Converter={StaticResource BoolToVis}}">
-                            <Grid.RowDefinitions>
-                                <RowDefinition Height="Auto" />
-                                <RowDefinition Height="Auto" />
-                                <RowDefinition Height="Auto" />
-                                <RowDefinition Height="*" />
-                            </Grid.RowDefinitions>
-
-                            <DockPanel Grid.Row="0" Margin="0,0,0,14">
-                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-                                    <Button Content="Importar do Google"
-                                            Style="{StaticResource SecondaryButtonStyle}"
-                                            Command="{Binding RequestPullGoogleContactsCommand}"
-                                            IsEnabled="{Binding IsSyncingGoogle, Converter={StaticResource InverseBoolConv}}"
-                                            Margin="0,0,8,0" />
-                                    <Button Style="{StaticResource PrimaryButtonStyle}"
-                                            Command="{Binding RequestSyncAllPendingContactsCommand}"
-                                            IsEnabled="{Binding IsSyncingGoogle, Converter={StaticResource InverseBoolConv}}">
-                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                            <Viewbox Width="13" Height="13" Margin="0,0,6,0">
-                                                <Path Data="{StaticResource GeomSync}" Width="24" Height="24" Stroke="#FFFFFF" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" />
-                                            </Viewbox>
-                                            <TextBlock Text="{Binding GoogleContactsUnsyncedCount, StringFormat=Sincronizar pendentes ({0})}" VerticalAlignment="Center" />
-                                        </StackPanel>
-                                    </Button>
-                                </StackPanel>
-
-                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                    <Button Style="{StaticResource IconOnlyButtonStyle}"
-                                            ToolTip="Voltar para Pessoas"
-                                            Command="{Binding CloseGoogleContactsManagerCommand}"
-                                            Margin="0,0,10,0">
-                                        <Viewbox Width="14" Height="14">
-                                            <Path Data="{StaticResource GeomChevronLeft}" Width="24" Height="24" Stroke="{DynamicResource PlatformDarkBlueBrush}" StrokeThickness="2.2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
-                                        </Viewbox>
-                                    </Button>
-                                    <StackPanel>
-                                        <TextBlock Text="Gerenciar Google Contatos" Style="{StaticResource PageTitleStyle}" Margin="0" />
-                                        <TextBlock Text="{Binding GoogleContactsAccountEmail, StringFormat=Conta vinculada: {0}}" FontSize="12" Foreground="{DynamicResource TextMutedBrush}" />
-                                    </StackPanel>
-                                </StackPanel>
-                            </DockPanel>
-
-                            <UniformGrid Grid.Row="1" Columns="4" Margin="0,0,0,12">
-                                <Border Style="{StaticResource MetricCardBorderStyle}" Margin="0,0,6,0">
-                                    <StackPanel>
-                                        <TextBlock Text="TOTAL" FontSize="10" FontWeight="Bold" Foreground="{DynamicResource TextMutedBrush}" />
-                                        <TextBlock Text="{Binding GoogleContactsTotalCount}" FontSize="20" FontWeight="Bold" Foreground="{DynamicResource PlatformDarkBlueBrush}" Margin="0,4,0,0" />
-                                    </StackPanel>
-                                </Border>
-                                <Border Style="{StaticResource MetricCardBorderStyle}" Margin="6,0,6,0">
-                                    <StackPanel>
-                                        <TextBlock Text="SINCRONIZADOS" FontSize="10" FontWeight="Bold" Foreground="{DynamicResource TextMutedBrush}" />
-                                        <TextBlock Text="{Binding GoogleContactsSyncedCount}" FontSize="20" FontWeight="Bold" Foreground="{DynamicResource SuccessBrush}" Margin="0,4,0,0" />
-                                    </StackPanel>
-                                </Border>
-                                <Border Style="{StaticResource MetricCardBorderStyle}" Margin="6,0,6,0">
-                                    <StackPanel>
-                                        <TextBlock Text="NÃO SINCRONIZADOS" FontSize="10" FontWeight="Bold" Foreground="{DynamicResource TextMutedBrush}" />
-                                        <TextBlock Text="{Binding GoogleContactsUnsyncedCount}" FontSize="20" FontWeight="Bold" Foreground="{DynamicResource WarningTextBrush}" Margin="0,4,0,0" />
-                                    </StackPanel>
-                                </Border>
-                                <Border Style="{StaticResource MetricCardBorderStyle}" Margin="6,0,0,0">
-                                    <StackPanel>
-                                        <TextBlock Text="CONFLITOS" FontSize="10" FontWeight="Bold" Foreground="{DynamicResource TextMutedBrush}" />
-                                        <TextBlock Text="{Binding GoogleContactsConflictCount}" FontSize="20" FontWeight="Bold" Foreground="{DynamicResource DangerBrush}" Margin="0,4,0,0" />
-                                    </StackPanel>
-                                </Border>
-                            </UniformGrid>
-
-                            <Border Grid.Row="2" Style="{StaticResource CardBorderStyle}" Padding="10" Margin="0,0,0,12">
-                                <Border Background="{DynamicResource SurfaceMutedBrush}" BorderBrush="{DynamicResource BorderBrushLight}" BorderThickness="1" CornerRadius="8" Padding="3" HorizontalAlignment="Left">
-                                    <StackPanel Orientation="Horizontal">
-                                        <Button Content="Todos" Style="{StaticResource SegmentedTabButtonStyle}"
-                                                conv:NavAssist.IsActive="{Binding GoogleContactsFilterMode, Converter={StaticResource FilterMatchesConv}, ConverterParameter=All}"
-                                                Command="{Binding SetGoogleContactsFilterCommand}" CommandParameter="All" />
-                                        <Button Content="Não sincronizados" Style="{StaticResource SegmentedTabButtonStyle}"
-                                                conv:NavAssist.IsActive="{Binding GoogleContactsFilterMode, Converter={StaticResource FilterMatchesConv}, ConverterParameter=Unsynced}"
-                                                Command="{Binding SetGoogleContactsFilterCommand}" CommandParameter="Unsynced" />
-                                        <Button Content="Sincronizados" Style="{StaticResource SegmentedTabButtonStyle}"
-                                                conv:NavAssist.IsActive="{Binding GoogleContactsFilterMode, Converter={StaticResource FilterMatchesConv}, ConverterParameter=Synced}"
-                                                Command="{Binding SetGoogleContactsFilterCommand}" CommandParameter="Synced" />
-                                        <Button Content="Conflitos" Style="{StaticResource SegmentedTabButtonStyle}"
-                                                conv:NavAssist.IsActive="{Binding GoogleContactsFilterMode, Converter={StaticResource FilterMatchesConv}, ConverterParameter=Conflicts}"
-                                                Command="{Binding SetGoogleContactsFilterCommand}" CommandParameter="Conflicts" />
-                                    </StackPanel>
-                                </Border>
-                            </Border>
-
-                            <Border Grid.Row="3" Style="{StaticResource CardBorderStyle}" Margin="0">
-                                <Grid>
-                                    <TextBlock Text="Nenhum contato nesta categoria."
-                                               FontSize="12.5"
-                                               Foreground="{DynamicResource TextMutedBrush}"
-                                               HorizontalAlignment="Center"
-                                               VerticalAlignment="Center"
-                                               Visibility="{Binding FilteredGoogleContactSyncItems.Count, Converter={StaticResource EmptyCountToVis}}" />
-
-                                    <ScrollViewer VerticalScrollBarVisibility="Auto"
-                                                  HorizontalScrollBarVisibility="Disabled"
-                                                  Visibility="{Binding FilteredGoogleContactSyncItems.Count, Converter={StaticResource NonEmptyCountToVis}}">
-                                        <ItemsControl ItemsSource="{Binding FilteredGoogleContactSyncItems}">
-                                            <ItemsControl.ItemTemplate>
-                                                <DataTemplate>
-                                                    <Border Style="{StaticResource SubGroupCardStyle}" Padding="12,10">
-                                                        <Grid>
-                                                            <Grid.ColumnDefinitions>
-                                                                <ColumnDefinition Width="*" />
-                                                                <ColumnDefinition Width="Auto" />
-                                                                <ColumnDefinition Width="Auto" />
-                                                            </Grid.ColumnDefinitions>
-
-                                                            <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,12,0">
-                                                                <WrapPanel Margin="0,0,0,3">
-                                                                    <TextBlock Text="{Binding FullName}" FontWeight="SemiBold" FontSize="13.5" Foreground="{DynamicResource PlatformDarkBlueBrush}" Margin="0,0,8,0" />
-                                                                    <Border Background="{DynamicResource PrimarySubtleBrush}" BorderBrush="{DynamicResource PrimaryBorderBrush}" BorderThickness="1" CornerRadius="4" Padding="6,1" VerticalAlignment="Center">
-                                                                        <TextBlock Text="{Binding OriginLabel}" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource PlatformDarkBlueBrush}" />
-                                                                    </Border>
-                                                                </WrapPanel>
-                                                                <TextBlock Text="{Binding ContactSummary}" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" />
-                                                                <TextBlock Text="{Binding DetailText}" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" Margin="0,2,0,0" />
-                                                            </StackPanel>
-
-                                                            <Border Grid.Column="1"
-                                                                    Background="{Binding Status, Converter={StaticResource GoogleSyncStatusBgBrushConv}}"
-                                                                    BorderBrush="{Binding Status, Converter={StaticResource GoogleSyncStatusBrushConv}}"
-                                                                    BorderThickness="1"
-                                                                    CornerRadius="5"
-                                                                    Padding="8,3"
-                                                                    VerticalAlignment="Center"
-                                                                    Margin="0,0,10,0">
-                                                                <TextBlock Text="{Binding StatusLabel}" FontSize="11" FontWeight="SemiBold" Foreground="{Binding Status, Converter={StaticResource GoogleSyncStatusBrushConv}}" />
-                                                            </Border>
-
-                                                            <Button Grid.Column="2"
-                                                                    Content="Sincronizar"
-                                                                    Style="{StaticResource SmallIconActionButtonStyle}"
-                                                                    VerticalAlignment="Center"
-                                                                    IsEnabled="{Binding CanSync}"
-                                                                    Command="{Binding DataContext.RequestSyncSingleContactCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                                                                    CommandParameter="{Binding}" />
-                                                        </Grid>
-                                                    </Border>
-                                                </DataTemplate>
-                                            </ItemsControl.ItemTemplate>
-                                        </ItemsControl>
-                                    </ScrollViewer>
-                                </Grid>
-                            </Border>
-                        </Grid>
                     </Grid>
 
                     <!-- ================================================== -->
@@ -1275,28 +1353,12 @@
                     <Grid x:Name="ScheduleSection" Visibility="Collapsed">
                         <Grid.RowDefinitions>
                             <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
                             <RowDefinition Height="*" />
                         </Grid.RowDefinitions>
 
-                        <DockPanel Grid.Row="0" Margin="0,0,0,14">
+                        <DockPanel Grid.Row="0" Margin="0,0,0,10">
                             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-                                <Border Background="{DynamicResource SurfaceMutedBrush}"
-                                        BorderBrush="{DynamicResource BorderBrushLight}"
-                                        BorderThickness="1"
-                                        CornerRadius="8"
-                                        Padding="3"
-                                        Margin="0,0,10,0">
-                                    <StackPanel Orientation="Horizontal">
-                                        <Button Content="Agenda"
-                                                Style="{StaticResource SegmentedTabButtonStyle}"
-                                                conv:NavAssist.IsActive="{Binding ShowTasksTabInSchedule, Converter={StaticResource InverseBoolConv}}"
-                                                Command="{Binding ShowScheduleCalendarTabCommand}" />
-                                        <Button Content="Tarefas"
-                                                Style="{StaticResource SegmentedTabButtonStyle}"
-                                                conv:NavAssist.IsActive="{Binding ShowTasksTabInSchedule}"
-                                                Command="{Binding ShowScheduleTasksTabCommand}" />
-                                    </StackPanel>
-                                </Border>
                                 <Button Content="+ Novo evento" Style="{StaticResource SecondaryButtonStyle}" Command="{Binding OpenNewEventModalCommand}" Margin="0,0,8,0" />
                                 <Button Content="+ Nova tarefa" Style="{StaticResource PrimaryButtonStyle}" Command="{Binding OpenNewTaskModalCommand}" />
                             </StackPanel>
@@ -1304,8 +1366,21 @@
                             <TextBlock Text="Agenda e Tarefas" Style="{StaticResource PageTitleStyle}" Margin="0" VerticalAlignment="Center" />
                         </DockPanel>
 
+                        <Border Grid.Row="1" BorderBrush="{DynamicResource BorderBrushLight}" BorderThickness="0,0,0,1" Margin="0,0,0,14">
+                            <StackPanel Orientation="Horizontal">
+                                <Button Content="Agenda"
+                                        Style="{StaticResource UnderlineTabButtonStyle}"
+                                        conv:NavAssist.IsActive="{Binding ShowTasksTabInSchedule, Converter={StaticResource InverseBoolConv}}"
+                                        Command="{Binding ShowScheduleCalendarTabCommand}" />
+                                <Button Content="Tarefas"
+                                        Style="{StaticResource UnderlineTabButtonStyle}"
+                                        conv:NavAssist.IsActive="{Binding ShowTasksTabInSchedule}"
+                                        Command="{Binding ShowScheduleTasksTabCommand}" />
+                            </StackPanel>
+                        </Border>
+
                         <!-- Aba 1: Calendário Estilo Google Agenda + Compromissos do Dia -->
-                        <Grid Grid.Row="1" Visibility="{Binding ShowTasksTabInSchedule, Converter={StaticResource InverseBoolToVis}}">
+                        <Grid Grid.Row="2" Visibility="{Binding ShowTasksTabInSchedule, Converter={StaticResource InverseBoolToVis}}">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="14" />
@@ -1531,7 +1606,7 @@
                         </Grid>
 
                         <!-- Aba 2: Lista Completa de Tarefas com Filtros -->
-                        <Grid Grid.Row="1" Visibility="{Binding ShowTasksTabInSchedule, Converter={StaticResource BoolToVis}}">
+                        <Grid Grid.Row="2" Visibility="{Binding ShowTasksTabInSchedule, Converter={StaticResource BoolToVis}}">
                             <Grid.RowDefinitions>
                                 <RowDefinition Height="Auto" />
                                 <RowDefinition Height="Auto" />
@@ -2243,7 +2318,11 @@
                                                     </Grid.ColumnDefinitions>
                                                     <StackPanel Grid.Column="0" VerticalAlignment="Center">
                                                         <TextBlock Text="{Binding ServiceName}" FontWeight="Bold" FontSize="14" Foreground="{DynamicResource TextPrimaryBrush}" />
-                                                        <TextBlock Text="{Binding NextRenewalDate, StringFormat=Renovação: {0:dd/MM/yyyy}}" Foreground="{DynamicResource TextMutedBrush}" FontSize="12" Margin="0,2,0,0" />
+                                                        <WrapPanel Margin="0,2,0,0">
+                                                            <TextBlock Text="{Binding NextRenewalDate, StringFormat=Renovação: {0:dd/MM/yyyy}}" Foreground="{DynamicResource TextMutedBrush}" FontSize="12" VerticalAlignment="Center" />
+                                                            <TextBlock Text="  ·  " Foreground="{DynamicResource TextMutedBrush}" FontSize="12" VerticalAlignment="Center" />
+                                                            <TextBlock Text="{Binding Converter={StaticResource SubscriptionModalityConv}}" Foreground="{DynamicResource PlatformDarkBlueBrush}" FontSize="11.5" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                                        </WrapPanel>
                                                     </StackPanel>
                                                     <TextBlock Grid.Column="1"
                                                                Text="{Binding InformativeAmountCents, Converter={StaticResource CentsToBrl}}"
@@ -2252,8 +2331,42 @@
                                                                Foreground="{DynamicResource TextPrimaryBrush}"
                                                                VerticalAlignment="Center"
                                                                Margin="14,0,12,0" />
-                                                    <Border Grid.Column="2" Background="{DynamicResource PrimarySubtleBrush}" BorderBrush="{DynamicResource PrimaryBorderBrush}" BorderThickness="1" CornerRadius="5" Padding="10,4" VerticalAlignment="Center" Margin="0,0,10,0">
-                                                        <TextBlock Text="{Binding PaidBy}" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource PlatformDarkBlueBrush}" />
+                                                    <Border Grid.Column="2"
+                                                            Width="30"
+                                                            Height="30"
+                                                            CornerRadius="6"
+                                                            BorderThickness="1"
+                                                            VerticalAlignment="Center"
+                                                            Margin="0,0,10,0"
+                                                            ToolTip="{Binding Converter={StaticResource SubscriptionPayerTooltipConv}}">
+                                                        <Border.Style>
+                                                            <Style TargetType="Border">
+                                                                <Setter Property="Background" Value="{DynamicResource WarningBgBrush}" />
+                                                                <Setter Property="BorderBrush" Value="{DynamicResource WarningBorderBrush}" />
+                                                                <Style.Triggers>
+                                                                    <DataTrigger Binding="{Binding IsPaidBySelf}" Value="True">
+                                                                        <Setter Property="Background" Value="{DynamicResource PrimarySubtleBrush}" />
+                                                                        <Setter Property="BorderBrush" Value="{DynamicResource PrimaryBorderBrush}" />
+                                                                    </DataTrigger>
+                                                                </Style.Triggers>
+                                                            </Style>
+                                                        </Border.Style>
+                                                        <Viewbox Width="14" Height="14">
+                                                            <Path Width="24" Height="24" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round">
+                                                                <Path.Style>
+                                                                    <Style TargetType="Path">
+                                                                        <Setter Property="Data" Value="{StaticResource GeomUserThirdParty}" />
+                                                                        <Setter Property="Stroke" Value="{DynamicResource WarningTextBrush}" />
+                                                                        <Style.Triggers>
+                                                                            <DataTrigger Binding="{Binding IsPaidBySelf}" Value="True">
+                                                                                <Setter Property="Data" Value="{StaticResource GeomUserSelf}" />
+                                                                                <Setter Property="Stroke" Value="{DynamicResource PlatformDarkBlueBrush}" />
+                                                                            </DataTrigger>
+                                                                        </Style.Triggers>
+                                                                    </Style>
+                                                                </Path.Style>
+                                                            </Path>
+                                                        </Viewbox>
                                                     </Border>
                                                     <StackPanel Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Center">
                                                         <Button Style="{StaticResource IconOnlyButtonStyle}"
@@ -2565,33 +2678,28 @@
                     <Grid x:Name="AlertsSection" Visibility="Collapsed">
                         <Grid.RowDefinitions>
                             <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
                             <RowDefinition Height="*" />
                         </Grid.RowDefinitions>
 
-                        <DockPanel Grid.Row="0" Margin="0,0,0,14">
-                            <Border DockPanel.Dock="Right"
-                                    Background="{DynamicResource SurfaceMutedBrush}"
-                                    BorderBrush="{DynamicResource BorderBrushLight}"
-                                    BorderThickness="1"
-                                    CornerRadius="8"
-                                    Padding="3"
-                                    VerticalAlignment="Center">
-                                <StackPanel Orientation="Horizontal">
-                                    <Button Content="Ativos"
-                                            Style="{StaticResource SegmentedTabButtonStyle}"
-                                            conv:NavAssist.IsActive="{Binding ShowAlertHistory, Converter={StaticResource InverseBoolConv}}"
-                                            Command="{Binding ShowActiveAlertsTabCommand}" />
-                                    <Button Content="Histórico"
-                                            Style="{StaticResource SegmentedTabButtonStyle}"
-                                            conv:NavAssist.IsActive="{Binding ShowAlertHistory}"
-                                            Command="{Binding ShowHistoryAlertsTabCommand}" />
-                                </StackPanel>
-                            </Border>
-
+                        <DockPanel Grid.Row="0" Margin="0,0,0,10">
                             <TextBlock Text="Alertas" Style="{StaticResource PageTitleStyle}" Margin="0" VerticalAlignment="Center" />
                         </DockPanel>
 
-                        <Border Grid.Row="1"
+                        <Border Grid.Row="1" BorderBrush="{DynamicResource BorderBrushLight}" BorderThickness="0,0,0,1" Margin="0,0,0,14">
+                            <StackPanel Orientation="Horizontal">
+                                <Button Content="Ativos"
+                                        Style="{StaticResource UnderlineTabButtonStyle}"
+                                        conv:NavAssist.IsActive="{Binding ShowAlertHistory, Converter={StaticResource InverseBoolConv}}"
+                                        Command="{Binding ShowActiveAlertsTabCommand}" />
+                                <Button Content="Histórico"
+                                        Style="{StaticResource UnderlineTabButtonStyle}"
+                                        conv:NavAssist.IsActive="{Binding ShowAlertHistory}"
+                                        Command="{Binding ShowHistoryAlertsTabCommand}" />
+                            </StackPanel>
+                        </Border>
+
+                        <Border Grid.Row="2"
                                 Style="{StaticResource CardBorderStyle}"
                                 Margin="0"
                                 Visibility="{Binding ShowAlertHistory, Converter={StaticResource InverseBoolToVis}}">
@@ -2670,7 +2778,7 @@
                             </Grid>
                         </Border>
 
-                        <Border Grid.Row="1"
+                        <Border Grid.Row="2"
                                 Style="{StaticResource CardBorderStyle}"
                                 Margin="0"
                                 Visibility="{Binding ShowAlertHistory, Converter={StaticResource BoolToVis}}">
@@ -2730,6 +2838,459 @@
                     </Grid>
 
                     <!-- ================================================== -->
+                    <!-- 7B. SINCRONIZAÇÃO E AUDITORIA (3-WAY GOOGLE MERGE) -->
+                    <!-- ================================================== -->
+                    <Grid x:Name="SyncAuditSection" Visibility="Collapsed">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                        </Grid.RowDefinitions>
+
+                        <!-- Cabeçalho -->
+                        <DockPanel Grid.Row="0" Margin="0,0,0,12">
+                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                                <Button Content="Verificar nuvem (Buscar atualizações)"
+                                        Style="{StaticResource SecondaryButtonStyle}"
+                                        Margin="0,0,8,0"
+                                        Command="{Binding CheckGoogleCloudUpdatesCommand}"
+                                        IsEnabled="{Binding IsSyncingGoogle, Converter={StaticResource InverseBoolConv}}"
+                                        ToolTip="Consulta alterações na nuvem Google e detecta conflitos sem enviar nada ainda" />
+                                <Button Style="{StaticResource PrimaryButtonStyle}"
+                                        Command="{Binding SyncGoogleNowCommand}"
+                                        IsEnabled="{Binding IsSyncingGoogle, Converter={StaticResource InverseBoolConv}}">
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <Control Template="{StaticResource SpinningLoaderTemplate}"
+                                                 Foreground="#FFFFFF"
+                                                 Margin="0,0,8,0"
+                                                 Visibility="{Binding IsSyncingGoogle, Converter={StaticResource BoolToVis}}" />
+                                        <TextBlock VerticalAlignment="Center">
+                                            <TextBlock.Style>
+                                                <Style TargetType="TextBlock">
+                                                    <Setter Property="Text" Value="{Binding SyncAuditReadyCount, StringFormat=Sincronizar com Google ({0})}" />
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding HasSyncConflicts}" Value="True">
+                                                            <Setter Property="Text" Value="Sincronização bloqueada por conflito" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </TextBlock.Style>
+                                        </TextBlock>
+                                    </StackPanel>
+                                </Button>
+                            </StackPanel>
+
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Text="Sincronização e Auditoria" Style="{StaticResource PageTitleStyle}" Margin="0" />
+                                <TextBlock Text="{Binding SyncLastGlobalSummary}" FontSize="12" Foreground="{DynamicResource TextMutedBrush}" />
+                            </StackPanel>
+                        </DockPanel>
+
+                        <!-- Banner de Bloqueio quando há conflito (estilo Git Merge) -->
+                        <Border Grid.Row="1"
+                                Background="{DynamicResource DangerBgBrush}"
+                                BorderBrush="{DynamicResource DangerBorderBrush}"
+                                BorderThickness="1"
+                                CornerRadius="8"
+                                Padding="14,10"
+                                Margin="0,0,0,12"
+                                Visibility="{Binding HasSyncConflicts, Converter={StaticResource BoolToVis}}">
+                            <DockPanel>
+                                <Button DockPanel.Dock="Right"
+                                        Content="Filtrar conflitos"
+                                        Style="{StaticResource DangerButtonStyle}"
+                                        MinHeight="30"
+                                        Padding="12,4"
+                                        Command="{Binding SetSyncAuditStateFilterCommand}"
+                                        CommandParameter="Conflicts" />
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,12,0">
+                                    <Viewbox Width="18" Height="18" Margin="0,0,10,0" VerticalAlignment="Center">
+                                        <Path Data="{StaticResource GeomAlertTriangle}" Width="24" Height="24" Stroke="{DynamicResource DangerBrush}" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" />
+                                    </Viewbox>
+                                    <TextBlock Text="{Binding SyncBlockReason}"
+                                               Foreground="{DynamicResource DangerBrush}"
+                                               FontWeight="SemiBold"
+                                               FontSize="12.5"
+                                               TextWrapping="Wrap"
+                                               VerticalAlignment="Center" />
+                                </StackPanel>
+                            </DockPanel>
+                        </Border>
+
+                        <!-- Tabela Pública de Volumetria Offline vs Nuvem por Módulo -->
+                        <Border Grid.Row="2" Style="{StaticResource CardBorderStyle}" Padding="14,10" Margin="0,0,0,12">
+                            <StackPanel>
+                                <Grid Margin="0,0,0,6">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="1.4*" />
+                                        <ColumnDefinition Width="1.6*" />
+                                        <ColumnDefinition Width="1.1*" />
+                                        <ColumnDefinition Width="1.1*" />
+                                        <ColumnDefinition Width="0.9*" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="MÓDULO" FontSize="10.5" FontWeight="Bold" Foreground="{DynamicResource TextMutedBrush}" />
+                                    <TextBlock Grid.Column="1" Text="CONTA(S) GOOGLE ATIVA(S)" FontSize="10.5" FontWeight="Bold" Foreground="{DynamicResource TextMutedBrush}" />
+                                    <TextBlock Grid.Column="2" Text="PRONTOS PARA SUBIR" FontSize="10.5" FontWeight="Bold" Foreground="{DynamicResource TextMutedBrush}" />
+                                    <TextBlock Grid.Column="3" Text="CONFLITOS BLOQUEANTES" FontSize="10.5" FontWeight="Bold" Foreground="{DynamicResource TextMutedBrush}" />
+                                    <TextBlock Grid.Column="4" Text="EM DIA" FontSize="10.5" FontWeight="Bold" Foreground="{DynamicResource TextMutedBrush}" />
+                                </Grid>
+
+                                <ItemsControl ItemsSource="{Binding SyncModuleSummaries}">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Border BorderBrush="{DynamicResource BorderBrushLight}" BorderThickness="0,1,0,0" Padding="0,7">
+                                                <Grid>
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="1.4*" />
+                                                        <ColumnDefinition Width="1.6*" />
+                                                        <ColumnDefinition Width="1.1*" />
+                                                        <ColumnDefinition Width="1.1*" />
+                                                        <ColumnDefinition Width="0.9*" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <TextBlock Grid.Column="0" Text="{Binding ModuleName}" FontWeight="SemiBold" FontSize="13" Foreground="{DynamicResource PlatformDarkBlueBrush}" VerticalAlignment="Center" />
+                                                    <TextBlock Grid.Column="1" Text="{Binding ActiveAccountsLabel}" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="0,0,8,0" />
+                                                    <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                                                        <Border Background="{DynamicResource WarningBgBrush}" BorderBrush="{DynamicResource WarningBorderBrush}" BorderThickness="1" CornerRadius="5" Padding="8,1" Margin="0,0,6,0">
+                                                            <TextBlock Text="{Binding TotalReadyToPush}" FontSize="11.5" FontWeight="Bold" Foreground="{DynamicResource WarningTextBrush}" />
+                                                        </Border>
+                                                        <TextBlock FontSize="11" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center">
+                                                            <Run Text="+" /><Run Text="{Binding PendingCreateCount, Mode=OneWay}" /><Run Text=" / Δ" /><Run Text="{Binding PendingUpdateCount, Mode=OneWay}" />
+                                                        </TextBlock>
+                                                    </StackPanel>
+                                                    <StackPanel Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Center">
+                                                        <Border CornerRadius="5" Padding="8,1">
+                                                            <Border.Style>
+                                                                <Style TargetType="Border">
+                                                                    <Setter Property="Background" Value="{DynamicResource SurfaceMutedBrush}" />
+                                                                    <Style.Triggers>
+                                                                        <DataTrigger Binding="{Binding ConflictCount, Converter={StaticResource NonEmptyCountToVis}}" Value="Visible">
+                                                                            <Setter Property="Background" Value="{DynamicResource DangerBgBrush}" />
+                                                                            <Setter Property="BorderBrush" Value="{DynamicResource DangerBorderBrush}" />
+                                                                            <Setter Property="BorderThickness" Value="1" />
+                                                                        </DataTrigger>
+                                                                    </Style.Triggers>
+                                                                </Style>
+                                                            </Border.Style>
+                                                            <TextBlock Text="{Binding ConflictCount}" FontSize="11.5" FontWeight="Bold">
+                                                                <TextBlock.Style>
+                                                                    <Style TargetType="TextBlock">
+                                                                        <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
+                                                                        <Style.Triggers>
+                                                                            <DataTrigger Binding="{Binding ConflictCount, Converter={StaticResource NonEmptyCountToVis}}" Value="Visible">
+                                                                                <Setter Property="Foreground" Value="{DynamicResource DangerBrush}" />
+                                                                            </DataTrigger>
+                                                                        </Style.Triggers>
+                                                                    </Style>
+                                                                </TextBlock.Style>
+                                                            </TextBlock>
+                                                        </Border>
+                                                    </StackPanel>
+                                                    <TextBlock Grid.Column="4" Text="{Binding SyncedCount}" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource SuccessBrush}" VerticalAlignment="Center" />
+                                                </Grid>
+                                            </Border>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Barra de Filtros da Auditoria -->
+                        <Border Grid.Row="3" Style="{StaticResource CardBorderStyle}" Padding="10,8" Margin="0,0,0,12">
+                            <DockPanel>
+                                <Border DockPanel.Dock="Right" Background="{DynamicResource SurfaceMutedBrush}" BorderBrush="{DynamicResource BorderBrushLight}" BorderThickness="1" CornerRadius="8" Padding="3">
+                                    <StackPanel Orientation="Horizontal">
+                                        <Button Content="Todos módulos" Style="{StaticResource SegmentedTabButtonStyle}" Padding="10,4" FontSize="11.5"
+                                                conv:NavAssist.IsActive="{Binding SyncAuditDomainFilter, Converter={StaticResource FilterMatchesConv}, ConverterParameter=All}"
+                                                Command="{Binding SetSyncAuditDomainFilterCommand}" CommandParameter="All" />
+                                        <Button Content="Contatos" Style="{StaticResource SegmentedTabButtonStyle}" Padding="10,4" FontSize="11.5"
+                                                conv:NavAssist.IsActive="{Binding SyncAuditDomainFilter, Converter={StaticResource FilterMatchesConv}, ConverterParameter=Contact}"
+                                                Command="{Binding SetSyncAuditDomainFilterCommand}" CommandParameter="Contact" />
+                                        <Button Content="Agenda" Style="{StaticResource SegmentedTabButtonStyle}" Padding="10,4" FontSize="11.5"
+                                                conv:NavAssist.IsActive="{Binding SyncAuditDomainFilter, Converter={StaticResource FilterMatchesConv}, ConverterParameter=Event}"
+                                                Command="{Binding SetSyncAuditDomainFilterCommand}" CommandParameter="Event" />
+                                        <Button Content="Tarefas" Style="{StaticResource SegmentedTabButtonStyle}" Padding="10,4" FontSize="11.5"
+                                                conv:NavAssist.IsActive="{Binding SyncAuditDomainFilter, Converter={StaticResource FilterMatchesConv}, ConverterParameter=Task}"
+                                                Command="{Binding SetSyncAuditDomainFilterCommand}" CommandParameter="Task" />
+                                    </StackPanel>
+                                </Border>
+
+                                <Border Background="{DynamicResource SurfaceMutedBrush}" BorderBrush="{DynamicResource BorderBrushLight}" BorderThickness="1" CornerRadius="8" Padding="3" HorizontalAlignment="Left">
+                                    <StackPanel Orientation="Horizontal">
+                                        <Button Content="Pendentes e Conflitos" Style="{StaticResource SegmentedTabButtonStyle}" Padding="10,4" FontSize="11.5"
+                                                conv:NavAssist.IsActive="{Binding SyncAuditStateFilter, Converter={StaticResource FilterMatchesConv}, ConverterParameter=Actionable}"
+                                                Command="{Binding SetSyncAuditStateFilterCommand}" CommandParameter="Actionable" />
+                                        <Button Style="{StaticResource SegmentedTabButtonStyle}" Padding="10,4" FontSize="11.5"
+                                                conv:NavAssist.IsActive="{Binding SyncAuditStateFilter, Converter={StaticResource FilterMatchesConv}, ConverterParameter=Ready}"
+                                                Command="{Binding SetSyncAuditStateFilterCommand}" CommandParameter="Ready">
+                                            <TextBlock Text="{Binding SyncAuditReadyCount, StringFormat=Prontos para subir ({0})}" />
+                                        </Button>
+                                        <Button Style="{StaticResource SegmentedTabButtonStyle}" Padding="10,4" FontSize="11.5"
+                                                conv:NavAssist.IsActive="{Binding SyncAuditStateFilter, Converter={StaticResource FilterMatchesConv}, ConverterParameter=Conflicts}"
+                                                Command="{Binding SetSyncAuditStateFilterCommand}" CommandParameter="Conflicts">
+                                            <TextBlock Text="{Binding SyncAuditConflictCount, StringFormat=Conflitos ({0})}" />
+                                        </Button>
+                                        <Button Content="Sincronizados" Style="{StaticResource SegmentedTabButtonStyle}" Padding="10,4" FontSize="11.5"
+                                                conv:NavAssist.IsActive="{Binding SyncAuditStateFilter, Converter={StaticResource FilterMatchesConv}, ConverterParameter=Synced}"
+                                                Command="{Binding SetSyncAuditStateFilterCommand}" CommandParameter="Synced" />
+                                        <Button Content="Todos" Style="{StaticResource SegmentedTabButtonStyle}" Padding="10,4" FontSize="11.5"
+                                                conv:NavAssist.IsActive="{Binding SyncAuditStateFilter, Converter={StaticResource FilterMatchesConv}, ConverterParameter=All}"
+                                                Command="{Binding SetSyncAuditStateFilterCommand}" CommandParameter="All" />
+                                    </StackPanel>
+                                </Border>
+                            </DockPanel>
+                        </Border>
+
+                        <!-- Mestre-Detalhe: Fila de Auditoria (Esquerda) + Inspetor de Diferenças e Conflito (Direita) -->
+                        <Grid Grid.Row="4">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="380" />
+                                <ColumnDefinition Width="14" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+
+                            <!-- Lista de Itens -->
+                            <Grid Grid.Column="0">
+                                <ListBox ItemsSource="{Binding FilteredSyncAuditEntries}"
+                                         SelectedItem="{Binding SelectedSyncAuditEntry}"
+                                         IsSynchronizedWithCurrentItem="False">
+                                    <ListBox.ItemTemplate>
+                                        <DataTemplate>
+                                            <StackPanel>
+                                                <DockPanel Margin="0,0,0,4">
+                                                    <Border DockPanel.Dock="Right"
+                                                            Background="{Binding State, Converter={StaticResource SyncAuditStateBgBrushConv}}"
+                                                            BorderBrush="{Binding State, Converter={StaticResource SyncAuditStateBrushConv}}"
+                                                            BorderThickness="1"
+                                                            CornerRadius="4"
+                                                            Padding="6,1"
+                                                            VerticalAlignment="Center">
+                                                        <TextBlock Text="{Binding StateLabel}" FontSize="10" FontWeight="Bold" Foreground="{Binding State, Converter={StaticResource SyncAuditStateBrushConv}}" />
+                                                    </Border>
+                                                    <Border Background="{DynamicResource PrimarySubtleBrush}" CornerRadius="4" Padding="6,1" Margin="0,0,6,0" HorizontalAlignment="Left">
+                                                        <TextBlock Text="{Binding DomainLabel}" FontSize="10" FontWeight="Bold" Foreground="{DynamicResource PlatformDarkBlueBrush}" />
+                                                    </Border>
+                                                </DockPanel>
+                                                <TextBlock Text="{Binding Title}" FontWeight="SemiBold" FontSize="13" Foreground="{DynamicResource TextPrimaryBrush}" TextTrimming="CharacterEllipsis" />
+                                                <TextBlock Text="{Binding Subtitle}" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" TextTrimming="CharacterEllipsis" Margin="0,2,0,0" />
+                                            </StackPanel>
+                                        </DataTemplate>
+                                    </ListBox.ItemTemplate>
+                                </ListBox>
+
+                                <TextBlock Text="Nenhum item nesta visualização de auditoria."
+                                           FontSize="12"
+                                           Foreground="{DynamicResource TextMutedBrush}"
+                                           HorizontalAlignment="Center"
+                                           VerticalAlignment="Center"
+                                           IsHitTestVisible="False"
+                                           Visibility="{Binding FilteredSyncAuditEntries.Count, Converter={StaticResource EmptyCountToVis}}" />
+                            </Grid>
+
+                            <!-- Estado vazio do Inspetor -->
+                            <Border Grid.Column="2"
+                                    Style="{StaticResource CardBorderStyle}"
+                                    Margin="0"
+                                    Visibility="{Binding SelectedSyncAuditEntry, Converter={StaticResource NullToVis}}">
+                                <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" MaxWidth="400">
+                                    <Border Width="48" Height="48" CornerRadius="24" Background="{DynamicResource PrimarySubtleBrush}" BorderBrush="{DynamicResource PrimaryBorderBrush}" BorderThickness="1" HorizontalAlignment="Center" Margin="0,0,0,12">
+                                        <Viewbox Width="22" Height="22">
+                                            <Path Data="{StaticResource GeomSync}" Width="24" Height="24" Stroke="{DynamicResource PlatformDarkBlueBrush}" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" />
+                                        </Viewbox>
+                                    </Border>
+                                    <TextBlock Text="Selecione um registro para auditar"
+                                               FontSize="15"
+                                               FontWeight="SemiBold"
+                                               Foreground="{DynamicResource PlatformDarkBlueBrush}"
+                                               HorizontalAlignment="Center"
+                                               Margin="0,0,0,4" />
+                                    <TextBlock Text="Compare o dado original vindo do Google com as alterações feitas offline no cofre local, ou resolva conflitos bloqueantes com um clique."
+                                               FontSize="12.5"
+                                               Foreground="{DynamicResource TextMutedBrush}"
+                                               TextWrapping="Wrap"
+                                               TextAlignment="Center" />
+                                </StackPanel>
+                            </Border>
+
+                            <!-- Inspetor de Auditoria (Base Original Google vs Local vs Conflito Nuvem) -->
+                            <Border Grid.Column="2"
+                                    Style="{StaticResource CardBorderStyle}"
+                                    Margin="0"
+                                    Visibility="{Binding SelectedSyncAuditEntry, Converter={StaticResource NotNullToVis}}">
+                                <Grid>
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="*" />
+                                    </Grid.RowDefinitions>
+
+                                    <Border Grid.Row="0" BorderBrush="{DynamicResource BorderBrushLight}" BorderThickness="0,0,0,1" Padding="0,0,0,12" Margin="0,0,0,12">
+                                        <StackPanel>
+                                            <DockPanel Margin="0,0,0,4">
+                                                <Border DockPanel.Dock="Right"
+                                                        Background="{Binding SelectedSyncAuditEntry.State, Converter={StaticResource SyncAuditStateBgBrushConv}}"
+                                                        BorderBrush="{Binding SelectedSyncAuditEntry.State, Converter={StaticResource SyncAuditStateBrushConv}}"
+                                                        BorderThickness="1"
+                                                        CornerRadius="5"
+                                                        Padding="8,3"
+                                                        VerticalAlignment="Center">
+                                                    <TextBlock Text="{Binding SelectedSyncAuditEntry.StateLabel}" FontSize="11" FontWeight="Bold" Foreground="{Binding SelectedSyncAuditEntry.State, Converter={StaticResource SyncAuditStateBrushConv}}" />
+                                                </Border>
+                                                <WrapPanel VerticalAlignment="Center">
+                                                    <Border Background="{DynamicResource PrimarySubtleBrush}" BorderBrush="{DynamicResource PrimaryBorderBrush}" BorderThickness="1" CornerRadius="4" Padding="7,1" Margin="0,0,8,0">
+                                                        <TextBlock Text="{Binding SelectedSyncAuditEntry.DomainLabel}" FontSize="10.5" FontWeight="Bold" Foreground="{DynamicResource PlatformDarkBlueBrush}" />
+                                                    </Border>
+                                                    <TextBlock Text="{Binding SelectedSyncAuditEntry.AccountEmail, StringFormat=Conta Google: {0}}" FontSize="12" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
+                                                </WrapPanel>
+                                            </DockPanel>
+                                            <TextBlock Text="{Binding SelectedSyncAuditEntry.Title}" FontSize="17" FontWeight="Bold" Foreground="{DynamicResource PlatformDarkBlueBrush}" Margin="0,2,0,4" TextWrapping="Wrap" />
+                                            <TextBlock Text="{Binding SelectedSyncAuditEntry.ReasonExplanation}" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" />
+                                        </StackPanel>
+                                    </Border>
+
+                                    <!-- Botões Rápidos de Solução / Envio -->
+                                    <StackPanel Grid.Row="1" Margin="0,0,0,12">
+                                        <!-- Ações para Conflito Bloqueante -->
+                                        <WrapPanel Visibility="{Binding SelectedSyncAuditEntry.IsConflict, Converter={StaticResource BoolToVis}}">
+                                            <Button Content="Manter minha versão local"
+                                                    Style="{StaticResource PrimaryButtonStyle}"
+                                                    Margin="0,0,8,6"
+                                                    Command="{Binding ResolveConflictKeepLocalCommand}"
+                                                    CommandParameter="{Binding SelectedSyncAuditEntry}"
+                                                    ToolTip="Preserva suas edições locais e prepara o item para atualizar a nuvem Google" />
+                                            <Button Content="Usar versão da nuvem Google"
+                                                    Style="{StaticResource SecondaryButtonStyle}"
+                                                    Margin="0,0,8,6"
+                                                    Command="{Binding ResolveConflictUseGoogleCommand}"
+                                                    CommandParameter="{Binding SelectedSyncAuditEntry}"
+                                                    ToolTip="Substitui os dados locais pela versão mais recente da nuvem Google" />
+                                            <Button Content="Mesclar dados (Unir ambos)"
+                                                    Style="{StaticResource SecondaryButtonStyle}"
+                                                    Margin="0,0,8,6"
+                                                    Command="{Binding ResolveConflictMergeCommand}"
+                                                    CommandParameter="{Binding SelectedSyncAuditEntry}"
+                                                    ToolTip="Une telefones, e-mails, endereços e observações das duas versões sem perder dados" />
+                                            <Button Content="Abrir cadastro"
+                                                    Style="{StaticResource SmallIconActionButtonStyle}"
+                                                    Margin="0,0,0,6"
+                                                    Command="{Binding OpenAuditItemOriginCommand}"
+                                                    CommandParameter="{Binding SelectedSyncAuditEntry}" />
+                                        </WrapPanel>
+
+                                        <!-- Ações para Item Pronto para Subir -->
+                                        <WrapPanel Visibility="{Binding SelectedSyncAuditEntry.IsReadyToPush, Converter={StaticResource BoolToVis}}">
+                                            <Button Content="Enviar apenas este item"
+                                                    Style="{StaticResource PrimaryButtonStyle}"
+                                                    Margin="0,0,8,6"
+                                                    IsEnabled="{Binding IsSyncingGoogle, Converter={StaticResource InverseBoolConv}}"
+                                                    Command="{Binding PushSelectedAuditItemCommand}"
+                                                    CommandParameter="{Binding SelectedSyncAuditEntry}" />
+                                            <Button Content="Reverter para original do Google"
+                                                    Style="{StaticResource DangerButtonStyle}"
+                                                    Margin="0,0,8,6"
+                                                    Visibility="{Binding SelectedSyncAuditEntry.CanRevertToGoogleBase, Converter={StaticResource BoolToVis}}"
+                                                    Command="{Binding RequestRevertAuditItemCommand}"
+                                                    CommandParameter="{Binding SelectedSyncAuditEntry}" />
+                                            <Button Content="Manter apenas local"
+                                                    Style="{StaticResource SecondaryButtonStyle}"
+                                                    Margin="0,0,8,6"
+                                                    Visibility="{Binding SelectedSyncAuditEntry.CanKeepLocalOnly, Converter={StaticResource BoolToVis}}"
+                                                    Command="{Binding KeepAuditContactLocalOnlyCommand}"
+                                                    CommandParameter="{Binding SelectedSyncAuditEntry}" />
+                                            <Button Content="Abrir cadastro"
+                                                    Style="{StaticResource SecondaryButtonStyle}"
+                                                    Margin="0,0,0,6"
+                                                    Command="{Binding OpenAuditItemOriginCommand}"
+                                                    CommandParameter="{Binding SelectedSyncAuditEntry}" />
+                                        </WrapPanel>
+                                    </StackPanel>
+
+                                    <!-- Tabela de Comparação Campo a Campo -->
+                                    <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                                        <StackPanel>
+                                            <TextBlock Text="Nenhuma divergência de campo pendente neste registro."
+                                                       FontSize="12.5"
+                                                       Foreground="{DynamicResource TextMutedBrush}"
+                                                       Margin="0,8,0,0"
+                                                       Visibility="{Binding SelectedSyncAuditEntry.HasFieldDiffs, Converter={StaticResource InverseBoolToVis}}" />
+
+                                            <ItemsControl ItemsSource="{Binding SelectedSyncAuditEntry.FieldDiffs}">
+                                                <ItemsControl.ItemTemplate>
+                                                    <DataTemplate>
+                                                        <Border CornerRadius="6" Padding="12,10" Margin="0,0,0,8" BorderThickness="1">
+                                                            <Border.Style>
+                                                                <Style TargetType="Border">
+                                                                    <Setter Property="Background" Value="{DynamicResource SurfaceSubtleBrush}" />
+                                                                    <Setter Property="BorderBrush" Value="{DynamicResource BorderBrushLight}" />
+                                                                    <Style.Triggers>
+                                                                        <DataTrigger Binding="{Binding IsConflictingPoint}" Value="True">
+                                                                            <Setter Property="Background" Value="{DynamicResource DangerBgBrush}" />
+                                                                            <Setter Property="BorderBrush" Value="{DynamicResource DangerBorderBrush}" />
+                                                                        </DataTrigger>
+                                                                    </Style.Triggers>
+                                                                </Style>
+                                                            </Border.Style>
+                                                            <StackPanel>
+                                                                <DockPanel Margin="0,0,0,6">
+                                                                    <Border DockPanel.Dock="Right"
+                                                                            Background="{DynamicResource DangerBrush}"
+                                                                            CornerRadius="4"
+                                                                            Padding="7,1"
+                                                                            Visibility="{Binding IsConflictingPoint, Converter={StaticResource BoolToVis}}">
+                                                                        <TextBlock Text="PONTO DE CONFLITO" FontSize="9.5" FontWeight="Bold" Foreground="#FFFFFF" />
+                                                                    </Border>
+                                                                    <TextBlock Text="{Binding FieldName}" FontSize="12.5" FontWeight="Bold" Foreground="{DynamicResource PlatformDarkBlueBrush}" />
+                                                                </DockPanel>
+
+                                                                <Grid>
+                                                                    <Grid.ColumnDefinitions>
+                                                                        <ColumnDefinition Width="*" />
+                                                                        <ColumnDefinition Width="10" />
+                                                                        <ColumnDefinition Width="*" />
+                                                                    </Grid.ColumnDefinitions>
+
+                                                                    <Border Grid.Column="0" Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource BorderBrushLight}" BorderThickness="1" CornerRadius="5" Padding="9,7">
+                                                                        <StackPanel>
+                                                                            <TextBlock Text="ORIGINAL DO GOOGLE (BASE)" FontSize="9.5" FontWeight="Bold" Foreground="{DynamicResource TextMutedBrush}" Margin="0,0,0,3" />
+                                                                            <TextBlock Text="{Binding BaseValue}" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" />
+                                                                        </StackPanel>
+                                                                    </Border>
+
+                                                                    <Border Grid.Column="2" Background="#EFF6FF" BorderBrush="{DynamicResource PrimaryBorderBrush}" BorderThickness="1" CornerRadius="5" Padding="9,7">
+                                                                        <StackPanel>
+                                                                            <TextBlock Text="SUA EDIÇÃO LOCAL (COFRE)" FontSize="9.5" FontWeight="Bold" Foreground="{DynamicResource PlatformDarkBlueBrush}" Margin="0,0,0,3" />
+                                                                            <TextBlock Text="{Binding LocalValue}" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap" />
+                                                                        </StackPanel>
+                                                                    </Border>
+                                                                </Grid>
+
+                                                                <!-- Terceira caixa exibida quando há versão concorrente na nuvem Google -->
+                                                                <Border Background="#FEF2F2"
+                                                                        BorderBrush="{DynamicResource DangerBorderBrush}"
+                                                                        BorderThickness="1"
+                                                                        CornerRadius="5"
+                                                                        Padding="9,7"
+                                                                        Margin="0,8,0,0"
+                                                                        Visibility="{Binding RemoteValue, Converter={StaticResource NotNullToVis}}">
+                                                                    <StackPanel>
+                                                                        <TextBlock Text="VERSÃO ATUAL NA NUVEM GOOGLE (NÃO BAIXADA ANTES DA SUA EDIÇÃO)" FontSize="9.5" FontWeight="Bold" Foreground="{DynamicResource DangerBrush}" Margin="0,0,0,3" />
+                                                                        <TextBlock Text="{Binding RemoteValue}" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource DangerBrush}" TextWrapping="Wrap" />
+                                                                    </StackPanel>
+                                                                </Border>
+                                                            </StackPanel>
+                                                        </Border>
+                                                    </DataTemplate>
+                                                </ItemsControl.ItemTemplate>
+                                            </ItemsControl>
+                                        </StackPanel>
+                                    </ScrollViewer>
+                                </Grid>
+                            </Border>
+                        </Grid>
+                    </Grid>
+
+                    <!-- ================================================== -->
                     <!-- 8. CONFIGURAÇÕES                                   -->
                     <!-- ================================================== -->
                     <Grid x:Name="SettingsSection" Visibility="Collapsed">
@@ -2757,14 +3318,24 @@
                                             <CheckBox Content="Notificações externas genéricas (ocultar detalhes)" IsChecked="{Binding Settings.GenericExternalNotifications}" />
                                             <CheckBox Content="Notificações do Windows habilitadas" IsChecked="{Binding Settings.WindowsNotificationsEnabled}" Margin="0,0,0,14" />
 
-                                            <TextBlock Text="Horizonte mantido no painel Hoje" Style="{StaticResource FormLabelStyle}" Margin="0,2,0,6" />
+                                            <Button Content="Salvar preferências" Style="{StaticResource PrimaryButtonStyle}" Click="OnSaveSettingsClick" HorizontalAlignment="Left" />
+                                        </StackPanel>
+                                    </Border>
+
+                                    <Border Style="{StaticResource CardBorderStyle}">
+                                        <StackPanel>
+                                            <TextBlock Text="Horizonte do painel Hoje" Style="{StaticResource CardTitleStyle}" Margin="0,0,0,4" />
+                                            <TextBlock Text="Define a janela de dias exibida na aba consolidada do painel Hoje (salva automaticamente ao selecionar)."
+                                                       FontSize="11.5"
+                                                       Foreground="{DynamicResource TextMutedBrush}"
+                                                       TextWrapping="Wrap"
+                                                       Margin="0,0,0,10" />
                                             <Border Background="{DynamicResource SurfaceMutedBrush}"
                                                     BorderBrush="{DynamicResource BorderBrushLight}"
                                                     BorderThickness="1"
                                                     CornerRadius="8"
                                                     Padding="3"
-                                                    HorizontalAlignment="Left"
-                                                    Margin="0,0,0,16">
+                                                    HorizontalAlignment="Left">
                                                 <StackPanel Orientation="Horizontal">
                                                     <Button Content="7 dias (Semana)"
                                                             Style="{StaticResource SegmentedTabButtonStyle}"
@@ -2783,8 +3354,6 @@
                                                             CommandParameter="30" />
                                                 </StackPanel>
                                             </Border>
-
-                                            <Button Content="Salvar preferências" Style="{StaticResource PrimaryButtonStyle}" Click="OnSaveSettingsClick" HorizontalAlignment="Left" />
                                         </StackPanel>
                                     </Border>
 
@@ -2830,11 +3399,23 @@
                                                 </StackPanel>
                                             </Grid>
 
-                                            <TextBlock Text="Você pode vincular várias contas Google (pessoal, trabalho, sem limite) para sincronizar Contatos, Agenda e Tarefas."
+                                            <TextBlock Text="Vincule contas Google e escolha exatamente quais serviços cada conta deve gerenciar (ex.: somente Agenda). Toda sincronização é manual e auditada."
                                                        FontSize="11.5"
                                                        Foreground="{DynamicResource TextMutedBrush}"
                                                        TextWrapping="Wrap"
                                                        Margin="0,0,0,10" />
+
+                                            <!-- Seleção de escopos ao conectar nova conta Google -->
+                                            <Border Style="{StaticResource SubGroupCardStyle}" Padding="10,8" Margin="0,0,0,10">
+                                                <StackPanel>
+                                                    <TextBlock Text="Serviços solicitados ao conectar nova conta" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource PlatformDarkBlueBrush}" Margin="0,0,0,6" />
+                                                    <WrapPanel>
+                                                        <CheckBox Content="Contatos" IsChecked="{Binding ConnectGoogleScopeContacts}" Margin="0,0,16,2" />
+                                                        <CheckBox Content="Agenda" IsChecked="{Binding ConnectGoogleScopeCalendar}" Margin="0,0,16,2" />
+                                                        <CheckBox Content="Tarefas" IsChecked="{Binding ConnectGoogleScopeTasks}" Margin="0,0,0,2" />
+                                                    </WrapPanel>
+                                                </StackPanel>
+                                            </Border>
 
                                             <!-- Sanfona recolhida por padrão com explicação do Client ID OAuth -->
                                             <Border Style="{StaticResource SubGroupCardStyle}" Padding="10,8" Margin="0,0,0,10">
@@ -2875,50 +3456,67 @@
                                             <ItemsControl ItemsSource="{Binding ConnectedAccounts}">
                                                 <ItemsControl.ItemTemplate>
                                                     <DataTemplate>
-                                                        <Border Style="{StaticResource SubGroupCardStyle}">
-                                                            <DockPanel>
-                                                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-                                                                    <Button Style="{StaticResource SmallIconActionButtonStyle}"
-                                                                            Margin="0,0,6,0"
-                                                                            ToolTip="Definir como conta para gerenciar e sincronizar contatos no módulo Pessoas"
-                                                                            Command="{Binding DataContext.SetGoogleContactsAccountCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                                                                            CommandParameter="{Binding}">
-                                                                        <Button.Content>
-                                                                            <TextBlock>
-                                                                                <TextBlock.Style>
-                                                                                    <Style TargetType="TextBlock">
-                                                                                        <Setter Property="Text" Value="Usar para Contatos" />
-                                                                                        <Style.Triggers>
-                                                                                            <DataTrigger Value="True">
-                                                                                                <DataTrigger.Binding>
-                                                                                                    <MultiBinding Converter="{StaticResource IdsEqualConv}">
-                                                                                                        <Binding Path="Id" />
-                                                                                                        <Binding Path="DataContext.Settings.GoogleContactsAccountId" RelativeSource="{RelativeSource AncestorType=Window}" />
-                                                                                                    </MultiBinding>
-                                                                                                </DataTrigger.Binding>
-                                                                                                <Setter Property="Text" Value="Conta de Contatos ✓" />
-                                                                                                <Setter Property="Foreground" Value="{DynamicResource SuccessBrush}" />
-                                                                                            </DataTrigger>
-                                                                                        </Style.Triggers>
-                                                                                    </Style>
-                                                                                </TextBlock.Style>
-                                                                            </TextBlock>
-                                                                        </Button.Content>
-                                                                    </Button>
-                                                                    <Border Background="{DynamicResource PrimarySubtleBrush}" BorderBrush="{DynamicResource PrimaryBorderBrush}" BorderThickness="1" CornerRadius="4" Padding="8,2" Margin="0,0,6,0" VerticalAlignment="Center">
-                                                                        <TextBlock Text="{Binding Status}" Foreground="{DynamicResource PlatformDarkBlueBrush}" FontWeight="SemiBold" FontSize="11" />
-                                                                    </Border>
-                                                                    <Button Style="{StaticResource DangerIconOnlyButtonStyle}"
-                                                                            ToolTip="Desconectar conta Google"
-                                                                            Command="{Binding DataContext.RequestDisconnectGoogleAccountCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                                                                            CommandParameter="{Binding}">
-                                                                        <Viewbox Width="13" Height="13">
-                                                                            <Path Data="{StaticResource GeomTrash}" Width="24" Height="24" Stroke="{DynamicResource DangerBrush}" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" />
-                                                                        </Viewbox>
-                                                                    </Button>
-                                                                </StackPanel>
-                                                                <TextBlock Text="{Binding Email}" FontWeight="SemiBold" FontSize="13" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="0,0,10,0" />
-                                                            </DockPanel>
+                                                        <Border Style="{StaticResource SubGroupCardStyle}" Padding="12,10">
+                                                            <StackPanel>
+                                                                <DockPanel Margin="0,0,0,6">
+                                                                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                                                                        <Border Background="{Binding LastSyncOutcome, Converter={StaticResource AccountOutcomeBgBrushConv}}"
+                                                                                BorderBrush="{Binding LastSyncOutcome, Converter={StaticResource AccountOutcomeBrushConv}}"
+                                                                                BorderThickness="1"
+                                                                                CornerRadius="4"
+                                                                                Padding="8,2"
+                                                                                Margin="0,0,6,0"
+                                                                                VerticalAlignment="Center">
+                                                                            <TextBlock Text="{Binding LastSyncOutcome, Converter={StaticResource AccountOutcomeLabelConv}}"
+                                                                                       Foreground="{Binding LastSyncOutcome, Converter={StaticResource AccountOutcomeBrushConv}}"
+                                                                                       FontWeight="SemiBold"
+                                                                                       FontSize="10.5" />
+                                                                        </Border>
+                                                                        <Button Style="{StaticResource DangerIconOnlyButtonStyle}"
+                                                                                ToolTip="Desconectar conta Google"
+                                                                                Command="{Binding DataContext.RequestDisconnectGoogleAccountCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                                                CommandParameter="{Binding}">
+                                                                            <Viewbox Width="13" Height="13">
+                                                                                <Path Data="{StaticResource GeomTrash}" Width="24" Height="24" Stroke="{DynamicResource DangerBrush}" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" />
+                                                                            </Viewbox>
+                                                                        </Button>
+                                                                    </StackPanel>
+                                                                    <TextBlock Text="{Binding Email}" FontWeight="Bold" FontSize="13" Foreground="{DynamicResource PlatformDarkBlueBrush}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="0,0,8,0" />
+                                                                </DockPanel>
+
+                                                                <TextBlock Text="{Binding LastSyncSummary, TargetNullValue=Ainda não sincronizada manualmente.}"
+                                                                           FontSize="11"
+                                                                           Foreground="{DynamicResource TextMutedBrush}"
+                                                                           TextWrapping="Wrap"
+                                                                           Margin="0,0,0,8" />
+
+                                                                <WrapPanel VerticalAlignment="Center">
+                                                                    <TextBlock Text="Serviços ativos:" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,8,0" />
+                                                                    <Button Style="{StaticResource SegmentedTabButtonStyle}"
+                                                                            Padding="9,3"
+                                                                            FontSize="11"
+                                                                            Margin="0,0,4,0"
+                                                                            conv:NavAssist.IsActive="{Binding EnableContactsSync}"
+                                                                            Command="{Binding DataContext.ToggleAccountContactsSyncCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                                            CommandParameter="{Binding}"
+                                                                            Content="Contatos" />
+                                                                    <Button Style="{StaticResource SegmentedTabButtonStyle}"
+                                                                            Padding="9,3"
+                                                                            FontSize="11"
+                                                                            Margin="0,0,4,0"
+                                                                            conv:NavAssist.IsActive="{Binding EnableCalendarSync}"
+                                                                            Command="{Binding DataContext.ToggleAccountCalendarSyncCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                                            CommandParameter="{Binding}"
+                                                                            Content="Agenda" />
+                                                                    <Button Style="{StaticResource SegmentedTabButtonStyle}"
+                                                                            Padding="9,3"
+                                                                            FontSize="11"
+                                                                            conv:NavAssist.IsActive="{Binding EnableTasksSync}"
+                                                                            Command="{Binding DataContext.ToggleAccountTasksSyncCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                                            CommandParameter="{Binding}"
+                                                                            Content="Tarefas" />
+                                                                </WrapPanel>
+                                                            </StackPanel>
                                                         </Border>
                                                     </DataTemplate>
                                                 </ItemsControl.ItemTemplate>
@@ -3004,6 +3602,36 @@
                                                 </StackPanel>
                                                 <Button Grid.Column="2" Content="Alterar senha" Style="{StaticResource SecondaryButtonStyle}" Click="OnChangePasswordClick" VerticalAlignment="Bottom" />
                                             </Grid>
+                                        </StackPanel>
+                                    </Border>
+
+                                    <Border Style="{StaticResource CardBorderStyle}">
+                                        <StackPanel>
+                                            <TextBlock Text="Importação de Contatos Meta" Style="{StaticResource CardTitleStyle}" />
+                                            <TextBlock Text="Importe arquivos JSON ou ZIP baixados na Central de Contas da Meta (Facebook e Instagram). Homônimos e telefones compartilhados passam por revisão antes de mesclar."
+                                                       FontSize="11.5"
+                                                       Foreground="{DynamicResource TextMutedBrush}"
+                                                       TextWrapping="Wrap"
+                                                       Margin="0,0,0,10" />
+                                            <WrapPanel>
+                                                <Button Content="Importar arquivo Meta (.json / .zip)"
+                                                        Style="{StaticResource SecondaryButtonStyle}"
+                                                        Click="OnImportMetaClick"
+                                                        Margin="0,0,8,4" />
+                                                <Button Style="{StaticResource PrimaryButtonStyle}"
+                                                        Margin="0,0,0,4"
+                                                        Visibility="{Binding PendingImportEvaluations.Count, Converter={StaticResource NonEmptyCountToVis}}"
+                                                        Command="{Binding GoToPendingMetaReviewCommand}">
+                                                    <TextBlock Text="{Binding PendingImportEvaluations.Count, StringFormat=Revisar duplicados em Contatos ({0})}" />
+                                                </Button>
+                                            </WrapPanel>
+                                            <TextBlock Text="{Binding ImportPreviewSummaryText}"
+                                                       FontSize="11.5"
+                                                       FontWeight="SemiBold"
+                                                       Foreground="{DynamicResource PlatformDarkBlueBrush}"
+                                                       TextWrapping="Wrap"
+                                                       Margin="0,8,0,0"
+                                                       Visibility="{Binding ImportPreviewSummaryText, Converter={StaticResource NotNullToVis}}" />
                                         </StackPanel>
                                     </Border>
 
@@ -3168,10 +3796,71 @@
                                 <TextBlock Text="{Binding ModalErrorMessage}" Foreground="{DynamicResource DangerBrush}" FontSize="12" FontWeight="SemiBold" TextWrapping="Wrap" />
                             </Border>
 
-                            <!-- 1. Modal: Pessoa -->
+                            <!-- 1. Modal: Contato -->
                             <StackPanel Visibility="{Binding ActiveModal, Converter={StaticResource EnumToVis}, ConverterParameter=PersonForm}">
-                                <TextBlock Text="Nome completo *" Style="{StaticResource FormLabelStyle}" />
-                                <TextBox Text="{Binding ModalPersonFullName, UpdateSourceTrigger=PropertyChanged}" conv:InputAssist.Placeholder="Ex: Marina Costa" Margin="0,0,0,12" />
+                                <!-- Camada de Origem & Status na edição do contato -->
+                                <Border Style="{StaticResource SubGroupCardStyle}"
+                                        Padding="10,8"
+                                        Margin="0,0,0,12"
+                                        Visibility="{Binding IsModalPersonEdit, Converter={StaticResource BoolToVis}}">
+                                    <DockPanel>
+                                        <TextBlock DockPanel.Dock="Left" Text="ORIGEM:" FontSize="10.5" FontWeight="Bold" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" Margin="0,0,8,0" />
+                                        <WrapPanel VerticalAlignment="Center">
+                                            <ItemsControl ItemsSource="{Binding ModalPersonProvenances}"
+                                                          Visibility="{Binding ModalPersonProvenances.Count, Converter={StaticResource NonEmptyCountToVis}}">
+                                                <ItemsControl.ItemsPanel>
+                                                    <ItemsPanelTemplate>
+                                                        <WrapPanel />
+                                                    </ItemsPanelTemplate>
+                                                </ItemsControl.ItemsPanel>
+                                                <ItemsControl.ItemTemplate>
+                                                    <DataTemplate>
+                                                        <Border Background="{Binding SyncState, Converter={StaticResource ContactSyncStateBgBrushConv}}"
+                                                                BorderBrush="{Binding SyncState, Converter={StaticResource ContactSyncStateBrushConv}}"
+                                                                BorderThickness="1"
+                                                                CornerRadius="5"
+                                                                Padding="7,2"
+                                                                Margin="0,0,6,2"
+                                                                ToolTip="{Binding ExternalAccountId, StringFormat=Conta: {0}}">
+                                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                                <Viewbox Width="11" Height="11" Margin="0,0,5,0" VerticalAlignment="Center">
+                                                                    <Path Data="{StaticResource GeomGlobe}" Width="24" Height="24" Stroke="{Binding SyncState, Converter={StaticResource ContactSyncStateBrushConv}}" StrokeThickness="2.1" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                                                                </Viewbox>
+                                                                <TextBlock Text="{Binding SourceKind, Converter={StaticResource ContactSourceLabelConv}}"
+                                                                           FontSize="10.5"
+                                                                           FontWeight="SemiBold"
+                                                                           Foreground="{DynamicResource PlatformDarkBlueBrush}"
+                                                                           Margin="0,0,5,0" />
+                                                                <TextBlock Text="·" FontSize="10.5" Foreground="{DynamicResource TextMutedBrush}" Margin="0,0,5,0" />
+                                                                <TextBlock Text="{Binding SyncState, Converter={StaticResource ContactSyncStateLabelConv}}"
+                                                                           FontSize="10.5"
+                                                                           FontWeight="Bold"
+                                                                           Foreground="{Binding SyncState, Converter={StaticResource ContactSyncStateBrushConv}}" />
+                                                            </StackPanel>
+                                                        </Border>
+                                                    </DataTemplate>
+                                                </ItemsControl.ItemTemplate>
+                                            </ItemsControl>
+
+                                            <Border Background="{DynamicResource SurfaceMutedBrush}"
+                                                    BorderBrush="{DynamicResource BorderBrushMedium}"
+                                                    BorderThickness="1"
+                                                    CornerRadius="5"
+                                                    Padding="7,2"
+                                                    Visibility="{Binding ModalPersonProvenances.Count, Converter={StaticResource EmptyCountToVis}}">
+                                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                    <Viewbox Width="11" Height="11" Margin="0,0,5,0" VerticalAlignment="Center">
+                                                        <Path Data="{StaticResource GeomShield}" Width="24" Height="24" Stroke="{DynamicResource TextSecondaryBrush}" StrokeThickness="2.1" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                                                    </Viewbox>
+                                                    <TextBlock Text="Cofre local" FontSize="10.5" FontWeight="SemiBold" Foreground="{DynamicResource TextSecondaryBrush}" />
+                                                </StackPanel>
+                                            </Border>
+                                        </WrapPanel>
+                                    </DockPanel>
+                                </Border>
+
+                                <TextBlock Text="Nome ou empresa *" Style="{StaticResource FormLabelStyle}" />
+                                <TextBox Text="{Binding ModalPersonFullName, UpdateSourceTrigger=PropertyChanged}" conv:InputAssist.Placeholder="Ex: Marina Costa ou Empresa Alfa" Margin="0,0,0,12" />
 
                                 <Grid Margin="0,0,0,12">
                                     <Grid.ColumnDefinitions>
@@ -3184,7 +3873,7 @@
                                         <TextBox Text="{Binding ModalPersonNickname, UpdateSourceTrigger=PropertyChanged}" conv:InputAssist.Placeholder="Opcional" />
                                     </StackPanel>
                                     <StackPanel Grid.Column="2">
-                                        <TextBlock Text="Aniversário" Style="{StaticResource FormLabelStyle}" />
+                                        <TextBlock Text="Nascimento / Aniversário" Style="{StaticResource FormLabelStyle}" />
                                         <TextBox Text="{Binding ModalPersonBirthday, UpdateSourceTrigger=PropertyChanged}"
                                                  conv:MaskAssist.Mask="Birthday"
                                                  conv:InputAssist.Placeholder="DD/MM ou DD/MM/AAAA" />
@@ -3192,7 +3881,7 @@
                                 </Grid>
 
                                 <!-- Múltiplos Telefones (Celular com máscara / Fixo flexível) -->
-                                <Border Style="{StaticResource SubGroupCardStyle}" Padding="12" Margin="0,0,0,12">
+                                <Border Style="{StaticResource SubGroupCardStyle}" Padding="12" Margin="0,0,0,10">
                                     <StackPanel>
                                         <DockPanel Margin="0,0,0,8">
                                             <Button DockPanel.Dock="Right"
@@ -3250,10 +3939,164 @@
                                     </StackPanel>
                                 </Border>
 
-                                <TextBlock Text="E-mail" Style="{StaticResource FormLabelStyle}" />
-                                <TextBox Text="{Binding ModalPersonEmail, UpdateSourceTrigger=PropertyChanged}" conv:InputAssist.Placeholder="Opcional" Margin="0,0,0,12" />
+                                <!-- Múltiplos E-mails -->
+                                <Border Style="{StaticResource SubGroupCardStyle}" Padding="12" Margin="0,0,0,10">
+                                    <StackPanel>
+                                        <DockPanel Margin="0,0,0,8">
+                                            <Button DockPanel.Dock="Right"
+                                                    Content="+ Adicionar e-mail"
+                                                    Style="{StaticResource SmallIconActionButtonStyle}"
+                                                    MinHeight="28"
+                                                    Padding="10,2"
+                                                    Command="{Binding AddModalPersonEmailCommand}" />
+                                            <TextBlock Text="E-mails"
+                                                       FontSize="12"
+                                                       FontWeight="SemiBold"
+                                                       Foreground="{DynamicResource PlatformDarkBlueBrush}"
+                                                       VerticalAlignment="Center" />
+                                        </DockPanel>
 
-                                <CheckBox Content="Silenciar avisos de aniversário deste contato" IsChecked="{Binding ModalPersonMuteBirthdays}" Margin="0,0,0,12" />
+                                        <ItemsControl ItemsSource="{Binding ModalPersonEmails}">
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate>
+                                                    <Grid Margin="0,0,0,6">
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="112" />
+                                                            <ColumnDefinition Width="8" />
+                                                            <ColumnDefinition Width="*" />
+                                                            <ColumnDefinition Width="6" />
+                                                            <ColumnDefinition Width="Auto" />
+                                                        </Grid.ColumnDefinitions>
+                                                        <ComboBox Grid.Column="0"
+                                                                  ItemsSource="{Binding DataContext.EmailTypeOptions, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                                  SelectedItem="{Binding Label, Mode=TwoWay}" />
+                                                        <TextBox Grid.Column="2"
+                                                                 Text="{Binding Email, UpdateSourceTrigger=PropertyChanged}"
+                                                                 conv:InputAssist.Placeholder="email@exemplo.com" />
+                                                        <Button Grid.Column="4"
+                                                                Style="{StaticResource DangerIconOnlyButtonStyle}"
+                                                                ToolTip="Remover e-mail"
+                                                                Command="{Binding DataContext.RemoveModalPersonEmailCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                                CommandParameter="{Binding}">
+                                                            <Viewbox Width="12" Height="12">
+                                                                <Path Data="{StaticResource GeomTrash}" Width="24" Height="24" Stroke="{DynamicResource DangerBrush}" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" />
+                                                            </Viewbox>
+                                                        </Button>
+                                                    </Grid>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                    </StackPanel>
+                                </Border>
+
+                                <!-- Endereços -->
+                                <Border Style="{StaticResource SubGroupCardStyle}" Padding="12" Margin="0,0,0,10">
+                                    <StackPanel>
+                                        <DockPanel Margin="0,0,0,8">
+                                            <Button DockPanel.Dock="Right"
+                                                    Content="+ Adicionar endereço"
+                                                    Style="{StaticResource SmallIconActionButtonStyle}"
+                                                    MinHeight="28"
+                                                    Padding="10,2"
+                                                    Command="{Binding AddModalPersonAddressCommand}" />
+                                            <TextBlock Text="Endereços"
+                                                       FontSize="12"
+                                                       FontWeight="SemiBold"
+                                                       Foreground="{DynamicResource PlatformDarkBlueBrush}"
+                                                       VerticalAlignment="Center" />
+                                        </DockPanel>
+
+                                        <TextBlock Text="Nenhum endereço adicionado." FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}"
+                                                   Visibility="{Binding ModalPersonAddresses.Count, Converter={StaticResource EmptyCountToVis}}" />
+
+                                        <ItemsControl ItemsSource="{Binding ModalPersonAddresses}">
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate>
+                                                    <Grid Margin="0,0,0,6">
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="112" />
+                                                            <ColumnDefinition Width="8" />
+                                                            <ColumnDefinition Width="*" />
+                                                            <ColumnDefinition Width="6" />
+                                                            <ColumnDefinition Width="Auto" />
+                                                        </Grid.ColumnDefinitions>
+                                                        <ComboBox Grid.Column="0"
+                                                                  ItemsSource="{Binding DataContext.AddressTypeOptions, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                                  SelectedItem="{Binding Label, Mode=TwoWay}" />
+                                                        <TextBox Grid.Column="2"
+                                                                 Text="{Binding AddressText, UpdateSourceTrigger=PropertyChanged}"
+                                                                 conv:InputAssist.Placeholder="Rua, número, cidade, CEP..." />
+                                                        <Button Grid.Column="4"
+                                                                Style="{StaticResource DangerIconOnlyButtonStyle}"
+                                                                ToolTip="Remover endereço"
+                                                                Command="{Binding DataContext.RemoveModalPersonAddressCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                                CommandParameter="{Binding}">
+                                                            <Viewbox Width="12" Height="12">
+                                                                <Path Data="{StaticResource GeomTrash}" Width="24" Height="24" Stroke="{DynamicResource DangerBrush}" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" />
+                                                            </Viewbox>
+                                                        </Button>
+                                                    </Grid>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                    </StackPanel>
+                                </Border>
+
+                                <!-- Redes Sociais e Links -->
+                                <Border Style="{StaticResource SubGroupCardStyle}" Padding="12" Margin="0,0,0,12">
+                                    <StackPanel>
+                                        <DockPanel Margin="0,0,0,8">
+                                            <Button DockPanel.Dock="Right"
+                                                    Content="+ Adicionar rede"
+                                                    Style="{StaticResource SmallIconActionButtonStyle}"
+                                                    MinHeight="28"
+                                                    Padding="10,2"
+                                                    Command="{Binding AddModalPersonSocialProfileCommand}" />
+                                            <TextBlock Text="Redes sociais e links"
+                                                       FontSize="12"
+                                                       FontWeight="SemiBold"
+                                                       Foreground="{DynamicResource PlatformDarkBlueBrush}"
+                                                       VerticalAlignment="Center" />
+                                        </DockPanel>
+
+                                        <TextBlock Text="Nenhuma rede social adicionada." FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}"
+                                                   Visibility="{Binding ModalPersonSocialProfiles.Count, Converter={StaticResource EmptyCountToVis}}" />
+
+                                        <ItemsControl ItemsSource="{Binding ModalPersonSocialProfiles}">
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate>
+                                                    <Grid Margin="0,0,0,6">
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="122" />
+                                                            <ColumnDefinition Width="8" />
+                                                            <ColumnDefinition Width="*" />
+                                                            <ColumnDefinition Width="6" />
+                                                            <ColumnDefinition Width="Auto" />
+                                                        </Grid.ColumnDefinitions>
+                                                        <ComboBox Grid.Column="0"
+                                                                  ItemsSource="{Binding DataContext.SocialPlatformOptions, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                                  SelectedItem="{Binding Platform, Mode=TwoWay}" />
+                                                        <TextBox Grid.Column="2"
+                                                                 Text="{Binding HandleOrUrl, UpdateSourceTrigger=PropertyChanged}"
+                                                                 conv:InputAssist.Placeholder="@usuario ou https://..." />
+                                                        <Button Grid.Column="4"
+                                                                Style="{StaticResource DangerIconOnlyButtonStyle}"
+                                                                ToolTip="Remover perfil"
+                                                                Command="{Binding DataContext.RemoveModalPersonSocialProfileCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                                CommandParameter="{Binding}">
+                                                            <Viewbox Width="12" Height="12">
+                                                                <Path Data="{StaticResource GeomTrash}" Width="24" Height="24" Stroke="{DynamicResource DangerBrush}" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" />
+                                                            </Viewbox>
+                                                        </Button>
+                                                    </Grid>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                    </StackPanel>
+                                </Border>
+
+                                <CheckBox Content="Silenciar avisos de aniversário deste contato" IsChecked="{Binding ModalPersonMuteBirthdays}" Margin="0,0,0,6" />
+                                <CheckBox Content="Manter apenas no cofre local (não sincronizar com Google)" IsChecked="{Binding ModalPersonExcludeFromGoogleSync}" Margin="0,0,0,12" />
 
                                 <TextBlock Text="Observações" Style="{StaticResource FormLabelStyle}" />
                                 <TextBox Text="{Binding ModalPersonNotes, UpdateSourceTrigger=PropertyChanged}"
@@ -3452,7 +4295,9 @@
                                     </Grid.ColumnDefinitions>
                                     <StackPanel Grid.Column="0">
                                         <TextBlock Text="Valor total (R$) *" Style="{StaticResource FormLabelStyle}" />
-                                        <TextBox Text="{Binding ModalPurchaseAmount, UpdateSourceTrigger=PropertyChanged}" conv:InputAssist.Placeholder="0,00" />
+                                        <TextBox Text="{Binding ModalPurchaseAmount, UpdateSourceTrigger=PropertyChanged}"
+                                                 conv:MaskAssist.Mask="CurrencyBrl"
+                                                 conv:InputAssist.Placeholder="0,00" />
                                     </StackPanel>
                                     <StackPanel Grid.Column="2">
                                         <TextBlock Text="Parcelas" Style="{StaticResource FormLabelStyle}" />
@@ -3550,7 +4395,9 @@
                                     </Grid.ColumnDefinitions>
                                     <StackPanel Grid.Column="0">
                                         <TextBlock Text="Valor (R$) *" Style="{StaticResource FormLabelStyle}" />
-                                        <TextBox Text="{Binding ModalBalanceAmount, UpdateSourceTrigger=PropertyChanged}" conv:InputAssist.Placeholder="0,00" />
+                                        <TextBox Text="{Binding ModalBalanceAmount, UpdateSourceTrigger=PropertyChanged}"
+                                                 conv:MaskAssist.Mask="CurrencyBrl"
+                                                 conv:InputAssist.Placeholder="0,00" />
                                     </StackPanel>
                                     <StackPanel Grid.Column="2">
                                         <TextBlock Text="Data (DD/MM/AAAA)" Style="{StaticResource FormLabelStyle}" />
@@ -3559,9 +4406,9 @@
                                 </Grid>
                             </StackPanel>
 
-                            <!-- 7. Modal: Assinatura (Serviço -> Valor -> Pago por mim bloqueando/liberando Quem paga) -->
+                            <!-- 7. Modal: Assinatura (Serviço -> Valor -> Modalidade -> Pago por mim bloqueando/liberando Quem paga) -->
                             <StackPanel Visibility="{Binding ActiveModal, Converter={StaticResource EnumToVis}, ConverterParameter=SubscriptionForm}">
-                                <Grid Margin="0,0,0,14">
+                                <Grid Margin="0,0,0,12">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="1.6*" />
                                         <ColumnDefinition Width="12" />
@@ -3572,13 +4419,53 @@
                                         <TextBox Text="{Binding ModalSubService, UpdateSourceTrigger=PropertyChanged}" conv:InputAssist.Placeholder="Ex: Microsoft 365, GitHub..." />
                                     </StackPanel>
                                     <StackPanel Grid.Column="2">
-                                        <TextBlock Text="Valor mensal (R$)" Style="{StaticResource FormLabelStyle}" />
-                                        <TextBox Text="{Binding ModalSubAmount, UpdateSourceTrigger=PropertyChanged}" conv:InputAssist.Placeholder="0,00" />
+                                        <TextBlock Text="Valor (R$) *" Style="{StaticResource FormLabelStyle}" />
+                                        <TextBox Text="{Binding ModalSubAmount, UpdateSourceTrigger=PropertyChanged}"
+                                                 conv:MaskAssist.Mask="CurrencyBrl"
+                                                 conv:InputAssist.Placeholder="0,00" />
+                                    </StackPanel>
+                                </Grid>
+
+                                <Grid Margin="0,0,0,12">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="1.2*" />
+                                        <ColumnDefinition Width="12" />
+                                        <ColumnDefinition Width="1*" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0">
+                                        <TextBlock Text="Modalidade de cobrança *" Style="{StaticResource FormLabelStyle}" />
+                                        <ComboBox ItemsSource="{Binding SubscriptionBillingOptions}"
+                                                  SelectedItem="{Binding ModalSubBillingOption, Mode=TwoWay}"
+                                                  DisplayMemberPath="Label" />
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="2">
+                                        <TextBlock Text="Próxima renovação (DD/MM/AAAA)" Style="{StaticResource FormLabelStyle}" />
+                                        <TextBox Text="{Binding ModalSubNextRenewal, UpdateSourceTrigger=PropertyChanged}" conv:MaskAssist.Mask="Date" conv:InputAssist.Placeholder="DD/MM/AAAA" />
+                                    </StackPanel>
+                                </Grid>
+
+                                <!-- Intervalo personalizado (visível apenas quando Modalidade = Personalizada) -->
+                                <Grid Margin="0,0,0,12" Visibility="{Binding IsModalSubCustomBilling, Converter={StaticResource BoolToVis}}">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="120" />
+                                        <ColumnDefinition Width="12" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0">
+                                        <TextBlock Text="A cada (N)" Style="{StaticResource FormLabelStyle}" />
+                                        <TextBox Text="{Binding ModalSubCustomInterval, UpdateSourceTrigger=PropertyChanged}" conv:InputAssist.Placeholder="1" />
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="2">
+                                        <TextBlock Text="Unidade do ciclo" Style="{StaticResource FormLabelStyle}" />
+                                        <ComboBox ItemsSource="{Binding RecurrenceUnitOptions}"
+                                                  SelectedValue="{Binding ModalSubCustomUnit, Mode=TwoWay}"
+                                                  SelectedValuePath="Unit"
+                                                  DisplayMemberPath="Label" />
                                     </StackPanel>
                                 </Grid>
 
                                 <!-- Grupo Subordinado: Pagador -->
-                                <Border Style="{StaticResource SubGroupCardStyle}" Padding="14" Margin="0,0,0,14">
+                                <Border Style="{StaticResource SubGroupCardStyle}" Padding="14" Margin="0">
                                     <StackPanel>
                                         <TextBlock Text="Responsável pelo pagamento" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,10" />
                                         <CheckBox Content="Pago por mim" IsChecked="{Binding ModalSubIsPaidBySelf}" Margin="0,0,0,10" />
@@ -3588,9 +4475,6 @@
                                                  conv:InputAssist.Placeholder="Informe o nome de quem paga..." />
                                     </StackPanel>
                                 </Border>
-
-                                <TextBlock Text="Próxima renovação (DD/MM/AAAA)" Style="{StaticResource FormLabelStyle}" />
-                                <TextBox Text="{Binding ModalSubNextRenewal, UpdateSourceTrigger=PropertyChanged}" conv:MaskAssist.Mask="Date" conv:InputAssist.Placeholder="DD/MM/AAAA" />
                             </StackPanel>
 
                             <!-- 8. Modal: Novo Grupo de Notas -->

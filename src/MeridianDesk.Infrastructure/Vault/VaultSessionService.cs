@@ -542,6 +542,21 @@ public sealed class VaultSessionService(TimeProvider timeProvider, VaultPaths? i
             EnsureColumnExists(conn, "TodoTasks", "IsStarred", "INTEGER NOT NULL DEFAULT 0");
             EnsureColumnExists(conn, "TodoTasks", "Recurrence", "INTEGER NOT NULL DEFAULT 0");
             EnsureColumnExists(conn, "TodoTasks", "SubtasksJson", "TEXT NULL");
+            EnsureColumnExists(conn, "TodoTasks", "BaseSnapshotJson", "TEXT NULL");
+            EnsureColumnExists(conn, "TodoTasks", "RemoteConflictSnapshotJson", "TEXT NULL");
+            EnsureColumnExists(conn, "TodoTasks", "RemoteConflictETag", "TEXT NULL");
+            EnsureColumnExists(conn, "ScheduleEvents", "BaseSnapshotJson", "TEXT NULL");
+            EnsureColumnExists(conn, "ScheduleEvents", "RemoteConflictSnapshotJson", "TEXT NULL");
+            EnsureColumnExists(conn, "ScheduleEvents", "RemoteConflictETag", "TEXT NULL");
+            EnsureColumnExists(conn, "People", "ExcludeFromGoogleSync", "INTEGER NOT NULL DEFAULT 0");
+            EnsureColumnExists(conn, "PersonProvenances", "BaseSnapshotJson", "TEXT NULL");
+            EnsureColumnExists(conn, "PersonProvenances", "RemoteConflictSnapshotJson", "TEXT NULL");
+            EnsureColumnExists(conn, "PersonProvenances", "RemoteConflictETag", "TEXT NULL");
+            EnsureColumnExists(conn, "ConnectedAccounts", "EnableContactsSync", "INTEGER NOT NULL DEFAULT 1");
+            EnsureColumnExists(conn, "ConnectedAccounts", "EnableCalendarSync", "INTEGER NOT NULL DEFAULT 1");
+            EnsureColumnExists(conn, "ConnectedAccounts", "EnableTasksSync", "INTEGER NOT NULL DEFAULT 1");
+            EnsureColumnExists(conn, "ConnectedAccounts", "LastSyncOutcome", "INTEGER NOT NULL DEFAULT 0");
+            EnsureColumnExists(conn, "ConnectedAccounts", "LastSyncSummary", "TEXT NULL");
         }
         finally
         {
