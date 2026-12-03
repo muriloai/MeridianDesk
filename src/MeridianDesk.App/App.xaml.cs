@@ -14,6 +14,7 @@ using MeridianDesk.Infrastructure.Subscriptions;
 using MeridianDesk.Infrastructure.Today;
 using MeridianDesk.Infrastructure.Vault;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Hosting;
 
 namespace MeridianDesk.App;
@@ -24,6 +25,9 @@ public partial class App : System.Windows.Application
     private TrayAndNotificationService? _tray;
     private IdleLockMonitor? _idleMonitor;
     private MainWindow? _mainWindow;
+    private FocusDockWindow? _dockWindow;
+    private IVaultSession? _vaultSession;
+    private MainViewModel? _viewModel;
     private bool _isExiting;
 
     protected override async void OnStartup(StartupEventArgs e)
@@ -67,6 +71,10 @@ public partial class App : System.Windows.Application
         }
 
         var vm = _host.Services.GetRequiredService<MainViewModel>();
+        _viewModel = vm;
+        _vaultSession = _host.Services.GetRequiredService<IVaultSession>();
+        _vaultSession.StateChanged += OnVaultStateChanged;
+        vm.SettingsSaved += OnSettingsSaved;
         var worker = _host.Services.GetRequiredService<VaultBackgroundWorker>();
         var finService = _host.Services.GetRequiredService<FinanceService>();
 
@@ -76,6 +84,9 @@ public partial class App : System.Windows.Application
             () => worker.TriggerImmediateRun());
 
         _tray.OpenRequested += (_, _) => Dispatcher.Invoke(ShowMainWindow);
+        _tray.OpenDockRequested += (_, _) => Dispatcher.Invoke(OpenDock);
+        _tray.CloseDockRequested += (_, _) => Dispatcher.Invoke(CloseDock);
+        _tray.DockScopeRequested += (_, all) => Dispatcher.Invoke(() => ChangeDockScope(all));
         _tray.LockRequested += (_, _) => Dispatcher.Invoke(() => vm.Lock());
         _tray.ExitRequested += async (_, _) => await ShutdownApplicationAsync();
         _tray.NotificationClicked += (_, alert) => Dispatcher.Invoke(async () =>
@@ -86,12 +97,94 @@ public partial class App : System.Windows.Application
                 await vm.OpenAlertOriginAsync(alert);
             }
         });
+        UpdateDockAvailability();
 
         var startMinimized = e.Args.Contains("--minimized", StringComparer.OrdinalIgnoreCase);
         if (!startMinimized)
         {
             _mainWindow.Show();
         }
+    }
+
+    private void OnVaultStateChanged(object? sender, EventArgs e) =>
+        Dispatcher.BeginInvoke(UpdateDockAvailability);
+
+    private void OnSettingsSaved(object? sender, EventArgs e) =>
+        Dispatcher.BeginInvoke(UpdateDockAvailability);
+
+    private bool ReadAllDesktopsSetting()
+    {
+        if (_vaultSession?.IsVaultOpened != true) return true;
+        using var db = _vaultSession.CreateDbContext();
+        return db.Settings.AsNoTracking().FirstOrDefault()?.ShowDockOnAllVirtualDesktops ?? true;
+    }
+
+    private void UpdateDockAvailability()
+    {
+        if (_vaultSession?.IsVaultOpened != true)
+        {
+            CloseDock();
+            _tray?.SetDockAvailability(false, false, true);
+            return;
+        }
+
+        var allDesktops = ReadAllDesktopsSetting();
+        _dockWindow?.SetAllDesktops(allDesktops);
+        _tray?.SetDockAvailability(!_vaultSession.IsUiLocked, _dockWindow is not null, allDesktops);
+    }
+
+    private void OpenDock()
+    {
+        if (_dockWindow is not null)
+        {
+            _dockWindow.Activate();
+            return;
+        }
+        if (_vaultSession?.IsVaultOpened != true || _vaultSession.IsUiLocked)
+        {
+            ShowMainWindow();
+            return;
+        }
+
+        var dock = new FocusDockWindow(ReadAllDesktopsSetting());
+        dock.CloseRequested += (_, _) => CloseDock();
+        dock.Closed += (_, _) =>
+        {
+            if (ReferenceEquals(_dockWindow, dock)) _dockWindow = null;
+            if (!_isExiting) UpdateDockAvailability();
+        };
+        _dockWindow = dock;
+        dock.Show();
+        UpdateDockAvailability();
+    }
+
+    private void CloseDock()
+    {
+        var dock = _dockWindow;
+        if (dock is null) return;
+        _dockWindow = null;
+        dock.Close();
+    }
+
+    private void ChangeDockScope(bool allDesktops)
+    {
+        if (_vaultSession?.IsVaultOpened != true || (_vaultSession.IsUiLocked && _dockWindow is null))
+        {
+            UpdateDockAvailability();
+            return;
+        }
+        using var db = _vaultSession.CreateDbContext();
+        var settings = db.Settings.FirstOrDefault();
+        if (settings is null)
+        {
+            settings = new MeridianDesk.Core.Settings.VaultSettings();
+            db.Settings.Add(settings);
+        }
+        settings.ShowDockOnAllVirtualDesktops = allDesktops;
+        db.SaveChanges();
+        _dockWindow?.SetAllDesktops(allDesktops);
+        _viewModel?.UpdateDockScopePreference(allDesktops);
+        UpdateDockAvailability();
     }
 
     private void ShowMainWindow()
@@ -109,6 +202,9 @@ public partial class App : System.Windows.Application
     {
         _isExiting = true;
         _idleMonitor?.Dispose();
+        CloseDock();
+        if (_vaultSession is not null) _vaultSession.StateChanged -= OnVaultStateChanged;
+        if (_viewModel is not null) _viewModel.SettingsSaved -= OnSettingsSaved;
 
         if (_host is not null)
         {
