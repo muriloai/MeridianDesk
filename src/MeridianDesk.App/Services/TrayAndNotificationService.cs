@@ -19,7 +19,7 @@ public sealed class TrayAndNotificationService : INotificationChannel, IDisposab
     {
         var menu = new ContextMenuStrip();
         menu.Items.Add("Abrir Meridian Desk", null, (_, _) => OpenRequested?.Invoke(this, EventArgs.Empty));
-        menu.Items.Add("Bloquear Cofre", null, (_, _) => LockRequested?.Invoke(this, EventArgs.Empty));
+        menu.Items.Add("Bloquear", null, (_, _) => LockRequested?.Invoke(this, EventArgs.Empty));
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("Encerrar Aplicação", null, (_, _) => ExitRequested?.Invoke(this, EventArgs.Empty));
 
@@ -27,7 +27,7 @@ public sealed class TrayAndNotificationService : INotificationChannel, IDisposab
         _notifyIcon = new NotifyIcon
         {
             Icon = _customIcon ?? SystemIcons.Application,
-            Text = "Meridian Desk • Central Executiva",
+            Text = "Meridian Desk",
             ContextMenuStrip = menu,
             Visible = true
         };

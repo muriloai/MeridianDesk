@@ -1,7 +1,9 @@
+using System.Globalization;
 using System.Text;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using MeridianDesk.Core.Common;
 
 namespace MeridianDesk.App.Converters;
 
@@ -11,7 +13,8 @@ public enum InputMaskKind
     Date = 1,
     Birthday = 2,
     Time = 3,
-    Phone = 4
+    Phone = 4,
+    CurrencyBrl = 5
 }
 
 public static class MaskAssist
@@ -52,12 +55,14 @@ public static class MaskAssist
 
         tb.TextChanged -= OnTextChanged;
         tb.PreviewTextInput -= OnPreviewTextInput;
+        tb.PreviewKeyDown -= OnPreviewKeyDown;
         DataObject.RemovePastingHandler(tb, OnPasting);
 
         if ((InputMaskKind)e.NewValue != InputMaskKind.None)
         {
             tb.TextChanged += OnTextChanged;
             tb.PreviewTextInput += OnPreviewTextInput;
+            tb.PreviewKeyDown += OnPreviewKeyDown;
             DataObject.AddPastingHandler(tb, OnPasting);
         }
     }
@@ -67,6 +72,49 @@ public static class MaskAssist
         if (d is System.Windows.Controls.TextBox tb && GetMask(tb) == InputMaskKind.Phone)
         {
             ApplyMask(tb);
+        }
+    }
+
+    private static void OnPreviewKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
+    {
+        if (sender is not System.Windows.Controls.TextBox tb) return;
+        if (GetMask(tb) != InputMaskKind.CurrencyBrl) return;
+
+        if (e.Key is Key.Back or Key.Delete)
+        {
+            var current = tb.Text ?? string.Empty;
+            if (string.IsNullOrEmpty(current))
+            {
+                e.Handled = true;
+                return;
+            }
+
+            if (tb.SelectionLength >= current.Length)
+            {
+                SetCurrencyText(tb, string.Empty);
+                e.Handled = true;
+                return;
+            }
+
+            var digits = ExtractDigits(current, 13);
+            if (digits.Length <= 1)
+            {
+                SetCurrencyText(tb, string.Empty);
+                e.Handled = true;
+                return;
+            }
+
+            var nextDigits = digits[..^1];
+            if (!long.TryParse(nextDigits, NumberStyles.None, CultureInfo.InvariantCulture, out var cents) || cents <= 0)
+            {
+                SetCurrencyText(tb, string.Empty);
+            }
+            else
+            {
+                SetCurrencyText(tb, FormatCurrencyFromCents(cents));
+            }
+
+            e.Handled = true;
         }
     }
 
@@ -81,6 +129,29 @@ public static class MaskAssist
                 e.Handled = true;
             }
         }
+        else if (mask == InputMaskKind.CurrencyBrl)
+        {
+            var typedDigits = ExtractDigits(e.Text, 13);
+            if (typedDigits.Length == 0)
+            {
+                e.Handled = true;
+                return;
+            }
+
+            var baseDigits = tb.SelectionLength >= (tb.Text?.Length ?? 0)
+                ? string.Empty
+                : ExtractDigits(tb.Text ?? string.Empty, 13);
+
+            var combined = baseDigits + typedDigits;
+            if (combined.Length > 13)
+            {
+                combined = combined[..13];
+            }
+
+            var formatted = FormatCurrencyBrl(combined);
+            SetCurrencyText(tb, formatted);
+            e.Handled = true;
+        }
         else if (mask == InputMaskKind.Phone)
         {
             var phoneType = GetPhoneType(tb);
@@ -91,6 +162,20 @@ public static class MaskAssist
                     e.Handled = true;
                 }
             }
+        }
+    }
+
+    private static void SetCurrencyText(System.Windows.Controls.TextBox tb, string formatted)
+    {
+        SetIsUpdating(tb, true);
+        try
+        {
+            tb.Text = formatted;
+            tb.CaretIndex = formatted.Length;
+        }
+        finally
+        {
+            SetIsUpdating(tb, false);
         }
     }
 
@@ -124,6 +209,7 @@ public static class MaskAssist
             InputMaskKind.Birthday => FormatSlashDate(original, maxDigits: 8),
             InputMaskKind.Time => FormatTime(original),
             InputMaskKind.Phone => FormatPhone(original, phoneType),
+            InputMaskKind.CurrencyBrl => FormatCurrencyBrl(original),
             _ => original
         };
 
@@ -137,14 +223,30 @@ public static class MaskAssist
         {
             var caretFromEnd = Math.Max(0, original.Length - tb.CaretIndex);
             tb.Text = formatted;
-            var newCaret = Math.Max(0, formatted.Length - caretFromEnd);
-            tb.CaretIndex = Math.Clamp(newCaret, 0, formatted.Length);
+            tb.CaretIndex = mask == InputMaskKind.CurrencyBrl
+                ? formatted.Length
+                : Math.Clamp(Math.Max(0, formatted.Length - caretFromEnd), 0, formatted.Length);
         }
         finally
         {
             SetIsUpdating(tb, false);
         }
     }
+
+    public static string FormatCurrencyBrl(string input)
+    {
+        if (string.IsNullOrWhiteSpace(input)) return string.Empty;
+        var digits = ExtractDigits(input, 13);
+        if (digits.Length == 0) return string.Empty;
+        if (!long.TryParse(digits, NumberStyles.None, CultureInfo.InvariantCulture, out var cents))
+        {
+            return string.Empty;
+        }
+        return FormatCurrencyFromCents(cents);
+    }
+
+    public static string FormatCurrencyFromCents(long cents) =>
+        (Math.Max(0, cents) / 100m).ToString("N2", DomainPrimitives.PtBrCulture);
 
     private static string FormatSlashDate(string input, int maxDigits)
     {

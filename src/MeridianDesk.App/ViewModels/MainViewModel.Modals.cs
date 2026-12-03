@@ -16,6 +16,8 @@ public partial class MainViewModel
 {
     [ObservableProperty] private ActiveModalKind _activeModal = ActiveModalKind.None;
     [ObservableProperty] private bool _isModalOpen;
+    [ObservableProperty] private bool _isPersonSaveConfirmOpen;
+    [ObservableProperty] private string _personSaveConfirmMessage = string.Empty;
     [ObservableProperty] private string _modalTitle = string.Empty;
     [ObservableProperty] private string _modalErrorMessage = string.Empty;
     [ObservableProperty] private string _modalPrimaryActionText = "Salvar";
@@ -36,14 +38,23 @@ public partial class MainViewModel
 
     // --- Modal: Pessoa ---
     private Guid? _modalPersonEditId;
+    [ObservableProperty] private bool _isModalPersonEdit;
     [ObservableProperty] private string _modalPersonFullName = string.Empty;
     [ObservableProperty] private string _modalPersonNickname = string.Empty;
     [ObservableProperty] private string _modalPersonEmail = string.Empty;
     [ObservableProperty] private string _modalPersonBirthday = string.Empty;
     [ObservableProperty] private string _modalPersonNotes = string.Empty;
     [ObservableProperty] private bool _modalPersonMuteBirthdays;
+    [ObservableProperty] private bool _modalPersonExcludeFromGoogleSync;
     public IReadOnlyList<string> PhoneTypeOptions { get; } = ["Celular", "Fixo", "Trabalho", "Outro"];
+    public IReadOnlyList<string> EmailTypeOptions { get; } = ["Pessoal", "Trabalho", "Outro"];
+    public IReadOnlyList<string> AddressTypeOptions { get; } = ["Casa", "Trabalho", "Outro"];
+    public IReadOnlyList<string> SocialPlatformOptions { get; } = ["Instagram", "Facebook", "LinkedIn", "X / Twitter", "Site", "Outro"];
     public ObservableCollection<PersonPhoneDraft> ModalPersonPhones { get; } = [];
+    public ObservableCollection<PersonEmailDraft> ModalPersonEmails { get; } = [];
+    public ObservableCollection<PersonAddressDraft> ModalPersonAddresses { get; } = [];
+    public ObservableCollection<PersonSocialProfileDraft> ModalPersonSocialProfiles { get; } = [];
+    public ObservableCollection<PersonProvenance> ModalPersonProvenances { get; } = [];
 
     // --- Modal: Tarefa (estilo Google Tasks: lista, estrela, prazo opcional, hora, recorrência e subtarefas) ---
     private Guid? _modalTaskEditId;
@@ -98,7 +109,7 @@ public partial class MainViewModel
     [ObservableProperty] private string _modalBalanceAmount = string.Empty;
     [ObservableProperty] private string _modalBalanceDate = string.Empty;
 
-    // --- Modal: Assinatura (com inteligência Pago por mim -> Quem paga) ---
+    // --- Modal: Assinatura (com inteligência Pago por mim -> Quem paga + modalidade de cobrança) ---
     private Guid? _modalSubEditId;
     [ObservableProperty] private string _modalSubService = string.Empty;
     [ObservableProperty] private string _modalSubAmount = string.Empty;
@@ -106,6 +117,34 @@ public partial class MainViewModel
     [ObservableProperty] private string _modalSubPaidBy = "Eu";
     [ObservableProperty] private bool _isModalSubPaidByEditable;
     [ObservableProperty] private string _modalSubNextRenewal = string.Empty;
+    [ObservableProperty] private SubscriptionBillingOption? _modalSubBillingOption;
+    [ObservableProperty] private bool _isModalSubCustomBilling;
+    [ObservableProperty] private string _modalSubCustomInterval = "1";
+    [ObservableProperty] private RecurrenceUnit _modalSubCustomUnit = RecurrenceUnit.Months;
+
+    public IReadOnlyList<SubscriptionBillingOption> SubscriptionBillingOptions { get; } =
+    [
+        new("Monthly", "Mensal", RecurrenceUnit.Months, 1),
+        new("Weekly", "Semanal (7 dias)", RecurrenceUnit.Days, 7),
+        new("Biweekly", "Quinzenal (15 dias)", RecurrenceUnit.Days, 15),
+        new("Bimonthly", "Bimestral (2 meses)", RecurrenceUnit.Months, 2),
+        new("Quarterly", "Trimestral (3 meses)", RecurrenceUnit.Months, 3),
+        new("Semiannual", "Semestral (6 meses)", RecurrenceUnit.Months, 6),
+        new("Annual", "Anual", RecurrenceUnit.Years, 1),
+        new("Custom", "Personalizada", RecurrenceUnit.Months, 1, IsCustom: true)
+    ];
+
+    public IReadOnlyList<RecurrenceUnitOption> RecurrenceUnitOptions { get; } =
+    [
+        new(RecurrenceUnit.Days, "Dia(s)"),
+        new(RecurrenceUnit.Months, "Mês(es)"),
+        new(RecurrenceUnit.Years, "Ano(s)")
+    ];
+
+    partial void OnModalSubBillingOptionChanged(SubscriptionBillingOption? value)
+    {
+        IsModalSubCustomBilling = value?.IsCustom == true;
+    }
 
     // --- Modal: Grupo de Notas / Nota ---
     [ObservableProperty] private string _modalNoteGroupName = string.Empty;
@@ -214,6 +253,7 @@ public partial class MainViewModel
     private void OpenModal(ActiveModalKind kind, string title, string primaryActionText = "Salvar")
     {
         ModalErrorMessage = string.Empty;
+        IsPersonSaveConfirmOpen = false;
         ActiveModal = kind;
         ModalTitle = title;
         ModalPrimaryActionText = primaryActionText;
@@ -223,10 +263,79 @@ public partial class MainViewModel
     [RelayCommand]
     public void CloseModal()
     {
+        IsPersonSaveConfirmOpen = false;
         IsModalOpen = false;
         ActiveModal = ActiveModalKind.None;
         ModalErrorMessage = string.Empty;
         ModalPrimaryActionText = "Salvar";
+    }
+
+    [RelayCommand]
+    public async Task RequestModalPrimaryActionAsync()
+    {
+        ModalErrorMessage = string.Empty;
+        if (ActiveModal == ActiveModalKind.PersonForm)
+        {
+            if (!TryValidatePersonModal(out _, out _, out _))
+            {
+                return;
+            }
+            PersonSaveConfirmMessage = $"Deseja salvar as alterações de '{ModalPersonFullName.Trim()}'?";
+            IsPersonSaveConfirmOpen = true;
+            return;
+        }
+
+        await SaveActiveModalAsync();
+    }
+
+    [RelayCommand]
+    public async Task ConfirmPersonSaveAsync()
+    {
+        IsPersonSaveConfirmOpen = false;
+        await SaveActiveModalAsync();
+    }
+
+    [RelayCommand]
+    public void CancelPersonSave()
+    {
+        IsPersonSaveConfirmOpen = false;
+    }
+
+    private bool TryValidatePersonModal(out int? bdayDay, out int? bdayMonth, out int? bdayYear)
+    {
+        bdayDay = null;
+        bdayMonth = null;
+        bdayYear = null;
+
+        if (string.IsNullOrWhiteSpace(ModalPersonFullName))
+        {
+            ModalErrorMessage = "Informe o nome do contato.";
+            return false;
+        }
+
+        if (!string.IsNullOrWhiteSpace(ModalPersonBirthday))
+        {
+            var parts = ModalPersonBirthday.Trim().Split('/', StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length is 2 or 3 &&
+                int.TryParse(parts[0], out var d) &&
+                int.TryParse(parts[1], out var m) &&
+                d is >= 1 and <= 31 && m is >= 1 and <= 12)
+            {
+                bdayDay = d;
+                bdayMonth = m;
+                if (parts.Length == 3 && int.TryParse(parts[2], out var y) && y is >= 1900 and <= 2100)
+                {
+                    bdayYear = y;
+                }
+            }
+            else
+            {
+                ModalErrorMessage = "Aniversário inválido. Use DD/MM ou DD/MM/AAAA.";
+                return false;
+            }
+        }
+
+        return true;
     }
 
     [RelayCommand]
@@ -283,14 +392,21 @@ public partial class MainViewModel
     public void OpenNewPersonModal()
     {
         _modalPersonEditId = null;
+        IsModalPersonEdit = false;
         ModalPersonFullName = string.Empty;
         ModalPersonNickname = string.Empty;
         ModalPersonPhones.Clear();
         ModalPersonPhones.Add(new PersonPhoneDraft { Label = "Celular", Number = string.Empty, IsWhatsApp = true });
+        ModalPersonEmails.Clear();
+        ModalPersonEmails.Add(new PersonEmailDraft { Label = "Pessoal", Email = string.Empty });
+        ModalPersonAddresses.Clear();
+        ModalPersonSocialProfiles.Clear();
+        ModalPersonProvenances.Clear();
         ModalPersonEmail = string.Empty;
         ModalPersonBirthday = string.Empty;
         ModalPersonNotes = string.Empty;
         ModalPersonMuteBirthdays = false;
+        ModalPersonExcludeFromGoogleSync = false;
         OpenModal(ActiveModalKind.PersonForm, "Novo contato");
     }
 
@@ -299,6 +415,7 @@ public partial class MainViewModel
     {
         if (person is null) return;
         _modalPersonEditId = person.Id;
+        IsModalPersonEdit = true;
         ModalPersonFullName = person.FullName;
         ModalPersonNickname = person.Nickname ?? string.Empty;
         ModalPersonPhones.Clear();
@@ -316,6 +433,46 @@ public partial class MainViewModel
             ModalPersonPhones.Add(new PersonPhoneDraft { Label = "Celular", Number = string.Empty, IsWhatsApp = true });
         }
 
+        ModalPersonEmails.Clear();
+        foreach (var email in person.Emails)
+        {
+            ModalPersonEmails.Add(new PersonEmailDraft
+            {
+                Label = string.IsNullOrWhiteSpace(email.Label) ? "Pessoal" : email.Label,
+                Email = email.Email
+            });
+        }
+        if (ModalPersonEmails.Count == 0)
+        {
+            ModalPersonEmails.Add(new PersonEmailDraft { Label = "Pessoal", Email = string.Empty });
+        }
+
+        ModalPersonAddresses.Clear();
+        foreach (var addr in person.Addresses)
+        {
+            ModalPersonAddresses.Add(new PersonAddressDraft
+            {
+                Label = string.IsNullOrWhiteSpace(addr.Label) ? "Casa" : addr.Label,
+                AddressText = addr.AddressText
+            });
+        }
+
+        ModalPersonSocialProfiles.Clear();
+        foreach (var soc in person.SocialProfiles)
+        {
+            ModalPersonSocialProfiles.Add(new PersonSocialProfileDraft
+            {
+                Platform = string.IsNullOrWhiteSpace(soc.Platform) ? "Instagram" : soc.Platform,
+                HandleOrUrl = soc.HandleOrUrl
+            });
+        }
+
+        ModalPersonProvenances.Clear();
+        foreach (var prov in person.Provenances)
+        {
+            ModalPersonProvenances.Add(prov);
+        }
+
         ModalPersonEmail = person.Emails.FirstOrDefault()?.Email ?? string.Empty;
         ModalPersonBirthday = person.BirthdayDay.HasValue && person.BirthdayMonth.HasValue
             ? person.BirthdayYear.HasValue
@@ -324,6 +481,7 @@ public partial class MainViewModel
             : string.Empty;
         ModalPersonNotes = person.Notes ?? string.Empty;
         ModalPersonMuteBirthdays = person.MuteBirthdays;
+        ModalPersonExcludeFromGoogleSync = person.ExcludeFromGoogleSync;
         OpenModal(ActiveModalKind.PersonForm, "Editar contato");
     }
 
@@ -342,6 +500,49 @@ public partial class MainViewModel
         {
             ModalPersonPhones.Add(new PersonPhoneDraft { Label = "Celular", Number = string.Empty, IsWhatsApp = true });
         }
+    }
+
+    [RelayCommand]
+    public void AddModalPersonEmail()
+    {
+        ModalPersonEmails.Add(new PersonEmailDraft { Label = "Pessoal", Email = string.Empty });
+    }
+
+    [RelayCommand]
+    public void RemoveModalPersonEmail(PersonEmailDraft? item)
+    {
+        if (item is null) return;
+        ModalPersonEmails.Remove(item);
+        if (ModalPersonEmails.Count == 0)
+        {
+            ModalPersonEmails.Add(new PersonEmailDraft { Label = "Pessoal", Email = string.Empty });
+        }
+    }
+
+    [RelayCommand]
+    public void AddModalPersonAddress()
+    {
+        ModalPersonAddresses.Add(new PersonAddressDraft { Label = "Casa", AddressText = string.Empty });
+    }
+
+    [RelayCommand]
+    public void RemoveModalPersonAddress(PersonAddressDraft? item)
+    {
+        if (item is null) return;
+        ModalPersonAddresses.Remove(item);
+    }
+
+    [RelayCommand]
+    public void AddModalPersonSocialProfile()
+    {
+        ModalPersonSocialProfiles.Add(new PersonSocialProfileDraft { Platform = "Instagram", HandleOrUrl = string.Empty });
+    }
+
+    [RelayCommand]
+    public void RemoveModalPersonSocialProfile(PersonSocialProfileDraft? item)
+    {
+        if (item is null) return;
+        ModalPersonSocialProfiles.Remove(item);
     }
 
     [RelayCommand]
@@ -517,6 +718,9 @@ public partial class MainViewModel
         ModalSubIsPaidBySelf = true;
         ModalSubPaidBy = "Eu";
         IsModalSubPaidByEditable = false;
+        ModalSubBillingOption = SubscriptionBillingOptions[0];
+        ModalSubCustomInterval = "1";
+        ModalSubCustomUnit = RecurrenceUnit.Months;
         ModalSubNextRenewal = DateOnly.FromDateTime(_timeProvider.GetLocalNow().DateTime.AddMonths(1)).ToString("dd/MM/yyyy", CultureInfo.InvariantCulture);
         OpenModal(ActiveModalKind.SubscriptionForm, "Nova assinatura");
     }
@@ -531,6 +735,14 @@ public partial class MainViewModel
         ModalSubIsPaidBySelf = sub.IsPaidBySelf;
         ModalSubPaidBy = sub.IsPaidBySelf ? "Eu" : sub.PaidBy;
         IsModalSubPaidByEditable = !sub.IsPaidBySelf;
+
+        var interval = Math.Max(1, sub.PeriodInterval);
+        var matchedPreset = SubscriptionBillingOptions.FirstOrDefault(o =>
+            !o.IsCustom && o.Unit == sub.PeriodUnit && o.Interval == interval);
+        ModalSubBillingOption = matchedPreset ?? SubscriptionBillingOptions[^1];
+        ModalSubCustomInterval = interval.ToString(CultureInfo.InvariantCulture);
+        ModalSubCustomUnit = sub.PeriodUnit;
+
         ModalSubNextRenewal = sub.NextRenewalDate.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture);
         OpenModal(ActiveModalKind.SubscriptionForm, "Editar assinatura");
     }
@@ -637,35 +849,9 @@ public partial class MainViewModel
 
     private async Task SavePersonModalAsync()
     {
-        if (string.IsNullOrWhiteSpace(ModalPersonFullName))
+        if (!TryValidatePersonModal(out var bdayDay, out var bdayMonth, out var bdayYear))
         {
-            ModalErrorMessage = "Informe o nome do contato.";
             return;
-        }
-
-        int? bdayDay = null;
-        int? bdayMonth = null;
-        int? bdayYear = null;
-        if (!string.IsNullOrWhiteSpace(ModalPersonBirthday))
-        {
-            var parts = ModalPersonBirthday.Trim().Split('/', StringSplitOptions.RemoveEmptyEntries);
-            if (parts.Length is 2 or 3 &&
-                int.TryParse(parts[0], out var d) &&
-                int.TryParse(parts[1], out var m) &&
-                d is >= 1 and <= 31 && m is >= 1 and <= 12)
-            {
-                bdayDay = d;
-                bdayMonth = m;
-                if (parts.Length == 3 && int.TryParse(parts[2], out var y) && y is >= 1900 and <= 2100)
-                {
-                    bdayYear = y;
-                }
-            }
-            else
-            {
-                ModalErrorMessage = "Aniversário inválido. Use DD/MM ou DD/MM/AAAA.";
-                return;
-            }
         }
 
         var now = _timeProvider.GetUtcNow();
@@ -677,6 +863,8 @@ public partial class MainViewModel
             person = await db.People
                 .Include(p => p.Phones)
                 .Include(p => p.Emails)
+                .Include(p => p.Addresses)
+                .Include(p => p.SocialProfiles)
                 .Include(p => p.Provenances)
                 .FirstOrDefaultAsync(p => p.Id == _modalPersonEditId!.Value)
                 ?? new Person { CreatedAtUtc = now };
@@ -695,6 +883,7 @@ public partial class MainViewModel
         person.BirthdayYear = bdayYear;
         person.Notes = string.IsNullOrWhiteSpace(ModalPersonNotes) ? null : ModalPersonNotes;
         person.MuteBirthdays = ModalPersonMuteBirthdays;
+        person.ExcludeFromGoogleSync = ModalPersonExcludeFromGoogleSync;
         person.UpdatedAtUtc = now;
 
         person.Phones.Clear();
@@ -713,35 +902,66 @@ public partial class MainViewModel
             });
         }
 
-        if (!string.IsNullOrWhiteSpace(ModalPersonEmail))
+        person.Emails.Clear();
+        var validEmailDrafts = ModalPersonEmails.Where(e => !string.IsNullOrWhiteSpace(e.Email)).ToList();
+        if (validEmailDrafts.Count > 0)
         {
-            var emailClean = ModalPersonEmail.Trim();
-            var existingEmail = person.Emails.FirstOrDefault();
-            if (existingEmail is null)
+            foreach (var draft in validEmailDrafts)
             {
+                var cleanEmail = draft.Email.Trim();
                 person.Emails.Add(new PersonEmail
                 {
                     PersonId = person.Id,
-                    Email = emailClean,
-                    NormalizedEmail = PhoneNormalizer.NormalizeEmail(emailClean)
+                    Email = cleanEmail,
+                    NormalizedEmail = PhoneNormalizer.NormalizeEmail(cleanEmail),
+                    Label = string.IsNullOrWhiteSpace(draft.Label) ? "Pessoal" : draft.Label.Trim()
                 });
             }
-            else
-            {
-                existingEmail.Email = emailClean;
-                existingEmail.NormalizedEmail = PhoneNormalizer.NormalizeEmail(emailClean);
-            }
         }
-        else if (isEdit)
+        else if (!string.IsNullOrWhiteSpace(ModalPersonEmail))
         {
-            person.Emails.Clear();
+            var emailClean = ModalPersonEmail.Trim();
+            person.Emails.Add(new PersonEmail
+            {
+                PersonId = person.Id,
+                Email = emailClean,
+                NormalizedEmail = PhoneNormalizer.NormalizeEmail(emailClean),
+                Label = "Pessoal"
+            });
+        }
+
+        person.Addresses.Clear();
+        foreach (var draft in ModalPersonAddresses)
+        {
+            if (string.IsNullOrWhiteSpace(draft.AddressText)) continue;
+            person.Addresses.Add(new PersonAddress
+            {
+                PersonId = person.Id,
+                Label = string.IsNullOrWhiteSpace(draft.Label) ? "Casa" : draft.Label.Trim(),
+                AddressText = draft.AddressText.Trim()
+            });
+        }
+
+        person.SocialProfiles.Clear();
+        foreach (var draft in ModalPersonSocialProfiles)
+        {
+            if (string.IsNullOrWhiteSpace(draft.HandleOrUrl)) continue;
+            person.SocialProfiles.Add(new PersonSocialProfile
+            {
+                PersonId = person.Id,
+                Platform = string.IsNullOrWhiteSpace(draft.Platform) ? "Outro" : draft.Platform.Trim(),
+                HandleOrUrl = draft.HandleOrUrl.Trim()
+            });
         }
 
         if (isEdit)
         {
             foreach (var prov in person.Provenances.Where(p => p.SourceKind == ContactSourceKind.GooglePeople))
             {
-                prov.SyncState = SyncState.Pending;
+                if (prov.SyncState != SyncState.NeedsAttention)
+                {
+                    prov.SyncState = SyncState.Pending;
+                }
             }
         }
 
@@ -750,6 +970,7 @@ public partial class MainViewModel
         await LoadPeopleAsync();
         SelectedPerson = PeopleList.FirstOrDefault(p => p.Id == savedId);
         await RefreshDashboardIndicatorsAsync();
+        await RefreshSyncAuditIndicatorsAsync();
         StatusMessage = $"Contato '{person.FullName}' salvo.";
         CloseModal();
     }
@@ -816,6 +1037,10 @@ public partial class MainViewModel
         task.Notes = string.IsNullOrWhiteSpace(ModalTaskNotes) ? null : ModalTaskNotes;
         task.IsCompleted = ModalTaskIsCompleted;
         task.CompletedAtUtc = ModalTaskIsCompleted ? (task.CompletedAtUtc ?? now) : null;
+        if (!string.IsNullOrWhiteSpace(task.ExternalTaskId) && task.SyncState != SyncState.NeedsAttention)
+        {
+            task.SyncState = SyncState.Pending;
+        }
         task.UpdatedAtUtc = now;
 
         await db.SaveChangesAsync();
@@ -823,6 +1048,7 @@ public partial class MainViewModel
         await LoadScheduleAsync();
         SelectedTask = TasksList.FirstOrDefault(t => t.Id == savedId);
         await RefreshDashboardIndicatorsAsync();
+        await RefreshSyncAuditIndicatorsAsync();
         StatusMessage = "Tarefa salva.";
         CloseModal();
     }
@@ -875,6 +1101,10 @@ public partial class MainViewModel
         ev.AllDayEndDate = ModalEventIsAllDay ? date.AddDays(1) : null;
         ev.Location = string.IsNullOrWhiteSpace(ModalEventLocation) ? null : ModalEventLocation.Trim();
         ev.Description = string.IsNullOrWhiteSpace(ModalEventDescription) ? null : ModalEventDescription.Trim();
+        if (!string.IsNullOrWhiteSpace(ev.ExternalEventId) && ev.SyncState != SyncState.NeedsAttention)
+        {
+            ev.SyncState = SyncState.Pending;
+        }
         ev.UpdatedAtUtc = _timeProvider.GetUtcNow();
 
         await db.SaveChangesAsync();
@@ -883,6 +1113,7 @@ public partial class MainViewModel
         CalendarDisplayMonth = date.Month;
         await LoadScheduleAsync();
         await RefreshDashboardIndicatorsAsync();
+        await RefreshSyncAuditIndicatorsAsync();
         StatusMessage = "Evento salvo.";
         CloseModal();
     }
@@ -981,7 +1212,7 @@ public partial class MainViewModel
         _ = TryParseBrlToCents(ModalSubAmount, out var cents);
         if (cents <= 0)
         {
-            ModalErrorMessage = "Informe um valor mensal válido.";
+            ModalErrorMessage = "Informe um valor válido maior que zero.";
             return;
         }
 
@@ -990,6 +1221,19 @@ public partial class MainViewModel
         {
             ModalErrorMessage = "Informe quem é o responsável pelo pagamento.";
             return;
+        }
+
+        var option = ModalSubBillingOption ?? SubscriptionBillingOptions[0];
+        var periodUnit = option.IsCustom ? ModalSubCustomUnit : option.Unit;
+        var periodInterval = option.Interval;
+        if (option.IsCustom)
+        {
+            if (!int.TryParse(ModalSubCustomInterval.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out periodInterval) ||
+                periodInterval < 1 || periodInterval > 365)
+            {
+                ModalErrorMessage = "Informe um intervalo numérico válido (entre 1 e 365).";
+                return;
+            }
         }
 
         var nextDate = TryParsePtBrDate(ModalSubNextRenewal, out var parsed)
@@ -1006,6 +1250,8 @@ public partial class MainViewModel
                 sub.InformativeAmountCents = cents;
                 sub.IsPaidBySelf = ModalSubIsPaidBySelf;
                 sub.PaidBy = payer;
+                sub.PeriodUnit = periodUnit;
+                sub.PeriodInterval = periodInterval;
                 sub.NextRenewalDate = nextDate;
                 sub.UpdatedAtUtc = _timeProvider.GetUtcNow();
                 await db.SaveChangesAsync();
@@ -1015,7 +1261,7 @@ public partial class MainViewModel
         }
         else
         {
-            await AddSubscriptionAsync(ModalSubService, payer, ModalSubIsPaidBySelf, cents, nextDate);
+            await AddSubscriptionAsync(ModalSubService, payer, ModalSubIsPaidBySelf, cents, nextDate, periodUnit, periodInterval);
         }
 
         await RefreshDashboardIndicatorsAsync();

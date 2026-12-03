@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <ItemGroup>
     <ProjectReference Include="..\MeridianDesk.Core\MeridianDesk.Core.csproj" />
@@ -23,6 +23,7 @@
 
   <ItemGroup>
     <Resource Include="Assets\meridian.ico" />
+    <Resource Include="Assets\meridian.png" />
     <Using Remove="System.Windows.Forms" />
   </ItemGroup>
 

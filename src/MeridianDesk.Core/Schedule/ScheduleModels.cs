@@ -12,6 +12,14 @@ public enum AccountStatus
     RateLimited = 2
 }
 
+public enum SyncOutcomeKind
+{
+    Never = 0,
+    Success = 1,
+    BlockedByConflict = 2,
+    Failed = 3
+}
+
 public sealed class ConnectedAccount
 {
     public const int MaxGoogleAccountsPerVault = 20;
@@ -27,7 +35,12 @@ public sealed class ConnectedAccount
     public DateTimeOffset? TokenExpiresAtUtc { get; set; }
     public string GrantedScopes { get; set; } = string.Empty;
     public string? PeopleSyncToken { get; set; }
+    public bool EnableContactsSync { get; set; } = true;
+    public bool EnableCalendarSync { get; set; } = true;
+    public bool EnableTasksSync { get; set; } = true;
     public AccountStatus Status { get; set; } = AccountStatus.Active;
+    public SyncOutcomeKind LastSyncOutcome { get; set; } = SyncOutcomeKind.Never;
+    public string? LastSyncSummary { get; set; }
     public DateTimeOffset? LastSyncAtUtc { get; set; }
     public string? LastError { get; set; }
 }
@@ -63,6 +76,9 @@ public sealed class ScheduleEvent
     public bool IsCancelled { get; set; }
     public MeridianDesk.Core.People.SyncState SyncState { get; set; } = MeridianDesk.Core.People.SyncState.Synced;
     public string? ConflictSummary { get; set; }
+    public string? BaseSnapshotJson { get; set; }
+    public string? RemoteConflictSnapshotJson { get; set; }
+    public string? RemoteConflictETag { get; set; }
     public DateTimeOffset UpdatedAtUtc { get; set; }
 }
 
@@ -105,6 +121,9 @@ public sealed class TodoTask
     public DateTimeOffset? CompletedAtUtc { get; set; }
     public MeridianDesk.Core.People.SyncState SyncState { get; set; } = MeridianDesk.Core.People.SyncState.Synced;
     public string? ConflictSummary { get; set; }
+    public string? BaseSnapshotJson { get; set; }
+    public string? RemoteConflictSnapshotJson { get; set; }
+    public string? RemoteConflictETag { get; set; }
     public DateTimeOffset UpdatedAtUtc { get; set; }
 }
 

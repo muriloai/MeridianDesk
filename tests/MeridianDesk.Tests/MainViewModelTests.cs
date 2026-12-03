@@ -3,6 +3,9 @@ using MeridianDesk.App.ViewModels;
 using MeridianDesk.Core.Finance;
 using MeridianDesk.Core.People;
 using MeridianDesk.Core.Ports;
+using MeridianDesk.Core.Schedule;
+using MeridianDesk.Core.Subscriptions;
+using MeridianDesk.Core.Sync;
 using MeridianDesk.Core.Vault;
 using MeridianDesk.Infrastructure.Alerts;
 using MeridianDesk.Infrastructure.Finance;
@@ -12,13 +15,16 @@ using MeridianDesk.Infrastructure.People;
 using MeridianDesk.Infrastructure.Subscriptions;
 using MeridianDesk.Infrastructure.Today;
 using MeridianDesk.Infrastructure.Vault;
+using Microsoft.EntityFrameworkCore;
 
 namespace MeridianDesk.Tests;
 
 [TestClass]
 public sealed class MainViewModelTests
 {
-    private static (MainViewModel Vm, VaultSessionService Session, string Root) CreateVm(DateTimeOffset nowUtc)
+    private static (MainViewModel Vm, VaultSessionService Session, string Root) CreateVm(
+        DateTimeOffset nowUtc,
+        FakeGoogleAuthPort? authPort = null)
     {
         var root = Path.Combine(Path.GetTempPath(), $"md_vm_{Guid.NewGuid():N}");
         var paths = VaultPaths.CreateDefault(Path.Combine(root, "data"), Path.Combine(root, "backups"));
@@ -31,7 +37,7 @@ public sealed class MainViewModelTests
         var finance = new FinanceService(session, time);
         var subs = new SubscriptionService(session, finance, time);
         var notes = new NotesService(session, time);
-        var google = new GoogleSyncOrchestrator(session, new FakeGoogleAuthPort(), new FakeGoogleSyncPort(), time);
+        var google = new GoogleSyncOrchestrator(session, authPort ?? new FakeGoogleAuthPort(), new FakeGoogleSyncPort(), time);
 
         var vm = new MainViewModel(session, today, alertEngine, import, finance, subs, notes, google, time);
         return (vm, session, root);
@@ -398,7 +404,8 @@ public sealed class MainViewModelTests
     [TestMethod]
     public async Task GoogleTasks_Lists_Starred_Unscheduled_Recurrence_And_Subtasks_Work()
     {
-        var (vm, session, root) = CreateVm(new DateTimeOffset(2026, 11, 15, 12, 0, 0, TimeSpan.Zero));
+        var fakeAuth = new FakeGoogleAuthPort();
+        var (vm, session, root) = CreateVm(new DateTimeOffset(2026, 11, 15, 12, 0, 0, TimeSpan.Zero), fakeAuth);
         try
         {
             await vm.CreateVaultAsync("SenhaTasks123", "SenhaTasks123", Argon2Parameters.FastForTests);
@@ -455,18 +462,73 @@ public sealed class MainViewModelTests
             Assert.HasCount(1, vm.FilteredTasksList);
             Assert.AreEqual("Revisão semanal", vm.FilteredTasksList[0].Title);
 
-            // 3. Configuração de credencial OAuth Google no cofre e parse do JSON Desktop App
+            // 3. Configuração segura de credencial OAuth Google: rascunho oculto, aviso ao sair, auto-save criptografado somente no sucesso e remoção
             var sampleJson = """{"installed":{"client_id":"12345.apps.googleusercontent.com","client_secret":"sec-abc"}}""";
             Assert.IsTrue(GoogleOAuthDesktopAdapter.TryParseClientSecretsJson(sampleJson, out var parsedId, out var parsedSecret));
             Assert.AreEqual("12345.apps.googleusercontent.com", parsedId);
             Assert.AreEqual("sec-abc", parsedSecret);
 
-            vm.Settings.GoogleOAuthClientId = parsedId;
-            vm.Settings.GoogleOAuthClientSecret = parsedSecret;
-            await vm.SaveGoogleOAuthCredentialsAsync();
-            await vm.LoadSettingsAsync();
+            await vm.NavigateAsync(AppSection.Settings);
+            var tempJsonPath = Path.Combine(root, "client_secret_test.json");
+            await File.WriteAllTextAsync(tempJsonPath, sampleJson);
+            await vm.ImportGoogleOAuthJsonAsync(tempJsonPath);
+
+            // Rascunho carregado ainda NÃO é salvo no cofre antes da conexão
+            Assert.IsTrue(vm.HasPendingGoogleOAuthDraft);
+            Assert.IsFalse(vm.HasSavedGoogleOAuthCredentials);
+            Assert.IsFalse(vm.IsGoogleOAuthConfigured);
+
+            // Tentar sair de Configurações com credencial não conectada exige confirmação de descarte
+            await vm.NavigateAsync(AppSection.Today);
+            Assert.AreEqual(AppSection.Settings, vm.CurrentSection);
+            Assert.IsTrue(vm.IsModalOpen);
+            Assert.AreEqual(ActiveModalKind.ConfirmAction, vm.ActiveModal);
+            vm.CloseModal(); // Cancela saída -> permanece em Configurações com rascunho preservado
+            Assert.IsTrue(vm.HasPendingGoogleOAuthDraft);
+
+            // Falha na conexão OAuth NÃO deve salvar a credencial no banco
+            fakeAuth.SimulateAuthorizeFailure = true;
+            await vm.ConnectGoogleAccountCommand.ExecuteAsync(null);
+            fakeAuth.SimulateAuthorizeFailure = false;
+            Assert.IsFalse(vm.HasSavedGoogleOAuthCredentials);
+            Assert.IsTrue(vm.HasPendingGoogleOAuthDraft);
+
+            // Conexão OAuth com sucesso salva automaticamente a credencial criptografada e limpa o rascunho e os segredos da UI
+            await vm.ConnectGoogleAccountCommand.ExecuteAsync(null);
+            Assert.IsFalse(vm.HasPendingGoogleOAuthDraft);
+            Assert.IsTrue(vm.HasSavedGoogleOAuthCredentials);
             Assert.IsTrue(vm.IsGoogleOAuthConfigured);
-            Assert.AreEqual("12345.apps.googleusercontent.com", vm.Settings.GoogleOAuthClientId);
+            Assert.IsNull(vm.Settings.EncryptedGoogleOAuthClientId);
+            Assert.IsNull(vm.Settings.EncryptedGoogleOAuthClientSecret);
+            Assert.IsNull(vm.ConnectedAccounts.Single().EncryptedAccessToken);
+
+            await using (var dbSec = session.CreateDbContext())
+            {
+                var persistedSettings = await dbSec.Settings.AsNoTracking().SingleAsync();
+                Assert.IsNotNull(persistedSettings.EncryptedGoogleOAuthClientId);
+                Assert.StartsWith(VaultCrypto.SecretCipherPrefix, persistedSettings.EncryptedGoogleOAuthClientId);
+                Assert.DoesNotContain("12345.apps.googleusercontent.com", persistedSettings.EncryptedGoogleOAuthClientId);
+                Assert.AreEqual("12345.apps.googleusercontent.com",
+                    session.UnprotectSecret(persistedSettings.EncryptedGoogleOAuthClientId, VaultCrypto.GoogleOAuthClientIdPurpose));
+                Assert.AreEqual("sec-abc",
+                    session.UnprotectSecret(persistedSettings.EncryptedGoogleOAuthClientSecret, VaultCrypto.GoogleOAuthClientSecretPurpose));
+            }
+
+            // Substituição (overwrite) funciona apenas preenchendo nova credencial completa e conectando novamente
+            vm.StageGoogleOAuthDraft(null, "apenas-segredo-sem-id");
+            await vm.ConnectGoogleAccountCommand.ExecuteAsync(null);
+            Assert.Contains("Client ID", vm.StatusMessage ?? string.Empty);
+
+            vm.StageGoogleOAuthDraft("99999.apps.googleusercontent.com", "sec-xyz");
+            await vm.ConnectGoogleAccountCommand.ExecuteAsync(null);
+            await using (var dbReplaced = session.CreateDbContext())
+            {
+                var replacedSettings = await dbReplaced.Settings.AsNoTracking().SingleAsync();
+                Assert.AreEqual("99999.apps.googleusercontent.com",
+                    session.UnprotectSecret(replacedSettings.EncryptedGoogleOAuthClientId, VaultCrypto.GoogleOAuthClientIdPurpose));
+                Assert.AreEqual("sec-xyz",
+                    session.UnprotectSecret(replacedSettings.EncryptedGoogleOAuthClientSecret, VaultCrypto.GoogleOAuthClientSecretPurpose));
+            }
 
             // 4. Barra rápida oculta em Configurações e Sobre
             await vm.NavigateAsync(AppSection.Settings);
@@ -498,11 +560,23 @@ public sealed class MainViewModelTests
             Assert.IsTrue(vm.ActiveAlerts.Any(a => a.Id == targetAlert.Id));
             Assert.IsTrue(vm.AlertHistoryDisplay.Where(h => h.AlertItemId == targetAlert.Id).All(h => !h.CanRestore));
 
-            // 6. GoogleOAuthDesktopAdapter sem ClientId gera orientação clara ao usuário
-            vm.Settings.GoogleOAuthClientId = null;
-            vm.Settings.GoogleOAuthClientSecret = null;
-            await vm.SaveGoogleOAuthCredentialsAsync();
+            // 6. Remover credencial OAuth salva (com confirmação) limpa cofre e GoogleOAuthDesktopAdapter sem credencial orienta o usuário
+            await vm.NavigateAsync(AppSection.Settings);
+            vm.RequestRemoveGoogleOAuthCredential();
+            Assert.IsTrue(vm.IsModalOpen);
+            Assert.AreEqual(ActiveModalKind.ConfirmAction, vm.ActiveModal);
+            await vm.SaveActiveModalAsync();
+            Assert.IsFalse(vm.HasSavedGoogleOAuthCredentials);
             Assert.IsFalse(vm.IsGoogleOAuthConfigured);
+            Assert.IsEmpty(vm.ConnectedAccounts);
+
+            // Confirmar descarte ao sair de Configurações com rascunho não conectado
+            vm.StageGoogleOAuthDraft("temp-discard.apps.googleusercontent.com", "temp-sec");
+            await vm.NavigateAsync(AppSection.Today);
+            Assert.AreEqual(AppSection.Settings, vm.CurrentSection);
+            await vm.SaveActiveModalAsync(); // Confirma "Descartar e sair"
+            Assert.AreEqual(AppSection.Today, vm.CurrentSection);
+            Assert.IsFalse(vm.HasPendingGoogleOAuthDraft);
 
             using var http = new System.Net.Http.HttpClient();
             var oauthAdapter = new GoogleOAuthDesktopAdapter(
@@ -512,7 +586,7 @@ public sealed class MainViewModelTests
                 vaultSession: session);
             var oauthEx = await Assert.ThrowsExactlyAsync<InvalidOperationException>(() =>
                 oauthAdapter.AuthorizeInteractiveAsync(["openid"]));
-            Assert.Contains("Client ID OAuth", oauthEx.Message);
+            Assert.Contains("credencial OAuth", oauthEx.Message);
         }
         finally
         {
@@ -636,17 +710,25 @@ public sealed class MainViewModelTests
             await vm.SaveActiveModalAsync();
             Assert.IsEmpty(vm.SubscriptionsList);
 
-            // 5. Google Contacts account selection & Sync Management screen
+            // 5. Google Contacts account selection & service toggles
             await vm.ConnectGoogleAccountCommand.ExecuteAsync(null);
-            await vm.NavigateAsync(AppSection.People);
-            Assert.IsFalse(vm.IsGoogleContactsSyncAvailable); // Not chosen yet
-
-            await vm.NavigateAsync(AppSection.Settings);
-            await vm.SetGoogleContactsAccountAsync(vm.ConnectedAccounts.Single());
             Assert.IsTrue(vm.IsGoogleContactsSyncAvailable);
 
+            await vm.NavigateAsync(AppSection.Settings);
+            await vm.ToggleAccountContactsSyncAsync(vm.ConnectedAccounts.Single());
+            Assert.IsFalse(vm.IsGoogleContactsSyncAvailable); // Disabled via service toggle
+
+            await vm.ToggleAccountContactsSyncAsync(vm.ConnectedAccounts.Single());
+            Assert.IsTrue(vm.IsGoogleContactsSyncAvailable); // Re-enabled via service toggle
+
             // Seed one remote Google contact ready to pull
-            var accToken = vm.ConnectedAccounts.Single().EncryptedAccessToken!;
+            Guid connectedId = vm.ConnectedAccounts.Single().Id;
+            string accToken;
+            await using (var dbTok = session.CreateDbContext())
+            {
+                var dbAcc = await dbTok.ConnectedAccounts.AsNoTracking().SingleAsync(a => a.Id == connectedId);
+                accToken = session.UnprotectSecret(dbAcc.EncryptedAccessToken, VaultCrypto.GoogleAccountAccessTokenPurpose)!;
+            }
             fakeSync.ContactsByToken[accToken] =
             [
                 new RemoteContactPayload("people/g-1", "etag-g-1", "Carlos Google", "Carlinhos", 4, 12, 1990,
@@ -740,6 +822,461 @@ public sealed class MainViewModelTests
         if (threadEx is not null)
         {
             Assert.Fail($"InputMasks test failed: {threadEx}");
+        }
+    }
+
+    [TestMethod]
+    public async Task ContactsAutoFilter_ServiceSelection_3WayAuditDiff_And_BlockingConflictResolution_Work()
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"md_audit_{Guid.NewGuid():N}");
+        var paths = VaultPaths.CreateDefault(Path.Combine(root, "data"), Path.Combine(root, "backups"));
+        var time = new FakeTimeProvider(new DateTimeOffset(2026, 12, 1, 14, 0, 0, TimeSpan.Zero));
+        var session = new VaultSessionService(time, paths);
+        var alertEngine = new AlertEngineService(session, time);
+        var today = new TodayQueryService(session, time);
+        var import = new ContactImportService(session, time);
+        var finance = new FinanceService(session, time);
+        var subs = new SubscriptionService(session, finance, time);
+        var notes = new NotesService(session, time);
+        var fakeAuth = new FakeGoogleAuthPort();
+        var fakeSync = new FakeGoogleSyncPort();
+        var google = new GoogleSyncOrchestrator(session, fakeAuth, fakeSync, time);
+        var vm = new MainViewModel(session, today, alertEngine, import, finance, subs, notes, google, time);
+
+        try
+        {
+            await vm.CreateVaultAsync("SenhaAudit123", "SenhaAudit123", Argon2Parameters.FastForTests);
+            vm.HasConfirmedRecoverySaved = true;
+            await vm.ConfirmRecoveryKeySavedCommand.ExecuteAsync(null);
+
+            // 1. Auto-filtragem de Contatos (maiúsculas, acentos, Começa com, Termina com, Qualquer parte e letra inicial normalizada)
+            await vm.NavigateAsync(AppSection.People);
+            await vm.AddQuickPersonAsync("Álvaro Costa", "+5511999991111", 10, 4);
+            await vm.AddQuickPersonAsync("Marina Costa Silva", "+5511999992222", 20, 6);
+            await vm.AddQuickPersonAsync("Empresa Horizonte Ltda", "+551133334444", null, null);
+            await vm.AddQuickPersonAsync("JOÃO MENDES", "+5511999993333", 5, 9);
+
+            Assert.AreEqual("A", PhoneNormalizer.GetInitialGroupLetter("Álvaro Costa"));
+            Assert.HasCount(4, vm.PeopleList);
+
+            // Auto-filtro imediato em maiúsculo/sem acento sem precisar clicar em botão Pesquisar
+            vm.PeopleSearch = "JOAO";
+            Assert.HasCount(1, vm.PeopleList);
+            Assert.AreEqual("JOÃO MENDES", vm.PeopleList[0].FullName);
+
+            vm.PeopleSearch = "alvaro";
+            Assert.HasCount(1, vm.PeopleList);
+            Assert.AreEqual("Álvaro Costa", vm.PeopleList[0].FullName);
+
+            // Modo Começa com
+            vm.SetPeopleSearchMatchMode("StartsWith");
+            vm.PeopleSearch = "MARINA";
+            Assert.HasCount(1, vm.PeopleList);
+            vm.PeopleSearch = "SILVA";
+            Assert.IsEmpty(vm.PeopleList);
+
+            // Modo Termina com
+            vm.SetPeopleSearchMatchMode("EndsWith");
+            vm.PeopleSearch = "SILVA";
+            Assert.HasCount(1, vm.PeopleList);
+            Assert.AreEqual("Marina Costa Silva", vm.PeopleList[0].FullName);
+
+            vm.PeopleSearch = "ltda";
+            Assert.HasCount(1, vm.PeopleList);
+            Assert.AreEqual("Empresa Horizonte Ltda", vm.PeopleList[0].FullName);
+
+            vm.ClearPeopleSearch();
+            vm.SetPeopleSearchMatchMode("Contains");
+            Assert.HasCount(4, vm.PeopleList);
+
+            // 2. Conectar conta Google inicialmente apenas com Agenda ("às vezes quero só Agenda")
+            await vm.NavigateAsync(AppSection.Settings);
+            vm.ConnectGoogleScopeContacts = false;
+            vm.ConnectGoogleScopeCalendar = true;
+            vm.ConnectGoogleScopeTasks = false;
+            await vm.ConnectGoogleAccountCommand.ExecuteAsync(null);
+
+            var acc = vm.ConnectedAccounts.Single();
+            Assert.IsFalse(acc.EnableContactsSync);
+            Assert.IsTrue(acc.EnableCalendarSync);
+            Assert.IsFalse(acc.EnableTasksSync);
+
+            await vm.NavigateAsync(AppSection.SyncAudit);
+            var contactsRowDisabled = vm.SyncModuleSummaries.Single(r => r.Domain == SyncAuditDomainKind.Contact);
+            var calendarRowEnabled = vm.SyncModuleSummaries.Single(r => r.Domain == SyncAuditDomainKind.Event);
+            Assert.IsFalse(contactsRowDisabled.IsServiceEnabled);
+            Assert.IsTrue(calendarRowEnabled.IsServiceEnabled);
+            Assert.AreEqual(0, contactsRowDisabled.TotalReadyToPush);
+
+            // 3. Habilitar Contatos para a conta (atualizando escopos de teste) e testar Auditoria Base vs Local
+            await using (var dbScopes = session.CreateDbContext())
+            {
+                var dbAcc = await dbScopes.ConnectedAccounts.SingleAsync();
+                dbAcc.GrantedScopes = "openid email profile https://www.googleapis.com/auth/contacts https://www.googleapis.com/auth/calendar https://www.googleapis.com/auth/tasks";
+                await dbScopes.SaveChangesAsync();
+            }
+            await vm.NavigateAsync(AppSection.Settings);
+            await vm.ToggleAccountContactsSyncAsync(vm.ConnectedAccounts.Single());
+            Assert.IsTrue(vm.ConnectedAccounts.Single().EnableContactsSync);
+
+            // Marcar os 4 contatos locais anteriores como "apenas local" para focar na auditoria do contato vindo do Google
+            foreach (var p in vm.PeopleList.ToList())
+            {
+                await google.SetContactExcludeFromGoogleAsync(p.Id, exclude: true);
+            }
+
+            string accToken;
+            await using (var dbTok2 = session.CreateDbContext())
+            {
+                var dbAcc2 = await dbTok2.ConnectedAccounts.AsNoTracking().SingleAsync();
+                accToken = session.UnprotectSecret(dbAcc2.EncryptedAccessToken, VaultCrypto.GoogleAccountAccessTokenPurpose)!;
+            }
+            fakeSync.ContactsByToken[accToken] =
+            [
+                new RemoteContactPayload(
+                    "people/g-audit-1",
+                    "etag-base-1",
+                    "Roberto Mendes",
+                    "Beto",
+                    8, 22, 1988,
+                    [("+5511988881234", "Celular")],
+                    [("roberto@empresa.com", "Trabalho")],
+                    [],
+                    "Nota original do Google")
+            ];
+
+            // Verificar nuvem (puxa Roberto Mendes e grava BaseSnapshotJson)
+            await vm.NavigateAsync(AppSection.SyncAudit);
+            await vm.CheckGoogleCloudUpdatesAsync();
+            Assert.AreEqual(0, vm.SyncAuditConflictCount);
+            Assert.AreEqual(0, vm.SyncAuditReadyCount);
+            Assert.AreEqual(1, vm.SyncAuditSyncedCount);
+
+            // Editar Roberto Mendes offline localmente
+            await vm.NavigateAsync(AppSection.People);
+            var roberto = vm.PeopleList.Single(p => p.FullName == "Roberto Mendes");
+            vm.SelectedPerson = roberto;
+            vm.SelectedPerson.Nickname = "Roberto Diretoria";
+            vm.SelectedPerson.Notes = "Atualizado offline com novo cargo";
+            await vm.SaveSelectedPersonAsync();
+
+            // Na tela Sincronização e Auditoria, deve listar Roberto Mendes como Pronto para subir mostrando Base vs Local!
+            await vm.NavigateAsync(AppSection.SyncAudit);
+            Assert.AreEqual(1, vm.SyncAuditReadyCount);
+            Assert.AreEqual("1", vm.SyncAuditBadge);
+            var auditEntry = vm.FilteredSyncAuditEntries.Single(e => e.Title == "Roberto Mendes");
+            Assert.AreEqual(SyncAuditItemState.PendingUpdate, auditEntry.State);
+            Assert.IsTrue(auditEntry.CanRevertToGoogleBase);
+
+            var nickDiff = auditEntry.FieldDiffs.Single(d => d.FieldName == "Apelido");
+            Assert.AreEqual("Beto", nickDiff.BaseValue);
+            Assert.AreEqual("Roberto Diretoria", nickDiff.LocalValue);
+
+            var notesDiff = auditEntry.FieldDiffs.Single(d => d.FieldName == "Observações");
+            Assert.AreEqual("Nota original do Google", notesDiff.BaseValue);
+            Assert.AreEqual("Atualizado offline com novo cargo", notesDiff.LocalValue);
+
+            // Testar reversão para o dado original do Google e depois reeditar
+            vm.RequestRevertAuditItem(auditEntry);
+            Assert.IsTrue(vm.IsModalOpen);
+            await vm.SaveActiveModalAsync();
+            Assert.AreEqual(0, vm.SyncAuditReadyCount);
+
+            await vm.NavigateAsync(AppSection.People);
+            roberto = vm.PeopleList.Single(p => p.FullName == "Roberto Mendes");
+            Assert.AreEqual("Beto", roberto.Nickname);
+            vm.SelectedPerson = roberto;
+            vm.SelectedPerson.Nickname = "Roberto Diretoria";
+            vm.SelectedPerson.Notes = "Nota editada localmente";
+            await vm.SaveSelectedPersonAsync();
+
+            // 4. Simular conflito estilo Git Merge: outra alteração concorrente ocorreu na nuvem Google (etag-cloud-2) antes do usuário baixar!
+            fakeSync.ContactsByToken[accToken] =
+            [
+                new RemoteContactPayload(
+                    "people/g-audit-1",
+                    "etag-cloud-2",
+                    "Roberto Mendes",
+                    "Beto Cloud Mobile",
+                    8, 22, 1988,
+                    [("+5511988881234", "Celular"), ("+5511977779999", "Trabalho")],
+                    [("roberto@empresa.com", "Trabalho")],
+                    [],
+                    "Nota salva pelo celular na nuvem")
+            ];
+
+            // Clicar no botão superior "Sincronizar Google": DEVE BARRAR o envio e apontar o conflito!
+            fakeSync.UpsertedContacts.Clear();
+            await vm.SyncGoogleNowCommand.ExecuteAsync(null);
+
+            Assert.IsEmpty(fakeSync.UpsertedContacts); // NADA foi enviado para sobrescrever a nuvem!
+            Assert.IsTrue(vm.HasSyncConflicts);
+            Assert.AreEqual(1, vm.SyncAuditConflictCount);
+            Assert.AreEqual("! 1", vm.SyncAuditBadge);
+            Assert.IsTrue(vm.IsModalOpen); // Modal de bloqueio aberto oferecendo ir para Auditoria
+
+            // Confirmar ida para a Auditoria de Conflitos pelo modal
+            await vm.SaveActiveModalAsync();
+            Assert.AreEqual(AppSection.SyncAudit, vm.CurrentSection);
+            Assert.IsNotNull(vm.SelectedSyncAuditEntry);
+            Assert.IsTrue(vm.SelectedSyncAuditEntry!.IsConflict);
+
+            var conflictNick = vm.SelectedSyncAuditEntry.FieldDiffs.Single(d => d.FieldName == "Apelido");
+            Assert.IsTrue(conflictNick.IsConflictingPoint);
+            Assert.AreEqual("Beto", conflictNick.BaseValue);
+            Assert.AreEqual("Roberto Diretoria", conflictNick.LocalValue);
+            Assert.AreEqual("Beto Cloud Mobile", conflictNick.RemoteValue);
+
+            // Tentar clicar novamente em "Sincronizar Google" enquanto o conflito continua aberto -> continua BARRADO!
+            await vm.SyncGoogleNowCommand.ExecuteAsync(null);
+            Assert.IsEmpty(fakeSync.UpsertedContacts);
+            vm.CloseModal();
+
+            // 5. Resolver rapidamente com "Mesclar dados (Unir ambos)" -> une o 2º telefone da nuvem + observações locais e da nuvem, destrava o conflito e envia!
+            await vm.ResolveConflictMergeCommand.ExecuteAsync(vm.SelectedSyncAuditEntry);
+            Assert.IsFalse(vm.HasSyncConflicts);
+            Assert.AreEqual(0, vm.SyncAuditConflictCount);
+            Assert.AreEqual(1, vm.SyncAuditReadyCount);
+
+            // Agora sem conflitos, "Sincronizar Google" envia com sucesso e grava status OK em Configurações!
+            fakeSync.ContactsByToken[accToken] = []; // Nenhuma nova alteração concorrente na nuvem
+            await vm.SyncGoogleNowCommand.ExecuteAsync(null);
+
+            Assert.HasCount(1, fakeSync.UpsertedContacts);
+            Assert.HasCount(2, fakeSync.UpsertedContacts[0].Phones); // Uniu o celular local + telefone trabalho da nuvem!
+            Assert.Contains("Nota salva pelo celular na nuvem", fakeSync.UpsertedContacts[0].Notes!);
+            Assert.AreEqual(0, vm.SyncAuditReadyCount);
+            Assert.AreEqual(0, vm.SyncAuditConflictCount);
+
+            await vm.NavigateAsync(AppSection.Settings);
+            Assert.AreEqual(SyncOutcomeKind.Success, vm.ConnectedAccounts.Single().LastSyncOutcome);
+            Assert.Contains("Sucesso", vm.ConnectedAccounts.Single().LastSyncSummary!);
+        }
+        finally
+        {
+            session.Dispose();
+            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [TestMethod]
+    public async Task CurrencyBrlMask_SubscriptionModalities_And_FullContactEditing_Work()
+    {
+        // 1. Máscara BRL estilo caixa eletrônico (empurra da direita para a esquerda) e leitura em centavos
+        Assert.AreEqual("0,02", MaskAssist.FormatCurrencyBrl("2"));
+        Assert.AreEqual("0,23", MaskAssist.FormatCurrencyBrl("23"));
+        Assert.AreEqual("2,39", MaskAssist.FormatCurrencyBrl("239"));
+        Assert.AreEqual("23,99", MaskAssist.FormatCurrencyBrl("2399"));
+        Assert.AreEqual("1.234,56", MaskAssist.FormatCurrencyBrl("123456"));
+
+        Assert.IsTrue(MainViewModel.TryParseBrlToCents("23,99", out var c1) && c1 == 2399);
+        Assert.IsTrue(MainViewModel.TryParseBrlToCents("1.234,56", out var c2) && c2 == 123456);
+        Assert.IsTrue(MainViewModel.TryParseBrlToCents("R$ 0,02", out var c3) && c3 == 2);
+        Assert.IsTrue(MainViewModel.TryParseBrlToCents("79.50", out var c4) && c4 == 7950);
+
+        var (vm, session, root) = CreateVm(new DateTimeOffset(2026, 12, 2, 10, 0, 0, TimeSpan.Zero));
+        try
+        {
+            await vm.CreateVaultAsync("SenhaFull123", "SenhaFull123", Argon2Parameters.FastForTests);
+            vm.HasConfirmedRecoverySaved = true;
+            await vm.ConfirmRecoveryKeySavedCommand.ExecuteAsync(null);
+
+            // 2. Assinatura com modalidade Anual e edição para Personalizada
+            vm.OpenNewSubscriptionModal();
+            vm.ModalSubService = "Google AI Pro";
+            vm.ModalSubAmount = "239,90";
+            vm.ModalSubBillingOption = vm.SubscriptionBillingOptions.First(o => o.Key == "Annual");
+            await vm.SaveActiveModalAsync();
+
+            Assert.HasCount(1, vm.SubscriptionsList);
+            var sub = vm.SubscriptionsList[0];
+            Assert.AreEqual(23990, sub.InformativeAmountCents);
+            Assert.AreEqual(RecurrenceUnit.Years, sub.PeriodUnit);
+            Assert.AreEqual(1, sub.PeriodInterval);
+            Assert.AreEqual(1999, MainViewModel.ComputeMonthlyEquivalentCents(sub));
+
+            vm.OpenEditSubscriptionModal(sub);
+            Assert.AreEqual("Annual", vm.ModalSubBillingOption?.Key);
+            vm.ModalSubBillingOption = vm.SubscriptionBillingOptions.First(o => o.IsCustom);
+            Assert.IsTrue(vm.IsModalSubCustomBilling);
+            vm.ModalSubCustomInterval = "4";
+            vm.ModalSubCustomUnit = RecurrenceUnit.Months;
+            await vm.SaveActiveModalAsync();
+
+            Assert.AreEqual(RecurrenceUnit.Months, vm.SubscriptionsList[0].PeriodUnit);
+            Assert.AreEqual(4, vm.SubscriptionsList[0].PeriodInterval);
+
+            // 3. Contato com edição completa de todos os campos
+            vm.OpenNewPersonModal();
+            vm.ModalPersonFullName = "Marina Silva";
+            vm.ModalPersonNickname = "Mari";
+            vm.ModalPersonBirthday = "15/08/1992";
+            vm.ModalPersonPhones[0].Number = "(11) 98888-7777";
+            vm.ModalPersonEmails[0].Email = "marina@pessoal.com";
+            vm.AddModalPersonEmail();
+            vm.ModalPersonEmails[1].Label = "Trabalho";
+            vm.ModalPersonEmails[1].Email = "marina@empresa.com";
+            vm.AddModalPersonAddress();
+            vm.ModalPersonAddresses[0].Label = "Casa";
+            vm.ModalPersonAddresses[0].AddressText = "Av. Paulista, 1000";
+            vm.AddModalPersonSocialProfile();
+            vm.ModalPersonSocialProfiles[0].Platform = "Instagram";
+            vm.ModalPersonSocialProfiles[0].HandleOrUrl = "@marina.silva";
+            vm.ModalPersonExcludeFromGoogleSync = true;
+            vm.ModalPersonNotes = "Contato completo";
+            await vm.SaveActiveModalAsync();
+
+            Assert.HasCount(1, vm.PeopleList);
+            var saved = vm.PeopleList[0];
+            Assert.AreEqual(15, saved.BirthdayDay);
+            Assert.AreEqual(8, saved.BirthdayMonth);
+            Assert.AreEqual(1992, saved.BirthdayYear);
+            Assert.IsTrue(saved.ExcludeFromGoogleSync);
+            Assert.HasCount(2, saved.Emails);
+            Assert.HasCount(1, saved.Addresses);
+            Assert.AreEqual("Av. Paulista, 1000", saved.Addresses[0].AddressText);
+            Assert.HasCount(1, saved.SocialProfiles);
+            Assert.AreEqual("@marina.silva", saved.SocialProfiles[0].HandleOrUrl);
+
+            vm.OpenEditPersonModal(saved);
+            Assert.IsTrue(vm.IsModalPersonEdit);
+            Assert.AreEqual("15/08/1992", vm.ModalPersonBirthday);
+            Assert.HasCount(2, vm.ModalPersonEmails);
+            Assert.HasCount(1, vm.ModalPersonAddresses);
+            Assert.HasCount(1, vm.ModalPersonSocialProfiles);
+            Assert.IsTrue(vm.ModalPersonExcludeFromGoogleSync);
+            vm.CloseModal();
+        }
+        finally
+        {
+            session.Dispose();
+            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [TestMethod]
+    public async Task PersonConfirmSave_AutoSaveCheckboxes_Converters_And_IndependentDomainSync_Work()
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"md_ux_{Guid.NewGuid():N}");
+        var paths = VaultPaths.CreateDefault(Path.Combine(root, "data"), Path.Combine(root, "backups"));
+        var time = new FakeTimeProvider(new DateTimeOffset(2026, 12, 2, 10, 0, 0, TimeSpan.Zero));
+        var session = new VaultSessionService(time, paths);
+        var alertEngine = new AlertEngineService(session, time);
+        var today = new TodayQueryService(session, time);
+        var import = new ContactImportService(session, time);
+        var finance = new FinanceService(session, time);
+        var subs = new SubscriptionService(session, finance, time);
+        var notes = new NotesService(session, time);
+        var fakeAuth = new FakeGoogleAuthPort();
+        var fakeSync = new FakeGoogleSyncPort();
+        var google = new GoogleSyncOrchestrator(session, fakeAuth, fakeSync, time);
+        var vm = new MainViewModel(session, today, alertEngine, import, finance, subs, notes, google, time);
+        try
+        {
+            await vm.CreateVaultAsync("SenhaUX123", "SenhaUX123", Argon2Parameters.FastForTests);
+            vm.HasConfirmedRecoverySaved = true;
+            await vm.ConfirmRecoveryKeySavedCommand.ExecuteAsync(null);
+
+            // 1. Confirmação Sim/Não ao salvar contato pelo fluxo primário do modal
+            vm.OpenNewPersonModal();
+            vm.ModalPersonFullName = "José Silva";
+            vm.ModalPersonBirthday = "10/04/1985";
+            await vm.RequestModalPrimaryActionCommand.ExecuteAsync(null);
+            Assert.IsTrue(vm.IsPersonSaveConfirmOpen);
+            Assert.IsTrue(vm.IsModalOpen);
+
+            // Escolher "Não" preserva os campos digitados sem fechar o modal
+            vm.CancelPersonSave();
+            Assert.IsFalse(vm.IsPersonSaveConfirmOpen);
+            Assert.IsTrue(vm.IsModalOpen);
+            Assert.AreEqual("José Silva", vm.ModalPersonFullName);
+
+            // Escolher "Sim" grava o contato
+            await vm.RequestModalPrimaryActionCommand.ExecuteAsync(null);
+            await vm.ConfirmPersonSaveCommand.ExecuteAsync(null);
+            Assert.IsFalse(vm.IsModalOpen);
+            Assert.HasCount(1, vm.PeopleList);
+
+            // 2. Auto-save dos checkboxes na ficha sem botão "Salvar alterações"
+            vm.SelectedPerson = vm.PeopleList[0];
+            vm.SelectedPerson.MuteBirthdays = true;
+            await vm.ToggleSelectedPersonMuteBirthdaysCommand.ExecuteAsync(null);
+            vm.SelectedPerson.ExcludeFromGoogleSync = true;
+            await vm.ToggleSelectedPersonExcludeGoogleSyncCommand.ExecuteAsync(null);
+
+            await vm.LoadPeopleAsync();
+            var reloadedPerson = vm.PeopleList.Single(p => p.FullName == "José Silva");
+            Assert.IsTrue(reloadedPerson.MuteBirthdays);
+            Assert.IsTrue(reloadedPerson.ExcludeFromGoogleSync);
+
+            // 3. Conversores: PersonSummaryConv não repete "Registro local" vazio; SubscriptionRenewalBadgeConv avisa renovação
+            var summaryConv = new MeridianDesk.App.Converters.PersonSummaryConverter();
+            var emptyPerson = new Person { FullName = "Sem Extras" };
+            Assert.AreEqual(string.Empty, summaryConv.Convert(emptyPerson, typeof(string), null, System.Globalization.CultureInfo.CurrentCulture));
+
+            var renewalConv = new MeridianDesk.App.Converters.SubscriptionRenewalBadgeConverter();
+            var todayLocal = DateOnly.FromDateTime(DateTime.Now);
+            var subToday = new SubscriptionItem { ServiceName = "Hoje", NextRenewalDate = todayLocal };
+            var subFuture = new SubscriptionItem { ServiceName = "Longe", NextRenewalDate = todayLocal.AddDays(90) };
+            Assert.AreEqual("Renova hoje", renewalConv.Convert(subToday, typeof(string), null, System.Globalization.CultureInfo.CurrentCulture));
+            Assert.AreEqual(string.Empty, renewalConv.Convert(subFuture, typeof(string), null, System.Globalization.CultureInfo.CurrentCulture));
+
+            // 4. Sincronização por aba/domínio independente: Tarefas sincroniza mesmo com conflito em Contatos
+            await vm.NavigateAsync(AppSection.Settings);
+            vm.ConnectGoogleScopeContacts = true;
+            vm.ConnectGoogleScopeCalendar = true;
+            vm.ConnectGoogleScopeTasks = true;
+            await vm.ConnectGoogleAccountCommand.ExecuteAsync(null);
+            var acc = vm.ConnectedAccounts.Single();
+
+            using (var db = session.CreateDbContext())
+            {
+                var contact = new Person { FullName = "Conflito Contato", Nickname = "LocalEdit" };
+                contact.Provenances.Add(new PersonProvenance
+                {
+                    SourceKind = ContactSourceKind.GooglePeople,
+                    ExternalAccountId = acc.Id.ToString(),
+                    ExternalRecordId = "people/c-conflict",
+                    SyncState = SyncState.NeedsAttention
+                });
+                db.People.Add(contact);
+
+                var taskList = new TaskListSource
+                {
+                    ConnectedAccountId = acc.Id,
+                    ExternalTaskListId = "@default",
+                    Name = "Minhas tarefas"
+                };
+                db.TaskListSources.Add(taskList);
+                db.TodoTasks.Add(new TodoTask
+                {
+                    TaskListSourceId = taskList.Id,
+                    Title = "Tarefa livre para subir",
+                    SyncState = SyncState.Pending,
+                    IsStarred = true
+                });
+                await db.SaveChangesAsync();
+            }
+
+            await vm.NavigateAsync(AppSection.SyncAudit);
+            Assert.AreEqual("! 1", vm.SyncAuditContactsBadgeCount);
+            Assert.AreEqual("1", vm.SyncAuditTasksBadgeCount);
+            Assert.IsTrue(vm.ActiveDomainHasConflicts); // Na aba Contatos há conflito
+
+            // Trocar para aba Tarefas -> não bloqueado por Contatos e sincroniza Tarefas!
+            vm.SetSyncAuditDomainFilter("Task");
+            Assert.IsFalse(vm.ActiveDomainHasConflicts);
+            await vm.SyncActiveAuditDomainCommand.ExecuteAsync(null);
+
+            Assert.HasCount(1, fakeSync.UpsertedTasks);
+            Assert.AreEqual("Tarefa livre para subir", fakeSync.UpsertedTasks[0].Title);
+            Assert.AreEqual(string.Empty, vm.SyncAuditTasksBadgeCount);
+            Assert.AreEqual("! 1", vm.SyncAuditContactsBadgeCount); // Conflito de Contato intacto e isolado
+        }
+        finally
+        {
+            session.Dispose();
+            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
         }
     }
 }

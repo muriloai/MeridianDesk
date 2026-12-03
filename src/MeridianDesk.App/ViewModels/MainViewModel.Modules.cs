@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.Json;
 using CommunityToolkit.Mvvm.Input;
 using MeridianDesk.Core.Alerts;
 using MeridianDesk.Core.Common;
@@ -7,8 +8,10 @@ using MeridianDesk.Core.Notes;
 using MeridianDesk.Core.People;
 using MeridianDesk.Core.Schedule;
 using MeridianDesk.Core.Subscriptions;
+using MeridianDesk.Core.Sync;
 using MeridianDesk.Core.Vault;
 using MeridianDesk.Infrastructure.Finance;
+using MeridianDesk.Infrastructure.Google;
 using MeridianDesk.Infrastructure.Import;
 using MeridianDesk.Infrastructure.People;
 using MeridianDesk.Infrastructure.Today;
@@ -66,17 +69,22 @@ public partial class MainViewModel
         person.BirthdayYear = bdayYear;
         person.Notes = string.IsNullOrWhiteSpace(SelectedPerson.Notes) ? null : SelectedPerson.Notes;
         person.MuteBirthdays = SelectedPerson.MuteBirthdays;
+        person.ExcludeFromGoogleSync = SelectedPerson.ExcludeFromGoogleSync;
         person.UpdatedAtUtc = _timeProvider.GetUtcNow();
 
         foreach (var prov in person.Provenances.Where(p => p.SourceKind == ContactSourceKind.GooglePeople))
         {
-            prov.SyncState = SyncState.Pending;
+            if (prov.SyncState != SyncState.NeedsAttention)
+            {
+                prov.SyncState = SyncState.Pending;
+            }
         }
 
         await db.SaveChangesAsync();
         await LoadPeopleAsync();
         SelectedPerson = PeopleList.FirstOrDefault(p => p.Id == id);
         await RefreshDashboardIndicatorsAsync();
+        await RefreshSyncAuditIndicatorsAsync();
         StatusMessage = $"Contato '{person.FullName}' atualizado.";
     }
 
@@ -125,6 +133,38 @@ public partial class MainViewModel
         await LoadPeopleAsync();
         SelectedPerson = PeopleList.FirstOrDefault(p => p.Id == SelectedPerson.Id);
         StatusMessage = next ? "Aniversários silenciados para este contato." : "Aniversários reativados para este contato.";
+    }
+
+    [RelayCommand]
+    public async Task ToggleSelectedPersonMuteBirthdaysAsync()
+    {
+        if (SelectedPerson is null) return;
+        var id = SelectedPerson.Id;
+        var next = SelectedPerson.MuteBirthdays;
+        await _alertEngine.MutePersonBirthdaysAsync(id, next);
+        await RefreshDashboardIndicatorsAsync();
+        StatusMessage = next
+            ? "Avisos de aniversário silenciados automaticamente."
+            : "Avisos de aniversário reativados automaticamente.";
+    }
+
+    [RelayCommand]
+    public async Task ToggleSelectedPersonExcludeGoogleSyncAsync()
+    {
+        if (SelectedPerson is null) return;
+        var id = SelectedPerson.Id;
+        var exclude = SelectedPerson.ExcludeFromGoogleSync;
+        using var db = _vaultSession.CreateDbContext();
+        var person = await db.People.FirstOrDefaultAsync(p => p.Id == id);
+        if (person is null) return;
+
+        person.ExcludeFromGoogleSync = exclude;
+        person.UpdatedAtUtc = _timeProvider.GetUtcNow();
+        await db.SaveChangesAsync();
+        await RefreshSyncAuditIndicatorsAsync();
+        StatusMessage = exclude
+            ? "Contato mantido apenas no cofre local (não sincronizar com Google)."
+            : "Contato liberado para sincronização com Google.";
     }
 
     public Result<Uri> TryGetSelectedWhatsAppUri()
@@ -266,17 +306,26 @@ public partial class MainViewModel
             {
                 task.SubtasksJson = TodoTaskHelper.SerializeSubtasks(subtasks.Select(s => s with { IsDone = false }));
             }
+            if (!string.IsNullOrWhiteSpace(task.ExternalTaskId) && task.SyncState != SyncState.NeedsAttention)
+            {
+                task.SyncState = SyncState.Pending;
+            }
             task.UpdatedAtUtc = now;
             await db.SaveChangesAsync();
             await LoadScheduleAsync();
             if (SelectedTask?.Id == taskId) SelectedTask = TasksList.FirstOrDefault(t => t.Id == taskId);
             await RefreshDashboardIndicatorsAsync();
+            await RefreshSyncAuditIndicatorsAsync();
             StatusMessage = $"Ocorrência concluída. Próxima agendada para {nextDate:dd/MM/yyyy}.";
             return;
         }
 
         task.IsCompleted = !task.IsCompleted;
         task.CompletedAtUtc = task.IsCompleted ? now : null;
+        if (!string.IsNullOrWhiteSpace(task.ExternalTaskId) && task.SyncState != SyncState.NeedsAttention)
+        {
+            task.SyncState = SyncState.Pending;
+        }
         task.UpdatedAtUtc = now;
         await db.SaveChangesAsync();
         await LoadScheduleAsync();
@@ -285,6 +334,7 @@ public partial class MainViewModel
             SelectedTask = TasksList.FirstOrDefault(t => t.Id == taskId);
         }
         await RefreshDashboardIndicatorsAsync();
+        await RefreshSyncAuditIndicatorsAsync();
         StatusMessage = task.IsCompleted ? "Tarefa concluída." : "Tarefa reaberta.";
     }
 
@@ -339,6 +389,10 @@ public partial class MainViewModel
         task.Title = SelectedTask.Title.Trim();
         task.DueDate = parsedDueDate;
         task.Notes = SelectedTask.Notes;
+        if (!string.IsNullOrWhiteSpace(task.ExternalTaskId) && task.SyncState != SyncState.NeedsAttention)
+        {
+            task.SyncState = SyncState.Pending;
+        }
         task.UpdatedAtUtc = _timeProvider.GetUtcNow();
         await db.SaveChangesAsync();
 
@@ -347,6 +401,7 @@ public partial class MainViewModel
         var active = await _alertEngine.ReconcileAndDeliverAsync(deliverExternal: false);
         ActiveAlertsCount = active.Count;
         ActiveAlertsBadge = active.Count > 0 ? active.Count.ToString(CultureInfo.InvariantCulture) : string.Empty;
+        await RefreshSyncAuditIndicatorsAsync();
         StatusMessage = "Tarefa atualizada.";
     }
 
@@ -371,9 +426,29 @@ public partial class MainViewModel
 
     public async Task DeleteEventAsync(Guid eventId)
     {
+        var now = _timeProvider.GetUtcNow();
         using var db = _vaultSession.CreateDbContext();
         var ev = await db.ScheduleEvents.FirstOrDefaultAsync(e => e.Id == eventId);
         if (ev is null) return;
+
+        if (!string.IsNullOrWhiteSpace(ev.ExternalEventId) && ev.CalendarSourceId.HasValue)
+        {
+            var cal = await db.CalendarSources.AsNoTracking().FirstOrDefaultAsync(c => c.Id == ev.CalendarSourceId.Value);
+            if (cal is not null && !cal.IsReadOnly)
+            {
+                db.SyncOutboxItems.Add(new SyncOutboxItem
+                {
+                    ConnectedAccountId = cal.ConnectedAccountId,
+                    OperationKind = OutboxOperationKind.DeleteEvent,
+                    EntityType = nameof(ScheduleEvent),
+                    EntityId = ev.Id,
+                    PayloadJson = JsonSerializer.Serialize(new GoogleSyncOrchestrator.DeleteRemoteRef(cal.ExternalCalendarId, ev.ExternalEventId, ev.Title)),
+                    Status = OutboxStatus.Pending,
+                    CreatedAtUtc = now,
+                    UpdatedAtUtc = now
+                });
+            }
+        }
 
         var alerts = await db.AlertItems
             .Where(a => a.SourceKind == AlertSourceKind.Event && a.SourceEntityId == eventId)
@@ -385,6 +460,7 @@ public partial class MainViewModel
         if (SelectedEvent?.Id == eventId) SelectedEvent = null;
         await LoadScheduleAsync();
         await RefreshDashboardIndicatorsAsync();
+        await RefreshSyncAuditIndicatorsAsync();
         StatusMessage = $"Compromisso '{ev.Title}' excluído.";
     }
 
@@ -407,9 +483,29 @@ public partial class MainViewModel
 
     public async Task DeleteTaskAsync(Guid taskId)
     {
+        var now = _timeProvider.GetUtcNow();
         using var db = _vaultSession.CreateDbContext();
         var task = await db.TodoTasks.FirstOrDefaultAsync(t => t.Id == taskId);
         if (task is null) return;
+
+        if (!string.IsNullOrWhiteSpace(task.ExternalTaskId) && task.TaskListSourceId.HasValue)
+        {
+            var list = await db.TaskListSources.AsNoTracking().FirstOrDefaultAsync(l => l.Id == task.TaskListSourceId.Value);
+            if (list is not null)
+            {
+                db.SyncOutboxItems.Add(new SyncOutboxItem
+                {
+                    ConnectedAccountId = list.ConnectedAccountId,
+                    OperationKind = OutboxOperationKind.DeleteTask,
+                    EntityType = nameof(TodoTask),
+                    EntityId = task.Id,
+                    PayloadJson = JsonSerializer.Serialize(new GoogleSyncOrchestrator.DeleteRemoteRef(list.ExternalTaskListId, task.ExternalTaskId, task.Title)),
+                    Status = OutboxStatus.Pending,
+                    CreatedAtUtc = now,
+                    UpdatedAtUtc = now
+                });
+            }
+        }
 
         var alerts = await db.AlertItems
             .Where(a => a.SourceKind == AlertSourceKind.Task && a.SourceEntityId == taskId)
@@ -421,6 +517,7 @@ public partial class MainViewModel
         if (SelectedTask?.Id == taskId) SelectedTask = null;
         await LoadScheduleAsync();
         await RefreshDashboardIndicatorsAsync();
+        await RefreshSyncAuditIndicatorsAsync();
         StatusMessage = $"Tarefa '{task.Title}' excluída.";
     }
 
@@ -435,11 +532,78 @@ public partial class MainViewModel
         try
         {
             IsSyncingGoogle = true;
+            var preCheck = await _googleSync.BuildAuditOverviewAsync();
+            if (!preCheck.HasConnectedAccounts)
+            {
+                StatusMessage = "Nenhuma conta Google conectada.";
+                return;
+            }
+
+            if (preCheck.IsSyncBlocked)
+            {
+                await RefreshSyncAuditIndicatorsAsync(preCheck);
+                var conflictTitles = preCheck.Entries
+                    .Where(e => e.IsConflict)
+                    .Take(4)
+                    .Select(e => $"{e.DomainLabel}: {e.Title} ({e.Subtitle})")
+                    .ToList();
+                conflictTitles.Add("Suas edições locais permanecem seguras até você escolher qual versão prevalece.");
+
+                StatusMessage = preCheck.BlockReason;
+                OpenConfirmActionModal(
+                    "Sincronização bloqueada por conflitos",
+                    $"Existem {preCheck.TotalConflicts} conflito(s) pendente(s) impedindo a sincronização com o Google.",
+                    conflictTitles,
+                    "Resolver na Auditoria",
+                    isDanger: false,
+                    async () =>
+                    {
+                        SyncAuditStateFilter = "Conflicts";
+                        await NavigateAsync(AppSection.SyncAudit);
+                    });
+                return;
+            }
+
             var reports = await _googleSync.SyncAllAccountsAsync();
             await RefreshCurrentSectionAsync();
-            StatusMessage = reports.Count == 0
-                ? "Nenhuma conta Google conectada."
-                : $"Sincronização concluída para {reports.Count} conta(s).";
+            var postOverview = await _googleSync.BuildAuditOverviewAsync();
+            await RefreshSyncAuditIndicatorsAsync(postOverview);
+
+            var totalConflicts = Math.Max(reports.Sum(r => r.ConflictsFlagged), postOverview.TotalConflicts);
+            if (reports.Any(r => r.BlockedByConflicts) || totalConflicts > 0)
+            {
+                var conflictDetails = postOverview.Entries
+                    .Where(e => e.IsConflict)
+                    .Take(4)
+                    .Select(e => $"{e.DomainLabel}: {e.Title} — {e.Subtitle}")
+                    .ToList();
+                conflictDetails.Add("O envio das alterações locais foi barrado automaticamente para evitar perda de dados.");
+
+                StatusMessage = $"Sincronização barrada: {totalConflicts} conflito(s) detectado(s) com versões mais novas na nuvem Google.";
+                OpenConfirmActionModal(
+                    "Conflito detectado ao buscar dados do Google",
+                    $"Foram encontrados {totalConflicts} registro(s) alterados simultaneamente aqui e na nuvem Google.",
+                    conflictDetails,
+                    "Abrir Auditoria de Conflitos",
+                    isDanger: false,
+                    async () =>
+                    {
+                        SyncAuditStateFilter = "Conflicts";
+                        await NavigateAsync(AppSection.SyncAudit);
+                    });
+                return;
+            }
+
+            var firstErr = reports.FirstOrDefault(r => !string.IsNullOrWhiteSpace(r.ErrorMessage));
+            if (firstErr is not null)
+            {
+                StatusMessage = $"Falha em {firstErr.Email}: {firstErr.ErrorMessage}";
+                return;
+            }
+
+            var pushedTotal = reports.Sum(r => r.OutboxProcessed);
+            var pulledTotal = reports.Sum(r => r.ContactsPulled + r.EventsPulled + r.TasksPulled);
+            StatusMessage = $"Sincronização concluída: {pushedTotal} item(ns) enviado(s), {pulledTotal} verificado(s) em {reports.Count} conta(s).";
         }
         finally
         {
@@ -585,11 +749,18 @@ public partial class MainViewModel
 
     // --- Subscriptions & Notes ---
 
-    public async Task AddSubscriptionAsync(string serviceName, string paidBy, bool isPaidBySelf, long amountCents, DateOnly nextRenewal)
+    public async Task AddSubscriptionAsync(
+        string serviceName,
+        string paidBy,
+        bool isPaidBySelf,
+        long amountCents,
+        DateOnly nextRenewal,
+        RecurrenceUnit periodUnit = RecurrenceUnit.Months,
+        int periodInterval = 1)
     {
         if (string.IsNullOrWhiteSpace(serviceName)) return;
         await _subscriptionService.CreateSubscriptionAsync(
-            serviceName, paidBy, isPaidBySelf, amountCents, nextRenewal, RecurrenceUnit.Months, 1);
+            serviceName, paidBy, isPaidBySelf, amountCents, nextRenewal, periodUnit, periodInterval);
         await LoadSubscriptionsAsync();
         StatusMessage = "Assinatura salva.";
     }
@@ -917,13 +1088,85 @@ public partial class MainViewModel
         StatusMessage = "Aniversários reativados.";
     }
 
-    [RelayCommand]
-    public async Task SaveGoogleOAuthCredentialsAsync()
+    public void StageGoogleOAuthDraft(string? clientId, string? clientSecret, bool fromJson = false)
     {
-        await SaveSettingsAsync(Settings);
-        StatusMessage = IsGoogleOAuthConfigured
-            ? "Credencial OAuth Google salva no cofre."
-            : "Credencial OAuth limpa.";
+        _pendingGoogleOAuthClientId = string.IsNullOrWhiteSpace(clientId) ? null : clientId.Trim();
+        _pendingGoogleOAuthClientSecret = string.IsNullOrWhiteSpace(clientSecret) ? null : clientSecret.Trim();
+        HasPendingGoogleOAuthDraft = _pendingGoogleOAuthClientId is not null || _pendingGoogleOAuthClientSecret is not null;
+        IsGoogleOAuthDraftFromJson = fromJson && HasPendingGoogleOAuthDraft;
+        RefreshGoogleOAuthStatus();
+    }
+
+    [RelayCommand]
+    public void DiscardPendingGoogleOAuthDraft()
+    {
+        var hadDraft = HasPendingGoogleOAuthDraft || _pendingGoogleOAuthClientId is not null || _pendingGoogleOAuthClientSecret is not null;
+        _pendingGoogleOAuthClientId = null;
+        _pendingGoogleOAuthClientSecret = null;
+        HasPendingGoogleOAuthDraft = false;
+        IsGoogleOAuthDraftFromJson = false;
+        RefreshGoogleOAuthStatus();
+        if (hadDraft)
+        {
+            GoogleOAuthDraftCleared?.Invoke(this, EventArgs.Empty);
+        }
+    }
+
+    public void RequestDiscardOAuthDraftOnClose(Action continueCloseAction)
+    {
+        OpenConfirmActionModal(
+            "Descartar credencial não conectada?",
+            "Existem dados de credencial OAuth preenchidos que ainda não foram conectados a uma conta Google.",
+            [
+                "A credencial só é salva automaticamente após concluir 'Conectar Google' com sucesso.",
+                "Ao sair agora, os dados preenchidos e não conectados serão descartados."
+            ],
+            "Descartar e sair",
+            isDanger: true,
+            () =>
+            {
+                DiscardPendingGoogleOAuthDraft();
+                continueCloseAction();
+                return Task.CompletedTask;
+            });
+    }
+
+    [RelayCommand]
+    public void RequestRemoveGoogleOAuthCredential()
+    {
+        if (!HasSavedGoogleOAuthCredentials) return;
+
+        var bullets = new List<string>
+        {
+            "Remove permanentemente o Client ID e o Client Secret criptografados no cofre."
+        };
+
+        if (ConnectedAccounts.Count > 0)
+        {
+            bullets.Add($"Desconecta {ConnectedAccounts.Count} conta(s) Google vinculada(s) e remove seus tokens locais, pois dependem desta credencial.");
+            bullets.Add("Seus contatos, eventos e tarefas já salvos localmente permanecem intactos no cofre.");
+        }
+        else
+        {
+            bullets.Add("Para vincular novas contas Google depois, basta preencher ou importar uma nova credencial e conectar.");
+        }
+
+        OpenConfirmActionModal(
+            "Remover credencial OAuth",
+            "Deseja remover a credencial OAuth do aplicativo salva neste cofre?",
+            bullets,
+            "Remover credencial",
+            isDanger: true,
+            RemoveGoogleOAuthCredentialAsync);
+    }
+
+    public async Task RemoveGoogleOAuthCredentialAsync()
+    {
+        await _googleSync.RemoveOAuthCredentialsAsync();
+        DiscardPendingGoogleOAuthDraft();
+        await LoadSettingsAsync();
+        await RefreshSyncAuditIndicatorsAsync();
+        StatusMessage = "Credencial OAuth removida do cofre.";
     }
 
     public async Task ImportGoogleOAuthJsonAsync(string filePath)
@@ -935,31 +1178,50 @@ public partial class MainViewModel
             return;
         }
 
-        Settings.GoogleOAuthClientId = clientId;
-        Settings.GoogleOAuthClientSecret = clientSecret;
-        await SaveSettingsAsync(Settings);
-        OnPropertyChanged(nameof(Settings));
-        StatusMessage = "Credencial OAuth importada e salva no cofre.";
+        GoogleOAuthDraftCleared?.Invoke(this, EventArgs.Empty);
+        StageGoogleOAuthDraft(clientId, clientSecret, fromJson: true);
+        StatusMessage = "Credencial JSON carregada e oculta. Clique em 'Conectar Google' para validar e salvar automaticamente.";
     }
 
     [RelayCommand]
     public async Task ConnectGoogleAccountAsync()
     {
+        if (!ConnectGoogleScopeContacts && !ConnectGoogleScopeCalendar && !ConnectGoogleScopeTasks)
+        {
+            StatusMessage = "Selecione ao menos um serviço (Contatos, Agenda ou Tarefas) antes de conectar.";
+            return;
+        }
+
+        if (HasPendingGoogleOAuthDraft && string.IsNullOrWhiteSpace(_pendingGoogleOAuthClientId))
+        {
+            IsGoogleOAuthPanelExpanded = true;
+            StatusMessage = HasSavedGoogleOAuthCredentials
+                ? "Para substituir a credencial atual, informe também o novo Client ID (ou importe o arquivo JSON completo)."
+                : "Informe o Client ID OAuth (ou importe o arquivo JSON) antes de conectar.";
+            return;
+        }
+
+        var pendingCredentials = !string.IsNullOrWhiteSpace(_pendingGoogleOAuthClientId)
+            ? new MeridianDesk.Core.Ports.GoogleOAuthClientCredentials(_pendingGoogleOAuthClientId, _pendingGoogleOAuthClientSecret)
+            : null;
+
         try
         {
+            var scopes = new List<string> { "openid", "email", "profile" };
+            if (ConnectGoogleScopeContacts) scopes.Add("https://www.googleapis.com/auth/contacts");
+            if (ConnectGoogleScopeCalendar) scopes.Add("https://www.googleapis.com/auth/calendar");
+            if (ConnectGoogleScopeTasks) scopes.Add("https://www.googleapis.com/auth/tasks");
+
             var res = await _googleSync.ConnectAccountAsync(
-                [
-                    "openid",
-                    "email",
-                    "profile",
-                    "https://www.googleapis.com/auth/contacts",
-                    "https://www.googleapis.com/auth/calendar",
-                    "https://www.googleapis.com/auth/tasks"
-                ]);
+                scopes,
+                enableContacts: ConnectGoogleScopeContacts,
+                enableCalendar: ConnectGoogleScopeCalendar,
+                enableTasks: ConnectGoogleScopeTasks,
+                pendingCredentials: pendingCredentials);
 
             if (!res.IsSuccess)
             {
-                if (!IsGoogleOAuthConfigured)
+                if (!IsGoogleOAuthConfigured && !HasPendingGoogleOAuthDraft)
                 {
                     IsGoogleOAuthPanelExpanded = true;
                 }
@@ -967,12 +1229,18 @@ public partial class MainViewModel
                 return;
             }
 
+            var savedNewCred = pendingCredentials is not null;
+            DiscardPendingGoogleOAuthDraft();
+            IsGoogleOAuthPanelExpanded = false;
             await LoadSettingsAsync();
-            StatusMessage = $"Conta Google '{res.Value!.Email}' conectada.";
+            await RefreshSyncAuditIndicatorsAsync();
+            StatusMessage = savedNewCred
+                ? $"Conta Google '{res.Value!.Email}' conectada e credencial salva com segurança."
+                : $"Conta Google '{res.Value!.Email}' conectada.";
         }
         catch (Exception ex)
         {
-            if (!IsGoogleOAuthConfigured)
+            if (!IsGoogleOAuthConfigured && !HasPendingGoogleOAuthDraft)
             {
                 IsGoogleOAuthPanelExpanded = true;
             }
@@ -984,11 +1252,506 @@ public partial class MainViewModel
     public async Task SetGoogleContactsAccountAsync(ConnectedAccount? account)
     {
         if (account is null) return;
-        Settings.GoogleContactsAccountId = Settings.GoogleContactsAccountId == account.Id ? null : account.Id;
-        await SaveSettingsAsync(Settings);
-        StatusMessage = Settings.GoogleContactsAccountId == account.Id
-            ? $"Conta '{account.Email}' definida para gerenciar Contatos Google."
-            : "Vínculo de conta de Contatos Google removido.";
+        await ToggleAccountContactsSyncAsync(account);
+    }
+
+    [RelayCommand]
+    public async Task ToggleAccountContactsSyncAsync(ConnectedAccount? account)
+    {
+        if (account is null) return;
+        bool enabledAfter;
+        using (var db = _vaultSession.CreateDbContext())
+        {
+            var all = await db.ConnectedAccounts.ToListAsync();
+            var target = all.FirstOrDefault(a => a.Id == account.Id);
+            if (target is null) return;
+
+            var currentlyPrimary = target.EnableContactsSync &&
+                (!Settings.GoogleContactsAccountId.HasValue || Settings.GoogleContactsAccountId == target.Id);
+            enabledAfter = !currentlyPrimary;
+
+            foreach (var other in all)
+            {
+                other.EnableContactsSync = enabledAfter && other.Id == target.Id;
+            }
+
+            var settingsRow = await db.Settings.FirstOrDefaultAsync();
+            if (settingsRow is not null)
+            {
+                settingsRow.GoogleContactsAccountId = enabledAfter ? target.Id : null;
+            }
+            Settings.GoogleContactsAccountId = enabledAfter ? target.Id : null;
+            await db.SaveChangesAsync();
+        }
+
+        await LoadSettingsAsync();
+        await RefreshSyncAuditIndicatorsAsync();
+        var needsReauth = enabledAfter && !string.IsNullOrWhiteSpace(account.GrantedScopes) &&
+                          !account.GrantedScopes.Contains("contacts", StringComparison.OrdinalIgnoreCase);
+        StatusMessage = needsReauth
+            ? $"Contatos marcado para '{account.Email}'. Clique em 'Conectar Google' com Contatos selecionado para autorizar o escopo no navegador."
+            : enabledAfter
+                ? $"Serviço Contatos habilitado para '{account.Email}'."
+                : $"Serviço Contatos desativado para '{account.Email}'.";
+    }
+
+    [RelayCommand]
+    public async Task ToggleAccountCalendarSyncAsync(ConnectedAccount? account)
+    {
+        if (account is null) return;
+        bool nextState;
+        using (var db = _vaultSession.CreateDbContext())
+        {
+            var target = await db.ConnectedAccounts.FirstOrDefaultAsync(a => a.Id == account.Id);
+            if (target is null) return;
+            target.EnableCalendarSync = !target.EnableCalendarSync;
+            nextState = target.EnableCalendarSync;
+            await db.SaveChangesAsync();
+        }
+
+        await LoadSettingsAsync();
+        await RefreshSyncAuditIndicatorsAsync();
+        var needsReauth = nextState && !string.IsNullOrWhiteSpace(account.GrantedScopes) &&
+                          !account.GrantedScopes.Contains("calendar", StringComparison.OrdinalIgnoreCase);
+        StatusMessage = needsReauth
+            ? $"Agenda marcada para '{account.Email}'. Clique em 'Conectar Google' com Agenda selecionada para autorizar o escopo no navegador."
+            : nextState
+                ? $"Serviço Agenda habilitado para '{account.Email}'."
+                : $"Serviço Agenda desativado para '{account.Email}'.";
+    }
+
+    [RelayCommand]
+    public async Task ToggleAccountTasksSyncAsync(ConnectedAccount? account)
+    {
+        if (account is null) return;
+        bool nextState;
+        using (var db = _vaultSession.CreateDbContext())
+        {
+            var target = await db.ConnectedAccounts.FirstOrDefaultAsync(a => a.Id == account.Id);
+            if (target is null) return;
+            target.EnableTasksSync = !target.EnableTasksSync;
+            nextState = target.EnableTasksSync;
+            await db.SaveChangesAsync();
+        }
+
+        await LoadSettingsAsync();
+        await RefreshSyncAuditIndicatorsAsync();
+        var needsReauth = nextState && !string.IsNullOrWhiteSpace(account.GrantedScopes) &&
+                          !account.GrantedScopes.Contains("tasks", StringComparison.OrdinalIgnoreCase);
+        StatusMessage = needsReauth
+            ? $"Tarefas marcado para '{account.Email}'. Clique em 'Conectar Google' com Tarefas selecionado para autorizar o escopo no navegador."
+            : nextState
+                ? $"Serviço Tarefas habilitado para '{account.Email}'."
+                : $"Serviço Tarefas desativado para '{account.Email}'.";
+    }
+
+    [RelayCommand]
+    public async Task GoToPendingMetaReviewAsync()
+    {
+        await NavigateAsync(AppSection.People);
+    }
+
+    // --- Sincronização e Auditoria (3-Way Base vs Local vs Google Cloud) ---
+
+    public async Task RefreshSyncAuditIndicatorsAsync(SyncAuditOverview? precomputed = null)
+    {
+        if (IsLocked || !_vaultSession.IsVaultOpened) return;
+        var overview = precomputed ?? await _googleSync.BuildAuditOverviewAsync();
+        ApplyOverviewCounters(overview);
+        if (CurrentSection == AppSection.SyncAudit)
+        {
+            PopulateSyncAuditCollections(overview);
+        }
+    }
+
+    public async Task LoadSyncAuditAsync()
+    {
+        if (IsLocked || !_vaultSession.IsVaultOpened) return;
+        var overview = await _googleSync.BuildAuditOverviewAsync();
+        ApplyOverviewCounters(overview);
+        PopulateSyncAuditCollections(overview);
+    }
+
+    private void ApplyOverviewCounters(SyncAuditOverview overview)
+    {
+        SyncAuditReadyCount = overview.TotalReadyToPush;
+        SyncAuditConflictCount = overview.TotalConflicts;
+        SyncAuditSyncedCount = overview.TotalSynced;
+        HasSyncConflicts = overview.IsSyncBlocked;
+        HasGoogleAccountsConnected = overview.HasConnectedAccounts;
+        SyncBlockReason = overview.BlockReason;
+        SyncLastGlobalSummary = overview.LastGlobalSyncSummary;
+
+        SyncAuditBadge = overview.TotalConflicts > 0
+            ? $"! {overview.TotalConflicts}"
+            : overview.TotalReadyToPush > 0
+                ? overview.TotalReadyToPush.ToString(CultureInfo.InvariantCulture)
+                : string.Empty;
+
+        UpdateDomainBadgesFromEntries(overview.Entries);
+    }
+
+    private void UpdateDomainBadgesFromEntries(IReadOnlyList<SyncAuditEntry> entries)
+    {
+        static string FormatDomainBadge(IEnumerable<SyncAuditEntry> items)
+        {
+            var list = items.ToList();
+            var conflicts = list.Count(e => e.IsConflict);
+            if (conflicts > 0) return $"! {conflicts}";
+            var ready = list.Count(e => e.IsReadyToPush);
+            return ready > 0 ? ready.ToString(CultureInfo.InvariantCulture) : string.Empty;
+        }
+
+        SyncAuditContactsBadgeCount = FormatDomainBadge(entries.Where(e => e.Domain == SyncAuditDomainKind.Contact));
+        SyncAuditEventsBadgeCount = FormatDomainBadge(entries.Where(e => e.Domain == SyncAuditDomainKind.Event));
+        SyncAuditTasksBadgeCount = FormatDomainBadge(entries.Where(e => e.Domain == SyncAuditDomainKind.Task));
+        UpdateActiveDomainCounters(entries);
+    }
+
+    private void UpdateActiveDomainCounters(IEnumerable<SyncAuditEntry>? source = null)
+    {
+        var entries = (source ?? SyncAuditEntries).ToList();
+        IEnumerable<SyncAuditEntry> scoped = SyncAuditDomainFilter switch
+        {
+            "Contact" => entries.Where(e => e.Domain == SyncAuditDomainKind.Contact),
+            "Event" => entries.Where(e => e.Domain == SyncAuditDomainKind.Event),
+            "Task" => entries.Where(e => e.Domain == SyncAuditDomainKind.Task),
+            _ => entries
+        };
+
+        var list = scoped.ToList();
+        ActiveDomainConflictCount = list.Count(e => e.IsConflict);
+        ActiveDomainReadyCount = list.Count(e => e.IsReadyToPush);
+        ActiveDomainActionableCount = ActiveDomainConflictCount + ActiveDomainReadyCount;
+        ActiveDomainSyncedCount = list.Count(e => e.State == SyncAuditItemState.Synced);
+        ActiveDomainAllCount = list.Count;
+        ActiveDomainHasConflicts = ActiveDomainConflictCount > 0;
+
+        var domainTitle = SyncAuditDomainFilter switch
+        {
+            "Event" => "Agenda",
+            "Task" => "Tarefas",
+            _ => "Contatos"
+        };
+        ActiveDomainSyncButtonLabel = ActiveDomainConflictCount > 0
+            ? $"Sincronizar {domainTitle} ({ActiveDomainConflictCount} conflito(s))"
+            : ActiveDomainReadyCount > 0
+                ? $"Sincronizar {domainTitle} ({ActiveDomainReadyCount})"
+                : $"Sincronizar {domainTitle}";
+    }
+
+    private void PopulateSyncAuditCollections(SyncAuditOverview overview)
+    {
+        var prevSelectedId = SelectedSyncAuditEntry?.EntityId;
+        var prevSelectedDomain = SelectedSyncAuditEntry?.Domain;
+
+        SyncModuleSummaries.Clear();
+        foreach (var row in overview.ModuleRows)
+        {
+            SyncModuleSummaries.Add(row);
+        }
+
+        SyncAuditEntries.Clear();
+        foreach (var entry in overview.Entries)
+        {
+            SyncAuditEntries.Add(entry);
+        }
+
+        RebuildFilteredSyncAuditEntries();
+
+        if (prevSelectedId.HasValue && prevSelectedDomain.HasValue)
+        {
+            SelectedSyncAuditEntry = FilteredSyncAuditEntries.FirstOrDefault(
+                e => e.EntityId == prevSelectedId.Value && e.Domain == prevSelectedDomain.Value);
+        }
+
+        SelectedSyncAuditEntry ??= FilteredSyncAuditEntries.FirstOrDefault(e => e.IsConflict)
+                                   ?? FilteredSyncAuditEntries.FirstOrDefault(e => e.IsReadyToPush);
+    }
+
+    private void RebuildFilteredSyncAuditEntries()
+    {
+        UpdateActiveDomainCounters();
+
+        IEnumerable<SyncAuditEntry> query = SyncAuditEntries;
+
+        query = SyncAuditStateFilter switch
+        {
+            "Conflicts" => query.Where(e => e.IsConflict),
+            "Ready" => query.Where(e => e.IsReadyToPush),
+            "Synced" => query.Where(e => e.State == SyncAuditItemState.Synced),
+            "All" => query,
+            _ => query.Where(e => e.IsConflict || e.IsReadyToPush) // "Actionable"
+        };
+
+        query = SyncAuditDomainFilter switch
+        {
+            "Contact" => query.Where(e => e.Domain == SyncAuditDomainKind.Contact),
+            "Event" => query.Where(e => e.Domain == SyncAuditDomainKind.Event),
+            "Task" => query.Where(e => e.Domain == SyncAuditDomainKind.Task),
+            _ => query
+        };
+
+        FilteredSyncAuditEntries.Clear();
+        foreach (var item in query)
+        {
+            FilteredSyncAuditEntries.Add(item);
+        }
+    }
+
+    [RelayCommand]
+    public void SetSyncAuditStateFilter(string mode)
+    {
+        SyncAuditStateFilter = string.IsNullOrWhiteSpace(mode) ? "Actionable" : mode;
+        RebuildFilteredSyncAuditEntries();
+        SelectedSyncAuditEntry = FilteredSyncAuditEntries.FirstOrDefault();
+    }
+
+    [RelayCommand]
+    public void SetSyncAuditDomainFilter(string domain)
+    {
+        SyncAuditDomainFilter = string.IsNullOrWhiteSpace(domain) ? "Contact" : domain;
+        RebuildFilteredSyncAuditEntries();
+        SelectedSyncAuditEntry = FilteredSyncAuditEntries.FirstOrDefault(e => e.IsConflict)
+                                   ?? FilteredSyncAuditEntries.FirstOrDefault(e => e.IsReadyToPush)
+                                   ?? FilteredSyncAuditEntries.FirstOrDefault();
+    }
+
+    [RelayCommand]
+    public async Task SyncActiveAuditDomainAsync()
+    {
+        if (IsSyncingGoogle) return;
+
+        var domain = SyncAuditDomainFilter switch
+        {
+            "Event" => SyncAuditDomainKind.Event,
+            "Task" => SyncAuditDomainKind.Task,
+            _ => SyncAuditDomainKind.Contact
+        };
+        var domainLabel = domain switch
+        {
+            SyncAuditDomainKind.Event => "Agenda",
+            SyncAuditDomainKind.Task => "Tarefas",
+            _ => "Contatos"
+        };
+
+        try
+        {
+            IsSyncingGoogle = true;
+            var preCheck = await _googleSync.BuildAuditOverviewAsync();
+            if (!preCheck.HasConnectedAccounts)
+            {
+                StatusMessage = "Nenhuma conta Google conectada.";
+                return;
+            }
+
+            var domainConflicts = preCheck.Entries.Where(e => e.Domain == domain && e.IsConflict).ToList();
+            if (domainConflicts.Count > 0)
+            {
+                await RefreshSyncAuditIndicatorsAsync(preCheck);
+                SyncAuditStateFilter = "Conflicts";
+                RebuildFilteredSyncAuditEntries();
+                SelectedSyncAuditEntry = FilteredSyncAuditEntries.FirstOrDefault();
+                StatusMessage = $"{domainLabel} bloqueada: resolva os {domainConflicts.Count} conflito(s) de {domainLabel} antes de sincronizar este módulo.";
+                return;
+            }
+
+            var reports = await _googleSync.SyncDomainAsync(domain);
+            await RefreshCurrentSectionAsync();
+            var postOverview = await _googleSync.BuildAuditOverviewAsync();
+            await RefreshSyncAuditIndicatorsAsync(postOverview);
+
+            var postDomainConflicts = postOverview.Entries.Count(e => e.Domain == domain && e.IsConflict);
+            if (reports.Any(r => r.BlockedByConflicts) || postDomainConflicts > 0)
+            {
+                SyncAuditStateFilter = "Conflicts";
+                RebuildFilteredSyncAuditEntries();
+                SelectedSyncAuditEntry = FilteredSyncAuditEntries.FirstOrDefault();
+                StatusMessage = $"{domainLabel} bloqueada por {postDomainConflicts} conflito(s) detectado(s) na nuvem Google.";
+                return;
+            }
+
+            var err = reports.FirstOrDefault(r => !string.IsNullOrWhiteSpace(r.ErrorMessage));
+            if (err is not null)
+            {
+                StatusMessage = $"Erro ao sincronizar {domainLabel} ({err.Email}): {err.ErrorMessage}";
+                return;
+            }
+
+            var pushed = reports.Sum(r => r.OutboxProcessed);
+            var pulled = reports.Sum(r => r.ContactsPulled + r.EventsPulled + r.TasksPulled);
+            StatusMessage = $"{domainLabel} sincronizada: {pushed} enviado(s), {pulled} verificado(s).";
+        }
+        finally
+        {
+            IsSyncingGoogle = false;
+        }
+    }
+
+    [RelayCommand]
+    public async Task CheckGoogleCloudUpdatesAsync()
+    {
+        if (IsSyncingGoogle) return;
+        try
+        {
+            IsSyncingGoogle = true;
+            var reports = await _googleSync.CheckCloudUpdatesOnlyAsync();
+            await LoadSyncAuditAsync();
+
+            if (reports.Count == 0)
+            {
+                StatusMessage = "Nenhuma conta Google conectada.";
+                return;
+            }
+
+            var conflicts = SyncAuditConflictCount;
+            var pulled = reports.Sum(r => r.ContactsPulled + r.EventsPulled + r.TasksPulled);
+            if (conflicts > 0)
+            {
+                SyncAuditStateFilter = "Conflicts";
+                RebuildFilteredSyncAuditEntries();
+                SelectedSyncAuditEntry = FilteredSyncAuditEntries.FirstOrDefault();
+                StatusMessage = $"Verificação concluída: {conflicts} conflito(s) bloqueando sincronização.";
+            }
+            else
+            {
+                var err = reports.FirstOrDefault(r => !string.IsNullOrWhiteSpace(r.ErrorMessage));
+                StatusMessage = err is not null
+                    ? $"Erro ao verificar {err.Email}: {err.ErrorMessage}"
+                    : $"Nuvem verificada: {pulled} item(ns) lido(s), nenhum conflito detectado.";
+            }
+        }
+        finally
+        {
+            IsSyncingGoogle = false;
+        }
+    }
+
+    [RelayCommand]
+    public async Task PushSelectedAuditItemAsync(SyncAuditEntry? entry)
+    {
+        var target = entry ?? SelectedSyncAuditEntry;
+        if (target is null || IsSyncingGoogle) return;
+
+        try
+        {
+            IsSyncingGoogle = true;
+            var res = await _googleSync.PushSingleAuditEntryAsync(target);
+            await LoadSyncAuditAsync();
+            StatusMessage = res.IsSuccess
+                ? $"'{target.Title}' enviado e sincronizado com {target.AccountEmail}."
+                : res.ErrorMessage;
+        }
+        finally
+        {
+            IsSyncingGoogle = false;
+        }
+    }
+
+    [RelayCommand]
+    public void RequestRevertAuditItem(SyncAuditEntry? entry)
+    {
+        var target = entry ?? SelectedSyncAuditEntry;
+        if (target is null || !target.CanRevertToGoogleBase) return;
+
+        OpenConfirmActionModal(
+            "Descartar alterações locais",
+            $"Reverter '{target.Title}' exatamente para o dado original vindo do Google?",
+            [
+                "Suas edições locais ainda não enviadas neste item serão descartadas.",
+                "O registro voltará ao estado original da última sincronização com o Google."
+            ],
+            "Reverter para original",
+            isDanger: true,
+            async () =>
+            {
+                var res = await _googleSync.RevertLocalChangesToBaseAsync(target.Domain, target.EntityId, target.ConnectedAccountId);
+                await LoadSyncAuditAsync();
+                StatusMessage = res.IsSuccess
+                    ? $"'{target.Title}' revertido para a versão original do Google."
+                    : res.ErrorMessage;
+            });
+    }
+
+    [RelayCommand]
+    public async Task KeepAuditContactLocalOnlyAsync(SyncAuditEntry? entry)
+    {
+        var target = entry ?? SelectedSyncAuditEntry;
+        if (target is null || target.Domain != SyncAuditDomainKind.Contact) return;
+
+        var res = await _googleSync.SetContactExcludeFromGoogleAsync(target.EntityId, exclude: true);
+        await LoadSyncAuditAsync();
+        StatusMessage = res.IsSuccess
+            ? $"Contato '{target.Title}' marcado para permanecer apenas no cofre local."
+            : res.ErrorMessage;
+    }
+
+    [RelayCommand]
+    public async Task ResolveConflictKeepLocalAsync(SyncAuditEntry? entry)
+    {
+        var target = entry ?? SelectedSyncAuditEntry;
+        if (target is null || !target.IsConflict) return;
+
+        var res = await _googleSync.ResolveConflictKeepLocalAsync(target.Domain, target.EntityId, target.ConnectedAccountId);
+        await LoadSyncAuditAsync();
+        StatusMessage = res.IsSuccess
+            ? $"Conflito resolvido em '{target.Title}': sua versão local foi mantida e está pronta para envio."
+            : res.ErrorMessage;
+    }
+
+    [RelayCommand]
+    public async Task ResolveConflictUseGoogleAsync(SyncAuditEntry? entry)
+    {
+        var target = entry ?? SelectedSyncAuditEntry;
+        if (target is null || !target.IsConflict) return;
+
+        var res = await _googleSync.ResolveConflictUseRemoteAsync(target.Domain, target.EntityId, target.ConnectedAccountId);
+        await LoadSyncAuditAsync();
+        StatusMessage = res.IsSuccess
+            ? $"Conflito resolvido em '{target.Title}': versão da nuvem Google aplicada localmente."
+            : res.ErrorMessage;
+    }
+
+    [RelayCommand]
+    public async Task ResolveConflictMergeAsync(SyncAuditEntry? entry)
+    {
+        var target = entry ?? SelectedSyncAuditEntry;
+        if (target is null || !target.IsConflict) return;
+
+        var res = await _googleSync.ResolveConflictMergeAsync(target.Domain, target.EntityId, target.ConnectedAccountId);
+        await LoadSyncAuditAsync();
+        StatusMessage = res.IsSuccess
+            ? $"Conflito mesclado em '{target.Title}': dados combinados e prontos para envio à nuvem."
+            : res.ErrorMessage;
+    }
+
+    [RelayCommand]
+    public async Task OpenAuditItemOriginAsync(SyncAuditEntry? entry)
+    {
+        var target = entry ?? SelectedSyncAuditEntry;
+        if (target is null) return;
+
+        switch (target.Domain)
+        {
+            case SyncAuditDomainKind.Contact:
+                await NavigateAsync(AppSection.People);
+                SelectedPerson = PeopleList.FirstOrDefault(p => p.Id == target.EntityId);
+                break;
+            case SyncAuditDomainKind.Event:
+                ShowTasksTabInSchedule = false;
+                await NavigateAsync(AppSection.Schedule);
+                SelectedEvent = EventsList.FirstOrDefault(e => e.Id == target.EntityId);
+                if (SelectedEvent is not null)
+                {
+                    OpenEditEventModal(SelectedEvent);
+                }
+                break;
+            case SyncAuditDomainKind.Task:
+                ShowTasksTabInSchedule = true;
+                await NavigateAsync(AppSection.Schedule);
+                SelectedTask = TasksList.FirstOrDefault(t => t.Id == target.EntityId);
+                break;
+        }
     }
 
     [RelayCommand]
@@ -1358,10 +2121,34 @@ public partial class MainViewModel
         cents = 0;
         if (string.IsNullOrWhiteSpace(input)) return false;
         var clean = input.Replace("R$", "", StringComparison.OrdinalIgnoreCase).Trim();
-        if (decimal.TryParse(clean, NumberStyles.Number, DomainPrimitives.PtBrCulture, out var val) ||
-            decimal.TryParse(clean, NumberStyles.Number, CultureInfo.InvariantCulture, out val))
+        if (string.IsNullOrWhiteSpace(clean)) return false;
+
+        if (clean.Contains(','))
         {
-            cents = (long)Math.Round(val * 100m, MidpointRounding.AwayFromZero);
+            if (decimal.TryParse(clean, NumberStyles.Number, DomainPrimitives.PtBrCulture, out var ptVal))
+            {
+                cents = (long)Math.Round(ptVal * 100m, MidpointRounding.AwayFromZero);
+                return true;
+            }
+            return false;
+        }
+
+        var dotIndex = clean.LastIndexOf('.');
+        if (dotIndex >= 0)
+        {
+            var digitsAfterDot = clean.Length - dotIndex - 1;
+            var culture = digitsAfterDot is 1 or 2 ? CultureInfo.InvariantCulture : DomainPrimitives.PtBrCulture;
+            if (decimal.TryParse(clean, NumberStyles.Number, culture, out var dotVal))
+            {
+                cents = (long)Math.Round(dotVal * 100m, MidpointRounding.AwayFromZero);
+                return true;
+            }
+            return false;
+        }
+
+        if (decimal.TryParse(clean, NumberStyles.Number, CultureInfo.InvariantCulture, out var intVal))
+        {
+            cents = (long)Math.Round(intVal * 100m, MidpointRounding.AwayFromZero);
             return true;
         }
         return false;

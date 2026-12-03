@@ -30,6 +30,7 @@ public sealed class Person
     public int? BirthdayDay { get; set; }
     public int? BirthdayYear { get; set; }
     public bool MuteBirthdays { get; set; }
+    public bool ExcludeFromGoogleSync { get; set; }
     public string? Notes { get; set; }
     public DateTimeOffset CreatedAtUtc { get; set; }
     public DateTimeOffset UpdatedAtUtc { get; set; }
@@ -88,6 +89,9 @@ public sealed class PersonProvenance
     public string? RemoteETag { get; set; }
     public SyncState SyncState { get; set; } = SyncState.Synced;
     public string? ConflictSummary { get; set; }
+    public string? BaseSnapshotJson { get; set; }
+    public string? RemoteConflictSnapshotJson { get; set; }
+    public string? RemoteConflictETag { get; set; }
     public DateTimeOffset LastSyncedAtUtc { get; set; }
 }
 

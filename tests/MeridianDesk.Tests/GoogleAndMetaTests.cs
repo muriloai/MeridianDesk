@@ -1,5 +1,7 @@
 using System.IO.Compression;
 using System.Net;
+using System.Net.Http;
+using System.Text;
 using MeridianDesk.Core.People;
 using MeridianDesk.Core.Ports;
 using MeridianDesk.Core.Schedule;
@@ -16,9 +18,22 @@ internal sealed class FakeGoogleAuthPort : IGoogleAuthPort
 {
     private int _counter;
     public Queue<OAuthTokenResult> NextAuthorizeResults { get; } = new();
+    public bool SimulateAuthorizeFailure { get; set; }
+    public GoogleOAuthClientCredentials? LastCredentialOverride { get; private set; }
 
     public Task<OAuthTokenResult> AuthorizeInteractiveAsync(IReadOnlyList<string> scopes, CancellationToken cancellationToken = default)
+        => AuthorizeInteractiveAsync(scopes, credentialOverride: null, cancellationToken);
+
+    public Task<OAuthTokenResult> AuthorizeInteractiveAsync(
+        IReadOnlyList<string> scopes,
+        GoogleOAuthClientCredentials? credentialOverride,
+        CancellationToken cancellationToken = default)
     {
+        LastCredentialOverride = credentialOverride;
+        if (SimulateAuthorizeFailure)
+        {
+            throw new InvalidOperationException("Autorização Google recusada: access_denied");
+        }
         if (NextAuthorizeResults.Count > 0)
         {
             return Task.FromResult(NextAuthorizeResults.Dequeue());
@@ -40,6 +55,7 @@ internal sealed class FakeGoogleSyncPort : IGoogleSyncPort
     public bool SimulateExpiredSyncTokenOnce { get; set; }
     public Dictionary<string, List<RemoteContactPayload>> ContactsByToken { get; } = new();
     public List<RemoteContactPayload> UpsertedContacts { get; } = [];
+    public List<RemoteTaskPayload> UpsertedTasks { get; } = [];
 
     public Task<GoogleSyncPageResult<RemoteContactPayload>> FetchContactsAsync(string accessToken, string? syncToken, CancellationToken cancellationToken = default)
     {
@@ -81,7 +97,10 @@ internal sealed class FakeGoogleSyncPort : IGoogleSyncPort
         => Task.FromResult<IReadOnlyList<RemoteTaskPayload>>([]);
 
     public Task<(string ExternalTaskId, string ETag)> UpsertTaskAsync(string accessToken, string externalTaskListId, string? existingTaskId, RemoteTaskPayload payload, CancellationToken cancellationToken = default)
-        => Task.FromResult((existingTaskId ?? "task-1", "task-etag-1"));
+    {
+        UpsertedTasks.Add(payload);
+        return Task.FromResult((existingTaskId ?? "task-1", "task-etag-1"));
+    }
 
     public Task DeleteTaskAsync(string accessToken, string externalTaskListId, string externalTaskId, CancellationToken cancellationToken = default)
         => Task.CompletedTask;
@@ -232,7 +251,9 @@ public sealed class GoogleAndMetaTests
                 await verifyDb.SaveChangesAsync();
             }
 
-            sync.ContactsByToken[acc1.EncryptedAccessToken!] =
+            Assert.StartsWith(VaultCrypto.SecretCipherPrefix, acc1.EncryptedAccessToken!);
+            var acc1PlainToken = session.UnprotectSecret(acc1.EncryptedAccessToken, VaultCrypto.GoogleAccountAccessTokenPurpose)!;
+            sync.ContactsByToken[acc1PlainToken] =
             [
                 new RemoteContactPayload("people/c-rafael", "etag-mobile-3", "Rafael C. Mobile", null, null, null, null, [], [], [], null)
             ];
@@ -256,5 +277,39 @@ public sealed class GoogleAndMetaTests
         {
             Cleanup(session, paths);
         }
+    }
+
+    [TestMethod]
+    public async Task GoogleRestSyncAdapter_UpsertTaskWithDueDate_FormatsIsoUtcWithoutFormatException()
+    {
+        string? capturedBody = null;
+        var handler = new StubHttpMessageHandler(async req =>
+        {
+            capturedBody = await req.Content!.ReadAsStringAsync();
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent("""{"id":"task-1","etag":"etag-1"}""", Encoding.UTF8, "application/json")
+            };
+        });
+
+        using var http = new HttpClient(handler);
+        var adapter = new GoogleRestSyncAdapter(http);
+
+        var (id, etag) = await adapter.UpsertTaskAsync(
+            "token-1",
+            "@default",
+            null,
+            new RemoteTaskPayload("", "", "Pagar fatura", "Obs", new DateOnly(2026, 12, 2), false, null));
+
+        Assert.AreEqual("task-1", id);
+        Assert.AreEqual("etag-1", etag);
+        Assert.IsNotNull(capturedBody);
+        Assert.Contains("\"due\":\"2026-12-02T00:00:00.000Z\"", capturedBody);
+    }
+
+    private sealed class StubHttpMessageHandler(Func<HttpRequestMessage, Task<HttpResponseMessage>> responder) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            responder(request);
     }
 }

@@ -8,8 +8,8 @@
         ShowInTaskbar="False"
         ResizeMode="NoResize"
         SizeToContent="WidthAndHeight">
-    <Border Background="#0B1324"
-            BorderBrush="#263554"
+    <Border Background="{DynamicResource SidebarBrush}"
+            BorderBrush="{DynamicResource SidebarBorderBrush}"
             BorderThickness="1"
             CornerRadius="10"
             Padding="14,12"
@@ -36,20 +36,20 @@
 
             <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,8,0">
                 <TextBlock Text="MERIDIAN DESK • NOTIFICAÇÃO"
-                           Foreground="#60A5FA"
-                           FontFamily="Segoe UI, sans-serif"
+                           Foreground="{DynamicResource PrimaryBorderBrush}"
+                           FontFamily="{StaticResource AppFontFamily}"
                            FontSize="9.5"
                            FontWeight="Bold"
                            Margin="0,0,0,2" />
                 <TextBlock x:Name="TitleText"
                            Foreground="#FFFFFF"
-                           FontFamily="Segoe UI Variable Display, Segoe UI, sans-serif"
+                           FontFamily="{StaticResource AppFontFamily}"
                            FontWeight="SemiBold"
                            FontSize="13.5"
                            TextTrimming="CharacterEllipsis" />
                 <TextBlock x:Name="BodyText"
-                           Foreground="#CBD5E1"
-                           FontFamily="Segoe UI, sans-serif"
+                           Foreground="{DynamicResource SidebarTextBrush}"
+                           FontFamily="{StaticResource AppFontFamily}"
                            FontSize="12"
                            TextWrapping="Wrap"
                            Margin="0,3,0,0" />
@@ -58,7 +58,7 @@
             <Button Grid.Column="2"
                     VerticalAlignment="Top"
                     Background="Transparent"
-                    Foreground="#94A3B8"
+                    Foreground="{DynamicResource SidebarMutedTextBrush}"
                     BorderThickness="0"
                     Width="26"
                     Height="26"
@@ -79,7 +79,7 @@
                                     </Border>
                                     <ControlTemplate.Triggers>
                                         <Trigger Property="IsMouseOver" Value="True">
-                                            <Setter TargetName="closeBd" Property="Background" Value="#1E293B" />
+                                            <Setter TargetName="closeBd" Property="Background" Value="{DynamicResource SidebarHoverBrush}" />
                                             <Setter Property="Foreground" Value="#FFFFFF" />
                                         </Trigger>
                                     </ControlTemplate.Triggers>

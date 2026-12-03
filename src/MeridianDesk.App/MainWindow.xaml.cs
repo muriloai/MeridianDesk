@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Windows;
 using System.Windows.Input;
+using System.Windows.Media.Animation;
 using MeridianDesk.App.ViewModels;
 using MeridianDesk.Infrastructure.Finance;
 
@@ -14,6 +15,7 @@ public partial class MainWindow : Window
     private readonly Func<bool> _isExiting;
     private readonly FinanceService? _financeService;
     private readonly Action? _onMinimizedToTray;
+    private bool _isClearingOAuthBoxes;
 
     public MainWindow(
         MainViewModel vm,
@@ -29,6 +31,7 @@ public partial class MainWindow : Window
         DataContext = _vm;
 
         _vm.PropertyChanged += OnVmPropertyChanged;
+        _vm.GoogleOAuthDraftCleared += (_, _) => ClearOAuthDraftBoxes();
         Loaded += (_, _) => FocusActiveGateControl();
         UpdateLockPanels();
         UpdateActiveSection();
@@ -38,13 +41,40 @@ public partial class MainWindow : Window
     {
         if (e.Key == Key.Escape && _vm.IsModalOpen)
         {
-            _vm.CloseModal();
+            if (_vm.IsPersonSaveConfirmOpen)
+            {
+                _vm.CancelPersonSave();
+            }
+            else
+            {
+                _vm.CloseModal();
+            }
             e.Handled = true;
         }
     }
 
     protected override void OnClosing(CancelEventArgs e)
     {
+        if (!_vm.IsLocked && _vm.HasPendingGoogleOAuthDraft)
+        {
+            e.Cancel = true;
+            Show();
+            Activate();
+            _vm.RequestDiscardOAuthDraftOnClose(() =>
+            {
+                if (!_isExiting() && _vm.Settings.MinimizeToTrayOnClose)
+                {
+                    Hide();
+                    _onMinimizedToTray?.Invoke();
+                }
+                else
+                {
+                    Close();
+                }
+            });
+            return;
+        }
+
         if (!_isExiting() && _vm.Settings.MinimizeToTrayOnClose)
         {
             e.Cancel = true;
@@ -65,6 +95,58 @@ public partial class MainWindow : Window
         {
             UpdateActiveSection();
         }
+        else if (e.PropertyName == nameof(MainViewModel.StatusMessage))
+        {
+            TriggerStatusGhostToast(_vm.StatusMessage);
+        }
+    }
+
+    private void TriggerStatusGhostToast(string? message)
+    {
+        if (string.IsNullOrWhiteSpace(message) ||
+            string.Equals(message, "Pronto.", StringComparison.OrdinalIgnoreCase) ||
+            StatusGhostBorder is null ||
+            StatusGhostText is null ||
+            StatusGhostTranslate is null)
+        {
+            return;
+        }
+
+        Dispatcher.BeginInvoke(() =>
+        {
+            StatusGhostText.Text = message;
+            StatusGhostBorder.Visibility = Visibility.Visible;
+
+            StatusGhostBorder.BeginAnimation(OpacityProperty, null);
+            StatusGhostTranslate.BeginAnimation(System.Windows.Media.TranslateTransform.YProperty, null);
+
+            var moveUp = new DoubleAnimation
+            {
+                From = 10,
+                To = -24,
+                Duration = TimeSpan.FromMilliseconds(1850),
+                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+            };
+
+            var fade = new DoubleAnimationUsingKeyFrames
+            {
+                Duration = TimeSpan.FromMilliseconds(1850)
+            };
+            fade.KeyFrames.Add(new LinearDoubleKeyFrame(0.0, KeyTime.FromTimeSpan(TimeSpan.Zero)));
+            fade.KeyFrames.Add(new LinearDoubleKeyFrame(0.98, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(140))));
+            fade.KeyFrames.Add(new LinearDoubleKeyFrame(0.95, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(1100))));
+            fade.KeyFrames.Add(new LinearDoubleKeyFrame(0.0, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(1850))));
+            fade.Completed += (_, _) =>
+            {
+                if (StatusGhostBorder.Opacity <= 0.01)
+                {
+                    StatusGhostBorder.Visibility = Visibility.Collapsed;
+                }
+            };
+
+            StatusGhostTranslate.BeginAnimation(System.Windows.Media.TranslateTransform.YProperty, moveUp);
+            StatusGhostBorder.BeginAnimation(OpacityProperty, fade);
+        });
     }
 
     private void UpdateLockPanels()
@@ -128,6 +210,7 @@ public partial class MainWindow : Window
         AlertsSection.Visibility = _vm.CurrentSection == AppSection.Alerts ? Visibility.Visible : Visibility.Collapsed;
         SettingsSection.Visibility = _vm.CurrentSection == AppSection.Settings ? Visibility.Visible : Visibility.Collapsed;
         AboutSection.Visibility = _vm.CurrentSection == AppSection.About ? Visibility.Visible : Visibility.Collapsed;
+        SyncAuditSection.Visibility = _vm.CurrentSection == AppSection.SyncAudit ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private async void OnUnlockClick(object sender, RoutedEventArgs e)
@@ -208,6 +291,7 @@ public partial class MainWindow : Window
     private async void OnNavSubscriptionsClick(object sender, RoutedEventArgs e) => await _vm.NavigateAsync(AppSection.Subscriptions);
     private async void OnNavNotesClick(object sender, RoutedEventArgs e) => await _vm.NavigateAsync(AppSection.Notes);
     private async void OnNavAlertsClick(object sender, RoutedEventArgs e) => await _vm.NavigateAsync(AppSection.Alerts);
+    private async void OnNavSyncAuditClick(object sender, RoutedEventArgs e) => await _vm.NavigateAsync(AppSection.SyncAudit);
     private async void OnNavSettingsClick(object sender, RoutedEventArgs e) => await _vm.NavigateAsync(AppSection.Settings);
     private async void OnNavAboutClick(object sender, RoutedEventArgs e) => await _vm.NavigateAsync(AppSection.About);
 
@@ -255,6 +339,31 @@ public partial class MainWindow : Window
 
     private async void OnSearchPeopleClick(object sender, RoutedEventArgs e) => await _vm.LoadPeopleAsync();
 
+    private void OnToggleAllContactGroupsClick(object sender, RoutedEventArgs e)
+    {
+        _vm.AreContactGroupsExpanded = !_vm.AreContactGroupsExpanded;
+        SetAllGroupExpanders(PeopleListBox, _vm.AreContactGroupsExpanded);
+    }
+
+    private void OnExpandAllContactGroupsClick(object sender, RoutedEventArgs e) => SetAllGroupExpanders(PeopleListBox, true);
+
+    private void OnCollapseAllContactGroupsClick(object sender, RoutedEventArgs e) => SetAllGroupExpanders(PeopleListBox, false);
+
+    private static void SetAllGroupExpanders(DependencyObject? parent, bool expanded)
+    {
+        if (parent is null) return;
+        var count = System.Windows.Media.VisualTreeHelper.GetChildrenCount(parent);
+        for (var i = 0; i < count; i++)
+        {
+            var child = System.Windows.Media.VisualTreeHelper.GetChild(parent, i);
+            if (child is System.Windows.Controls.Expander exp)
+            {
+                exp.IsExpanded = expanded;
+            }
+            SetAllGroupExpanders(child, expanded);
+        }
+    }
+
     private async void OnImportMetaClick(object sender, RoutedEventArgs e)
     {
         var dialog = new Microsoft.Win32.OpenFileDialog { Filter = "Exportação Meta (*.json;*.zip)|*.json;*.zip" };
@@ -264,11 +373,33 @@ public partial class MainWindow : Window
         }
     }
 
+    private void OnOAuthDraftPasswordChanged(object sender, RoutedEventArgs e)
+    {
+        if (_isClearingOAuthBoxes) return;
+        _vm.StageGoogleOAuthDraft(OAuthClientIdBox.Password, OAuthClientSecretBox.Password, fromJson: false);
+    }
+
+    private void ClearOAuthDraftBoxes()
+    {
+        if (OAuthClientIdBox is null || OAuthClientSecretBox is null) return;
+        _isClearingOAuthBoxes = true;
+        try
+        {
+            OAuthClientIdBox.Clear();
+            OAuthClientSecretBox.Clear();
+        }
+        finally
+        {
+            _isClearingOAuthBoxes = false;
+        }
+    }
+
     private async void OnImportGoogleOAuthJsonClick(object sender, RoutedEventArgs e)
     {
         var dialog = new Microsoft.Win32.OpenFileDialog { Filter = "JSON OAuth Google (*.json)|*.json" };
         if (dialog.ShowDialog() == true)
         {
+            ClearOAuthDraftBoxes();
             await _vm.ImportGoogleOAuthJsonAsync(dialog.FileName);
         }
     }
@@ -276,15 +407,71 @@ public partial class MainWindow : Window
     private async void OnSaveSelectedPersonClick(object sender, RoutedEventArgs e) => await _vm.SaveSelectedPersonAsync();
     private async void OnToggleMutePersonClick(object sender, RoutedEventArgs e) => await _vm.ToggleMuteSelectedPersonAsync();
 
-    private void OnOpenWhatsAppClick(object sender, RoutedEventArgs e)
+    private async void OnOpenWhatsAppClick(object sender, RoutedEventArgs e)
     {
+        if (_vm.IsOpeningWhatsApp) return;
         var res = _vm.TryGetSelectedWhatsAppUri();
         if (!res.IsSuccess)
         {
             _vm.StatusMessage = res.ErrorMessage;
             return;
         }
-        Process.Start(new ProcessStartInfo { FileName = res.Value!.ToString(), UseShellExecute = true });
+
+        _vm.IsOpeningWhatsApp = true;
+        try
+        {
+            var uri = res.Value!.ToString();
+            await Task.Run(() => Process.Start(new ProcessStartInfo { FileName = uri, UseShellExecute = true }));
+            _vm.StatusMessage = $"WhatsApp aberto para {_vm.SelectedPerson?.FullName ?? "o contato"}.";
+        }
+        catch (Exception ex)
+        {
+            _vm.StatusMessage = $"Erro ao abrir WhatsApp: {ex.Message}";
+        }
+        finally
+        {
+            _vm.IsOpeningWhatsApp = false;
+        }
+    }
+
+    private void OnCopyTextTagClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement fe) return;
+        var value = fe.Tag?.ToString();
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            _vm.StatusMessage = "Nada para copiar neste campo.";
+            return;
+        }
+
+        try
+        {
+            System.Windows.Clipboard.SetText(value);
+            var preview = value.Length > 36 ? value[..36] + "..." : value;
+            _vm.StatusMessage = $"Copiado: {preview}";
+        }
+        catch (Exception ex)
+        {
+            _vm.StatusMessage = $"Falha ao copiar: {ex.Message}";
+        }
+    }
+
+    private void OnGoogleInfoClick(object sender, RoutedEventArgs e)
+    {
+        GoogleInfoPopup.IsOpen = !GoogleInfoPopup.IsOpen;
+    }
+
+    private void OnMetaInfoClick(object sender, RoutedEventArgs e)
+    {
+        MetaInfoPopup.IsOpen = !MetaInfoPopup.IsOpen;
+    }
+
+    private void OnPersonSaveConfirmVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
+    {
+        if (e.NewValue is true)
+        {
+            Dispatcher.BeginInvoke(() => PersonSaveConfirmYesButton.Focus());
+        }
     }
 
     private async void OnChangePasswordClick(object sender, RoutedEventArgs e)

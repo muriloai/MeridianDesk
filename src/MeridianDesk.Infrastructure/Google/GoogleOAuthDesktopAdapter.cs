@@ -5,6 +5,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using MeridianDesk.Core.Ports;
+using MeridianDesk.Core.Vault;
 using Microsoft.EntityFrameworkCore;
 
 namespace MeridianDesk.Infrastructure.Google;
@@ -17,14 +18,24 @@ public sealed class GoogleOAuthDesktopAdapter(
     Action<Uri>? openBrowser = null,
     Vault.IVaultSession? vaultSession = null) : IGoogleAuthPort
 {
+    public Task<OAuthTokenResult> AuthorizeInteractiveAsync(
+        IReadOnlyList<string> scopes,
+        CancellationToken cancellationToken = default) =>
+        AuthorizeInteractiveAsync(scopes, credentialOverride: null, cancellationToken);
+
     public async Task<OAuthTokenResult> AuthorizeInteractiveAsync(
         IReadOnlyList<string> scopes,
+        GoogleOAuthClientCredentials? credentialOverride,
         CancellationToken cancellationToken = default)
     {
-        var (clientId, clientSecret) = await ResolveCredentialsAsync(cancellationToken);
+        var (clientId, clientSecret) = credentialOverride is not null && !string.IsNullOrWhiteSpace(credentialOverride.ClientId)
+            ? (credentialOverride.ClientId.Trim(),
+               string.IsNullOrWhiteSpace(credentialOverride.ClientSecret) ? null : credentialOverride.ClientSecret.Trim())
+            : await ResolveCredentialsAsync(cancellationToken);
+
         if (string.IsNullOrWhiteSpace(clientId))
         {
-            throw new InvalidOperationException("Configure o Client ID OAuth em Configurações > Contas Google (ou importe o arquivo JSON de credenciais do Google Cloud).");
+            throw new InvalidOperationException("Configure a credencial OAuth em Configurações > Contas Google (ou importe o arquivo JSON do Google Cloud) antes de conectar.");
         }
 
         var port = GetAvailableLoopbackPort();
@@ -81,7 +92,7 @@ public sealed class GoogleOAuthDesktopAdapter(
         var (clientId, clientSecret) = await ResolveCredentialsAsync(cancellationToken);
         if (string.IsNullOrWhiteSpace(clientId))
         {
-            throw new InvalidOperationException("Configure o Client ID OAuth em Configurações > Contas Google (ou importe o arquivo JSON de credenciais do Google Cloud).");
+            throw new InvalidOperationException("Configure a credencial OAuth em Configurações > Contas Google (ou importe o arquivo JSON do Google Cloud).");
         }
 
         var form = new Dictionary<string, string>
@@ -152,10 +163,14 @@ public sealed class GoogleOAuthDesktopAdapter(
         {
             using var db = vaultSession.CreateDbContext();
             var settings = await db.Settings.AsNoTracking().FirstOrDefaultAsync(cancellationToken);
-            if (!string.IsNullOrWhiteSpace(settings?.GoogleOAuthClientId))
+            if (!string.IsNullOrWhiteSpace(settings?.EncryptedGoogleOAuthClientId))
             {
-                return (settings.GoogleOAuthClientId.Trim(),
-                    string.IsNullOrWhiteSpace(settings.GoogleOAuthClientSecret) ? null : settings.GoogleOAuthClientSecret.Trim());
+                var decId = vaultSession.UnprotectSecret(settings.EncryptedGoogleOAuthClientId, VaultCrypto.GoogleOAuthClientIdPurpose);
+                var decSecret = vaultSession.UnprotectSecret(settings.EncryptedGoogleOAuthClientSecret, VaultCrypto.GoogleOAuthClientSecretPurpose);
+                if (!string.IsNullOrWhiteSpace(decId))
+                {
+                    return (decId.Trim(), string.IsNullOrWhiteSpace(decSecret) ? null : decSecret.Trim());
+                }
             }
         }
 

@@ -33,6 +33,11 @@ public static class VaultCrypto
     private const int SaltSizeBytes = 16;
     private const int NonceSizeBytes = 12;
     private const int TagSizeBytes = 16;
+    public const string SecretCipherPrefix = "enc:v1:";
+    public const string GoogleOAuthClientIdPurpose = "meridian-desk:secret:google-oauth-client-id:v1";
+    public const string GoogleOAuthClientSecretPurpose = "meridian-desk:secret:google-oauth-client-secret:v1";
+    public const string GoogleAccountAccessTokenPurpose = "meridian-desk:secret:google-access-token:v1";
+    public const string GoogleAccountRefreshTokenPurpose = "meridian-desk:secret:google-refresh-token:v1";
     private static readonly byte[] PasswordAad = Encoding.UTF8.GetBytes("meridian-desk:vault-key:password:v1");
     private static readonly byte[] RecoveryAad = Encoding.UTF8.GetBytes("meridian-desk:vault-key:recovery:v1");
 
@@ -198,6 +203,97 @@ public static class VaultCrypto
         finally
         {
             CryptographicOperations.ZeroMemory(secretBytes);
+        }
+    }
+
+    public static string ProtectSecret(ReadOnlySpan<byte> masterKey, string plaintext, string purpose)
+    {
+        if (masterKey.Length != KeySizeBytes)
+        {
+            throw new ArgumentException("Master key must be 32 bytes.", nameof(masterKey));
+        }
+
+        ArgumentException.ThrowIfNullOrWhiteSpace(purpose);
+        var aad = Encoding.UTF8.GetBytes(purpose);
+        var plainBytes = Encoding.UTF8.GetBytes(plaintext);
+        var nonce = RandomNumberGenerator.GetBytes(NonceSizeBytes);
+        var tag = new byte[TagSizeBytes];
+        var ciphertext = new byte[plainBytes.Length];
+        var subKey = new byte[KeySizeBytes];
+
+        try
+        {
+            HKDF.DeriveKey(HashAlgorithmName.SHA256, masterKey, subKey, nonce, aad);
+            using var aes = new AesGcm(subKey, TagSizeBytes);
+            aes.Encrypt(nonce, plainBytes, ciphertext, tag, aad);
+
+            var packed = new byte[NonceSizeBytes + TagSizeBytes + ciphertext.Length];
+            Buffer.BlockCopy(nonce, 0, packed, 0, NonceSizeBytes);
+            Buffer.BlockCopy(tag, 0, packed, NonceSizeBytes, TagSizeBytes);
+            Buffer.BlockCopy(ciphertext, 0, packed, NonceSizeBytes + TagSizeBytes, ciphertext.Length);
+            return SecretCipherPrefix + Convert.ToBase64String(packed);
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(subKey);
+            CryptographicOperations.ZeroMemory(plainBytes);
+        }
+    }
+
+    public static string? TryUnprotectSecret(ReadOnlySpan<byte> masterKey, string? protectedValue, string purpose)
+    {
+        if (string.IsNullOrWhiteSpace(protectedValue))
+        {
+            return null;
+        }
+
+        if (masterKey.Length != KeySizeBytes)
+        {
+            throw new ArgumentException("Master key must be 32 bytes.", nameof(masterKey));
+        }
+
+        if (!protectedValue.StartsWith(SecretCipherPrefix, StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        byte[] packed;
+        try
+        {
+            packed = Convert.FromBase64String(protectedValue[SecretCipherPrefix.Length..]);
+        }
+        catch (FormatException)
+        {
+            return null;
+        }
+
+        if (packed.Length < NonceSizeBytes + TagSizeBytes)
+        {
+            return null;
+        }
+
+        var aad = Encoding.UTF8.GetBytes(purpose);
+        var nonce = packed.AsSpan(0, NonceSizeBytes);
+        var tag = packed.AsSpan(NonceSizeBytes, TagSizeBytes);
+        var ciphertext = packed.AsSpan(NonceSizeBytes + TagSizeBytes);
+        var plainBytes = new byte[ciphertext.Length];
+        var subKey = new byte[KeySizeBytes];
+
+        try
+        {
+            HKDF.DeriveKey(HashAlgorithmName.SHA256, masterKey, subKey, nonce, aad);
+            using var aes = new AesGcm(subKey, TagSizeBytes);
+            aes.Decrypt(nonce, ciphertext, tag, plainBytes, aad);
+            return Encoding.UTF8.GetString(plainBytes);
+        }
+        catch (CryptographicException)
+        {
+            return null;
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(subKey);
+            CryptographicOperations.ZeroMemory(plainBytes);
         }
     }
 

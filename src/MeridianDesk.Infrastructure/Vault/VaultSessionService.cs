@@ -18,6 +18,8 @@ public interface IVaultSession : IDisposable
     event EventHandler? StateChanged;
 
     MeridianDeskDbContext CreateDbContext();
+    string ProtectSecret(string plaintext, string purpose);
+    string? UnprotectSecret(string? protectedValue, string purpose);
     void UpdatePaths(VaultPaths newPaths);
     Task<Result<string>> CreateVaultAsync(string password, Argon2Parameters? kdfOverride = null, CancellationToken cancellationToken = default);
     Task<Result> UnlockWithPasswordAsync(string password, CancellationToken cancellationToken = default);
@@ -65,6 +67,35 @@ public sealed class VaultSessionService(TimeProvider timeProvider, VaultPaths? i
                 throw new InvalidOperationException("O cofre não está aberto.");
             }
             return SqlCipherConnectionFactory.CreateDbContext(Paths.DatabasePath, _masterKey);
+        }
+    }
+
+    public string ProtectSecret(string plaintext, string purpose)
+    {
+        lock (_sync)
+        {
+            if (_masterKey is null)
+            {
+                throw new InvalidOperationException("O cofre não está aberto.");
+            }
+            return VaultCrypto.ProtectSecret(_masterKey, plaintext, purpose);
+        }
+    }
+
+    public string? UnprotectSecret(string? protectedValue, string purpose)
+    {
+        if (string.IsNullOrWhiteSpace(protectedValue))
+        {
+            return null;
+        }
+
+        lock (_sync)
+        {
+            if (_masterKey is null)
+            {
+                throw new InvalidOperationException("O cofre não está aberto.");
+            }
+            return VaultCrypto.TryUnprotectSecret(_masterKey, protectedValue, purpose);
         }
     }
 
@@ -535,18 +566,147 @@ public sealed class VaultSessionService(TimeProvider timeProvider, VaultPaths? i
         {
             using var conn = SqlCipherConnectionFactory.OpenEncryptedConnection(dbPath, masterKey);
             EnsureColumnExists(conn, "Settings", "TodayHorizonDays", "INTEGER NOT NULL DEFAULT 7");
-            EnsureColumnExists(conn, "Settings", "GoogleOAuthClientId", "TEXT NULL");
-            EnsureColumnExists(conn, "Settings", "GoogleOAuthClientSecret", "TEXT NULL");
+            EnsureColumnExists(conn, "Settings", "EncryptedGoogleOAuthClientId", "TEXT NULL");
+            EnsureColumnExists(conn, "Settings", "EncryptedGoogleOAuthClientSecret", "TEXT NULL");
             EnsureColumnExists(conn, "Settings", "GoogleContactsAccountId", "TEXT NULL");
             EnsureColumnExists(conn, "TodoTasks", "ListName", "TEXT NOT NULL DEFAULT 'Minhas tarefas'");
             EnsureColumnExists(conn, "TodoTasks", "IsStarred", "INTEGER NOT NULL DEFAULT 0");
             EnsureColumnExists(conn, "TodoTasks", "Recurrence", "INTEGER NOT NULL DEFAULT 0");
             EnsureColumnExists(conn, "TodoTasks", "SubtasksJson", "TEXT NULL");
+            EnsureColumnExists(conn, "TodoTasks", "BaseSnapshotJson", "TEXT NULL");
+            EnsureColumnExists(conn, "TodoTasks", "RemoteConflictSnapshotJson", "TEXT NULL");
+            EnsureColumnExists(conn, "TodoTasks", "RemoteConflictETag", "TEXT NULL");
+            EnsureColumnExists(conn, "ScheduleEvents", "BaseSnapshotJson", "TEXT NULL");
+            EnsureColumnExists(conn, "ScheduleEvents", "RemoteConflictSnapshotJson", "TEXT NULL");
+            EnsureColumnExists(conn, "ScheduleEvents", "RemoteConflictETag", "TEXT NULL");
+            EnsureColumnExists(conn, "People", "ExcludeFromGoogleSync", "INTEGER NOT NULL DEFAULT 0");
+            EnsureColumnExists(conn, "PersonProvenances", "BaseSnapshotJson", "TEXT NULL");
+            EnsureColumnExists(conn, "PersonProvenances", "RemoteConflictSnapshotJson", "TEXT NULL");
+            EnsureColumnExists(conn, "PersonProvenances", "RemoteConflictETag", "TEXT NULL");
+            EnsureColumnExists(conn, "ConnectedAccounts", "EnableContactsSync", "INTEGER NOT NULL DEFAULT 1");
+            EnsureColumnExists(conn, "ConnectedAccounts", "EnableCalendarSync", "INTEGER NOT NULL DEFAULT 1");
+            EnsureColumnExists(conn, "ConnectedAccounts", "EnableTasksSync", "INTEGER NOT NULL DEFAULT 1");
+            EnsureColumnExists(conn, "ConnectedAccounts", "LastSyncOutcome", "INTEGER NOT NULL DEFAULT 0");
+            EnsureColumnExists(conn, "ConnectedAccounts", "LastSyncSummary", "TEXT NULL");
+
+            MigrateLegacyPlaintextSecrets(conn, masterKey);
         }
         finally
         {
             SqliteConnection.ClearAllPools();
         }
+    }
+
+    private static void MigrateLegacyPlaintextSecrets(SqliteConnection conn, byte[] masterKey)
+    {
+        var settingsCols = GetTableColumns(conn, "Settings");
+        if (settingsCols.Contains("GoogleOAuthClientId") || settingsCols.Contains("GoogleOAuthClientSecret"))
+        {
+            string? legacyId = null;
+            string? legacySecret = null;
+            string? encId = null;
+            string? encSecret = null;
+            var hasRow = false;
+
+            using (var sel = conn.CreateCommand())
+            {
+                var selIdCol = settingsCols.Contains("GoogleOAuthClientId") ? "GoogleOAuthClientId" : "NULL";
+                var selSecCol = settingsCols.Contains("GoogleOAuthClientSecret") ? "GoogleOAuthClientSecret" : "NULL";
+                sel.CommandText = $"SELECT {selIdCol}, {selSecCol}, EncryptedGoogleOAuthClientId, EncryptedGoogleOAuthClientSecret FROM Settings LIMIT 1;";
+                using var r = sel.ExecuteReader();
+                if (r.Read())
+                {
+                    hasRow = true;
+                    legacyId = r.IsDBNull(0) ? null : r.GetString(0);
+                    legacySecret = r.IsDBNull(1) ? null : r.GetString(1);
+                    encId = r.IsDBNull(2) ? null : r.GetString(2);
+                    encSecret = r.IsDBNull(3) ? null : r.GetString(3);
+                }
+            }
+
+            if (hasRow && (!string.IsNullOrWhiteSpace(legacyId) || !string.IsNullOrWhiteSpace(legacySecret)))
+            {
+                if (string.IsNullOrWhiteSpace(encId) && !string.IsNullOrWhiteSpace(legacyId))
+                {
+                    encId = VaultCrypto.ProtectSecret(masterKey, legacyId.Trim(), VaultCrypto.GoogleOAuthClientIdPurpose);
+                }
+
+                if (string.IsNullOrWhiteSpace(encSecret) && !string.IsNullOrWhiteSpace(legacySecret))
+                {
+                    encSecret = VaultCrypto.ProtectSecret(masterKey, legacySecret.Trim(), VaultCrypto.GoogleOAuthClientSecretPurpose);
+                }
+
+                using var upd = conn.CreateCommand();
+                var clearClauses = new List<string>
+                {
+                    "EncryptedGoogleOAuthClientId = $encId",
+                    "EncryptedGoogleOAuthClientSecret = $encSecret"
+                };
+                if (settingsCols.Contains("GoogleOAuthClientId")) clearClauses.Add("GoogleOAuthClientId = NULL");
+                if (settingsCols.Contains("GoogleOAuthClientSecret")) clearClauses.Add("GoogleOAuthClientSecret = NULL");
+
+                upd.CommandText = $"UPDATE Settings SET {string.Join(", ", clearClauses)};";
+                upd.Parameters.AddWithValue("$encId", (object?)encId ?? DBNull.Value);
+                upd.Parameters.AddWithValue("$encSecret", (object?)encSecret ?? DBNull.Value);
+                upd.ExecuteNonQuery();
+            }
+        }
+
+        if (GetTableColumns(conn, "ConnectedAccounts").Contains("EncryptedAccessToken"))
+        {
+            var pendingTokenUpdates = new List<(string Id, string? EncAccess, string? EncRefresh)>();
+            using (var selAcc = conn.CreateCommand())
+            {
+                selAcc.CommandText = "SELECT Id, EncryptedAccessToken, EncryptedRefreshToken FROM ConnectedAccounts;";
+                using var r = selAcc.ExecuteReader();
+                while (r.Read())
+                {
+                    var id = r.GetString(0);
+                    var rawAccess = r.IsDBNull(1) ? null : r.GetString(1);
+                    var rawRefresh = r.IsDBNull(2) ? null : r.GetString(2);
+
+                    var needsAccess = !string.IsNullOrWhiteSpace(rawAccess) && !rawAccess.StartsWith(VaultCrypto.SecretCipherPrefix, StringComparison.Ordinal);
+                    var needsRefresh = !string.IsNullOrWhiteSpace(rawRefresh) && !rawRefresh.StartsWith(VaultCrypto.SecretCipherPrefix, StringComparison.Ordinal);
+                    if (needsAccess || needsRefresh)
+                    {
+                        var newAccess = needsAccess
+                            ? VaultCrypto.ProtectSecret(masterKey, rawAccess!, VaultCrypto.GoogleAccountAccessTokenPurpose)
+                            : rawAccess;
+                        var newRefresh = needsRefresh
+                            ? VaultCrypto.ProtectSecret(masterKey, rawRefresh!, VaultCrypto.GoogleAccountRefreshTokenPurpose)
+                            : rawRefresh;
+                        pendingTokenUpdates.Add((id, newAccess, newRefresh));
+                    }
+                }
+            }
+
+            foreach (var (id, encAccess, encRefresh) in pendingTokenUpdates)
+            {
+                using var updAcc = conn.CreateCommand();
+                updAcc.CommandText = "UPDATE ConnectedAccounts SET EncryptedAccessToken = $acc, EncryptedRefreshToken = $ref WHERE Id = $id;";
+                updAcc.Parameters.AddWithValue("$acc", (object?)encAccess ?? DBNull.Value);
+                updAcc.Parameters.AddWithValue("$ref", (object?)encRefresh ?? DBNull.Value);
+                updAcc.Parameters.AddWithValue("$id", id);
+                updAcc.ExecuteNonQuery();
+            }
+        }
+    }
+
+    private static HashSet<string> GetTableColumns(SqliteConnection conn, string table)
+    {
+        var existing = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        using var info = conn.CreateCommand();
+        info.CommandText = $"PRAGMA table_info('{table}');";
+        using var reader = info.ExecuteReader();
+        while (reader.Read())
+        {
+            var colName = reader["name"]?.ToString();
+            if (!string.IsNullOrEmpty(colName))
+            {
+                existing.Add(colName);
+            }
+        }
+        return existing;
     }
 
     private static void EnsureColumnExists(Microsoft.Data.Sqlite.SqliteConnection conn, string table, string column, string sqlDefinition)
