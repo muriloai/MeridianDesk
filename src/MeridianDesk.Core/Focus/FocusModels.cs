@@ -29,7 +29,10 @@ public sealed record FocusDockItem(
     string? Notes,
     DateOnly? DueDate,
     TimeSpan Elapsed,
-    SyncState SyncState);
+    SyncState SyncState)
+{
+    public string ElapsedDisplay => $"{(int)Elapsed.TotalHours:00}:{Elapsed.Minutes:00}:{Elapsed.Seconds:00}";
+}
 
 public sealed record FocusDockSnapshot(
     IReadOnlyList<FocusDockItem> Queue,
