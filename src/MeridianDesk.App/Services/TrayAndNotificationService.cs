@@ -8,9 +8,15 @@ namespace MeridianDesk.App.Services;
 public sealed class TrayAndNotificationService : INotificationChannel, IDisposable
 {
     private readonly NotifyIcon _notifyIcon;
+    private readonly ToolStripMenuItem _openDockItem;
+    private readonly ToolStripMenuItem _closeDockItem;
+    private readonly ToolStripMenuItem _allDesktopsItem;
     private readonly Icon? _customIcon;
     private AlertItem? _lastClickedAlert;
     public event EventHandler? OpenRequested;
+    public event EventHandler? OpenDockRequested;
+    public event EventHandler? CloseDockRequested;
+    public event EventHandler<bool>? DockScopeRequested;
     public event EventHandler? LockRequested;
     public event EventHandler? ExitRequested;
     public event EventHandler<AlertItem>? NotificationClicked;
@@ -19,6 +25,14 @@ public sealed class TrayAndNotificationService : INotificationChannel, IDisposab
     {
         var menu = new ContextMenuStrip();
         menu.Items.Add("Abrir Meridian Desk", null, (_, _) => OpenRequested?.Invoke(this, EventArgs.Empty));
+        _openDockItem = new ToolStripMenuItem("Abrir dock", null, (_, _) => OpenDockRequested?.Invoke(this, EventArgs.Empty));
+        _closeDockItem = new ToolStripMenuItem("Fechar dock", null, (_, _) => CloseDockRequested?.Invoke(this, EventArgs.Empty));
+        _allDesktopsItem = new ToolStripMenuItem("Dock em todas as áreas de trabalho") { CheckOnClick = true, Checked = true };
+        _allDesktopsItem.Click += (_, _) => DockScopeRequested?.Invoke(this, _allDesktopsItem.Checked);
+        menu.Items.Add(_openDockItem);
+        menu.Items.Add(_closeDockItem);
+        menu.Items.Add(_allDesktopsItem);
+        menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("Bloquear", null, (_, _) => LockRequested?.Invoke(this, EventArgs.Empty));
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("Encerrar Aplicação", null, (_, _) => ExitRequested?.Invoke(this, EventArgs.Empty));
@@ -44,6 +58,14 @@ public sealed class TrayAndNotificationService : INotificationChannel, IDisposab
                 OpenRequested?.Invoke(this, EventArgs.Empty);
             }
         };
+    }
+
+    public void SetDockAvailability(bool canOpenDock, bool dockOpen, bool allDesktops)
+    {
+        _openDockItem.Enabled = canOpenDock && !dockOpen;
+        _closeDockItem.Enabled = dockOpen;
+        _allDesktopsItem.Enabled = canOpenDock || dockOpen;
+        _allDesktopsItem.Checked = allDesktops;
     }
 
     private static Icon? TryLoadEmbeddedBrandIcon()
