@@ -4,6 +4,7 @@ using CommunityToolkit.Mvvm.Input;
 using MeridianDesk.Core.Alerts;
 using MeridianDesk.Core.Common;
 using MeridianDesk.Core.Finance;
+using MeridianDesk.Core.Focus;
 using MeridianDesk.Core.Notes;
 using MeridianDesk.Core.People;
 using MeridianDesk.Core.Schedule;
@@ -295,33 +296,22 @@ public partial class MainViewModel
         var now = _timeProvider.GetUtcNow();
         var today = DateOnly.FromDateTime(_timeProvider.GetLocalNow().DateTime);
 
-        if (!task.IsCompleted && task.Recurrence != TaskRecurrenceKind.None)
+        if (!task.IsCompleted)
         {
-            var nextDate = TodoTaskHelper.ComputeNextOccurrenceDate(task.DueDate ?? today, task.Recurrence);
-            task.DueDate = nextDate;
-            task.IsCompleted = false;
-            task.CompletedAtUtc = now;
-            var subtasks = TodoTaskHelper.ParseSubtasks(task.SubtasksJson);
-            if (subtasks.Count > 0)
-            {
-                task.SubtasksJson = TodoTaskHelper.SerializeSubtasks(subtasks.Select(s => s with { IsDone = false }));
-            }
-            if (!string.IsNullOrWhiteSpace(task.ExternalTaskId) && task.SyncState != SyncState.NeedsAttention)
-            {
-                task.SyncState = SyncState.Pending;
-            }
-            task.UpdatedAtUtc = now;
+            var nextDate = FocusTaskCompletion.Complete(task, now, today);
             await db.SaveChangesAsync();
             await LoadScheduleAsync();
             if (SelectedTask?.Id == taskId) SelectedTask = TasksList.FirstOrDefault(t => t.Id == taskId);
             await RefreshDashboardIndicatorsAsync();
             await RefreshSyncAuditIndicatorsAsync();
-            StatusMessage = $"Ocorrência concluída. Próxima agendada para {nextDate:dd/MM/yyyy}.";
+            StatusMessage = nextDate is DateOnly date
+                ? $"Ocorrência concluída. Próxima agendada para {date:dd/MM/yyyy}."
+                : "Tarefa concluída.";
             return;
         }
 
-        task.IsCompleted = !task.IsCompleted;
-        task.CompletedAtUtc = task.IsCompleted ? now : null;
+        task.IsCompleted = false;
+        task.CompletedAtUtc = null;
         if (!string.IsNullOrWhiteSpace(task.ExternalTaskId) && task.SyncState != SyncState.NeedsAttention)
         {
             task.SyncState = SyncState.Pending;
@@ -335,7 +325,7 @@ public partial class MainViewModel
         }
         await RefreshDashboardIndicatorsAsync();
         await RefreshSyncAuditIndicatorsAsync();
-        StatusMessage = task.IsCompleted ? "Tarefa concluída." : "Tarefa reaberta.";
+        StatusMessage = "Tarefa reaberta.";
     }
 
     [RelayCommand]

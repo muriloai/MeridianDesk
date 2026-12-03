@@ -1,0 +1,419 @@
+using System.Text.Json;
+using MeridianDesk.Core.Focus;
+using MeridianDesk.Core.People;
+using MeridianDesk.Core.Schedule;
+using MeridianDesk.Infrastructure.Persistence;
+using MeridianDesk.Infrastructure.Vault;
+using Microsoft.EntityFrameworkCore;
+
+namespace MeridianDesk.Infrastructure.Focus;
+
+public sealed class FocusDockService(IVaultSession vault, TimeProvider clock) : IDisposable
+{
+    private readonly SemaphoreSlim _gate = new(1, 1);
+    private CancellationTokenSource? _checkpointCancellation;
+    private bool _authorized;
+    private string? _vaultPath;
+    private long? _runningSince;
+    private string? _lastError;
+
+    public event EventHandler? Changed;
+    public bool IsAuthorized => _authorized && vault.IsVaultOpened && vault.Paths.DatabasePath == _vaultPath;
+
+    public async Task ActivateAsync()
+    {
+        await _gate.WaitAsync();
+        try
+        {
+            if (!vault.IsVaultOpened || vault.IsUiLocked)
+                throw new InvalidOperationException("Desbloqueie o cofre para abrir o dock.");
+            if (_authorized && IsAuthorized) return;
+
+            _vaultPath = vault.Paths.DatabasePath;
+            await using var db = vault.CreateDbContext();
+            var state = await GetStateAsync(db);
+            // A persisted running flag belongs to the previous process. The
+            // checkpoint is final; the time while the app was down is excluded.
+            if (state.IsRunning)
+            {
+                state.IsRunning = false;
+                await db.SaveChangesAsync();
+            }
+            _runningSince = null;
+            _authorized = true;
+            _lastError = null;
+            _checkpointCancellation = new CancellationTokenSource();
+            _ = CheckpointLoopAsync(_checkpointCancellation.Token);
+        }
+        finally { _gate.Release(); }
+        Changed?.Invoke(this, EventArgs.Empty);
+    }
+
+    public async Task CloseAsync()
+    {
+        await RunAsync(async db =>
+        {
+            var state = await GetStateAsync(db);
+            Checkpoint(db, state);
+            state.IsRunning = false;
+            await db.SaveChangesAsync();
+            _runningSince = null;
+            return true;
+        });
+        _authorized = false;
+        _checkpointCancellation?.Cancel();
+        _checkpointCancellation?.Dispose();
+        _checkpointCancellation = null;
+    }
+
+    public void Revoke()
+    {
+        _authorized = false;
+        _vaultPath = null;
+        _runningSince = null;
+        _checkpointCancellation?.Cancel();
+        _checkpointCancellation = null;
+    }
+
+    public Task<FocusDockSnapshot> ReadAsync() => RunAsync(async db =>
+    {
+        var state = await GetStateAsync(db);
+        var queue = ParseQueue(state.QueueJson);
+        if (await ReconcileAsync(db, state, queue)) await db.SaveChangesAsync();
+        var tasks = await db.TodoTasks.AsNoTracking().Where(t => !t.IsCompleted).ToListAsync();
+        var byId = tasks.ToDictionary(t => t.Id);
+        var elapsed = await db.FocusTimeEntries.AsNoTracking().ToDictionaryAsync(t => t.TaskId);
+        var queued = new List<FocusDockItem>();
+        foreach (var pin in queue)
+        {
+            if (!byId.TryGetValue(pin.TaskId, out var task)) continue;
+            var ticks = elapsed.GetValueOrDefault(task.Id)?.ElapsedTicks ?? 0;
+            if (state.IsRunning && state.ActiveTaskId == task.Id && _runningSince is long start)
+                ticks = AddTicks(ticks, clock.GetElapsedTime(start).Ticks);
+            queued.Add(new FocusDockItem(task.Id, task.Title, task.Notes, task.DueDate, TimeSpan.FromTicks(ticks), task.SyncState));
+        }
+        var ids = queue.Select(p => p.TaskId).ToHashSet();
+        var available = tasks.Where(t => !ids.Contains(t.Id)).OrderBy(t => t.Title)
+            .Select(t => new FocusDockItem(t.Id, t.Title, t.Notes, t.DueDate, TimeSpan.Zero, t.SyncState)).ToList();
+        var resumeTitle = state.ResumeTaskId is Guid resumeId && byId.TryGetValue(resumeId, out var resumeTask)
+            ? resumeTask.Title : null;
+        return new FocusDockSnapshot(queued, available, state.ActiveTaskId, state.ResumeTaskId,
+            resumeTitle, state.IsRunning, _lastError);
+    }, notify: false);
+
+    public Task<Guid> CreateTaskAsync(string title) => RunAsync(async db =>
+    {
+        title = title.Trim();
+        if (title.Length == 0) throw new ArgumentException("Informe o título da tarefa.", nameof(title));
+        var now = clock.GetUtcNow();
+        var task = new TodoTask { Title = title, DueDate = null, UpdatedAtUtc = now };
+        db.TodoTasks.Add(task);
+        var state = await GetStateAsync(db);
+        var queue = ParseQueue(state.QueueJson);
+        queue.Add(new FocusQueuePin(task.Id, now));
+        state.QueueJson = JsonSerializer.Serialize(queue);
+        await db.SaveChangesAsync();
+        return task.Id;
+    });
+
+    public Task PinAsync(Guid taskId) => RunAsync(async db =>
+    {
+        var task = await db.TodoTasks.FirstOrDefaultAsync(t => t.Id == taskId && !t.IsCompleted)
+            ?? throw new InvalidOperationException("A tarefa não está disponível.");
+        var state = await GetStateAsync(db);
+        var queue = ParseQueue(state.QueueJson);
+        if (!queue.Any(p => p.TaskId == taskId))
+        {
+            queue.Add(new FocusQueuePin(task.Id, clock.GetUtcNow()));
+            state.QueueJson = JsonSerializer.Serialize(queue);
+            await db.SaveChangesAsync();
+        }
+        return true;
+    });
+
+    public Task UnpinAsync(Guid taskId) => RunAsync(async db =>
+    {
+        var state = await GetStateAsync(db);
+        var queue = ParseQueue(state.QueueJson);
+        if (state.ActiveTaskId == taskId)
+        {
+            Checkpoint(db, state);
+            state.IsRunning = false;
+            state.ActiveTaskId = null;
+            _runningSince = null;
+        }
+        queue.RemoveAll(p => p.TaskId == taskId);
+        var stack = ParseStack(state.ReturnStackJson);
+        stack.RemoveAll(id => id == taskId);
+        state.ReturnStackJson = JsonSerializer.Serialize(stack);
+        if (state.ResumeTaskId == taskId) state.ResumeTaskId = null;
+        OfferPrevious(state, stack, queue);
+        state.QueueJson = JsonSerializer.Serialize(queue);
+        await db.SaveChangesAsync();
+        return true;
+    });
+
+    public Task MoveAsync(Guid taskId, int direction) => RunAsync(async db =>
+    {
+        var state = await GetStateAsync(db);
+        var queue = ParseQueue(state.QueueJson);
+        var index = queue.FindIndex(p => p.TaskId == taskId);
+        var destination = index + Math.Sign(direction);
+        if (index >= 0 && destination >= 0 && destination < queue.Count)
+        {
+            (queue[index], queue[destination]) = (queue[destination], queue[index]);
+            state.QueueJson = JsonSerializer.Serialize(queue);
+            await db.SaveChangesAsync();
+        }
+        return true;
+    });
+
+    public Task StartAsync(Guid taskId) => RunAsync(async db =>
+    {
+        var state = await GetStateAsync(db);
+        var queue = ParseQueue(state.QueueJson);
+        if (!queue.Any(p => p.TaskId == taskId)) throw new InvalidOperationException("Fixe a tarefa antes de iniciar.");
+        if (state.ActiveTaskId == taskId && state.IsRunning) return true;
+        if (state.IsRunning) Checkpoint(db, state);
+        var stack = ParseStack(state.ReturnStackJson);
+        if (state.ActiveTaskId is Guid previous && previous != taskId && queue.Any(p => p.TaskId == previous))
+            stack.Add(previous);
+        if (state.ResumeTaskId is Guid offered && offered != taskId && queue.Any(p => p.TaskId == offered))
+            stack.Add(offered);
+        state.ReturnStackJson = JsonSerializer.Serialize(stack);
+        state.ResumeTaskId = null;
+        state.ActiveTaskId = taskId;
+        state.IsRunning = true;
+        state.CheckpointUtc = clock.GetUtcNow();
+        await db.SaveChangesAsync();
+        _runningSince = clock.GetTimestamp();
+        return true;
+    });
+
+    public Task PauseAsync() => RunAsync(async db =>
+    {
+        var state = await GetStateAsync(db);
+        if (state.IsRunning)
+        {
+            Checkpoint(db, state);
+            state.IsRunning = false;
+            await db.SaveChangesAsync();
+            _runningSince = null;
+        }
+        return true;
+    });
+
+    public Task ResumeAsync() => RunAsync(async db =>
+    {
+        var state = await GetStateAsync(db);
+        if (state.IsRunning) return true;
+        var target = state.ResumeTaskId ?? state.ActiveTaskId;
+        if (target is null) return true;
+        if (!ParseQueue(state.QueueJson).Any(p => p.TaskId == target)) return true;
+        state.ActiveTaskId = target;
+        state.ResumeTaskId = null;
+        state.IsRunning = true;
+        state.CheckpointUtc = clock.GetUtcNow();
+        await db.SaveChangesAsync();
+        _runningSince = clock.GetTimestamp();
+        return true;
+    });
+
+    public Task<DateOnly?> CompleteAsync(Guid taskId) => RunAsync(async db =>
+    {
+        var state = await GetStateAsync(db);
+        var queue = ParseQueue(state.QueueJson);
+        var task = await db.TodoTasks.FirstOrDefaultAsync(t => t.Id == taskId)
+            ?? throw new InvalidOperationException("A tarefa não foi encontrada.");
+        if (state.ActiveTaskId == taskId) Checkpoint(db, state);
+        var now = clock.GetUtcNow();
+        var today = DateOnly.FromDateTime(clock.GetLocalNow().DateTime);
+        var next = FocusTaskCompletion.Complete(task, now, today);
+        var entry = await GetTimeEntryAsync(db, task);
+        entry.TaskTitle = task.Title;
+        queue.RemoveAll(p => p.TaskId == taskId);
+        state.QueueJson = JsonSerializer.Serialize(queue);
+        var stack = ParseStack(state.ReturnStackJson);
+        stack.RemoveAll(id => id == taskId);
+        if (state.ActiveTaskId == taskId)
+        {
+            state.ActiveTaskId = null;
+            state.IsRunning = false;
+            _runningSince = null;
+            OfferPrevious(state, stack, queue);
+        }
+        else if (state.ResumeTaskId == taskId) state.ResumeTaskId = null;
+        state.ReturnStackJson = JsonSerializer.Serialize(stack);
+        await db.SaveChangesAsync();
+        return next;
+    });
+
+    public Task EditAsync(Guid taskId, string title, string? notes) => RunAsync(async db =>
+    {
+        title = title.Trim();
+        if (title.Length == 0) throw new ArgumentException("Informe o título da tarefa.", nameof(title));
+        var task = await db.TodoTasks.FirstOrDefaultAsync(t => t.Id == taskId)
+            ?? throw new InvalidOperationException("A tarefa não foi encontrada.");
+        task.Title = title;
+        task.Notes = notes;
+        task.UpdatedAtUtc = clock.GetUtcNow();
+        if (!string.IsNullOrWhiteSpace(task.ExternalTaskId) && task.SyncState != SyncState.NeedsAttention)
+            task.SyncState = SyncState.Pending;
+        var entry = await db.FocusTimeEntries.FirstOrDefaultAsync(e => e.TaskId == taskId);
+        if (entry is not null) entry.TaskTitle = title;
+        await db.SaveChangesAsync();
+        return true;
+    });
+
+    public Task AdjustMinutesAsync(Guid taskId, int minutes) => RunAsync(async db =>
+    {
+        var state = await GetStateAsync(db);
+        if (state.ActiveTaskId == taskId && state.IsRunning) Checkpoint(db, state);
+        var task = await db.TodoTasks.FirstOrDefaultAsync(t => t.Id == taskId)
+            ?? throw new InvalidOperationException("A tarefa não foi encontrada.");
+        var entry = await GetTimeEntryAsync(db, task);
+        entry.ElapsedTicks = Math.Max(0, AddTicks(entry.ElapsedTicks, TimeSpan.FromMinutes(minutes).Ticks));
+        entry.UpdatedAtUtc = clock.GetUtcNow();
+        await db.SaveChangesAsync();
+        return true;
+    });
+
+    public Task CheckpointAsync() => RunAsync(async db =>
+    {
+        var state = await GetStateAsync(db);
+        if (state.IsRunning)
+        {
+            Checkpoint(db, state);
+            await db.SaveChangesAsync();
+        }
+        return true;
+    });
+
+    public Task SuspendAsync() => PauseAsync();
+
+    private async Task CheckpointLoopAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            using var timer = new PeriodicTimer(TimeSpan.FromSeconds(15));
+            while (await timer.WaitForNextTickAsync(cancellationToken))
+            {
+                try { await CheckpointAsync(); _lastError = null; }
+                catch (Exception ex) { _lastError = $"Tempo ainda não salvo: {ex.Message}"; Changed?.Invoke(this, EventArgs.Empty); }
+            }
+        }
+        catch (OperationCanceledException) { }
+    }
+
+    private async Task<T> RunAsync<T>(Func<MeridianDeskDbContext, Task<T>> operation, bool notify = true)
+    {
+        await _gate.WaitAsync();
+        var runningBefore = _runningSince;
+        try
+        {
+            if (!IsAuthorized) throw new InvalidOperationException("A sessão do dock foi encerrada. Desbloqueie o cofre para reabrir.");
+            await using var db = vault.CreateDbContext();
+            return await operation(db);
+        }
+        catch (Exception ex)
+        {
+            _runningSince = runningBefore;
+            _lastError = ex.Message;
+            throw;
+        }
+        finally
+        {
+            _gate.Release();
+            if (notify) Changed?.Invoke(this, EventArgs.Empty);
+        }
+    }
+
+    private async Task<bool> ReconcileAsync(MeridianDeskDbContext db, FocusDockState state, List<FocusQueuePin> queue)
+    {
+        var tasks = await db.TodoTasks.AsNoTracking().ToDictionaryAsync(t => t.Id);
+        var removed = queue.Where(p => !tasks.TryGetValue(p.TaskId, out var task)
+            || task.IsCompleted || (task.CompletedAtUtc is DateTimeOffset completed && completed > p.PinnedAtUtc))
+            .Select(p => p.TaskId).ToHashSet();
+        if (removed.Count == 0) return false;
+        if (state.ActiveTaskId is Guid active && removed.Contains(active))
+        {
+            Checkpoint(db, state);
+            state.IsRunning = false;
+            state.ActiveTaskId = null;
+            _runningSince = null;
+        }
+        queue.RemoveAll(p => removed.Contains(p.TaskId));
+        state.QueueJson = JsonSerializer.Serialize(queue);
+        var stack = ParseStack(state.ReturnStackJson);
+        stack.RemoveAll(id => removed.Contains(id));
+        if (state.ResumeTaskId is Guid offered && removed.Contains(offered)) state.ResumeTaskId = null;
+        OfferPrevious(state, stack, queue);
+        state.ReturnStackJson = JsonSerializer.Serialize(stack);
+        return true;
+    }
+
+    private void Checkpoint(MeridianDeskDbContext db, FocusDockState state)
+    {
+        if (!state.IsRunning || state.ActiveTaskId is not Guid taskId || _runningSince is not long start) return;
+        var elapsed = Math.Max(0, clock.GetElapsedTime(start).Ticks);
+        var entry = db.FocusTimeEntries.Local.FirstOrDefault(e => e.TaskId == taskId)
+            ?? db.FocusTimeEntries.FirstOrDefault(e => e.TaskId == taskId);
+        if (entry is null)
+        {
+            entry = new FocusTimeEntry { TaskId = taskId, TaskTitle = db.TodoTasks.AsNoTracking().FirstOrDefault(t => t.Id == taskId)?.Title ?? "Tarefa removida" };
+            db.FocusTimeEntries.Add(entry);
+        }
+        entry.ElapsedTicks = AddTicks(entry.ElapsedTicks, elapsed);
+        entry.UpdatedAtUtc = clock.GetUtcNow();
+        state.CheckpointUtc = entry.UpdatedAtUtc;
+        _runningSince = clock.GetTimestamp();
+    }
+
+    private static long AddTicks(long current, long addition) =>
+        addition > 0 && current > long.MaxValue - addition ? long.MaxValue : current + addition;
+
+    private static async Task<FocusDockState> GetStateAsync(MeridianDeskDbContext db)
+    {
+        var state = await db.FocusDockStates.FirstOrDefaultAsync(x => x.Id == 1);
+        if (state is not null) return state;
+        state = new FocusDockState();
+        db.FocusDockStates.Add(state);
+        return state;
+    }
+
+    private static async Task<FocusTimeEntry> GetTimeEntryAsync(MeridianDeskDbContext db, TodoTask task)
+    {
+        var entry = await db.FocusTimeEntries.FirstOrDefaultAsync(x => x.TaskId == task.Id);
+        if (entry is not null) return entry;
+        entry = new FocusTimeEntry { TaskId = task.Id, TaskTitle = task.Title };
+        db.FocusTimeEntries.Add(entry);
+        return entry;
+    }
+
+    private static List<FocusQueuePin> ParseQueue(string json) =>
+        JsonSerializer.Deserialize<List<FocusQueuePin>>(json) ?? [];
+
+    private static List<Guid> ParseStack(string json) =>
+        JsonSerializer.Deserialize<List<Guid>>(json) ?? [];
+
+    private static void OfferPrevious(FocusDockState state, List<Guid> stack, List<FocusQueuePin> queue)
+    {
+        if (state.ActiveTaskId is not null || state.ResumeTaskId is not null) return;
+        while (stack.Count > 0)
+        {
+            var candidate = stack[^1];
+            stack.RemoveAt(stack.Count - 1);
+            if (queue.Any(p => p.TaskId == candidate))
+            {
+                state.ResumeTaskId = candidate;
+                return;
+            }
+        }
+    }
+
+    public void Dispose()
+    {
+        Revoke();
+        _gate.Dispose();
+    }
+}
