@@ -15,19 +15,22 @@ public partial class MainWindow : Window
     private readonly Func<bool> _isExiting;
     private readonly FinanceService? _financeService;
     private readonly Action? _onMinimizedToTray;
+    private readonly Action? _openDock;
     private bool _isClearingOAuthBoxes;
 
     public MainWindow(
         MainViewModel vm,
         Func<bool> isExiting,
         FinanceService? financeService = null,
-        Action? onMinimizedToTray = null)
+        Action? onMinimizedToTray = null,
+        Action? openDock = null)
     {
         InitializeComponent();
         _vm = vm;
         _isExiting = isExiting;
         _financeService = financeService;
         _onMinimizedToTray = onMinimizedToTray;
+        _openDock = openDock;
         DataContext = _vm;
 
         _vm.PropertyChanged += OnVmPropertyChanged;
@@ -502,5 +505,6 @@ public partial class MainWindow : Window
 
     private async void OnSaveNoteAuto(object sender, RoutedEventArgs e) => await _vm.SaveSelectedNoteAsync();
     private async void OnSaveSettingsClick(object sender, RoutedEventArgs e) => await _vm.SaveSettingsAsync(_vm.Settings);
+    private void OnOpenDockClick(object sender, RoutedEventArgs e) => _openDock?.Invoke();
     private async void OnCreateBackupClick(object sender, RoutedEventArgs e) => await _vm.CreateBackupAsync();
 }

@@ -78,7 +78,7 @@ public partial class App : System.Windows.Application
         var worker = _host.Services.GetRequiredService<VaultBackgroundWorker>();
         var finService = _host.Services.GetRequiredService<FinanceService>();
 
-        _mainWindow = new MainWindow(vm, () => _isExiting, finService, () => _tray?.NotifyMinimizedToTray());
+        _mainWindow = new MainWindow(vm, () => _isExiting, finService, () => _tray?.NotifyMinimizedToTray(), OpenDock);
         _idleMonitor = new IdleLockMonitor(
             () => Dispatcher.Invoke(() => vm.Lock()),
             () => worker.TriggerImmediateRun());
