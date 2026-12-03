@@ -1,5 +1,7 @@
 namespace MeridianDesk.Core.Alerts;
 
+using MeridianDesk.Core.Contexts;
+
 public enum AlertSourceKind
 {
     Birthday = 0,
@@ -30,9 +32,10 @@ public enum AlertHistoryAction
     SourceUpdated = 8
 }
 
-public sealed class AlertItem
+public sealed class AlertItem : IOwnedRecord
 {
     public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid? OwnerAccountId { get; set; }
     public string StableKey { get; set; } = string.Empty;
     public AlertSourceKind SourceKind { get; set; }
     public Guid SourceEntityId { get; set; }

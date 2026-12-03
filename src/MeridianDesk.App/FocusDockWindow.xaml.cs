@@ -36,6 +36,7 @@ public partial class FocusDockWindow : Window
     public event EventHandler? HideRequested;
     public bool IsDockHidden => _hidden;
     public bool HasUnsavedDrafts => _drafts.Count > 0;
+    public bool EditingUnlocked => _focus.IsEditingUnlocked;
 
     public void CloseConfirmed()
     {
@@ -153,11 +154,23 @@ public partial class FocusDockWindow : Window
             _snapshotTimestamp = Stopwatch.GetTimestamp();
             QueueList.ItemsSource = snapshot.Queue;
             AvailableBox.ItemsSource = snapshot.Available;
+            var selectedOwner = OwnerBox.SelectedItem as FocusOwnerChoice;
+            OwnerBox.ItemsSource = snapshot.Owners;
+            OwnerBox.SelectedItem = selectedOwner is not null && snapshot.Owners.Contains(selectedOwner)
+                ? selectedOwner
+                : snapshot.Owners.FirstOrDefault(owner => owner.OwnerAccountId == snapshot.DefaultOwnerAccountId)
+                    ?? snapshot.Owners.FirstOrDefault();
             QueueCount.Text = $"{snapshot.Queue.Count} na fila";
             var active = snapshot.Queue.FirstOrDefault(t => t.Id == snapshot.ActiveTaskId);
-            ActiveTitle.Text = active?.Title ?? "Escolha uma tarefa";
+            ActiveTitle.Text = active is null ? "Escolha uma tarefa" : $"{active.Title} · {active.OwnerLabel}";
             PlayPauseButton.Content = snapshot.IsRunning ? "Pausar" : "Iniciar";
             PlayPauseButton.IsEnabled = snapshot.Queue.Count > 0;
+            DockLockButton.Content = _focus.IsEditingUnlocked ? "🔓" : "🔒";
+            DockLockButton.ToolTip = _focus.IsEditingUnlocked ? "Bloquear edições do Dock" : "Desbloquear edições com a senha do cofre";
+            CreateButton.IsEnabled = PinButton.IsEnabled = OwnerBox.IsEnabled = _focus.IsEditingUnlocked;
+            AvailableBox.IsEnabled = _focus.IsEditingUnlocked;
+            UndoButton.IsEnabled = _focus.IsEditingUnlocked;
+            EditorPanel.IsEnabled = _focus.IsEditingUnlocked;
             ResumeBanner.Visibility = snapshot.ResumeTaskId is null ? Visibility.Collapsed : Visibility.Visible;
             ResumeText.Text = $"Retomar: {snapshot.ResumeTaskTitle ?? "tarefa anterior"}";
             UndoBanner.Visibility = snapshot.UndoTaskId is null ? Visibility.Collapsed : Visibility.Visible;
@@ -244,13 +257,18 @@ public partial class FocusDockWindow : Window
 
     private async void OnCreateClick(object sender, RoutedEventArgs e) => await RunCommandAsync(async () =>
     {
-        await _focus.CreateTaskAsync(NewTitleBox.Text);
+        if (OwnerBox.SelectedItem is not FocusOwnerChoice owner) throw new InvalidOperationException("Selecione a conta dona da tarefa.");
+        await _focus.CreateTaskAsync(NewTitleBox.Text, owner.OwnerAccountId);
         NewTitleBox.Clear();
     });
 
     private async void OnNewTitleKeyDown(object sender, KeyEventArgs e)
     {
-        if (e.Key == Key.Enter) { e.Handled = true; await RunCommandAsync(async () => { await _focus.CreateTaskAsync(NewTitleBox.Text); NewTitleBox.Clear(); }); }
+        if (e.Key == Key.Enter) { e.Handled = true; await RunCommandAsync(async () =>
+        {
+            if (OwnerBox.SelectedItem is not FocusOwnerChoice owner) throw new InvalidOperationException("Selecione a conta dona da tarefa.");
+            await _focus.CreateTaskAsync(NewTitleBox.Text, owner.OwnerAccountId); NewTitleBox.Clear();
+        }); }
     }
 
     private async void OnPinClick(object sender, RoutedEventArgs e) => await RunCommandAsync(() =>
@@ -348,6 +366,48 @@ public partial class FocusDockWindow : Window
         else if (_snapshot?.ResumeTaskId is not null || _snapshot?.ActiveTaskId is not null) await _focus.ResumeAsync();
         else if (_snapshot?.Queue.FirstOrDefault() is FocusDockItem first) await _focus.StartAsync(first.Id);
     });
+
+    private async void OnLockClick(object sender, RoutedEventArgs e)
+    {
+        if (_focus.IsEditingUnlocked)
+        {
+            _focus.LockEditing();
+            await RefreshAsync();
+            return;
+        }
+
+        var dialog = new Window
+        {
+            Title = "Desbloquear edições do Dock",
+            Owner = this,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            SizeToContent = SizeToContent.WidthAndHeight,
+            ResizeMode = ResizeMode.NoResize,
+            WindowStyle = WindowStyle.ToolWindow,
+            Background = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(29, 45, 64)),
+            Foreground = System.Windows.Media.Brushes.White
+        };
+        var panel = new StackPanel { Width = 280 };
+        panel.Children.Add(new TextBlock { Text = "Senha do cofre", Margin = new Thickness(0, 0, 0, 8) });
+        var password = new PasswordBox { MinHeight = 34, Padding = new Thickness(8, 6, 8, 6) };
+        panel.Children.Add(password);
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 12, 0, 0) };
+        var cancel = new Button { Content = "Cancelar", MinWidth = 76, Margin = new Thickness(0, 0, 6, 0), IsCancel = true };
+        var unlock = new Button { Content = "Desbloquear", MinWidth = 88, IsDefault = true };
+        buttons.Children.Add(cancel);
+        buttons.Children.Add(unlock);
+        panel.Children.Add(buttons);
+        dialog.Content = panel;
+        unlock.Click += (_, _) => dialog.DialogResult = true;
+        password.Loaded += (_, _) => password.Focus();
+        if (dialog.ShowDialog() != true) return;
+        if (!await _focus.UnlockEditingAsync(password.Password))
+        {
+            MessageBox.Show(this, "A senha não confere.", "Dock de foco", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+        await RefreshAsync();
+    }
 
     private async void OnResumeClick(object sender, RoutedEventArgs e) => await RunCommandAsync(() => _focus.ResumeAsync());
     private async void OnUndoClick(object sender, RoutedEventArgs e) => await RunCommandAsync(() => _focus.UndoLastCompletionAsync());
