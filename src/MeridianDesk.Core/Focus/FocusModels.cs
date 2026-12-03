@@ -8,6 +8,7 @@ public sealed class FocusDockState
     public string QueueJson { get; set; } = "[]";
     public string ReturnStackJson { get; set; } = "[]";
     public Guid? ActiveTaskId { get; set; }
+    public Guid? ActiveSegmentId { get; set; }
     public Guid? ResumeTaskId { get; set; }
     public bool IsRunning { get; set; }
     public DateTimeOffset? CheckpointUtc { get; set; }
@@ -21,6 +22,21 @@ public sealed class FocusTimeEntry
     public DateTimeOffset UpdatedAtUtc { get; set; }
 }
 
+/// <summary>A single focus interval. Stable segment IDs make private Google backup sync idempotent.</summary>
+public sealed class FocusTimeSegment
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid? TaskId { get; set; }
+    public Guid? OwnerAccountId { get; set; }
+    public string TaskTitle { get; set; } = string.Empty;
+    public DateTimeOffset StartedAtUtc { get; set; }
+    public DateTimeOffset? EndedAtUtc { get; set; }
+    public long ElapsedTicks { get; set; }
+    public bool IsAdjustment { get; set; }
+    public DateTimeOffset UpdatedAtUtc { get; set; }
+    public SyncState SyncState { get; set; } = SyncState.Pending;
+}
+
 public sealed record FocusQueuePin(Guid TaskId, DateTimeOffset PinnedAtUtc);
 
 public sealed record FocusDockItem(
@@ -31,8 +47,13 @@ public sealed record FocusDockItem(
     TimeSpan Elapsed,
     SyncState SyncState)
 {
+    public Guid? OwnerAccountId { get; init; }
+    public string OwnerLabel { get; init; } = "Local";
+    public string DisplayTitle => $"{Title} · {OwnerLabel}";
     public string ElapsedDisplay => $"{(int)Elapsed.TotalHours:00}:{Elapsed.Minutes:00}:{Elapsed.Seconds:00}";
 }
+
+public sealed record FocusOwnerChoice(Guid? OwnerAccountId, string Label);
 
 public sealed record FocusDockSnapshot(
     IReadOnlyList<FocusDockItem> Queue,
@@ -43,4 +64,8 @@ public sealed record FocusDockSnapshot(
     bool IsRunning,
     string? Error,
     Guid? UndoTaskId,
-    string? UndoTaskTitle);
+    string? UndoTaskTitle)
+{
+    public IReadOnlyList<FocusOwnerChoice> Owners { get; init; } = [];
+    public Guid? DefaultOwnerAccountId { get; init; }
+}

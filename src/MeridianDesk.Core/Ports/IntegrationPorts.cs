@@ -82,6 +82,12 @@ public interface IGoogleAuthPort
         AuthorizeInteractiveAsync(scopes, cancellationToken);
 
     Task<OAuthTokenResult> RefreshTokenAsync(string refreshToken, CancellationToken cancellationToken = default);
+
+    Task<OAuthTokenResult> RefreshTokenAsync(
+        string refreshToken,
+        GoogleOAuthClientCredentials? credentialOverride,
+        CancellationToken cancellationToken = default) =>
+        RefreshTokenAsync(refreshToken, cancellationToken);
 }
 
 public interface IGoogleSyncPort

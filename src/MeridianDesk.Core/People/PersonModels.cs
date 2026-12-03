@@ -1,5 +1,7 @@
 namespace MeridianDesk.Core.People;
 
+using MeridianDesk.Core.Contexts;
+
 public enum ContactSourceKind
 {
     Local = 0,
@@ -21,9 +23,10 @@ public enum ImportDecisionKind
     KeepSeparate = 1
 }
 
-public sealed class Person
+public sealed class Person : IOwnedRecord
 {
     public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid? OwnerAccountId { get; set; }
     public string FullName { get; set; } = string.Empty;
     public string? Nickname { get; set; }
     public int? BirthdayMonth { get; set; }
@@ -95,9 +98,10 @@ public sealed class PersonProvenance
     public DateTimeOffset LastSyncedAtUtc { get; set; }
 }
 
-public sealed class ImportDecision
+public sealed class ImportDecision : IOwnedRecord
 {
     public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid? OwnerAccountId { get; set; }
     public ContactSourceKind SourceKind { get; set; }
     public string ExternalAccountId { get; set; } = string.Empty;
     public string ExternalKey { get; set; } = string.Empty;
