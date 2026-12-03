@@ -13,6 +13,7 @@ public sealed class TrayAndNotificationService : INotificationChannel, IDisposab
     private readonly ToolStripMenuItem _allDesktopsItem;
     private readonly Icon? _customIcon;
     private AlertItem? _lastClickedAlert;
+    public Func<double>? DockReservedHeight { get; set; }
     public event EventHandler? OpenRequested;
     public event EventHandler? OpenDockRequested;
     public event EventHandler? CloseDockRequested;
@@ -60,9 +61,10 @@ public sealed class TrayAndNotificationService : INotificationChannel, IDisposab
         };
     }
 
-    public void SetDockAvailability(bool canOpenDock, bool dockOpen, bool allDesktops)
+    public void SetDockAvailability(bool canOpenDock, bool dockOpen, bool allDesktops, bool dockHidden = false)
     {
-        _openDockItem.Enabled = canOpenDock && !dockOpen;
+        _openDockItem.Enabled = canOpenDock || dockOpen;
+        _openDockItem.Text = dockOpen ? dockHidden ? "Mostrar dock" : "Ocultar dock" : "Abrir dock";
         _closeDockItem.Enabled = dockOpen;
         _allDesktopsItem.Enabled = canOpenDock || dockOpen;
         _allDesktopsItem.Checked = allDesktops;
@@ -120,7 +122,7 @@ public sealed class TrayAndNotificationService : INotificationChannel, IDisposab
             var banner = new FloatingBannerWindow(alert, genericMode, clicked =>
             {
                 NotificationClicked?.Invoke(this, clicked);
-            });
+            }, DockReservedHeight?.Invoke() ?? 0);
             banner.Show();
         });
         return Task.CompletedTask;

@@ -18,6 +18,7 @@ public sealed class FocusDockService(IVaultSession vault, TimeProvider clock) : 
     private string? _lastError;
 
     public event EventHandler? Changed;
+    public event EventHandler? TasksChanged;
     public bool IsAuthorized => _authorized && vault.IsVaultOpened && vault.Paths.DatabasePath == _vaultPath;
 
     public async Task ActivateAsync()
@@ -72,6 +73,7 @@ public sealed class FocusDockService(IVaultSession vault, TimeProvider clock) : 
         _vaultPath = null;
         _runningSince = null;
         _checkpointCancellation?.Cancel();
+        _checkpointCancellation?.Dispose();
         _checkpointCancellation = null;
     }
 
@@ -101,7 +103,7 @@ public sealed class FocusDockService(IVaultSession vault, TimeProvider clock) : 
             resumeTitle, state.IsRunning, _lastError);
     }, notify: false);
 
-    public Task<Guid> CreateTaskAsync(string title) => RunAsync(async db =>
+    public Task<Guid> CreateTaskAsync(string title) => RunTaskMutationAsync(async db =>
     {
         title = title.Trim();
         if (title.Length == 0) throw new ArgumentException("Informe o título da tarefa.", nameof(title));
@@ -219,7 +221,7 @@ public sealed class FocusDockService(IVaultSession vault, TimeProvider clock) : 
         return true;
     });
 
-    public Task<DateOnly?> CompleteAsync(Guid taskId) => RunAsync(async db =>
+    public Task<DateOnly?> CompleteAsync(Guid taskId) => RunTaskMutationAsync(async db =>
     {
         var state = await GetStateAsync(db);
         var queue = ParseQueue(state.QueueJson);
@@ -248,7 +250,7 @@ public sealed class FocusDockService(IVaultSession vault, TimeProvider clock) : 
         return next;
     });
 
-    public Task EditAsync(Guid taskId, string title, string? notes) => RunAsync(async db =>
+    public Task EditAsync(Guid taskId, string title, string? notes) => RunTaskMutationAsync(async db =>
     {
         title = title.Trim();
         if (title.Length == 0) throw new ArgumentException("Informe o título da tarefa.", nameof(title));
@@ -328,6 +330,13 @@ public sealed class FocusDockService(IVaultSession vault, TimeProvider clock) : 
         }
     }
 
+    private async Task<T> RunTaskMutationAsync<T>(Func<MeridianDeskDbContext, Task<T>> operation)
+    {
+        var result = await RunAsync(operation);
+        TasksChanged?.Invoke(this, EventArgs.Empty);
+        return result;
+    }
+
     private async Task<bool> ReconcileAsync(MeridianDeskDbContext db, FocusDockState state, List<FocusQueuePin> queue)
     {
         var tasks = await db.TodoTasks.AsNoTracking().ToDictionaryAsync(t => t.Id);
@@ -383,7 +392,8 @@ public sealed class FocusDockService(IVaultSession vault, TimeProvider clock) : 
 
     private static async Task<FocusTimeEntry> GetTimeEntryAsync(MeridianDeskDbContext db, TodoTask task)
     {
-        var entry = await db.FocusTimeEntries.FirstOrDefaultAsync(x => x.TaskId == task.Id);
+        var entry = db.FocusTimeEntries.Local.FirstOrDefault(x => x.TaskId == task.Id)
+            ?? await db.FocusTimeEntries.FirstOrDefaultAsync(x => x.TaskId == task.Id);
         if (entry is not null) return entry;
         entry = new FocusTimeEntry { TaskId = task.Id, TaskTitle = task.Title };
         db.FocusTimeEntries.Add(entry);

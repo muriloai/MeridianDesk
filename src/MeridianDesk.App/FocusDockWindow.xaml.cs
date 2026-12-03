@@ -187,8 +187,8 @@ public partial class FocusDockWindow : Window
         var screen = System.Windows.Forms.Screen.FromHandle(new WindowInteropHelper(this).Handle);
         var transform = PresentationSource.FromVisual(this)?.CompositionTarget?.TransformFromDevice
             ?? System.Windows.Media.Matrix.Identity;
-        var topLeft = transform.Transform(new Point(screen.WorkingArea.Left, screen.WorkingArea.Top));
-        var bottomRight = transform.Transform(new Point(screen.WorkingArea.Right, screen.WorkingArea.Bottom));
+        var topLeft = transform.Transform(new System.Windows.Point(screen.WorkingArea.Left, screen.WorkingArea.Top));
+        var bottomRight = transform.Transform(new System.Windows.Point(screen.WorkingArea.Right, screen.WorkingArea.Bottom));
         Left = Math.Max(topLeft.X + 8, bottomRight.X - Width - 20);
         Top = Math.Max(topLeft.Y + 8, bottomRight.Y - Height - 20);
     }

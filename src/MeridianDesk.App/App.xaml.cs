@@ -6,6 +6,7 @@ using MeridianDesk.Core.Ports;
 using MeridianDesk.Core.Vault;
 using MeridianDesk.Infrastructure.Alerts;
 using MeridianDesk.Infrastructure.Finance;
+using MeridianDesk.Infrastructure.Focus;
 using MeridianDesk.Infrastructure.Google;
 using MeridianDesk.Infrastructure.Notes;
 using MeridianDesk.Infrastructure.People;
@@ -28,7 +29,12 @@ public partial class App : System.Windows.Application
     private FocusDockWindow? _dockWindow;
     private IVaultSession? _vaultSession;
     private MainViewModel? _viewModel;
+    private FocusDockService? _focusService;
     private bool _isExiting;
+    private bool _openingDock;
+    private bool _closingDock;
+    private bool _dockRequiresUnlock;
+    private bool _wasUiLocked = true;
 
     protected override async void OnStartup(StartupEventArgs e)
     {
@@ -36,6 +42,7 @@ public partial class App : System.Windows.Application
         SqlCipherInitializer.EnsureInitialized();
 
         _tray = new TrayAndNotificationService();
+        _tray.DockReservedHeight = () => _dockWindow?.IsVisible == true ? _dockWindow.Height + 8 : 0;
 
         var builder = Host.CreateApplicationBuilder(e.Args);
         builder.Services.AddSingleton(TimeProvider.System);
@@ -56,6 +63,7 @@ public partial class App : System.Windows.Application
         builder.Services.AddSingleton<FinanceService>();
         builder.Services.AddSingleton<SubscriptionService>();
         builder.Services.AddSingleton<NotesService>();
+        builder.Services.AddSingleton<FocusDockService>();
         builder.Services.AddSingleton<GoogleSyncOrchestrator>();
         builder.Services.AddSingleton<MainViewModel>();
         builder.Services.AddSingleton<VaultBackgroundWorker>();
@@ -72,6 +80,8 @@ public partial class App : System.Windows.Application
 
         var vm = _host.Services.GetRequiredService<MainViewModel>();
         _viewModel = vm;
+        _focusService = _host.Services.GetRequiredService<FocusDockService>();
+        _focusService.TasksChanged += OnFocusTasksChanged;
         _vaultSession = _host.Services.GetRequiredService<IVaultSession>();
         _vaultSession.StateChanged += OnVaultStateChanged;
         vm.SettingsSaved += OnSettingsSaved;
@@ -81,11 +91,12 @@ public partial class App : System.Windows.Application
         _mainWindow = new MainWindow(vm, () => _isExiting, finService, () => _tray?.NotifyMinimizedToTray(), OpenDock);
         _idleMonitor = new IdleLockMonitor(
             () => Dispatcher.Invoke(() => vm.Lock()),
-            () => worker.TriggerImmediateRun());
+            () => worker.TriggerImmediateRun(),
+            () => _focusService?.IsAuthorized == true ? _focusService.SuspendAsync() : Task.CompletedTask);
 
         _tray.OpenRequested += (_, _) => Dispatcher.Invoke(ShowMainWindow);
-        _tray.OpenDockRequested += (_, _) => Dispatcher.Invoke(OpenDock);
-        _tray.CloseDockRequested += (_, _) => Dispatcher.Invoke(CloseDock);
+        _tray.OpenDockRequested += (_, _) => Dispatcher.Invoke(ToggleDockVisibility);
+        _tray.CloseDockRequested += async (_, _) => await Dispatcher.InvokeAsync(RequestCloseDockAsync);
         _tray.DockScopeRequested += (_, all) => Dispatcher.Invoke(() => ChangeDockScope(all));
         _tray.LockRequested += (_, _) => Dispatcher.Invoke(() => vm.Lock());
         _tray.ExitRequested += async (_, _) => await ShutdownApplicationAsync();
@@ -106,11 +117,28 @@ public partial class App : System.Windows.Application
         }
     }
 
-    private void OnVaultStateChanged(object? sender, EventArgs e) =>
-        Dispatcher.BeginInvoke(UpdateDockAvailability);
+    private void OnVaultStateChanged(object? sender, EventArgs e) => Dispatcher.BeginInvoke(new Action(() =>
+    {
+        if (_vaultSession is not null)
+        {
+            if (_wasUiLocked && _vaultSession.IsVaultOpened && !_vaultSession.IsUiLocked)
+                _dockRequiresUnlock = false;
+            _wasUiLocked = _vaultSession.IsUiLocked;
+        }
+        UpdateDockAvailability();
+    }));
 
     private void OnSettingsSaved(object? sender, EventArgs e) =>
         Dispatcher.BeginInvoke(UpdateDockAvailability);
+
+    private void OnFocusTasksChanged(object? sender, EventArgs e) => Dispatcher.BeginInvoke(new Action(async () =>
+    {
+        if (_viewModel is { IsLocked: false })
+        {
+            try { await _viewModel.LoadScheduleAsync(); }
+            catch { /* The dock remains the source of the operation result. */ }
+        }
+    }));
 
     private bool ReadAllDesktopsSetting()
     {
@@ -123,21 +151,24 @@ public partial class App : System.Windows.Application
     {
         if (_vaultSession?.IsVaultOpened != true)
         {
-            CloseDock();
+            _focusService?.Revoke();
+            CloseDockNow();
             _tray?.SetDockAvailability(false, false, true);
             return;
         }
 
         var allDesktops = ReadAllDesktopsSetting();
         _dockWindow?.SetAllDesktops(allDesktops);
-        _tray?.SetDockAvailability(!_vaultSession.IsUiLocked, _dockWindow is not null, allDesktops);
+        _tray?.SetDockAvailability(!_vaultSession.IsUiLocked, _dockWindow is not null, allDesktops, _dockWindow?.IsDockHidden == true);
     }
 
-    private void OpenDock()
+    private async void OpenDock()
     {
+        if (_openingDock) return;
         if (_dockWindow is not null)
         {
-            _dockWindow.Activate();
+            _dockWindow.SetHidden(false, false);
+            UpdateDockAvailability();
             return;
         }
         if (_vaultSession?.IsVaultOpened != true || _vaultSession.IsUiLocked)
@@ -145,9 +176,21 @@ public partial class App : System.Windows.Application
             ShowMainWindow();
             return;
         }
+        if (_dockRequiresUnlock)
+        {
+            _viewModel?.Lock();
+            ShowMainWindow();
+            return;
+        }
 
-        var dock = new FocusDockWindow(ReadAllDesktopsSetting());
-        dock.CloseRequested += (_, _) => CloseDock();
+        _openingDock = true;
+        try { await _focusService!.ActivateAsync(); }
+        catch (Exception ex) { MessageBox.Show(ex.Message, "Dock de foco", MessageBoxButton.OK, MessageBoxImage.Warning); return; }
+        finally { _openingDock = false; }
+
+        var dock = new FocusDockWindow(ReadAllDesktopsSetting(), _focusService);
+        dock.CloseRequested += async (_, _) => await RequestCloseDockAsync();
+        dock.HideRequested += async (_, _) => await HideDockAsync();
         dock.Closed += (_, _) =>
         {
             if (ReferenceEquals(_dockWindow, dock)) _dockWindow = null;
@@ -158,7 +201,53 @@ public partial class App : System.Windows.Application
         UpdateDockAvailability();
     }
 
-    private void CloseDock()
+    private void ToggleDockVisibility()
+    {
+        if (_dockWindow is null || _dockWindow.IsDockHidden) OpenDock();
+        else _ = HideDockAsync();
+    }
+
+    private async Task HideDockAsync()
+    {
+        if (_dockWindow is null || _focusService?.IsAuthorized != true) return;
+        try
+        {
+            var snapshot = await _focusService.ReadAsync();
+            _dockWindow.SetHidden(true, snapshot.IsRunning);
+            UpdateDockAvailability();
+        }
+        catch (Exception ex) { MessageBox.Show(ex.Message, "Dock de foco", MessageBoxButton.OK, MessageBoxImage.Warning); }
+    }
+
+    private async Task<bool> RequestCloseDockAsync()
+    {
+        if (_dockWindow is null) return true;
+        if (_closingDock) return false;
+        _closingDock = true;
+        try
+        {
+            if (_focusService?.IsAuthorized == true)
+            {
+                var snapshot = await _focusService.ReadAsync();
+                if (snapshot.IsRunning && MessageBox.Show(
+                        "O cronômetro está contando. Pausar, salvar e fechar o dock?",
+                        "Fechar dock de foco", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
+                    return false;
+                await _focusService.CloseAsync();
+            }
+            _dockRequiresUnlock = true;
+            CloseDockNow();
+            return true;
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(ex.Message, "Não foi possível salvar o tempo", MessageBoxButton.OK, MessageBoxImage.Error);
+            return false;
+        }
+        finally { _closingDock = false; }
+    }
+
+    private void CloseDockNow()
     {
         var dock = _dockWindow;
         if (dock is null) return;
@@ -200,11 +289,13 @@ public partial class App : System.Windows.Application
 
     private async Task ShutdownApplicationAsync()
     {
+        if (!await RequestCloseDockAsync()) return;
         _isExiting = true;
         _idleMonitor?.Dispose();
-        CloseDock();
+        CloseDockNow();
         if (_vaultSession is not null) _vaultSession.StateChanged -= OnVaultStateChanged;
         if (_viewModel is not null) _viewModel.SettingsSaved -= OnSettingsSaved;
+        if (_focusService is not null) _focusService.TasksChanged -= OnFocusTasksChanged;
 
         if (_host is not null)
         {
