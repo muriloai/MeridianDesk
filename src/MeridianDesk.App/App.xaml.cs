@@ -90,7 +90,7 @@ public partial class App : System.Windows.Application
 
         _mainWindow = new MainWindow(vm, () => _isExiting, finService, () => _tray?.NotifyMinimizedToTray(), OpenDock);
         _idleMonitor = new IdleLockMonitor(
-            () => Dispatcher.Invoke(() => vm.Lock()),
+            () => Dispatcher.Invoke(() => { _focusService?.LockEditing(); vm.Lock(); }),
             () => worker.TriggerImmediateRun(),
             () => _focusService?.IsAuthorized == true ? _focusService.SuspendAsync() : Task.CompletedTask);
 

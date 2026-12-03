@@ -69,6 +69,7 @@
                         <TextBlock x:Name="TimerText" Text="00:00:00" Foreground="{StaticResource TextSecondary}" FontSize="11" />
                     </StackPanel>
                     <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                        <Button x:Name="DockLockButton" Content="🔓" Click="OnLockClick" ToolTip="Bloquear ou liberar edições do Dock" />
                         <Button x:Name="PlayPauseButton" Content="Iniciar" Click="OnPlayPauseClick" Style="{StaticResource AccentButton}" ToolTip="Iniciar ou pausar o cronômetro" />
                         <Button x:Name="ExpandButton" Content="Fila" Click="OnExpandClick" ToolTip="Abrir fila" />
                         <Button Content="−" Click="OnHideClick" ToolTip="Ocultar dock" />
@@ -94,21 +95,24 @@
 
                         <Border x:Name="UndoBanner" Visibility="Collapsed" Background="#3D3428" CornerRadius="10" Padding="8" Margin="0,0,0,10">
                             <DockPanel>
-                                <Button DockPanel.Dock="Right" Content="Desfazer" Click="OnUndoClick" />
+                            <Button x:Name="UndoButton" DockPanel.Dock="Right" Content="Desfazer" Click="OnUndoClick" />
                                 <TextBlock x:Name="UndoText" Foreground="White" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
                             </DockPanel>
                         </Border>
 
                         <TextBlock Text="CRIAR TAREFA" Foreground="{StaticResource TextSecondary}" FontSize="10" FontWeight="Bold" />
                         <DockPanel>
-                            <Button DockPanel.Dock="Right" Content="Adicionar" Click="OnCreateClick" Style="{StaticResource AccentButton}" />
+                            <Button x:Name="CreateButton" DockPanel.Dock="Right" Content="Adicionar" Click="OnCreateClick" Style="{StaticResource AccentButton}" />
                             <TextBox x:Name="NewTitleBox" KeyDown="OnNewTitleKeyDown" ToolTip="Nova tarefa sem prazo" />
                         </DockPanel>
+                        <TextBlock Text="DESTINO DA NOVA TAREFA" Foreground="{StaticResource TextSecondary}" FontSize="10" FontWeight="Bold" />
+                        <ComboBox x:Name="OwnerBox" DisplayMemberPath="Label" SelectedValuePath="OwnerAccountId"
+                                  IsTextSearchEnabled="True" ToolTip="Conta que será dona da tarefa" />
 
                         <TextBlock Text="FIXAR TAREFA EXISTENTE" Foreground="{StaticResource TextSecondary}" FontSize="10" FontWeight="Bold" Margin="0,8,0,0" />
                         <DockPanel>
-                            <Button DockPanel.Dock="Right" Content="Fixar" Click="OnPinClick" />
-                            <ComboBox x:Name="AvailableBox" DisplayMemberPath="Title" SelectedValuePath="Id"
+                            <Button x:Name="PinButton" DockPanel.Dock="Right" Content="Fixar" Click="OnPinClick" />
+                            <ComboBox x:Name="AvailableBox" DisplayMemberPath="DisplayTitle" SelectedValuePath="Id"
                                       IsTextSearchEnabled="True" MaxDropDownHeight="220" ToolTip="Escolha uma tarefa da agenda">
                                 <ComboBox.ItemContainerStyle>
                                     <Style TargetType="ComboBoxItem">
@@ -126,7 +130,7 @@
                                                         <Border Background="#172538" BorderBrush="#40566D" BorderThickness="1" Padding="8,4">
                                                             <DockPanel>
                                                                 <TextBlock DockPanel.Dock="Right" Text="⌄" Foreground="#AFC1D3" Margin="8,0,0,0" />
-                                                                <TextBlock Text="{Binding SelectedItem.Title, RelativeSource={RelativeSource AncestorType={x:Type ComboBox}}, TargetNullValue=Selecionar tarefa, FallbackValue=Selecionar tarefa}"
+                                                                <TextBlock Text="{Binding SelectedItem.DisplayTitle, RelativeSource={RelativeSource AncestorType={x:Type ComboBox}}, TargetNullValue=Selecionar tarefa, FallbackValue=Selecionar tarefa}"
                                                                            Foreground="White" TextTrimming="CharacterEllipsis" />
                                                             </DockPanel>
                                                         </Border>
@@ -156,16 +160,17 @@
                                         <Border Background="#263A50" CornerRadius="9" Padding="6" Margin="0,0,0,5">
                                             <DockPanel LastChildFill="True">
                                                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-                                                    <Button Content="↑" Tag="{Binding Id}" Click="OnUpClick" ToolTip="Subir na fila" />
-                                                    <Button Content="↓" Tag="{Binding Id}" Click="OnDownClick" ToolTip="Descer na fila" />
+                                                    <Button Content="↑" Tag="{Binding Id}" Click="OnUpClick" ToolTip="Subir na fila" IsEnabled="{Binding EditingUnlocked, RelativeSource={RelativeSource AncestorType=Window}}" />
+                                                    <Button Content="↓" Tag="{Binding Id}" Click="OnDownClick" ToolTip="Descer na fila" IsEnabled="{Binding EditingUnlocked, RelativeSource={RelativeSource AncestorType=Window}}" />
                                                     <Button Content="▶" Tag="{Binding Id}" Click="OnStartClick" ToolTip="Iniciar esta tarefa" />
-                                                    <Button Content="✓" Tag="{Binding Id}" Click="OnCompleteClick" ToolTip="Concluir" />
-                                                    <Button Content="×" Tag="{Binding Id}" Click="OnUnpinClick" ToolTip="Retirar do dock" />
+                                                    <Button Content="✓" Tag="{Binding Id}" Click="OnCompleteClick" ToolTip="Concluir" IsEnabled="{Binding EditingUnlocked, RelativeSource={RelativeSource AncestorType=Window}}" />
+                                                    <Button Content="×" Tag="{Binding Id}" Click="OnUnpinClick" ToolTip="Retirar do dock" IsEnabled="{Binding EditingUnlocked, RelativeSource={RelativeSource AncestorType=Window}}" />
                                                 </StackPanel>
                                                 <Button Tag="{Binding Id}" Click="OnSelectClick" HorizontalContentAlignment="Left"
                                                         Background="Transparent" BorderThickness="0" Padding="5,3">
                                                     <StackPanel>
                                                         <TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis" MaxWidth="125" />
+                                                        <TextBlock Text="{Binding OwnerLabel}" Foreground="#6DE3D0" FontSize="9" />
                                                         <TextBlock Text="{Binding ElapsedDisplay}" Foreground="#AFC1D3" FontSize="10" />
                                                     </StackPanel>
                                                 </Button>
