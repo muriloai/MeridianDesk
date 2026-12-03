@@ -1,5 +1,6 @@
 using MeridianDesk.Core.Alerts;
 using MeridianDesk.Core.Finance;
+using MeridianDesk.Core.Focus;
 using MeridianDesk.Core.Notes;
 using MeridianDesk.Core.People;
 using MeridianDesk.Core.Schedule;
@@ -29,6 +30,8 @@ public sealed class MeridianDeskDbContext(
         }
     }
     public DbSet<VaultSettings> Settings => Set<VaultSettings>();
+    public DbSet<FocusDockState> FocusDockStates => Set<FocusDockState>();
+    public DbSet<FocusTimeEntry> FocusTimeEntries => Set<FocusTimeEntry>();
 
     public DbSet<Person> People => Set<Person>();
     public DbSet<PersonPhone> PersonPhones => Set<PersonPhone>();
@@ -70,6 +73,9 @@ public sealed class MeridianDeskDbContext(
             e.HasKey(x => x.Id);
             e.Property(x => x.TimeZoneId).HasMaxLength(128);
         });
+
+        modelBuilder.Entity<FocusDockState>(e => e.HasKey(x => x.Id));
+        modelBuilder.Entity<FocusTimeEntry>(e => e.HasKey(x => x.TaskId));
 
         modelBuilder.Entity<Person>(e =>
         {
