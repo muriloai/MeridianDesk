@@ -1,0 +1,63 @@
+namespace MeridianDesk.Core.Sync;
+
+/// <summary>OAuth client configuration shared by the Google accounts of one person.</summary>
+public sealed class GoogleOAuthProfile
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public string Name { get; set; } = string.Empty;
+    public string EncryptedClientId { get; set; } = string.Empty;
+    public string? EncryptedClientSecret { get; set; }
+    public DateTimeOffset CreatedAtUtc { get; set; }
+    public DateTimeOffset UpdatedAtUtc { get; set; }
+}
+
+/// <summary>Local cursor for the encrypted Meridian-only appDataFolder copy.</summary>
+public sealed class PrivateVaultSyncState
+{
+    public Guid ConnectedAccountId { get; set; }
+    public string? RemoteFileId { get; set; }
+    public string? RemoteRevision { get; set; }
+    public DateTimeOffset? LastDownloadedAtUtc { get; set; }
+    public DateTimeOffset? LastUploadedAtUtc { get; set; }
+    public string? LastError { get; set; }
+}
+
+public enum TransferRecordKind { Contact = 0, Event = 1, Task = 2, Finance = 3, Subscription = 4, Note = 5 }
+public enum TransferOperationState { Deferred = 0, Validating = 1, ReadyToApply = 2, Conflict = 3, Completed = 4, Cancelled = 5, Failed = 6 }
+
+/// <summary>
+/// Durable owner-change journal. SnapshotJson is the exact local state to restore on cancellation;
+/// remote side effects are advanced one idempotent step at a time.
+/// </summary>
+public sealed class RecordTransferOperation
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public TransferRecordKind RecordKind { get; set; }
+    public Guid RecordId { get; set; }
+    public Guid? SourceAccountId { get; set; }
+    public Guid? DestinationAccountId { get; set; }
+    public TransferOperationState State { get; set; } = TransferOperationState.Deferred;
+    public Guid IdempotencyKey { get; set; } = Guid.NewGuid();
+    public string SnapshotJson { get; set; } = "{}";
+    public string? SourceRemoteVersion { get; set; }
+    public string? DestinationRemoteVersion { get; set; }
+    public string? LastError { get; set; }
+    public DateTimeOffset CreatedAtUtc { get; set; }
+    public DateTimeOffset UpdatedAtUtc { get; set; }
+    public DateTimeOffset? CompletedAtUtc { get; set; }
+}
+
+public enum ChangeHistoryKind { Created = 0, Updated = 1, Deleted = 2, ConflictDiscarded = 3, Transfer = 4 }
+
+/// <summary>One-month recovery history for Meridian record changes.</summary>
+public sealed class ChangeHistoryEntry
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid? OwnerAccountId { get; set; }
+    public TransferRecordKind RecordKind { get; set; }
+    public Guid RecordId { get; set; }
+    public ChangeHistoryKind ChangeKind { get; set; }
+    public string SnapshotJson { get; set; } = "{}";
+    public DateTimeOffset OccurredAtUtc { get; set; }
+    public DateTimeOffset ExpiresAtUtc { get; set; }
+}

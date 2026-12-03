@@ -1,7 +1,9 @@
 using MeridianDesk.Core.Alerts;
 using MeridianDesk.Core.Common;
+using MeridianDesk.Core.Contexts;
 using MeridianDesk.Core.Ports;
 using MeridianDesk.Core.Settings;
+using MeridianDesk.Infrastructure.Contexts;
 using MeridianDesk.Infrastructure.Vault;
 using Microsoft.EntityFrameworkCore;
 
@@ -10,8 +12,10 @@ namespace MeridianDesk.Infrastructure.Alerts;
 public sealed class AlertEngineService(
     IVaultSession vaultSession,
     TimeProvider timeProvider,
-    INotificationChannel? notificationChannel = null)
+    INotificationChannel? notificationChannel = null,
+    IContextService? contexts = null)
 {
+    private OwnerContext Scope => contexts?.CurrentContext ?? OwnerContext.Local;
     public async Task<IReadOnlyList<AlertItem>> ReconcileAndDeliverAsync(
         bool deliverExternal = true,
         CancellationToken cancellationToken = default)
@@ -23,11 +27,11 @@ public sealed class AlertEngineService(
         var localNow = TimeZoneInfo.ConvertTime(nowUtc, tz);
         var today = DateOnly.FromDateTime(localNow.DateTime);
 
-        var existingAlerts = await db.AlertItems.ToDictionaryAsync(a => a.StableKey, cancellationToken);
+        var existingAlerts = await db.AlertItems.InContext(Scope).ToDictionaryAsync(a => a.StableKey, cancellationToken);
         var newAlertsToDeliver = new List<AlertItem>();
 
         // 1. Birthdays (check yesterday, today, and lead window across year boundaries)
-        var people = await db.People.AsNoTracking().ToListAsync(cancellationToken);
+        var people = await db.People.InContext(Scope).AsNoTracking().ToListAsync(cancellationToken);
         foreach (var person in people)
         {
             if (person.MuteBirthdays)
@@ -78,12 +82,12 @@ public sealed class AlertEngineService(
                         : $"Aniversário em {bdayDate:dd/MM}";
 
                 UpsertAlert(db, existingAlerts, newAlertsToDeliver, key, AlertSourceKind.Birthday,
-                    person.Id, null, $"Aniversário: {person.FullName}", subtitle, bdayDate, null, nowUtc);
+                    person.Id, null, $"Aniversário: {person.FullName}", subtitle, bdayDate, null, nowUtc, person.OwnerAccountId);
             }
         }
 
         // 2. Schedule events
-        var events = await db.ScheduleEvents.AsNoTracking().ToListAsync(cancellationToken);
+        var events = await db.ScheduleEvents.InContext(Scope).AsNoTracking().ToListAsync(cancellationToken);
         foreach (var ev in events)
         {
             var evDate = ev.IsAllDay && ev.AllDayStartDate.HasValue
@@ -103,12 +107,12 @@ public sealed class AlertEngineService(
                 UpsertAlert(db, existingAlerts, newAlertsToDeliver, key, AlertSourceKind.Event,
                     ev.Id, ev.CalendarSourceId, ev.Title,
                     ev.IsAllDay ? "Dia inteiro" : TimeZoneInfo.ConvertTime(ev.StartAtUtc, tz).ToString("dd/MM HH:mm"),
-                    evDate, triggerAt, nowUtc);
+                    evDate, triggerAt, nowUtc, ev.OwnerAccountId);
             }
         }
 
         // 3. Tasks
-        var tasks = await db.TodoTasks.AsNoTracking().ToListAsync(cancellationToken);
+        var tasks = await db.TodoTasks.InContext(Scope).AsNoTracking().ToListAsync(cancellationToken);
         foreach (var task in tasks)
         {
             if (!task.DueDate.HasValue)
@@ -127,12 +131,12 @@ public sealed class AlertEngineService(
             {
                 UpsertAlert(db, existingAlerts, newAlertsToDeliver, key, AlertSourceKind.Task,
                     task.Id, task.TaskListSourceId, task.Title,
-                    $"Vencimento em {task.DueDate.Value:dd/MM}", task.DueDate.Value, null, nowUtc);
+                    $"Vencimento em {task.DueDate.Value:dd/MM}", task.DueDate.Value, null, nowUtc, task.OwnerAccountId);
             }
         }
 
         // 4. Financial obligations
-        var obligations = await db.FinancialObligations.AsNoTracking().ToListAsync(cancellationToken);
+        var obligations = await db.FinancialObligations.InContext(Scope).AsNoTracking().ToListAsync(cancellationToken);
         foreach (var ob in obligations)
         {
             var key = $"finance:{ob.Id:N}";
@@ -147,12 +151,12 @@ public sealed class AlertEngineService(
                 UpsertAlert(db, existingAlerts, newAlertsToDeliver, key, AlertSourceKind.FinanceObligation,
                     ob.Id, ob.PaymentAccountId, ob.Description,
                     $"{DomainPrimitives.FormatBrl(ob.RemainingCents)} vence em {ob.DueDate:dd/MM}",
-                    ob.DueDate, null, nowUtc);
+                    ob.DueDate, null, nowUtc, ob.OwnerAccountId);
             }
         }
 
         // 5. Subscriptions
-        var subs = await db.Subscriptions.AsNoTracking().Where(s => s.IsActive).ToListAsync(cancellationToken);
+        var subs = await db.Subscriptions.InContext(Scope).AsNoTracking().Where(s => s.IsActive).ToListAsync(cancellationToken);
         foreach (var sub in subs)
         {
             var lead = Math.Max(settings.SubscriptionLeadDays, sub.LeadDays);
@@ -162,7 +166,7 @@ public sealed class AlertEngineService(
                 UpsertAlert(db, existingAlerts, newAlertsToDeliver, key, AlertSourceKind.Subscription,
                     sub.Id, null, $"Assinatura: {sub.ServiceName}",
                     $"Renovacao em {sub.NextRenewalDate:dd/MM} ({sub.PaidBy})",
-                    sub.NextRenewalDate, null, nowUtc);
+                    sub.NextRenewalDate, null, nowUtc, sub.OwnerAccountId);
             }
         }
 
@@ -208,7 +212,7 @@ public sealed class AlertEngineService(
             await db.SaveChangesAsync(cancellationToken);
         }
 
-        return await db.AlertItems
+        return await db.AlertItems.InContext(Scope)
             .AsNoTracking()
             .Where(a => a.Status == AlertStatus.Active)
             .OrderBy(a => a.OccurrenceDate)
@@ -219,7 +223,7 @@ public sealed class AlertEngineService(
     {
         var now = timeProvider.GetUtcNow();
         using var db = vaultSession.CreateDbContext();
-        var alert = await db.AlertItems.FirstOrDefaultAsync(a => a.Id == alertId, cancellationToken);
+        var alert = await db.AlertItems.InContext(Scope).FirstOrDefaultAsync(a => a.Id == alertId, cancellationToken);
         if (alert is null) return;
 
         alert.Status = AlertStatus.DismissedForOccurrence;
@@ -242,7 +246,7 @@ public sealed class AlertEngineService(
         var settings = await db.Settings.FirstOrDefaultAsync(cancellationToken) ?? new VaultSettings();
         var today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(now, settings.ResolveTimeZone()).DateTime);
 
-        var alert = await db.AlertItems.FirstOrDefaultAsync(a => a.Id == alertId, cancellationToken);
+        var alert = await db.AlertItems.InContext(Scope).FirstOrDefaultAsync(a => a.Id == alertId, cancellationToken);
         if (alert is null) return Result.Fail("Alerta não encontrado.");
         if (alert.Status == AlertStatus.Active)
         {
@@ -277,7 +281,7 @@ public sealed class AlertEngineService(
 
         var now = timeProvider.GetUtcNow();
         using var db = vaultSession.CreateDbContext();
-        var alert = await db.AlertItems.FirstOrDefaultAsync(a => a.Id == alertId, cancellationToken);
+        var alert = await db.AlertItems.InContext(Scope).FirstOrDefaultAsync(a => a.Id == alertId, cancellationToken);
         if (alert is null) return Result.Fail("Alerta não encontrado.");
 
         alert.Status = AlertStatus.Removed;
@@ -299,7 +303,7 @@ public sealed class AlertEngineService(
     {
         var now = timeProvider.GetUtcNow();
         using var db = vaultSession.CreateDbContext();
-        var person = await db.People.FirstOrDefaultAsync(p => p.Id == personId, cancellationToken);
+        var person = await db.People.InContext(Scope).FirstOrDefaultAsync(p => p.Id == personId, cancellationToken);
         if (person is null) return;
 
         person.MuteBirthdays = mute;
@@ -307,7 +311,7 @@ public sealed class AlertEngineService(
 
         if (mute)
         {
-            var activeBirthdayAlerts = await db.AlertItems
+            var activeBirthdayAlerts = await db.AlertItems.InContext(Scope)
                 .Where(a => a.SourceKind == AlertSourceKind.Birthday && a.SourceEntityId == personId && a.Status == AlertStatus.Active)
                 .ToListAsync(cancellationToken);
 
@@ -356,7 +360,8 @@ public sealed class AlertEngineService(
         string subtitle,
         DateOnly occurrenceDate,
         DateTimeOffset? triggerAtUtc,
-        DateTimeOffset nowUtc)
+        DateTimeOffset nowUtc,
+        Guid? ownerAccountId = null)
     {
         if (existing.TryGetValue(stableKey, out var current))
         {
@@ -366,6 +371,7 @@ public sealed class AlertEngineService(
                 current.Subtitle = subtitle;
                 current.OccurrenceDate = occurrenceDate;
                 current.TriggerAtUtc = triggerAtUtc;
+                current.OwnerAccountId = ownerAccountId;
                 current.UpdatedAtUtc = nowUtc;
                 if (!current.DeliveredWindows || !current.DeliveredBanner)
                 {
@@ -380,6 +386,7 @@ public sealed class AlertEngineService(
             StableKey = stableKey,
             SourceKind = sourceKind,
             SourceEntityId = sourceEntityId,
+            OwnerAccountId = ownerAccountId,
             SecondaryAccountId = secondaryAccountId,
             Title = title,
             Subtitle = subtitle,

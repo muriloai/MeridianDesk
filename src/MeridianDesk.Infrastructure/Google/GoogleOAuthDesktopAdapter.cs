@@ -90,9 +90,35 @@ public sealed class GoogleOAuthDesktopAdapter(
     public async Task<OAuthTokenResult> RefreshTokenAsync(string refreshToken, CancellationToken cancellationToken = default)
     {
         var (clientId, clientSecret) = await ResolveCredentialsAsync(cancellationToken);
+        return await RefreshTokenWithCredentialsAsync(refreshToken, clientId, clientSecret, cancellationToken);
+    }
+
+    public Task<OAuthTokenResult> RefreshTokenAsync(
+        string refreshToken,
+        GoogleOAuthClientCredentials? credentialOverride,
+        CancellationToken cancellationToken = default)
+    {
+        if (credentialOverride is not null && !string.IsNullOrWhiteSpace(credentialOverride.ClientId))
+        {
+            return RefreshTokenWithCredentialsAsync(
+                refreshToken,
+                credentialOverride.ClientId.Trim(),
+                string.IsNullOrWhiteSpace(credentialOverride.ClientSecret) ? null : credentialOverride.ClientSecret.Trim(),
+                cancellationToken);
+        }
+
+        return RefreshTokenAsync(refreshToken, cancellationToken);
+    }
+
+    private async Task<OAuthTokenResult> RefreshTokenWithCredentialsAsync(
+        string refreshToken,
+        string clientId,
+        string? clientSecret,
+        CancellationToken cancellationToken)
+    {
         if (string.IsNullOrWhiteSpace(clientId))
         {
-            throw new InvalidOperationException("Configure a credencial OAuth em Configurações > Contas Google (ou importe o arquivo JSON do Google Cloud).");
+            throw new InvalidOperationException("Configure o perfil OAuth desta conta Google antes de sincronizar.");
         }
 
         var form = new Dictionary<string, string>

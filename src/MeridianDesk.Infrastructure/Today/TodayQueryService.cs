@@ -1,5 +1,7 @@
 using MeridianDesk.Core.Alerts;
 using MeridianDesk.Core.Common;
+using MeridianDesk.Core.Contexts;
+using MeridianDesk.Infrastructure.Contexts;
 using MeridianDesk.Core.Settings;
 using MeridianDesk.Infrastructure.Vault;
 using Microsoft.EntityFrameworkCore;
@@ -40,8 +42,9 @@ public sealed record TodayDashboardSnapshot(
     IReadOnlyList<TodayAttentionItem> FocusedDayItems,
     IReadOnlyList<TodayAttentionItem> PeriodItems);
 
-public sealed class TodayQueryService(IVaultSession vaultSession, TimeProvider timeProvider)
+public sealed class TodayQueryService(IVaultSession vaultSession, TimeProvider timeProvider, IContextService? contexts = null)
 {
+    private OwnerContext Scope => contexts?.CurrentContext ?? OwnerContext.Local;
     public Task<TodayDashboardSnapshot> BuildSnapshotAsync(CancellationToken cancellationToken = default) =>
         BuildSnapshotAsync(null, cancellationToken);
 
@@ -76,7 +79,7 @@ public sealed class TodayQueryService(IVaultSession vaultSession, TimeProvider t
         if (targetDate < minNavDate) targetDate = minNavDate;
         if (targetDate > horizonEnd) targetDate = horizonEnd;
 
-        var activeAlerts = await db.AlertItems
+        var activeAlerts = await db.AlertItems.InContext(Scope)
             .AsNoTracking()
             .Where(a => a.Status == AlertStatus.Active)
             .ToListAsync(cancellationToken);
@@ -86,7 +89,7 @@ public sealed class TodayQueryService(IVaultSession vaultSession, TimeProvider t
             .ToDictionary(g => g.Key, g => g.First().Id);
 
         // Birthdays: yesterday up to horizon end
-        var people = await db.People.AsNoTracking().Where(p => !p.MuteBirthdays).ToListAsync(cancellationToken);
+        var people = await db.People.InContext(Scope).AsNoTracking().Where(p => !p.MuteBirthdays).ToListAsync(cancellationToken);
         var birthdays = new List<TodayBirthdayCard>();
         var yesterday = today.AddDays(-1);
         var tomorrow = today.AddDays(1);
@@ -139,7 +142,7 @@ public sealed class TodayQueryService(IVaultSession vaultSession, TimeProvider t
 
         var attentionItems = new List<TodayAttentionItem>();
 
-        var events = await db.ScheduleEvents.AsNoTracking().Where(e => !e.IsCancelled).ToListAsync(cancellationToken);
+        var events = await db.ScheduleEvents.InContext(Scope).AsNoTracking().Where(e => !e.IsCancelled).ToListAsync(cancellationToken);
         foreach (var ev in events)
         {
             var evDate = ev.IsAllDay && ev.AllDayStartDate.HasValue
@@ -158,7 +161,7 @@ public sealed class TodayQueryService(IVaultSession vaultSession, TimeProvider t
                 alertId == Guid.Empty ? null : alertId));
         }
 
-        var tasks = await db.TodoTasks.AsNoTracking().Where(t => !t.IsCompleted && t.DueDate != null).ToListAsync(cancellationToken);
+        var tasks = await db.TodoTasks.InContext(Scope).AsNoTracking().Where(t => !t.IsCompleted && t.DueDate != null).ToListAsync(cancellationToken);
         foreach (var t in tasks)
         {
             var d = t.DueDate!.Value;
@@ -173,7 +176,7 @@ public sealed class TodayQueryService(IVaultSession vaultSession, TimeProvider t
                 d, d <= today, d < today, alertId == Guid.Empty ? null : alertId));
         }
 
-        var obligations = await db.FinancialObligations.AsNoTracking().Where(o => !o.IsCancelled).ToListAsync(cancellationToken);
+        var obligations = await db.FinancialObligations.InContext(Scope).AsNoTracking().Where(o => !o.IsCancelled).ToListAsync(cancellationToken);
         foreach (var ob in obligations.Where(o => !o.IsSettled))
         {
             if (ob.DueDate > horizonEnd) continue;
@@ -185,7 +188,7 @@ public sealed class TodayQueryService(IVaultSession vaultSession, TimeProvider t
                 ob.DueDate, ob.DueDate <= today, ob.DueDate < today, alertId == Guid.Empty ? null : alertId));
         }
 
-        var subs = await db.Subscriptions.AsNoTracking().Where(s => s.IsActive).ToListAsync(cancellationToken);
+        var subs = await db.Subscriptions.InContext(Scope).AsNoTracking().Where(s => s.IsActive).ToListAsync(cancellationToken);
         foreach (var s in subs)
         {
             if (s.NextRenewalDate < today || s.NextRenewalDate > horizonEnd) continue;

@@ -1,17 +1,21 @@
 using MeridianDesk.Core.Notes;
+using MeridianDesk.Core.Contexts;
+using MeridianDesk.Infrastructure.Contexts;
 using MeridianDesk.Infrastructure.Vault;
 using Microsoft.EntityFrameworkCore;
 
 namespace MeridianDesk.Infrastructure.Notes;
 
-public sealed class NotesService(IVaultSession vaultSession, TimeProvider timeProvider)
+public sealed class NotesService(IVaultSession vaultSession, TimeProvider timeProvider, IContextService? contexts = null)
 {
+    private OwnerContext Scope => contexts?.CurrentContext ?? OwnerContext.Local;
     public async Task<NoteGroup> CreateGroupAsync(string name, CancellationToken cancellationToken = default)
     {
         using var db = vaultSession.CreateDbContext();
-        var maxOrder = await db.NoteGroups.Select(g => (int?)g.SortOrder).MaxAsync(cancellationToken) ?? -1;
+        var maxOrder = await db.NoteGroups.InContext(Scope).Select(g => (int?)g.SortOrder).MaxAsync(cancellationToken) ?? -1;
         var group = new NoteGroup
         {
+            OwnerAccountId = Scope.Kind == OwnerContextKind.All ? await (contexts?.GetCreationOwnerAsync(cancellationToken: cancellationToken) ?? Task.FromResult<Guid?>(null)) : Scope.AccountId,
             Name = name.Trim(),
             SortOrder = maxOrder + 1
         };
@@ -24,13 +28,15 @@ public sealed class NotesService(IVaultSession vaultSession, TimeProvider timePr
     {
         var now = timeProvider.GetUtcNow();
         using var db = vaultSession.CreateDbContext();
-        var maxOrder = await db.Notes
+        var ownerId = Scope.Kind == OwnerContextKind.All ? await (contexts?.GetCreationOwnerAsync(cancellationToken: cancellationToken) ?? Task.FromResult<Guid?>(null)) : Scope.AccountId;
+        var maxOrder = await db.Notes.InContext(Scope)
             .Where(n => n.GroupId == groupId)
             .Select(n => (int?)n.SortOrder)
             .MaxAsync(cancellationToken) ?? -1;
 
         var note = new NoteItem
         {
+            OwnerAccountId = ownerId,
             GroupId = groupId,
             Title = title.Trim(),
             Body = body,
@@ -46,7 +52,7 @@ public sealed class NotesService(IVaultSession vaultSession, TimeProvider timePr
     public async Task UpdateNoteAsync(Guid noteId, string title, string body, CancellationToken cancellationToken = default)
     {
         using var db = vaultSession.CreateDbContext();
-        var note = await db.Notes.FirstOrDefaultAsync(n => n.Id == noteId, cancellationToken);
+        var note = await db.Notes.InContext(Scope).FirstOrDefaultAsync(n => n.Id == noteId, cancellationToken);
         if (note is null) return;
 
         note.Title = title.Trim();
@@ -64,10 +70,10 @@ public sealed class NotesService(IVaultSession vaultSession, TimeProvider timePr
         using var db = vaultSession.CreateDbContext();
         using var tx = await db.Database.BeginTransactionAsync(cancellationToken);
 
-        var note = await db.Notes.FirstOrDefaultAsync(n => n.Id == noteId, cancellationToken);
+        var note = await db.Notes.InContext(Scope).FirstOrDefaultAsync(n => n.Id == noteId, cancellationToken);
         if (note is null) return;
 
-        var siblings = (await db.Notes
+        var siblings = (await db.Notes.InContext(Scope)
             .Where(n => n.GroupId == targetGroupId && n.Id != noteId)
             .OrderBy(n => n.SortOrder)
             .ToListAsync(cancellationToken))
@@ -92,7 +98,7 @@ public sealed class NotesService(IVaultSession vaultSession, TimeProvider timePr
     public async Task<IReadOnlyList<NoteItem>> SearchAsync(string? query, Guid? groupId = null, CancellationToken cancellationToken = default)
     {
         using var db = vaultSession.CreateDbContext();
-        var items = (await db.Notes
+        var items = (await db.Notes.InContext(Scope)
             .AsNoTracking()
             .Where(n => !groupId.HasValue || n.GroupId == groupId)
             .OrderBy(n => n.SortOrder)
@@ -115,7 +121,7 @@ public sealed class NotesService(IVaultSession vaultSession, TimeProvider timePr
     public async Task<Core.Common.Result> DeleteNoteAsync(Guid noteId, CancellationToken cancellationToken = default)
     {
         using var db = vaultSession.CreateDbContext();
-        var note = await db.Notes.FirstOrDefaultAsync(n => n.Id == noteId, cancellationToken);
+        var note = await db.Notes.InContext(Scope).FirstOrDefaultAsync(n => n.Id == noteId, cancellationToken);
         if (note is null)
         {
             return Core.Common.Result.Fail("Nota não encontrada.");
@@ -129,7 +135,7 @@ public sealed class NotesService(IVaultSession vaultSession, TimeProvider timePr
     public async Task<Core.Common.Result> DeleteGroupAsync(Guid groupId, CancellationToken cancellationToken = default)
     {
         using var db = vaultSession.CreateDbContext();
-        var group = await db.NoteGroups.FirstOrDefaultAsync(g => g.Id == groupId, cancellationToken);
+        var group = await db.NoteGroups.InContext(Scope).FirstOrDefaultAsync(g => g.Id == groupId, cancellationToken);
         if (group is null)
         {
             return Core.Common.Result.Fail("Grupo não encontrado.");

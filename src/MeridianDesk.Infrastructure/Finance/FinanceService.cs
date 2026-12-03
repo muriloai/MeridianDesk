@@ -3,6 +3,8 @@ using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using MeridianDesk.Core.Common;
+using MeridianDesk.Core.Contexts;
+using MeridianDesk.Infrastructure.Contexts;
 using MeridianDesk.Core.Finance;
 using MeridianDesk.Infrastructure.Vault;
 using Microsoft.EntityFrameworkCore;
@@ -39,8 +41,9 @@ public sealed record MonthlyProjectionReport(
     IReadOnlyList<AccountGroupSummary> GroupedByCollector,
     IReadOnlyList<DailyCashFlowPoint> DailyTimeline);
 
-public sealed class FinanceService(IVaultSession vaultSession, TimeProvider timeProvider)
+public sealed class FinanceService(IVaultSession vaultSession, TimeProvider timeProvider, IContextService? contexts = null)
 {
+    private OwnerContext Scope => contexts?.CurrentContext ?? OwnerContext.Local;
     public async Task<Purchase> CreatePurchaseAsync(
         string description,
         long totalAmountCents,
@@ -59,7 +62,7 @@ public sealed class FinanceService(IVaultSession vaultSession, TimeProvider time
         using var db = vaultSession.CreateDbContext();
         using var tx = await db.Database.BeginTransactionAsync(cancellationToken);
 
-        var account = await db.PaymentAccounts.FirstOrDefaultAsync(a => a.Id == paymentAccountId, cancellationToken)
+        var account = await db.PaymentAccounts.InContext(Scope).FirstOrDefaultAsync(a => a.Id == paymentAccountId, cancellationToken)
             ?? throw new InvalidOperationException("Conta ou meio de cobrança não encontrado.");
 
         account.LastUsedAtUtc = now;
@@ -67,6 +70,7 @@ public sealed class FinanceService(IVaultSession vaultSession, TimeProvider time
         var purchase = new Purchase
         {
             Description = description.Trim(),
+            OwnerAccountId = account.OwnerAccountId,
             VendorName = string.IsNullOrWhiteSpace(vendorName) ? null : vendorName.Trim(),
             PaymentAccountId = paymentAccountId,
             TotalAmountCents = totalAmountCents,
@@ -81,6 +85,7 @@ public sealed class FinanceService(IVaultSession vaultSession, TimeProvider time
         db.Purchases.Add(purchase);
 
         var obligations = BillingCycleCalculator.BuildObligationsForPurchase(purchase, account, explicitSingleDueDate);
+        foreach (var obligation in obligations) obligation.OwnerAccountId = purchase.OwnerAccountId;
         db.FinancialObligations.AddRange(obligations);
 
         await db.SaveChangesAsync(cancellationToken);
@@ -96,7 +101,7 @@ public sealed class FinanceService(IVaultSession vaultSession, TimeProvider time
         CancellationToken cancellationToken = default)
     {
         using var db = vaultSession.CreateDbContext();
-        var ob = await db.FinancialObligations.FirstOrDefaultAsync(o => o.Id == obligationId, cancellationToken);
+        var ob = await db.FinancialObligations.InContext(Scope).FirstOrDefaultAsync(o => o.Id == obligationId, cancellationToken);
         if (ob is null) return Result.Fail("Obrigação não encontrada.");
 
         ob.DueDate = newDueDate;
@@ -120,7 +125,7 @@ public sealed class FinanceService(IVaultSession vaultSession, TimeProvider time
         using var db = vaultSession.CreateDbContext();
         using var tx = await db.Database.BeginTransactionAsync(cancellationToken);
 
-        var ob = await db.FinancialObligations.FirstOrDefaultAsync(o => o.Id == obligationId, cancellationToken);
+        var ob = await db.FinancialObligations.InContext(Scope).FirstOrDefaultAsync(o => o.Id == obligationId, cancellationToken);
         if (ob is null) return Result.Fail("Obrigação não encontrada.");
         if (paidAmountCents > ob.RemainingCents)
         {
@@ -130,6 +135,7 @@ public sealed class FinanceService(IVaultSession vaultSession, TimeProvider time
         ob.PaidAmountCents += paidAmountCents;
         db.SettlementEntries.Add(new SettlementEntry
         {
+            OwnerAccountId = ob.OwnerAccountId,
             Kind = SettlementKind.ObligationPayment,
             FinancialObligationId = ob.Id,
             SettledDate = settledDate,
@@ -155,7 +161,7 @@ public sealed class FinanceService(IVaultSession vaultSession, TimeProvider time
         using var db = vaultSession.CreateDbContext();
         using var tx = await db.Database.BeginTransactionAsync(cancellationToken);
 
-        var obligations = await db.FinancialObligations
+        var obligations = await db.FinancialObligations.InContext(Scope)
             .Where(o => obligationIds.Contains(o.Id) && !o.IsCancelled)
             .OrderBy(o => o.DueDate)
             .ThenBy(o => o.InstallmentNumber)
@@ -179,6 +185,7 @@ public sealed class FinanceService(IVaultSession vaultSession, TimeProvider time
 
             db.SettlementEntries.Add(new SettlementEntry
             {
+                OwnerAccountId = ob.OwnerAccountId,
                 Kind = SettlementKind.ObligationPayment,
                 FinancialObligationId = ob.Id,
                 BatchInvoicePaymentId = batchId,
@@ -206,12 +213,13 @@ public sealed class FinanceService(IVaultSession vaultSession, TimeProvider time
         using var db = vaultSession.CreateDbContext();
         using var tx = await db.Database.BeginTransactionAsync(cancellationToken);
 
-        var income = await db.ExpectedIncomes.FirstOrDefaultAsync(i => i.Id == expectedIncomeId, cancellationToken);
+        var income = await db.ExpectedIncomes.InContext(Scope).FirstOrDefaultAsync(i => i.Id == expectedIncomeId, cancellationToken);
         if (income is null) return Result.Fail("Recebimento esperado não encontrado.");
 
         income.ReceivedAmountCents += receivedAmountCents;
         db.SettlementEntries.Add(new SettlementEntry
         {
+            OwnerAccountId = income.OwnerAccountId,
             Kind = SettlementKind.IncomeReceipt,
             ExpectedIncomeId = income.Id,
             SettledDate = settledDate,
@@ -237,11 +245,11 @@ public sealed class FinanceService(IVaultSession vaultSession, TimeProvider time
         var periodEnd = new DateOnly(year, month, DateTime.DaysInMonth(year, month));
 
         using var db = vaultSession.CreateDbContext();
-        var accounts = await db.PaymentAccounts.AsNoTracking().ToDictionaryAsync(a => a.Id, cancellationToken);
-        var snapshots = await db.BalanceSnapshots.AsNoTracking().OrderByDescending(s => s.AsOfDate).ToListAsync(cancellationToken);
-        var settlements = await db.SettlementEntries.AsNoTracking().ToListAsync(cancellationToken);
-        var allObligations = await db.FinancialObligations.AsNoTracking().Where(o => !o.IsCancelled).ToListAsync(cancellationToken);
-        var allIncomes = await db.ExpectedIncomes.AsNoTracking().Where(i => !i.IsCancelled).ToListAsync(cancellationToken);
+        var accounts = await db.PaymentAccounts.InContext(Scope).AsNoTracking().ToDictionaryAsync(a => a.Id, cancellationToken);
+        var snapshots = await db.BalanceSnapshots.InContext(Scope).AsNoTracking().OrderByDescending(s => s.AsOfDate).ToListAsync(cancellationToken);
+        var settlements = await db.SettlementEntries.InContext(Scope).AsNoTracking().ToListAsync(cancellationToken);
+        var allObligations = await db.FinancialObligations.InContext(Scope).AsNoTracking().Where(o => !o.IsCancelled).ToListAsync(cancellationToken);
+        var allIncomes = await db.ExpectedIncomes.InContext(Scope).AsNoTracking().Where(i => !i.IsCancelled).ToListAsync(cancellationToken);
 
         var latestSnapshot = snapshots.FirstOrDefault(s => s.AsOfDate <= periodEnd);
         var baseBalance = latestSnapshot?.AmountCents ?? 0;
@@ -389,13 +397,13 @@ public sealed class FinanceService(IVaultSession vaultSession, TimeProvider time
         using var db = vaultSession.CreateDbContext();
         using var tx = await db.Database.BeginTransactionAsync(cancellationToken);
 
-        var ob = await db.FinancialObligations.FirstOrDefaultAsync(o => o.Id == obligationId, cancellationToken);
+        var ob = await db.FinancialObligations.InContext(Scope).FirstOrDefaultAsync(o => o.Id == obligationId, cancellationToken);
         if (ob is null)
         {
             return Result.Fail("Lançamento financeiro não encontrado.");
         }
 
-        var settlements = await db.SettlementEntries
+        var settlements = await db.SettlementEntries.InContext(Scope)
             .Where(s => s.FinancialObligationId == obligationId)
             .ToListAsync(cancellationToken);
         if (settlements.Count > 0)
@@ -403,7 +411,7 @@ public sealed class FinanceService(IVaultSession vaultSession, TimeProvider time
             db.SettlementEntries.RemoveRange(settlements);
         }
 
-        var alerts = await db.AlertItems
+        var alerts = await db.AlertItems.InContext(Scope)
             .Where(a => a.SourceKind == Core.Alerts.AlertSourceKind.FinanceObligation && a.SourceEntityId == obligationId)
             .ToListAsync(cancellationToken);
         if (alerts.Count > 0)
@@ -415,10 +423,10 @@ public sealed class FinanceService(IVaultSession vaultSession, TimeProvider time
         db.FinancialObligations.Remove(ob);
         await db.SaveChangesAsync(cancellationToken);
 
-        var hasRemaining = await db.FinancialObligations.AnyAsync(o => o.PurchaseId == purchaseId, cancellationToken);
+        var hasRemaining = await db.FinancialObligations.InContext(Scope).AnyAsync(o => o.PurchaseId == purchaseId, cancellationToken);
         if (!hasRemaining)
         {
-            var purchase = await db.Purchases.FirstOrDefaultAsync(p => p.Id == purchaseId, cancellationToken);
+            var purchase = await db.Purchases.InContext(Scope).FirstOrDefaultAsync(p => p.Id == purchaseId, cancellationToken);
             if (purchase is not null)
             {
                 db.Purchases.Remove(purchase);
@@ -433,14 +441,14 @@ public sealed class FinanceService(IVaultSession vaultSession, TimeProvider time
     public async Task<Result> DeletePaymentAccountAsync(Guid accountId, CancellationToken cancellationToken = default)
     {
         using var db = vaultSession.CreateDbContext();
-        var acc = await db.PaymentAccounts.FirstOrDefaultAsync(a => a.Id == accountId, cancellationToken);
+        var acc = await db.PaymentAccounts.InContext(Scope).FirstOrDefaultAsync(a => a.Id == accountId, cancellationToken);
         if (acc is null)
         {
             return Result.Fail("Conta ou cartão não encontrado.");
         }
 
-        var inUse = await db.FinancialObligations.AnyAsync(o => o.PaymentAccountId == accountId, cancellationToken)
-            || await db.Purchases.AnyAsync(p => p.PaymentAccountId == accountId, cancellationToken);
+        var inUse = await db.FinancialObligations.InContext(Scope).AnyAsync(o => o.PaymentAccountId == accountId, cancellationToken)
+            || await db.Purchases.InContext(Scope).AnyAsync(p => p.PaymentAccountId == accountId, cancellationToken);
         if (inUse)
         {
             return Result.Fail($"A conta '{acc.Name}' possui lançamentos vinculados e não pode ser excluída.");

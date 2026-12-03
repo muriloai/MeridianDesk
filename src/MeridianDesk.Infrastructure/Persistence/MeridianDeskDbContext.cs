@@ -6,6 +6,7 @@ using MeridianDesk.Core.People;
 using MeridianDesk.Core.Schedule;
 using MeridianDesk.Core.Settings;
 using MeridianDesk.Core.Subscriptions;
+using MeridianDesk.Core.Sync;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 
@@ -32,6 +33,7 @@ public sealed class MeridianDeskDbContext(
     public DbSet<VaultSettings> Settings => Set<VaultSettings>();
     public DbSet<FocusDockState> FocusDockStates => Set<FocusDockState>();
     public DbSet<FocusTimeEntry> FocusTimeEntries => Set<FocusTimeEntry>();
+    public DbSet<FocusTimeSegment> FocusTimeSegments => Set<FocusTimeSegment>();
 
     public DbSet<Person> People => Set<Person>();
     public DbSet<PersonPhone> PersonPhones => Set<PersonPhone>();
@@ -47,6 +49,10 @@ public sealed class MeridianDeskDbContext(
     public DbSet<TaskListSource> TaskListSources => Set<TaskListSource>();
     public DbSet<TodoTask> TodoTasks => Set<TodoTask>();
     public DbSet<SyncOutboxItem> SyncOutboxItems => Set<SyncOutboxItem>();
+    public DbSet<GoogleOAuthProfile> GoogleOAuthProfiles => Set<GoogleOAuthProfile>();
+    public DbSet<PrivateVaultSyncState> PrivateVaultSyncStates => Set<PrivateVaultSyncState>();
+    public DbSet<RecordTransferOperation> RecordTransferOperations => Set<RecordTransferOperation>();
+    public DbSet<ChangeHistoryEntry> ChangeHistoryEntries => Set<ChangeHistoryEntry>();
 
     public DbSet<AlertItem> AlertItems => Set<AlertItem>();
     public DbSet<AlertHistoryEntry> AlertHistoryEntries => Set<AlertHistoryEntry>();
@@ -76,6 +82,12 @@ public sealed class MeridianDeskDbContext(
 
         modelBuilder.Entity<FocusDockState>(e => e.HasKey(x => x.Id));
         modelBuilder.Entity<FocusTimeEntry>(e => e.HasKey(x => x.TaskId));
+        modelBuilder.Entity<FocusTimeSegment>(e =>
+        {
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => new { x.OwnerAccountId, x.SyncState, x.UpdatedAtUtc });
+            e.Property(x => x.TaskTitle).HasMaxLength(512).IsRequired();
+        });
 
         modelBuilder.Entity<Person>(e =>
         {
@@ -116,6 +128,36 @@ public sealed class MeridianDeskDbContext(
         {
             e.HasKey(x => x.Id);
             e.HasIndex(x => new { x.Provider, x.ExternalAccountId }).IsUnique();
+            e.HasIndex(x => x.OAuthProfileId);
+        });
+
+        modelBuilder.Entity<GoogleOAuthProfile>(e =>
+        {
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Name).HasMaxLength(128).IsRequired();
+            e.Property(x => x.EncryptedClientId).IsRequired();
+        });
+
+        modelBuilder.Entity<PrivateVaultSyncState>(e =>
+        {
+            e.HasKey(x => x.ConnectedAccountId);
+            e.HasIndex(x => x.RemoteFileId);
+        });
+
+        modelBuilder.Entity<RecordTransferOperation>(e =>
+        {
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => x.IdempotencyKey).IsUnique();
+            e.HasIndex(x => new { x.RecordKind, x.RecordId, x.State });
+            e.HasIndex(x => new { x.SourceAccountId, x.State });
+            e.HasIndex(x => new { x.DestinationAccountId, x.State });
+        });
+
+        modelBuilder.Entity<ChangeHistoryEntry>(e =>
+        {
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => x.ExpiresAtUtc);
+            e.HasIndex(x => new { x.OwnerAccountId, x.RecordKind, x.RecordId, x.OccurredAtUtc });
         });
 
         modelBuilder.Entity<CalendarSource>(e =>
@@ -128,6 +170,7 @@ public sealed class MeridianDeskDbContext(
         {
             e.HasKey(x => x.Id);
             e.HasIndex(x => new { x.CalendarSourceId, x.ExternalEventId });
+            e.HasIndex(x => x.OwnerAccountId);
         });
 
         modelBuilder.Entity<TaskListSource>(e =>
@@ -140,6 +183,7 @@ public sealed class MeridianDeskDbContext(
         {
             e.HasKey(x => x.Id);
             e.HasIndex(x => new { x.TaskListSourceId, x.ExternalTaskId });
+            e.HasIndex(x => x.OwnerAccountId);
         });
 
         modelBuilder.Entity<SyncOutboxItem>(e =>

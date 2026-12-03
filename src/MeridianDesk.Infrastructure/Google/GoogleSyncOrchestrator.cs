@@ -60,17 +60,17 @@ public sealed class GoogleSyncOrchestrator(
         var wantCalendar = enableCalendar ?? hasCalendarScope;
         var wantTasks = enableTasks ?? hasTasksScope;
 
+        var oauthProfileId = await ResolveOrCreateOAuthProfileAsync(
+            dbCheck,
+            pendingCredentials,
+            cancellationToken);
+
         var encryptedAccess = string.IsNullOrWhiteSpace(tokenResult.AccessToken)
             ? null
             : vaultSession.ProtectSecret(tokenResult.AccessToken, VaultCrypto.GoogleAccountAccessTokenPurpose);
         var encryptedRefresh = string.IsNullOrWhiteSpace(tokenResult.RefreshToken)
             ? null
             : vaultSession.ProtectSecret(tokenResult.RefreshToken, VaultCrypto.GoogleAccountRefreshTokenPurpose);
-
-        if (pendingCredentials is not null && !string.IsNullOrWhiteSpace(pendingCredentials.ClientId))
-        {
-            await PersistVerifiedOAuthCredentialsAsync(dbCheck, pendingCredentials, cancellationToken);
-        }
 
         var existing = await dbCheck.ConnectedAccounts.FirstOrDefaultAsync(
             a => a.Provider == AccountProviderKind.Google && a.ExternalAccountId == tokenResult.ExternalAccountId,
@@ -87,6 +87,7 @@ public sealed class GoogleSyncOrchestrator(
             }
             existing.TokenExpiresAtUtc = tokenResult.ExpiresAtUtc;
             existing.GrantedScopes = tokenResult.GrantedScopes;
+            existing.OAuthProfileId = oauthProfileId ?? existing.OAuthProfileId;
             existing.EnableContactsSync = enableContacts ?? (existing.EnableContactsSync && hasContactsScope) || wantContacts;
             existing.EnableCalendarSync = enableCalendar ?? (existing.EnableCalendarSync && hasCalendarScope) || wantCalendar;
             existing.EnableTasksSync = enableTasks ?? (existing.EnableTasksSync && hasTasksScope) || wantTasks;
@@ -108,6 +109,7 @@ public sealed class GoogleSyncOrchestrator(
             EncryptedRefreshToken = encryptedRefresh,
             TokenExpiresAtUtc = tokenResult.ExpiresAtUtc,
             GrantedScopes = tokenResult.GrantedScopes,
+            OAuthProfileId = oauthProfileId,
             EnableContactsSync = wantContacts,
             EnableCalendarSync = wantCalendar,
             EnableTasksSync = wantTasks,
@@ -122,23 +124,47 @@ public sealed class GoogleSyncOrchestrator(
         return Result<ConnectedAccount>.Ok(account);
     }
 
-    private async Task PersistVerifiedOAuthCredentialsAsync(
+    private async Task<Guid?> ResolveOrCreateOAuthProfileAsync(
         Persistence.MeridianDeskDbContext db,
-        GoogleOAuthClientCredentials credentials,
+        GoogleOAuthClientCredentials? credentials,
         CancellationToken cancellationToken)
     {
-        var settings = await db.Settings.FirstOrDefaultAsync(cancellationToken);
-        if (settings is null) return;
+        string? clientId = credentials?.ClientId;
+        string? clientSecret = credentials?.ClientSecret;
+        if (string.IsNullOrWhiteSpace(clientId))
+        {
+            var settings = await db.Settings.AsNoTracking().FirstOrDefaultAsync(cancellationToken);
+            clientId = vaultSession.UnprotectSecret(settings?.EncryptedGoogleOAuthClientId, VaultCrypto.GoogleOAuthClientIdPurpose);
+            clientSecret = vaultSession.UnprotectSecret(settings?.EncryptedGoogleOAuthClientSecret, VaultCrypto.GoogleOAuthClientSecretPurpose);
+        }
+        if (string.IsNullOrWhiteSpace(clientId)) return null;
 
-        settings.EncryptedGoogleOAuthClientId = vaultSession.ProtectSecret(
-            credentials.ClientId.Trim(),
-            VaultCrypto.GoogleOAuthClientIdPurpose);
+        // Reuse an identical profile across this person's Google accounts, avoiding duplicate secrets.
+        var profiles = await db.GoogleOAuthProfiles.ToListAsync(cancellationToken);
+        foreach (var profile in profiles)
+        {
+            var existingId = vaultSession.UnprotectSecret(profile.EncryptedClientId, VaultCrypto.GoogleOAuthClientIdPurpose);
+            var existingSecret = vaultSession.UnprotectSecret(profile.EncryptedClientSecret, VaultCrypto.GoogleOAuthClientSecretPurpose);
+            if (string.Equals(existingId, clientId.Trim(), StringComparison.Ordinal) &&
+                string.Equals(existingSecret, string.IsNullOrWhiteSpace(clientSecret) ? null : clientSecret.Trim(), StringComparison.Ordinal))
+            {
+                return profile.Id;
+            }
+        }
 
-        settings.EncryptedGoogleOAuthClientSecret = string.IsNullOrWhiteSpace(credentials.ClientSecret)
-            ? null
-            : vaultSession.ProtectSecret(
-                credentials.ClientSecret.Trim(),
-                VaultCrypto.GoogleOAuthClientSecretPurpose);
+        var now = timeProvider.GetUtcNow();
+        var created = new GoogleOAuthProfile
+        {
+            Name = $"OAuth {profiles.Count + 1}",
+            EncryptedClientId = vaultSession.ProtectSecret(clientId.Trim(), VaultCrypto.GoogleOAuthClientIdPurpose),
+            EncryptedClientSecret = string.IsNullOrWhiteSpace(clientSecret)
+                ? null
+                : vaultSession.ProtectSecret(clientSecret.Trim(), VaultCrypto.GoogleOAuthClientSecretPurpose),
+            CreatedAtUtc = now,
+            UpdatedAtUtc = now
+        };
+        db.GoogleOAuthProfiles.Add(created);
+        return created.Id;
     }
 
     public async Task RemoveOAuthCredentialsAsync(CancellationToken cancellationToken = default)
@@ -193,12 +219,12 @@ public sealed class GoogleSyncOrchestrator(
     }
 
     public async Task<IReadOnlyList<AccountSyncReport>> SyncAllAccountsAsync(CancellationToken cancellationToken = default) =>
-        await RunAllAccountsAsync(pullOnly: false, pushUnlinkedLocals: true, domainFilter: null, cancellationToken);
+        await RunAllAccountsAsync(pullOnly: false, pushUnlinkedLocals: false, domainFilter: null, cancellationToken);
 
     public async Task<IReadOnlyList<AccountSyncReport>> SyncDomainAsync(
         SyncAuditDomainKind domain,
         CancellationToken cancellationToken = default) =>
-        await RunAllAccountsAsync(pullOnly: false, pushUnlinkedLocals: true, domainFilter: domain, cancellationToken);
+        await RunAllAccountsAsync(pullOnly: false, pushUnlinkedLocals: false, domainFilter: domain, cancellationToken);
 
     public async Task<IReadOnlyList<AccountSyncReport>> CheckCloudUpdatesOnlyAsync(CancellationToken cancellationToken = default) =>
         await RunAllAccountsAsync(pullOnly: true, pushUnlinkedLocals: false, domainFilter: null, cancellationToken);
@@ -217,6 +243,30 @@ public sealed class GoogleSyncOrchestrator(
                 .Where(a => a.Provider == AccountProviderKind.Google)
                 .Select(a => a.Id)
                 .ToListAsync(cancellationToken);
+        }
+
+        if (!pullOnly)
+        {
+            // Bring every enabled account current before the first outbound operation. A failed
+            // receive or unresolved conflict anywhere blocks the outbound phase for all accounts.
+            var preflight = new List<AccountSyncReport>(accountIds.Count);
+            foreach (var id in accountIds)
+            {
+                preflight.Add(await SyncSingleAccountInternalAsync(id, pullOnly: true, pushUnlinkedLocals: false, domainFilter, cancellationToken));
+            }
+            if (preflight.Any(r => r.ErrorMessage is not null || r.BlockedByConflicts || r.Status != AccountStatus.Active))
+            {
+                return preflight;
+            }
+
+            var outbound = new List<AccountSyncReport>(accountIds.Count);
+            foreach (var id in accountIds)
+            {
+                // This second receive is a cheap cursor check and preserves SyncSingle's safety
+                // contract if the remote changed between preflight and send.
+                outbound.Add(await SyncSingleAccountInternalAsync(id, pullOnly: false, pushUnlinkedLocals: false, domainFilter, cancellationToken));
+            }
+            return outbound;
         }
 
         var reports = new List<AccountSyncReport>(accountIds.Count);
@@ -254,13 +304,9 @@ public sealed class GoogleSyncOrchestrator(
         try
         {
             var accessToken = await EnsureValidAccessTokenAsync(account, cancellationToken);
-            var settings = await db.Settings.AsNoTracking().FirstOrDefaultAsync(cancellationToken);
-
-            var primaryContactsAccountId = await ResolvePrimaryContactsAccountIdAsync(db, settings, cancellationToken);
             var isContactsEnabledForAccount =
                 (domainFilter is null or SyncAuditDomainKind.Contact) &&
                 account.EnableContactsSync &&
-                (settings?.GoogleContactsAccountId is null || settings.GoogleContactsAccountId == account.Id) &&
                 HasScopeOrEmpty(account.GrantedScopes, "contacts");
 
             var isCalendarEnabledForAccount =
@@ -447,8 +493,7 @@ public sealed class GoogleSyncOrchestrator(
             // 4. PUSH DIRECTLY MODIFIED / NEW LOCAL ITEMS (not already covered by Outbox)
             if (isContactsEnabledForAccount)
             {
-                var allowNewLocals = pushUnlinkedLocals && primaryContactsAccountId == account.Id;
-                outboxCount += await PushPendingContactsDirectAsync(db, account, accessToken, allowNewLocals, now, cancellationToken);
+                outboxCount += await PushPendingContactsDirectAsync(db, account, accessToken, false, now, cancellationToken);
             }
 
             if (isCalendarEnabledForAccount)
@@ -665,10 +710,7 @@ public sealed class GoogleSyncOrchestrator(
             .ToListAsync(cancellationToken);
 
         var accountsById = accounts.ToDictionary(a => a.Id);
-        var primaryContactsAccountId = await ResolvePrimaryContactsAccountIdAsync(db, settings, cancellationToken);
-        var contactsAccount = primaryContactsAccountId.HasValue && accountsById.TryGetValue(primaryContactsAccountId.Value, out var ca)
-            ? ca
-            : null;
+        var contactsAccounts = accounts.Where(a => a.EnableContactsSync && HasScopeOrEmpty(a.GrantedScopes, "contacts")).ToList();
 
         var calendarAccounts = accounts.Where(a => a.EnableCalendarSync && HasScopeOrEmpty(a.GrantedScopes, "calendar")).ToList();
         var taskAccounts = accounts.Where(a => a.EnableTasksSync && HasScopeOrEmpty(a.GrantedScopes, "tasks")).ToList();
@@ -677,7 +719,7 @@ public sealed class GoogleSyncOrchestrator(
 
         // --- 1. CONTATOS ---
         int contactCreates = 0, contactUpdates = 0, contactConflicts = 0, contactSynced = 0;
-        if (contactsAccount is not null)
+        foreach (var contactsAccount in contactsAccounts)
         {
             var accIdStr = contactsAccount.Id.ToString();
             var people = await db.People
@@ -686,6 +728,7 @@ public sealed class GoogleSyncOrchestrator(
                 .Include(p => p.Addresses)
                 .Include(p => p.Provenances)
                 .AsNoTracking()
+                .Where(p => p.OwnerAccountId == contactsAccount.Id)
                 .OrderBy(p => p.FullName)
                 .ToListAsync(cancellationToken);
 
@@ -813,23 +856,21 @@ public sealed class GoogleSyncOrchestrator(
             var defaultCalAccount = calendarAccounts[0];
 
             var events = (await db.ScheduleEvents.AsNoTracking()
-                .Where(e => !e.IsCancelled)
+                .Where(e => !e.IsCancelled && e.OwnerAccountId.HasValue && calAccountIds.Contains(e.OwnerAccountId.Value))
                 .ToListAsync(cancellationToken))
                 .OrderBy(e => e.StartAtUtc)
                 .ToList();
 
             foreach (var ev in events)
             {
+                if (ev.OwnerAccountId is not Guid eventOwnerId) continue;
                 ConnectedAccount? ownerAcc = null;
+                accountsById.TryGetValue(eventOwnerId, out ownerAcc);
                 if (ev.CalendarSourceId.HasValue && calById.TryGetValue(ev.CalendarSourceId.Value, out var calSrc))
                 {
-                    if (calSrc.IsReadOnly) continue;
-                    accountsById.TryGetValue(calSrc.ConnectedAccountId, out ownerAcc);
+                    if (calSrc.IsReadOnly || calSrc.ConnectedAccountId != eventOwnerId) continue;
                 }
-                else if (ev.CalendarSourceId is null)
-                {
-                    ownerAcc = defaultCalAccount;
-                }
+                else continue;
 
                 if (ownerAcc is null) continue;
 
@@ -965,24 +1006,22 @@ public sealed class GoogleSyncOrchestrator(
                 .Where(l => taskAccountIds.Contains(l.ConnectedAccountId))
                 .ToListAsync(cancellationToken);
             var listById = lists.ToDictionary(l => l.Id);
-            var defaultTaskAccount = taskAccounts[0];
-
             var tasks = await db.TodoTasks.AsNoTracking()
+                .Where(t => t.OwnerAccountId.HasValue && taskAccountIds.Contains(t.OwnerAccountId.Value))
                 .OrderBy(t => t.IsCompleted)
                 .ThenBy(t => t.Title)
                 .ToListAsync(cancellationToken);
 
             foreach (var task in tasks)
             {
+                if (task.OwnerAccountId is not Guid taskOwnerId) continue;
                 ConnectedAccount? ownerAcc = null;
+                accountsById.TryGetValue(taskOwnerId, out ownerAcc);
                 if (task.TaskListSourceId.HasValue && listById.TryGetValue(task.TaskListSourceId.Value, out var tList))
                 {
-                    accountsById.TryGetValue(tList.ConnectedAccountId, out ownerAcc);
+                    if (tList.ConnectedAccountId != taskOwnerId) continue;
                 }
-                else if (task.TaskListSourceId is null)
-                {
-                    ownerAcc = defaultTaskAccount;
-                }
+                else continue;
 
                 if (ownerAcc is null) continue;
 
@@ -1114,14 +1153,14 @@ public sealed class GoogleSyncOrchestrator(
             new(
                 SyncAuditDomainKind.Contact,
                 "Contatos",
-                contactsAccount is not null ? contactsAccount.Email : "Desativado",
+                contactsAccounts.Count > 0 ? string.Join(", ", contactsAccounts.Select(a => a.Email)) : "Desativado",
                 contactCreates,
                 contactUpdates,
                 0,
                 contactCreates + contactUpdates,
                 contactConflicts,
                 contactSynced,
-                contactsAccount is not null),
+                contactsAccounts.Count > 0),
             new(
                 SyncAuditDomainKind.Event,
                 "Agenda",
@@ -1780,6 +1819,7 @@ public sealed class GoogleSyncOrchestrator(
             .Include(p => p.Emails)
             .Include(p => p.Addresses)
             .Include(p => p.Provenances)
+            .Where(p => p.OwnerAccountId == account.Id)
             .ToListAsync(cancellationToken);
 
         var pushed = 0;
@@ -1790,9 +1830,7 @@ public sealed class GoogleSyncOrchestrator(
             var prov = person.Provenances.FirstOrDefault(
                 p => p.SourceKind == ContactSourceKind.GooglePeople && p.ExternalAccountId == accIdStr);
 
-            var shouldPush = prov is not null
-                ? prov.SyncState == SyncState.Pending
-                : includeNewUnlinkedLocals && person.Provenances.All(pr => pr.SourceKind != ContactSourceKind.GooglePeople);
+            var shouldPush = prov is not null && prov.SyncState == SyncState.Pending;
 
             if (!shouldPush) continue;
 
@@ -1879,9 +1917,8 @@ public sealed class GoogleSyncOrchestrator(
             .ToListAsync(cancellationToken);
 
         var events = await db.ScheduleEvents
-            .Where(e => !e.IsCancelled &&
-                        ((e.CalendarSourceId.HasValue && accountCalIds.Contains(e.CalendarSourceId.Value) && e.SyncState == SyncState.Pending) ||
-                         (includeNewUnlinkedLocals && e.CalendarSourceId == null && e.ExternalEventId == null)))
+            .Where(e => e.OwnerAccountId == account.Id && !e.IsCancelled &&
+                        e.CalendarSourceId.HasValue && accountCalIds.Contains(e.CalendarSourceId.Value) && e.SyncState == SyncState.Pending)
             .ToListAsync(cancellationToken);
 
         var pushed = 0;
@@ -1953,8 +1990,7 @@ public sealed class GoogleSyncOrchestrator(
             .ToListAsync(cancellationToken);
 
         var tasks = await db.TodoTasks
-            .Where(t => (t.TaskListSourceId.HasValue && accountListIds.Contains(t.TaskListSourceId.Value) && t.SyncState == SyncState.Pending) ||
-                        (includeNewUnlinkedLocals && t.TaskListSourceId == null && t.ExternalTaskId == null))
+            .Where(t => t.OwnerAccountId == account.Id && t.TaskListSourceId.HasValue && accountListIds.Contains(t.TaskListSourceId.Value) && t.SyncState == SyncState.Pending)
             .ToListAsync(cancellationToken);
 
         var pushed = 0;
@@ -2053,7 +2089,27 @@ public sealed class GoogleSyncOrchestrator(
             throw new HttpRequestException("Refresh token ausente.", null, HttpStatusCode.Unauthorized);
         }
 
-        var refreshed = await authPort.RefreshTokenAsync(decryptedRefresh, cancellationToken);
+        GoogleOAuthClientCredentials? credentials = null;
+        if (account.OAuthProfileId.HasValue)
+        {
+            using var db = vaultSession.CreateDbContext();
+            var profile = await db.GoogleOAuthProfiles.AsNoTracking()
+                .FirstOrDefaultAsync(p => p.Id == account.OAuthProfileId.Value, cancellationToken);
+            if (profile is null)
+            {
+                throw new InvalidOperationException("O perfil OAuth vinculado a esta conta não existe mais. Reconecte a conta com o perfil correto.");
+            }
+
+            var clientId = vaultSession.UnprotectSecret(profile.EncryptedClientId, VaultCrypto.GoogleOAuthClientIdPurpose);
+            var clientSecret = vaultSession.UnprotectSecret(profile.EncryptedClientSecret, VaultCrypto.GoogleOAuthClientSecretPurpose);
+            if (string.IsNullOrWhiteSpace(clientId))
+            {
+                throw new InvalidOperationException("O perfil OAuth desta conta não pôde ser decifrado. Verifique o cofre local.");
+            }
+            credentials = new GoogleOAuthClientCredentials(clientId, clientSecret);
+        }
+
+        var refreshed = await authPort.RefreshTokenAsync(decryptedRefresh, credentials, cancellationToken);
         account.EncryptedAccessToken = vaultSession.ProtectSecret(refreshed.AccessToken, VaultCrypto.GoogleAccountAccessTokenPurpose);
         account.TokenExpiresAtUtc = refreshed.ExpiresAtUtc;
         return refreshed.AccessToken;
@@ -2160,6 +2216,7 @@ public sealed class GoogleSyncOrchestrator(
         {
             var newPerson = new Person
             {
+                OwnerAccountId = account.Id,
                 FullName = string.IsNullOrWhiteSpace(remote.FullName) ? "Sem nome" : remote.FullName,
                 Nickname = remote.Nickname,
                 BirthdayMonth = remote.BirthdayMonth,
@@ -2274,6 +2331,7 @@ public sealed class GoogleSyncOrchestrator(
         {
             db.ScheduleEvents.Add(new ScheduleEvent
             {
+                OwnerAccountId = cal.ConnectedAccountId,
                 CalendarSourceId = cal.Id,
                 ExternalEventId = remote.ExternalEventId,
                 RecurringEventId = remote.RecurringEventId,
@@ -2349,6 +2407,7 @@ public sealed class GoogleSyncOrchestrator(
         {
             db.TodoTasks.Add(new TodoTask
             {
+                OwnerAccountId = list.ConnectedAccountId,
                 TaskListSourceId = list.Id,
                 ExternalTaskId = remote.ExternalTaskId,
                 RemoteETag = remote.ETag,
