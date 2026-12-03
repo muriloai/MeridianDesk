@@ -103,6 +103,9 @@ public sealed class FocusDockTests
             session.LockUi();
             clock.Advance(TimeSpan.FromSeconds(10));
             Assert.IsTrue((await focus.ReadAsync()).IsRunning);
+            await focus.EditAsync(id, "Concentração", "Anotada com o cofre bloqueado");
+            var another = await focus.CreateTaskAsync("Criada com o cofre bloqueado");
+            Assert.IsTrue((await focus.ReadAsync()).Queue.Any(t => t.Id == another));
             focus.Revoke(); // simulates loss of the process without a final save
 
             await session.UnlockUiWithPasswordAsync("SenhaFoco123");
@@ -110,7 +113,7 @@ public sealed class FocusDockTests
             await restarted.ActivateAsync();
             var recovered = await restarted.ReadAsync();
             Assert.IsFalse(recovered.IsRunning);
-            Assert.AreEqual(TimeSpan.FromSeconds(15), recovered.Queue.Single().Elapsed);
+            Assert.AreEqual(TimeSpan.FromSeconds(15), recovered.Queue.Single(t => t.Id == id).Elapsed);
         }
         finally
         {
@@ -141,6 +144,14 @@ public sealed class FocusDockTests
             var next = await focus.CompleteAsync(id);
             Assert.AreEqual(new DateOnly(2026, 12, 4), next);
             Assert.IsEmpty((await focus.ReadAsync()).Queue);
+            Assert.AreEqual(id, (await focus.ReadAsync()).UndoTaskId);
+            await focus.UndoLastCompletionAsync();
+            Assert.AreEqual(id, (await focus.ReadAsync()).Queue.Single().Id);
+            using (var restored = session.CreateDbContext())
+            {
+                Assert.AreEqual(new DateOnly(2026, 12, 3), (await restored.TodoTasks.SingleAsync(t => t.Id == id)).DueDate);
+            }
+            await focus.CompleteAsync(id);
             using var check = session.CreateDbContext();
             var task = await check.TodoTasks.SingleAsync(t => t.Id == id);
             Assert.IsFalse(task.IsCompleted);

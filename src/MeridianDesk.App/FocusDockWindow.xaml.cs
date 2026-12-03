@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.ComponentModel;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -27,10 +28,17 @@ public partial class FocusDockWindow : Window
     private bool _hidden;
     private bool _temporaryPreview;
     private bool _refreshing;
+    private bool _allowClose;
 
     public event EventHandler? CloseRequested;
     public event EventHandler? HideRequested;
     public bool IsDockHidden => _hidden;
+
+    public void CloseConfirmed()
+    {
+        _allowClose = true;
+        Close();
+    }
 
     public FocusDockWindow(bool allDesktops, FocusDockService focus)
     {
@@ -47,7 +55,8 @@ public partial class FocusDockWindow : Window
             if (_hidden && !IsMouseOver && !IsKeyboardFocusWithin)
             {
                 _temporaryPreview = false;
-                ApplyPresentation();
+                if (_snapshot?.IsRunning == true) ApplyPresentation();
+                else Hide();
             }
         };
         SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
@@ -97,6 +106,16 @@ public partial class FocusDockWindow : Window
         SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
     }
 
+    protected override void OnClosing(CancelEventArgs e)
+    {
+        if (!_allowClose)
+        {
+            e.Cancel = true;
+            CloseRequested?.Invoke(this, EventArgs.Empty);
+        }
+        base.OnClosing(e);
+    }
+
     private bool ApplyScope()
     {
         var hwnd = new WindowInteropHelper(this).Handle;
@@ -104,11 +123,16 @@ public partial class FocusDockWindow : Window
         {
             ScopeStatus.Text = _allDesktops ? "Todas as áreas de trabalho" : "Somente esta área";
             ScopeStatus.ToolTip = null;
+            ScopeWarning.Visibility = Visibility.Collapsed;
+            IndicatorSurface.BorderBrush = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(73, 211, 193));
             return true;
         }
         ScopeStatus.Text = "Falha nas áreas de trabalho";
         ScopeStatus.ToolTip = error;
         StatusText.Text = error;
+        ScopeWarning.Visibility = Visibility.Visible;
+        ScopeWarning.ToolTip = error;
+        IndicatorSurface.BorderBrush = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(255, 190, 136));
         return false;
     }
 
@@ -130,6 +154,8 @@ public partial class FocusDockWindow : Window
             PlayPauseButton.IsEnabled = snapshot.Queue.Count > 0;
             ResumeBanner.Visibility = snapshot.ResumeTaskId is null ? Visibility.Collapsed : Visibility.Visible;
             ResumeText.Text = $"Retomar: {snapshot.ResumeTaskTitle ?? "tarefa anterior"}";
+            UndoBanner.Visibility = snapshot.UndoTaskId is null ? Visibility.Collapsed : Visibility.Visible;
+            UndoText.Text = $"Concluída: {snapshot.UndoTaskTitle}";
             if (snapshot.Error is not null) StatusText.Text = snapshot.Error;
             if (_selectedTaskId is Guid selected)
             {
@@ -138,6 +164,7 @@ public partial class FocusDockWindow : Window
                 {
                     _selectedTaskId = null;
                     EditorPanel.Visibility = Visibility.Collapsed;
+                    ApplyPresentation();
                 }
                 else if (!EditorPanel.IsKeyboardFocusWithin)
                 {
@@ -170,8 +197,9 @@ public partial class FocusDockWindow : Window
         MainSurface.Visibility = indicator ? Visibility.Collapsed : Visibility.Visible;
         IndicatorSurface.Visibility = indicator ? Visibility.Visible : Visibility.Collapsed;
         DrawerSurface.Visibility = !indicator && (_expanded || _temporaryPreview) ? Visibility.Visible : Visibility.Collapsed;
-        Width = indicator ? 54 : 380;
-        Height = indicator ? 54 : DrawerSurface.Visibility == Visibility.Visible ? 600 : 88;
+        Width = indicator ? 54 : 400;
+        Height = indicator ? 54 : DrawerSurface.Visibility == Visibility.Visible
+            ? EditorPanel.Visibility == Visibility.Visible ? 680 : 475 : 88;
         Reposition();
     }
 
@@ -189,6 +217,7 @@ public partial class FocusDockWindow : Window
             ?? System.Windows.Media.Matrix.Identity;
         var topLeft = transform.Transform(new System.Windows.Point(screen.WorkingArea.Left, screen.WorkingArea.Top));
         var bottomRight = transform.Transform(new System.Windows.Point(screen.WorkingArea.Right, screen.WorkingArea.Bottom));
+        Height = Math.Min(Height, Math.Max(88, bottomRight.Y - topLeft.Y - 16));
         Left = Math.Max(topLeft.X + 8, bottomRight.X - Width - 20);
         Top = Math.Max(topLeft.Y + 8, bottomRight.Y - Height - 20);
     }
@@ -238,6 +267,7 @@ public partial class FocusDockWindow : Window
         var item = _snapshot?.Queue.FirstOrDefault(t => t.Id == _selectedTaskId);
         if (item is null) return;
         EditorPanel.Visibility = Visibility.Visible;
+        ApplyPresentation();
         EditTitleBox.Text = item.Title;
         EditNotesBox.Text = item.Notes ?? string.Empty;
         EditTitleBox.Focus();
@@ -267,6 +297,7 @@ public partial class FocusDockWindow : Window
     });
 
     private async void OnResumeClick(object sender, RoutedEventArgs e) => await RunCommandAsync(() => _focus.ResumeAsync());
+    private async void OnUndoClick(object sender, RoutedEventArgs e) => await RunCommandAsync(() => _focus.UndoLastCompletionAsync());
     private void OnExpandClick(object sender, RoutedEventArgs e) { _expanded = !_expanded; ApplyPresentation(); }
     private void OnHideClick(object sender, RoutedEventArgs e) => HideRequested?.Invoke(this, EventArgs.Empty);
     private void OnCloseClick(object sender, RoutedEventArgs e) => CloseRequested?.Invoke(this, EventArgs.Empty);
@@ -281,5 +312,28 @@ public partial class FocusDockWindow : Window
     private void OnDockMouseLeave(object sender, MouseEventArgs e)
     {
         if (_hidden && _temporaryPreview) _collapseTimer.Start();
+    }
+
+    private void OnDockLostKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e)
+    {
+        if (_hidden && _temporaryPreview && !IsMouseOver) _collapseTimer.Start();
+    }
+
+    private void OnDockPreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Escape) return;
+        if (_temporaryPreview)
+        {
+            _temporaryPreview = false;
+            if (_snapshot?.IsRunning == true) ApplyPresentation();
+            else Hide();
+        }
+        else if (_expanded)
+        {
+            _expanded = false;
+            ApplyPresentation();
+        }
+        else return;
+        e.Handled = true;
     }
 }

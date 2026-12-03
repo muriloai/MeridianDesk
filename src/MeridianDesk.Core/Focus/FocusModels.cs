@@ -41,4 +41,6 @@ public sealed record FocusDockSnapshot(
     Guid? ResumeTaskId,
     string? ResumeTaskTitle,
     bool IsRunning,
-    string? Error);
+    string? Error,
+    Guid? UndoTaskId,
+    string? UndoTaskTitle);

@@ -16,6 +16,14 @@ public sealed class FocusDockService(IVaultSession vault, TimeProvider clock) : 
     private string? _vaultPath;
     private long? _runningSince;
     private string? _lastError;
+    private FocusUndo? _lastCompletion;
+
+    private sealed record FocusUndo(
+        Guid TaskId, string Title, DateOnly? DueDate, bool IsCompleted,
+        DateTimeOffset? CompletedAtUtc, string? SubtasksJson, SyncState SyncState,
+        DateTimeOffset CompletionAtUtc, FocusQueuePin Pin, int QueueIndex,
+        Guid? PreviousActiveTaskId, Guid? PreviousResumeTaskId, string PreviousStackJson,
+        Guid? ActiveAfter, Guid? ResumeAfter, string StackAfter);
 
     public event EventHandler? Changed;
     public event EventHandler? TasksChanged;
@@ -43,6 +51,7 @@ public sealed class FocusDockService(IVaultSession vault, TimeProvider clock) : 
             _runningSince = null;
             _authorized = true;
             _lastError = null;
+            _lastCompletion = null;
             _checkpointCancellation = new CancellationTokenSource();
             _ = CheckpointLoopAsync(_checkpointCancellation.Token);
         }
@@ -62,6 +71,7 @@ public sealed class FocusDockService(IVaultSession vault, TimeProvider clock) : 
             return true;
         });
         _authorized = false;
+        _lastCompletion = null;
         _checkpointCancellation?.Cancel();
         _checkpointCancellation?.Dispose();
         _checkpointCancellation = null;
@@ -72,6 +82,7 @@ public sealed class FocusDockService(IVaultSession vault, TimeProvider clock) : 
         _authorized = false;
         _vaultPath = null;
         _runningSince = null;
+        _lastCompletion = null;
         _checkpointCancellation?.Cancel();
         _checkpointCancellation?.Dispose();
         _checkpointCancellation = null;
@@ -100,7 +111,7 @@ public sealed class FocusDockService(IVaultSession vault, TimeProvider clock) : 
         var resumeTitle = state.ResumeTaskId is Guid resumeId && byId.TryGetValue(resumeId, out var resumeTask)
             ? resumeTask.Title : null;
         return new FocusDockSnapshot(queued, available, state.ActiveTaskId, state.ResumeTaskId,
-            resumeTitle, state.IsRunning, _lastError);
+            resumeTitle, state.IsRunning, _lastError, _lastCompletion?.TaskId, _lastCompletion?.Title);
     }, notify: false);
 
     public Task<Guid> CreateTaskAsync(string title) => RunTaskMutationAsync(async db =>
@@ -115,6 +126,7 @@ public sealed class FocusDockService(IVaultSession vault, TimeProvider clock) : 
         queue.Add(new FocusQueuePin(task.Id, now));
         state.QueueJson = JsonSerializer.Serialize(queue);
         await db.SaveChangesAsync();
+        _lastCompletion = null;
         return task.Id;
     });
 
@@ -189,6 +201,7 @@ public sealed class FocusDockService(IVaultSession vault, TimeProvider clock) : 
         state.CheckpointUtc = clock.GetUtcNow();
         await db.SaveChangesAsync();
         _runningSince = clock.GetTimestamp();
+        _lastCompletion = null;
         return true;
     });
 
@@ -218,6 +231,7 @@ public sealed class FocusDockService(IVaultSession vault, TimeProvider clock) : 
         state.CheckpointUtc = clock.GetUtcNow();
         await db.SaveChangesAsync();
         _runningSince = clock.GetTimestamp();
+        _lastCompletion = null;
         return true;
     });
 
@@ -227,6 +241,16 @@ public sealed class FocusDockService(IVaultSession vault, TimeProvider clock) : 
         var queue = ParseQueue(state.QueueJson);
         var task = await db.TodoTasks.FirstOrDefaultAsync(t => t.Id == taskId)
             ?? throw new InvalidOperationException("A tarefa não foi encontrada.");
+        var originalIndex = queue.FindIndex(p => p.TaskId == taskId);
+        var originalPin = originalIndex >= 0 ? queue[originalIndex] : new FocusQueuePin(taskId, clock.GetUtcNow());
+        var oldActive = state.ActiveTaskId;
+        var oldResume = state.ResumeTaskId;
+        var oldStack = state.ReturnStackJson;
+        var oldDueDate = task.DueDate;
+        var oldCompleted = task.IsCompleted;
+        var oldCompletedAt = task.CompletedAtUtc;
+        var oldSubtasks = task.SubtasksJson;
+        var oldSyncState = task.SyncState;
         if (state.ActiveTaskId == taskId) Checkpoint(db, state);
         var now = clock.GetUtcNow();
         var today = DateOnly.FromDateTime(clock.GetLocalNow().DateTime);
@@ -247,7 +271,43 @@ public sealed class FocusDockService(IVaultSession vault, TimeProvider clock) : 
         else if (state.ResumeTaskId == taskId) state.ResumeTaskId = null;
         state.ReturnStackJson = JsonSerializer.Serialize(stack);
         await db.SaveChangesAsync();
+        _lastCompletion = new FocusUndo(taskId, task.Title, oldDueDate, oldCompleted, oldCompletedAt,
+            oldSubtasks, oldSyncState, now, originalPin, originalIndex, oldActive, oldResume, oldStack,
+            state.ActiveTaskId, state.ResumeTaskId, state.ReturnStackJson);
         return next;
+    });
+
+    public Task UndoLastCompletionAsync() => RunTaskMutationAsync(async db =>
+    {
+        var undo = _lastCompletion ?? throw new InvalidOperationException("Não há conclusão para desfazer.");
+        var state = await GetStateAsync(db);
+        var task = await db.TodoTasks.FirstOrDefaultAsync(t => t.Id == undo.TaskId)
+            ?? throw new InvalidOperationException("A tarefa já não existe.");
+        if (task.CompletedAtUtc != undo.CompletionAtUtc || state.ActiveTaskId != undo.ActiveAfter
+            || state.ResumeTaskId != undo.ResumeAfter || state.ReturnStackJson != undo.StackAfter)
+            throw new InvalidOperationException("A tarefa ou o foco mudou depois da conclusão. Reabra a tarefa pela agenda.");
+
+        task.DueDate = undo.DueDate;
+        task.IsCompleted = undo.IsCompleted;
+        task.CompletedAtUtc = undo.CompletedAtUtc;
+        task.SubtasksJson = undo.SubtasksJson;
+        task.SyncState = undo.SyncState;
+        task.UpdatedAtUtc = clock.GetUtcNow();
+        var queue = ParseQueue(state.QueueJson);
+        if (!queue.Any(p => p.TaskId == undo.TaskId))
+            queue.Insert(Math.Clamp(undo.QueueIndex, 0, queue.Count), undo.Pin);
+        state.QueueJson = JsonSerializer.Serialize(queue);
+        if (undo.PreviousActiveTaskId == undo.TaskId)
+        {
+            state.ActiveTaskId = undo.TaskId;
+            state.IsRunning = false;
+            _runningSince = null;
+            state.ResumeTaskId = undo.PreviousResumeTaskId;
+            state.ReturnStackJson = undo.PreviousStackJson;
+        }
+        await db.SaveChangesAsync();
+        _lastCompletion = null;
+        return true;
     });
 
     public Task EditAsync(Guid taskId, string title, string? notes) => RunTaskMutationAsync(async db =>
@@ -315,7 +375,9 @@ public sealed class FocusDockService(IVaultSession vault, TimeProvider clock) : 
         {
             if (!IsAuthorized) throw new InvalidOperationException("A sessão do dock foi encerrada. Desbloqueie o cofre para reabrir.");
             await using var db = vault.CreateDbContext();
-            return await operation(db);
+            var result = await operation(db);
+            if (notify) _lastError = null;
+            return result;
         }
         catch (Exception ex)
         {

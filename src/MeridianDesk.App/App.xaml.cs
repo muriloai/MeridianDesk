@@ -252,7 +252,7 @@ public partial class App : System.Windows.Application
         var dock = _dockWindow;
         if (dock is null) return;
         _dockWindow = null;
-        dock.Close();
+        dock.CloseConfirmed();
     }
 
     private void ChangeDockScope(bool allDesktops)
@@ -290,6 +290,7 @@ public partial class App : System.Windows.Application
     private async Task ShutdownApplicationAsync()
     {
         if (!await RequestCloseDockAsync()) return;
+        if (_focusService?.IsAuthorized == true) await _focusService.CloseAsync();
         _isExiting = true;
         _idleMonitor?.Dispose();
         CloseDockNow();
