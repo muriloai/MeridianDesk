@@ -126,7 +126,7 @@
                                                         <Border Background="#172538" BorderBrush="#40566D" BorderThickness="1" Padding="8,4">
                                                             <DockPanel>
                                                                 <TextBlock DockPanel.Dock="Right" Text="⌄" Foreground="#AFC1D3" Margin="8,0,0,0" />
-                                                                <TextBlock Text="{Binding SelectedItem.Title, ElementName=AvailableBox, TargetNullValue=Selecionar tarefa}"
+                                                                <TextBlock Text="{Binding SelectedItem.Title, RelativeSource={RelativeSource AncestorType={x:Type ComboBox}}, TargetNullValue=Selecionar tarefa, FallbackValue=Selecionar tarefa}"
                                                                            Foreground="White" TextTrimming="CharacterEllipsis" />
                                                             </DockPanel>
                                                         </Border>

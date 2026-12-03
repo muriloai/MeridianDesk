@@ -43,14 +43,15 @@ public sealed class FocusDockService(IVaultSession vault, TimeProvider clock) : 
             var state = await GetStateAsync(db);
             // A persisted running flag belongs to the previous process. The
             // checkpoint is final; the time while the app was down is excluded.
-            if (state.IsRunning)
+            var recoveredAfterCrash = state.IsRunning;
+            if (recoveredAfterCrash)
             {
                 state.IsRunning = false;
                 await db.SaveChangesAsync();
             }
             _runningSince = null;
             _authorized = true;
-            _lastError = null;
+            _lastError = recoveredAfterCrash ? "Sessão recuperada pausada no último tempo salvo." : null;
             _lastCompletion = null;
             _checkpointCancellation = new CancellationTokenSource();
             _ = CheckpointLoopAsync(_checkpointCancellation.Token);
@@ -61,20 +62,34 @@ public sealed class FocusDockService(IVaultSession vault, TimeProvider clock) : 
 
     public async Task CloseAsync()
     {
-        await RunAsync(async db =>
+        await _gate.WaitAsync();
+        var runningBefore = _runningSince;
+        try
         {
+            if (!IsAuthorized) return;
+            await using var db = vault.CreateDbContext();
             var state = await GetStateAsync(db);
             Checkpoint(db, state);
             state.IsRunning = false;
             await db.SaveChangesAsync();
             _runningSince = null;
-            return true;
-        });
-        _authorized = false;
-        _lastCompletion = null;
-        _checkpointCancellation?.Cancel();
-        _checkpointCancellation?.Dispose();
-        _checkpointCancellation = null;
+            _authorized = false;
+            _lastCompletion = null;
+            _checkpointCancellation?.Cancel();
+            _checkpointCancellation?.Dispose();
+            _checkpointCancellation = null;
+        }
+        catch (Exception ex)
+        {
+            _runningSince = runningBefore;
+            _lastError = ex.Message;
+            throw;
+        }
+        finally
+        {
+            _gate.Release();
+            Changed?.Invoke(this, EventArgs.Empty);
+        }
     }
 
     public void Revoke()

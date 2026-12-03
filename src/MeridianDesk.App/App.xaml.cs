@@ -184,21 +184,29 @@ public partial class App : System.Windows.Application
         }
 
         _openingDock = true;
-        try { await _focusService!.ActivateAsync(); }
-        catch (Exception ex) { MessageBox.Show(ex.Message, "Dock de foco", MessageBoxButton.OK, MessageBoxImage.Warning); return; }
-        finally { _openingDock = false; }
-
-        var dock = new FocusDockWindow(ReadAllDesktopsSetting(), _focusService);
-        dock.CloseRequested += async (_, _) => await RequestCloseDockAsync();
-        dock.HideRequested += async (_, _) => await HideDockAsync();
-        dock.Closed += (_, _) =>
+        try
         {
-            if (ReferenceEquals(_dockWindow, dock)) _dockWindow = null;
-            if (!_isExiting) UpdateDockAvailability();
-        };
-        _dockWindow = dock;
-        dock.Show();
-        UpdateDockAvailability();
+            await _focusService!.ActivateAsync();
+            if (!_focusService.IsAuthorized) return;
+            var dock = new FocusDockWindow(ReadAllDesktopsSetting(), _focusService);
+            dock.CloseRequested += async (_, _) => await RequestCloseDockAsync();
+            dock.HideRequested += async (_, _) => await HideDockAsync();
+            dock.Closed += (_, _) =>
+            {
+                if (ReferenceEquals(_dockWindow, dock)) _dockWindow = null;
+                if (!_isExiting) UpdateDockAvailability();
+            };
+            _dockWindow = dock;
+            dock.Show();
+            UpdateDockAvailability();
+        }
+        catch (Exception ex)
+        {
+            CloseDockNow();
+            _focusService?.Revoke();
+            MessageBox.Show(ex.Message, "Dock de foco", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+        finally { _openingDock = false; }
     }
 
     private void ToggleDockVisibility()
@@ -229,10 +237,17 @@ public partial class App : System.Windows.Application
             if (_focusService?.IsAuthorized == true)
             {
                 var snapshot = await _focusService.ReadAsync();
-                if (snapshot.IsRunning && MessageBox.Show(
-                        "O cronômetro está contando. Pausar, salvar e fechar o dock?",
-                        "Fechar dock de foco", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
-                    return false;
+                if (snapshot.IsRunning || _dockWindow.HasUnsavedDrafts)
+                {
+                    var message = snapshot.IsRunning
+                        ? "O cronômetro está contando. Ele será pausado e salvo."
+                        : "O cronômetro está pausado.";
+                    if (_dockWindow.HasUnsavedDrafts)
+                        message += " Anotações ainda não salvas serão descartadas.";
+                    if (MessageBox.Show(message + " Fechar o dock?", "Fechar dock de foco",
+                            MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
+                        return false;
+                }
                 await _focusService.CloseAsync();
             }
             _dockRequiresUnlock = true;
@@ -262,18 +277,26 @@ public partial class App : System.Windows.Application
             UpdateDockAvailability();
             return;
         }
-        using var db = _vaultSession.CreateDbContext();
-        var settings = db.Settings.FirstOrDefault();
-        if (settings is null)
+        try
         {
-            settings = new MeridianDesk.Core.Settings.VaultSettings();
-            db.Settings.Add(settings);
+            using var db = _vaultSession.CreateDbContext();
+            var settings = db.Settings.FirstOrDefault();
+            if (settings is null)
+            {
+                settings = new MeridianDesk.Core.Settings.VaultSettings();
+                db.Settings.Add(settings);
+            }
+            settings.ShowDockOnAllVirtualDesktops = allDesktops;
+            db.SaveChanges();
+            _dockWindow?.SetAllDesktops(allDesktops);
+            _viewModel?.UpdateDockScopePreference(allDesktops);
+            UpdateDockAvailability();
         }
-        settings.ShowDockOnAllVirtualDesktops = allDesktops;
-        db.SaveChanges();
-        _dockWindow?.SetAllDesktops(allDesktops);
-        _viewModel?.UpdateDockScopePreference(allDesktops);
-        UpdateDockAvailability();
+        catch (Exception ex)
+        {
+            MessageBox.Show(ex.Message, "Áreas de trabalho", MessageBoxButton.OK, MessageBoxImage.Warning);
+            UpdateDockAvailability();
+        }
     }
 
     private void ShowMainWindow()

@@ -1013,6 +1013,7 @@ public partial class MainViewModel : ObservableObject
 
     public async Task LoadScheduleAsync()
     {
+        if (IsLocked || !_vaultSession.IsVaultOpened) return;
         using var db = _vaultSession.CreateDbContext();
         var evs = (await db.ScheduleEvents.AsNoTracking().Where(e => !e.IsCancelled).ToListAsync())
             .OrderBy(e => e.StartAtUtc).ToList();
@@ -1022,6 +1023,8 @@ public partial class MainViewModel : ObservableObject
             .ThenBy(t => t.DueDate == null)
             .ThenBy(t => t.DueDate)
             .ToListAsync();
+
+        if (IsLocked || !_vaultSession.IsVaultOpened) return;
 
         var prevTaskId = SelectedTask?.Id;
         EventsList.Clear();

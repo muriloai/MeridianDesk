@@ -29,10 +29,13 @@ public partial class FocusDockWindow : Window
     private bool _temporaryPreview;
     private bool _refreshing;
     private bool _allowClose;
+    private bool _settingEditorFields;
+    private readonly Dictionary<Guid, (string Title, string Notes)> _drafts = [];
 
     public event EventHandler? CloseRequested;
     public event EventHandler? HideRequested;
     public bool IsDockHidden => _hidden;
+    public bool HasUnsavedDrafts => _drafts.Count > 0;
 
     public void CloseConfirmed()
     {
@@ -45,6 +48,8 @@ public partial class FocusDockWindow : Window
         InitializeComponent();
         _focus = focus;
         _allDesktops = allDesktops;
+        EditTitleBox.TextChanged += OnEditorTextChanged;
+        EditNotesBox.TextChanged += OnEditorTextChanged;
         Loaded += OnLoaded;
         Closed += OnClosed;
         _pollTimer.Tick += async (_, _) => await RefreshAsync();
@@ -65,6 +70,7 @@ public partial class FocusDockWindow : Window
 
     public void SetAllDesktops(bool allDesktops)
     {
+        if (_allDesktops == allDesktops) return;
         _allDesktops = allDesktops;
         if (_sourceReady && IsVisible) ApplyScope();
     }
@@ -166,10 +172,9 @@ public partial class FocusDockWindow : Window
                     EditorPanel.Visibility = Visibility.Collapsed;
                     ApplyPresentation();
                 }
-                else if (!EditorPanel.IsKeyboardFocusWithin)
+                else if (!_drafts.ContainsKey(selected) && !EditorPanel.IsKeyboardFocusWithin)
                 {
-                    EditTitleBox.Text = item.Title;
-                    EditNotesBox.Text = item.Notes ?? string.Empty;
+                    SetEditorFields(item.Title, item.Notes ?? string.Empty);
                 }
             }
             UpdateClock();
@@ -254,12 +259,31 @@ public partial class FocusDockWindow : Window
     private async void OnStartClick(object sender, RoutedEventArgs e) => await RunCommandAsync(() => _focus.StartAsync(TagId(sender)));
     private async void OnUpClick(object sender, RoutedEventArgs e) => await RunCommandAsync(() => _focus.MoveAsync(TagId(sender), -1));
     private async void OnDownClick(object sender, RoutedEventArgs e) => await RunCommandAsync(() => _focus.MoveAsync(TagId(sender), 1));
-    private async void OnUnpinClick(object sender, RoutedEventArgs e) => await RunCommandAsync(() => _focus.UnpinAsync(TagId(sender)));
-    private async void OnCompleteClick(object sender, RoutedEventArgs e) => await RunCommandAsync(async () =>
+    private async void OnUnpinClick(object sender, RoutedEventArgs e)
     {
-        var next = await _focus.CompleteAsync(TagId(sender));
-        if (next is not null) StatusText.Text = $"Próxima ocorrência: {next:dd/MM/yyyy}";
-    });
+        var id = TagId(sender);
+        if (!ConfirmDiscardDraft(id)) return;
+        await RunCommandAsync(async () =>
+        {
+            await _focus.UnpinAsync(id);
+            _drafts.Remove(id);
+        });
+    }
+    private async void OnCompleteClick(object sender, RoutedEventArgs e)
+    {
+        var id = TagId(sender);
+        if (!ConfirmDiscardDraft(id)) return;
+        await RunCommandAsync(async () =>
+        {
+            var next = await _focus.CompleteAsync(id);
+            _drafts.Remove(id);
+            if (next is not null) StatusText.Text = $"Próxima ocorrência: {next:dd/MM/yyyy}";
+        });
+    }
+
+    private bool ConfirmDiscardDraft(Guid id) => !_drafts.ContainsKey(id) ||
+        MessageBox.Show(this, "Há alterações não salvas nesta tarefa. Descartá-las?",
+            "Dock de foco", MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes;
 
     private void OnSelectClick(object sender, RoutedEventArgs e)
     {
@@ -268,15 +292,44 @@ public partial class FocusDockWindow : Window
         if (item is null) return;
         EditorPanel.Visibility = Visibility.Visible;
         ApplyPresentation();
-        EditTitleBox.Text = item.Title;
-        EditNotesBox.Text = item.Notes ?? string.Empty;
+        if (_drafts.TryGetValue(item.Id, out var draft)) SetEditorFields(draft.Title, draft.Notes);
+        else SetEditorFields(item.Title, item.Notes ?? string.Empty);
         EditTitleBox.Focus();
+    }
+
+    private void SetEditorFields(string title, string notes)
+    {
+        _settingEditorFields = true;
+        try
+        {
+            EditTitleBox.Text = title;
+            EditNotesBox.Text = notes;
+        }
+        finally { _settingEditorFields = false; }
+    }
+
+    private void OnEditorTextChanged(object sender, TextChangedEventArgs e)
+    {
+        if (_settingEditorFields || _selectedTaskId is not Guid id) return;
+        var original = _snapshot?.Queue.FirstOrDefault(item => item.Id == id);
+        var title = EditTitleBox.Text;
+        var notes = EditNotesBox.Text;
+        if (original is not null && title == original.Title && notes == (original.Notes ?? string.Empty))
+            _drafts.Remove(id);
+        else
+            _drafts[id] = (title, notes);
     }
 
     private async void OnSaveTaskClick(object sender, RoutedEventArgs e)
     {
         if (_selectedTaskId is Guid id)
-            await RunCommandAsync(() => _focus.EditAsync(id, EditTitleBox.Text, EditNotesBox.Text));
+            await RunCommandAsync(async () =>
+            {
+                var submitted = (Title: EditTitleBox.Text, Notes: EditNotesBox.Text);
+                await _focus.EditAsync(id, submitted.Title, submitted.Notes);
+                if (_drafts.TryGetValue(id, out var current) && current == submitted)
+                    _drafts.Remove(id);
+            });
     }
 
     private async void OnAddMinuteClick(object sender, RoutedEventArgs e)
