@@ -1,0 +1,25 @@
+<!-- Gerado por scripts/generate-brand-assets.ps1. Editar Assets/meridian.svg. -->
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <DrawingImage x:Key="MeridianBrandImage">
+        <DrawingImage.Drawing>
+            <DrawingGroup>
+            <GeometryDrawing Brush="#7B2FD3" Geometry="M200,0 H800 A200,200 0 0,1 1000,200 V800 A200,200 0 0,1 800,1000 H200 A200,200 0 0,1 0,800 V200 A200,200 0 0,1 200,0 Z" />
+            <GeometryDrawing Brush="#FFFFFF" Geometry="M500,167 A333,333 0 1,1 499.999,167 Z M500,194 A306,306 0 1,1 499.999,194 Z" />
+            <GeometryDrawing Brush="#FFFFFF" Geometry="M692,278 L536,536 L464,464 Z M308,722 L464,464 L536,536 Z" />
+            <GeometryDrawing Brush="#FFFFFF" Geometry="M500,445 A55,55 0 1,1 499.999,445 Z M500,464 A36,36 0 1,1 499.999,464 Z" />
+            <GeometryDrawing Brush="#7B2FD3" Geometry="M500,464 A36,36 0 1,1 499.999,464 Z" />
+            <GeometryDrawing Brush="#FFFFFF" Geometry="M284,326 H318 L357,380 L396,326 H430 V466 H400 V378 L357,430 L314,378 V466 H284 Z" />
+            <GeometryDrawing Brush="#FFFFFF" Geometry="M594,510 H645 C741,510 741,650 645,650 H594 Z M624,538 V622 H645 C704,622 704,538 645,538 Z" />
+            <GeometryDrawing Brush="#FFFFFF" Geometry="M782,98 L794.349,136.003 L834.308,136.004 L801.982,159.492 L814.328,197.496 L782,174.01 L749.672,197.496 L762.018,159.492 L729.692,136.004 L769.651,136.003 Z" />
+            <GeometryDrawing Brush="#FFFFFF" Geometry="M183,786 L187.042,798.437 L200.119,798.438 L189.539,806.125 L193.58,818.562 L183,810.876 L172.42,818.562 L176.461,806.125 L165.881,798.438 L178.958,798.437 Z" />
+            <GeometryDrawing Brush="#FFFFFF" Geometry="M782,84 L784.6,76 L782,64 L779.4,76 Z" />
+            <GeometryDrawing Brush="#FFFFFF" Geometry="M833.277,106.83 L840.962,103.409 L848.14,93.447 L837.482,99.545 Z" />
+            <GeometryDrawing Brush="#FFFFFF" Geometry="M841.756,187.5 L847.384,193.752 L859.076,197.5 L849.984,189.248 Z" />
+            <GeometryDrawing Brush="#FFFFFF" Geometry="M782,222 L779.4,230 L782,242 L784.6,230 Z" />
+            <GeometryDrawing Brush="#FFFFFF" Geometry="M722.244,187.5 L714.016,189.248 L704.924,197.5 L716.616,193.752 Z" />
+            <GeometryDrawing Brush="#FFFFFF" Geometry="M730.723,106.83 L726.518,99.545 L715.86,93.447 L723.038,103.409 Z" />
+            </DrawingGroup>
+        </DrawingImage.Drawing>
+    </DrawingImage>
+</ResourceDictionary>

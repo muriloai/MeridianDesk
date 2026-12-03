@@ -18,6 +18,10 @@
         TextOptions.TextFormattingMode="Display"
         Background="{DynamicResource AppBackgroundBrush}">
 
+    <Window.InputBindings>
+        <KeyBinding Gesture="Ctrl+Shift+L" Command="{Binding RequestLockCommand}" />
+    </Window.InputBindings>
+
     <Window.Resources>
         <CollectionViewSource x:Key="GroupedPeopleView" Source="{Binding PeopleList}">
             <CollectionViewSource.GroupDescriptions>
@@ -220,21 +224,34 @@
                         <RowDefinition Height="Auto" />
                     </Grid.RowDefinitions>
 
-                    <Border Grid.Row="0" Padding="10,2,10,12" Margin="0,0,0,6">
+                    <Border Grid.Row="0" Padding="6,2,0,12" Margin="0,0,0,6">
                         <Grid>
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="Auto" />
                                 <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="32" />
                             </Grid.ColumnDefinitions>
                             <ContentControl Grid.Column="0"
-                                            Template="{StaticResource MeridianBrandEmblem}"
-                                            Width="30"
-                                            Height="30"
+                                            Template="{StaticResource SidebarBrandEmblem}"
+                                            Width="44"
+                                            Height="44"
                                             Margin="0,0,11,0" />
                             <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                                <TextBlock Text="Meridian Desk" Foreground="#FFFFFF" FontFamily="{StaticResource AppFontFamily}" FontSize="15.5" FontWeight="SemiBold" />
+                                <TextBlock Text="Meridian Desk" Foreground="#FFFFFF" FontFamily="{StaticResource AppFontFamily}" FontSize="14" FontWeight="SemiBold" />
                                 <TextBlock Text="Seu espaço pessoal" Foreground="{DynamicResource SidebarMutedTextBrush}" FontSize="11" />
                             </StackPanel>
+                            <Button Grid.Column="2" Style="{StaticResource SidebarUtilityButtonStyle}"
+                                    Width="32" Height="32" Padding="8"
+                                    Command="{Binding RequestLockCommand}"
+                                    ToolTip="Bloquear (Ctrl+Shift+L). Informe sua senha para voltar."
+                                    AutomationProperties.Name="Bloquear"
+                                    AutomationProperties.HelpText="Bloqueia o aplicativo e solicita a senha para voltar.">
+                                <Viewbox Width="16" Height="16">
+                                    <Path Data="{StaticResource GeomLock}" Width="24" Height="24"
+                                          Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                          StrokeThickness="1.7" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" />
+                                </Viewbox>
+                            </Button>
                         </Grid>
                     </Border>
 
@@ -253,7 +270,7 @@
                                     conv:NavAssist.IsActive="{Binding CurrentSection, Converter={StaticResource SectionActiveConv}, ConverterParameter=Alerts}"
                                     Click="OnNavAlertsClick" />
 
-                                                        <Button Content="Contatos"
+                            <Button Content="Contatos"
                                     Style="{StaticResource NavButtonStyle}"
                                     conv:NavAssist.IconData="{StaticResource GeomPeople}"
                                     conv:NavAssist.IsActive="{Binding CurrentSection, Converter={StaticResource SectionActiveConv}, ConverterParameter=People}"
@@ -281,29 +298,58 @@
                                     conv:NavAssist.IsActive="{Binding CurrentSection, Converter={StaticResource SectionActiveConv}, ConverterParameter=Subscriptions}"
                                     Click="OnNavSubscriptionsClick" />
 
-                            <TextBlock Text="SISTEMA" Style="{StaticResource NavCategoryHeaderStyle}" />
-                            <Button Content="Sincronização" ToolTip="Sincronização e Auditoria"
-                                    Style="{StaticResource NavButtonStyle}"
-                                    conv:NavAssist.IconData="{StaticResource GeomSync}"
-                                    conv:NavAssist.BadgeText="{Binding SyncAuditBadge}"
-                                    conv:NavAssist.IsActive="{Binding CurrentSection, Converter={StaticResource SectionActiveConv}, ConverterParameter=SyncAudit}"
-                                    Click="OnNavSyncAuditClick" />
-                            <Button Content="Configurações"
-                                    Style="{StaticResource NavButtonStyle}"
-                                    conv:NavAssist.IconData="{StaticResource GeomSettings}"
-                                    conv:NavAssist.IsActive="{Binding CurrentSection, Converter={StaticResource SectionActiveConv}, ConverterParameter=Settings}"
-                                    Click="OnNavSettingsClick" />
-                            <Button Content="Sobre"
-                                    Style="{StaticResource NavButtonStyle}"
-                                    conv:NavAssist.IconData="{StaticResource GeomShield}"
-                                    conv:NavAssist.IsActive="{Binding CurrentSection, Converter={StaticResource SectionActiveConv}, ConverterParameter=About}"
-                                    Click="OnNavAboutClick" />
                         </StackPanel>
                     </ScrollViewer>
 
-                    <StackPanel Grid.Row="2" Margin="0,12,0,0">
-                        <Button Content="Bloquear cofre" Style="{StaticResource SidebarFooterButtonStyle}" Command="{Binding RequestLockCommand}" />
-                    </StackPanel>
+                    <!-- Serviços ficam fixos no rodapé, separados dos módulos pessoais. -->
+                    <Border Grid.Row="2" Margin="0,16,0,0" Padding="0,12,0,0"
+                            BorderBrush="{DynamicResource SidebarBorderBrush}" BorderThickness="0,1,0,0">
+                        <StackPanel>
+                            <Button Style="{StaticResource SidebarAuditButtonStyle}"
+                                    conv:NavAssist.IconData="{StaticResource GeomSync}"
+                                    conv:NavAssist.BadgeText="{Binding SyncAuditBadge}"
+                                    conv:NavAssist.IsActive="{Binding CurrentSection, Converter={StaticResource SectionActiveConv}, ConverterParameter=SyncAudit}"
+                                    ToolTip="Abrir sincronização, auditoria e revisão de pendências"
+                                    AutomationProperties.Name="Sincronização e Auditoria"
+                                    Click="OnNavSyncAuditClick">
+                                <StackPanel>
+                                    <TextBlock Text="Sincronização" />
+                                    <TextBlock Text="Auditoria e pendências" FontSize="10.5" Opacity="0.8" Margin="0,3,0,0" />
+                                </StackPanel>
+                            </Button>
+                            <Grid Margin="0,10,0,0">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <Button Grid.Column="0" Style="{StaticResource SidebarUtilityButtonStyle}"
+                                        HorizontalContentAlignment="Left" Margin="0,0,4,0"
+                                        conv:NavAssist.IsActive="{Binding CurrentSection, Converter={StaticResource SectionActiveConv}, ConverterParameter=Settings}"
+                                        ToolTip="Configurações" AutomationProperties.Name="Configurações" Click="OnNavSettingsClick">
+                                    <StackPanel Orientation="Horizontal">
+                                        <Viewbox Width="15" Height="15" Margin="0,0,8,0">
+                                            <Path Data="{StaticResource GeomSettings}" Width="24" Height="24"
+                                                  Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                                  StrokeThickness="1.7" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" />
+                                        </Viewbox>
+                                        <TextBlock Text="Configurações" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </Button>
+                                <Button Grid.Column="1" Style="{StaticResource SidebarUtilityButtonStyle}"
+                                        conv:NavAssist.IsActive="{Binding CurrentSection, Converter={StaticResource SectionActiveConv}, ConverterParameter=About}"
+                                        ToolTip="Sobre o Meridian Desk" AutomationProperties.Name="Sobre" Click="OnNavAboutClick">
+                                    <StackPanel Orientation="Horizontal">
+                                        <Viewbox Width="15" Height="15" Margin="0,0,6,0">
+                                            <Path Data="{StaticResource GeomInfo}" Width="24" Height="24"
+                                                  Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                                  StrokeThickness="1.7" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" />
+                                        </Viewbox>
+                                        <TextBlock Text="Sobre" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </Button>
+                            </Grid>
+                        </StackPanel>
+                    </Border>
                 </Grid>
             </Border>
 
