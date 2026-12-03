@@ -23,6 +23,9 @@ public sealed class VaultSettings
     public string? EncryptedGoogleOAuthClientId { get; set; }
     public string? EncryptedGoogleOAuthClientSecret { get; set; }
     public Guid? GoogleContactsAccountId { get; set; }
+    public bool AllowLocalContext { get; set; } = true;
+    /// <summary>Null means the Local context.</summary>
+    public Guid? DefaultOwnerAccountId { get; set; }
 
     public TimeZoneInfo ResolveTimeZone()
     {

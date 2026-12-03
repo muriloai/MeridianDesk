@@ -34,10 +34,14 @@ public sealed class ConnectedAccount
     public string? EncryptedRefreshToken { get; set; }
     public DateTimeOffset? TokenExpiresAtUtc { get; set; }
     public string GrantedScopes { get; set; } = string.Empty;
+    /// <summary>OAuth profile used to authorize and refresh this account's tokens.</summary>
+    public Guid? OAuthProfileId { get; set; }
     public string? PeopleSyncToken { get; set; }
     public bool EnableContactsSync { get; set; } = true;
     public bool EnableCalendarSync { get; set; } = true;
     public bool EnableTasksSync { get; set; } = true;
+    /// <summary>Whether Meridian-only encrypted records are copied to this account's appDataFolder.</summary>
+    public bool EnableMeridianDataBackup { get; set; } = true;
     public AccountStatus Status { get; set; } = AccountStatus.Active;
     public SyncOutcomeKind LastSyncOutcome { get; set; } = SyncOutcomeKind.Never;
     public string? LastSyncSummary { get; set; }
@@ -57,9 +61,10 @@ public sealed class CalendarSource
     public string? SyncToken { get; set; }
 }
 
-public sealed class ScheduleEvent
+public sealed class ScheduleEvent : MeridianDesk.Core.Contexts.IOwnedRecord
 {
     public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid? OwnerAccountId { get; set; }
     public Guid? CalendarSourceId { get; set; }
     public string? ExternalEventId { get; set; }
     public string? RecurringEventId { get; set; }
@@ -103,9 +108,10 @@ public enum TaskRecurrenceKind
 
 public sealed record TodoTaskSubtask(string Title, bool IsDone);
 
-public sealed class TodoTask
+public sealed class TodoTask : MeridianDesk.Core.Contexts.IOwnedRecord
 {
     public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid? OwnerAccountId { get; set; }
     public Guid? TaskListSourceId { get; set; }
     public string? ExternalTaskId { get; set; }
     public string? RemoteETag { get; set; }
