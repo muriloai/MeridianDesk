@@ -232,9 +232,9 @@
                                 <ColumnDefinition Width="32" />
                             </Grid.ColumnDefinitions>
                             <ContentControl Grid.Column="0"
-                                            Template="{StaticResource SidebarBrandEmblem}"
-                                            Width="44"
-                                            Height="44"
+                                            Template="{StaticResource MeridianBrandEmblem}"
+                                            Width="32"
+                                            Height="32"
                                             Margin="0,0,11,0" />
                             <StackPanel Grid.Column="1" VerticalAlignment="Center">
                                 <TextBlock Text="Meridian Desk" Foreground="#FFFFFF" FontFamily="{StaticResource AppFontFamily}" FontSize="14" FontWeight="SemiBold" />

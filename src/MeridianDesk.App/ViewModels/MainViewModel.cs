@@ -318,7 +318,7 @@ public partial class MainViewModel : ObservableObject
         AwaitingRecoveryConfirmation = false;
         IsLocked = false;
         RecoveryKeyBanner = null;
-        StatusMessage = "Cofre criado e aberto.";
+        StatusMessage = "Bem-vindo!";
         await RefreshCurrentSectionAsync();
     }
 
@@ -332,7 +332,7 @@ public partial class MainViewModel : ObservableObject
         }
 
         IsLocked = false;
-        StatusMessage = "Cofre desbloqueado.";
+        StatusMessage = "Bem-vindo de volta!";
         await RefreshCurrentSectionAsync();
         return Result.Ok();
     }
