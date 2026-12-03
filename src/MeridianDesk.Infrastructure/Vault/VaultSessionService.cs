@@ -566,6 +566,7 @@ public sealed class VaultSessionService(TimeProvider timeProvider, VaultPaths? i
         {
             using var conn = SqlCipherConnectionFactory.OpenEncryptedConnection(dbPath, masterKey);
             EnsureColumnExists(conn, "Settings", "TodayHorizonDays", "INTEGER NOT NULL DEFAULT 7");
+            EnsureColumnExists(conn, "Settings", "ShowDockOnAllVirtualDesktops", "INTEGER NOT NULL DEFAULT 1");
             EnsureColumnExists(conn, "Settings", "EncryptedGoogleOAuthClientId", "TEXT NULL");
             EnsureColumnExists(conn, "Settings", "EncryptedGoogleOAuthClientSecret", "TEXT NULL");
             EnsureColumnExists(conn, "Settings", "GoogleContactsAccountId", "TEXT NULL");

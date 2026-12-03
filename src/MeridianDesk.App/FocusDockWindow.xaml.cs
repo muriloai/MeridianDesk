@@ -34,24 +34,27 @@ public partial class FocusDockWindow : Window
         // The Shell registers an application view after WPF creates and shows
         // its HWND. SourceInitialized is too early on the tested Windows build.
         await Task.Delay(1000);
-        if (!IsVisible) return;
-        _sourceReady = true;
-        ApplyScope();
+        for (var attempt = 0; attempt < 3 && IsVisible; attempt++)
+        {
+            _sourceReady = true;
+            if (ApplyScope()) return;
+            await Task.Delay(500);
+        }
     }
 
-    private void ApplyScope()
+    private bool ApplyScope()
     {
         var hwnd = new WindowInteropHelper(this).Handle;
         if (_desktopScope.TrySetVisibleOnAllDesktops(hwnd, _allDesktops, out var error))
         {
             ScopeStatus.Text = _allDesktops ? "Todas as áreas de trabalho" : "Somente esta área";
             ScopeStatus.ToolTip = null;
+            return true;
         }
-        else
-        {
-            ScopeStatus.Text = "Falha nas áreas de trabalho";
-            ScopeStatus.ToolTip = error;
-        }
+
+        ScopeStatus.Text = "Falha nas áreas de trabalho";
+        ScopeStatus.ToolTip = error;
+        return false;
     }
 
     private void OnCloseClick(object sender, RoutedEventArgs e) => CloseRequested?.Invoke(this, EventArgs.Empty);
