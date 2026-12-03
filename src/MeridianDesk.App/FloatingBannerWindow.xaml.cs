@@ -11,7 +11,7 @@ public partial class FloatingBannerWindow : Window
     private readonly Action<AlertItem> _onClicked;
     private readonly DispatcherTimer _autoHideTimer;
 
-    public FloatingBannerWindow(AlertItem alert, bool genericMode, Action<AlertItem> onClicked)
+    public FloatingBannerWindow(AlertItem alert, bool genericMode, Action<AlertItem> onClicked, double dockReservedHeight = 0)
     {
         InitializeComponent();
         _alert = alert;
@@ -26,7 +26,7 @@ public partial class FloatingBannerWindow : Window
         Loaded += (_, _) =>
         {
             Left = workArea.Right - ActualWidth - 16;
-            Top = workArea.Bottom - ActualHeight - 16;
+            Top = Math.Max(workArea.Top + 8, workArea.Bottom - ActualHeight - 16 - dockReservedHeight);
         };
 
         _autoHideTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(8) };

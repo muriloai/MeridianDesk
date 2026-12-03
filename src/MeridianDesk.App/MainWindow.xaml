@@ -3517,6 +3517,8 @@
                                         <StackPanel>
                                             <TextBlock Text="Comportamento e privacidade" Style="{StaticResource CardTitleStyle}" />
                                             <CheckBox Content="Minimizar para a bandeja ao fechar a janela" IsChecked="{Binding Settings.MinimizeToTrayOnClose}" />
+                                            <CheckBox Content="Mostrar o dock em todas as áreas de trabalho" IsChecked="{Binding Settings.ShowDockOnAllVirtualDesktops}" />
+                                            <Button Content="Abrir dock" Style="{StaticResource PrimaryButtonStyle}" Click="OnOpenDockClick" HorizontalAlignment="Left" Margin="0,6,0,8" />
                                             <CheckBox Content="Bloquear quando a sessão do Windows for bloqueada" IsChecked="{Binding Settings.LockOnWindowsSessionLock}" />
                                             <CheckBox Content="Notificações externas genéricas (ocultar detalhes)" IsChecked="{Binding Settings.GenericExternalNotifications}" />
                                             <CheckBox Content="Notificações do Windows habilitadas" IsChecked="{Binding Settings.WindowsNotificationsEnabled}" Margin="0,0,0,14" />

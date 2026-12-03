@@ -1,0 +1,208 @@
+<Window x:Class="MeridianDesk.App.FocusDockWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Dock de foco" Width="400" Height="88"
+        WindowStyle="None" ResizeMode="NoResize" ShowInTaskbar="False" Topmost="True"
+        Background="#111B2A" FontFamily="Segoe UI" FontSize="12"
+        MouseEnter="OnDockMouseEnter" MouseLeave="OnDockMouseLeave"
+        LostKeyboardFocus="OnDockLostKeyboardFocus" PreviewKeyDown="OnDockPreviewKeyDown">
+    <Window.Resources>
+        <SolidColorBrush x:Key="TextPrimary" Color="#F2F7FC" />
+        <SolidColorBrush x:Key="TextSecondary" Color="#AFC1D3" />
+        <Style TargetType="Button">
+            <Setter Property="Background" Value="#2B3B50" />
+            <Setter Property="Foreground" Value="{StaticResource TextPrimary}" />
+            <Setter Property="BorderBrush" Value="#40566D" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="Padding" Value="8,5" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="MinHeight" Value="28" />
+            <Setter Property="Margin" Value="2" />
+        </Style>
+        <Style x:Key="AccentButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+            <Setter Property="Background" Value="#0D9488" />
+            <Setter Property="BorderBrush" Value="#22B8A8" />
+            <Setter Property="Foreground" Value="White" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+        </Style>
+        <Style TargetType="TextBox">
+            <Setter Property="Background" Value="#172538" />
+            <Setter Property="Foreground" Value="White" />
+            <Setter Property="BorderBrush" Value="#40566D" />
+            <Setter Property="Padding" Value="8,6" />
+            <Setter Property="Margin" Value="0,4,0,6" />
+            <Setter Property="MinHeight" Value="32" />
+        </Style>
+        <Style TargetType="ComboBox">
+            <Setter Property="Background" Value="#172538" />
+            <Setter Property="Foreground" Value="#F2F7FC" />
+            <Setter Property="BorderBrush" Value="#40566D" />
+            <Setter Property="MinHeight" Value="32" />
+            <Setter Property="Margin" Value="0,4,0,6" />
+        </Style>
+    </Window.Resources>
+    <Grid>
+        <Grid x:Name="MainSurface">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="88" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
+            <Border Grid.Row="0" Background="#1D2D40" BorderBrush="#415970" BorderThickness="1" CornerRadius="20" Padding="13,10">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="38" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <Border Width="30" Height="30" CornerRadius="15" Background="#0D9488" VerticalAlignment="Center">
+                        <TextBlock Text="◉" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="White" FontSize="18" />
+                    </Border>
+                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="2,0,8,0">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="FOCO" Foreground="#6DE3D0" FontSize="10" FontWeight="Bold" />
+                            <TextBlock x:Name="QueueCount" Foreground="{StaticResource TextSecondary}" FontSize="10" Margin="8,0,0,0" />
+                            <TextBlock x:Name="ScopeWarning" Text="Áreas indisponíveis" Foreground="#FFBE88"
+                                       FontSize="10" Margin="8,0,0,0" Visibility="Collapsed" />
+                        </StackPanel>
+                        <TextBlock x:Name="ActiveTitle" Text="Escolha uma tarefa" Foreground="{StaticResource TextPrimary}"
+                                   FontSize="14" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                        <TextBlock x:Name="TimerText" Text="00:00:00" Foreground="{StaticResource TextSecondary}" FontSize="11" />
+                    </StackPanel>
+                    <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                        <Button x:Name="PlayPauseButton" Content="Iniciar" Click="OnPlayPauseClick" Style="{StaticResource AccentButton}" ToolTip="Iniciar ou pausar o cronômetro" />
+                        <Button x:Name="ExpandButton" Content="Fila" Click="OnExpandClick" ToolTip="Abrir fila" />
+                        <Button Content="−" Click="OnHideClick" ToolTip="Ocultar dock" />
+                        <Button Content="×" Click="OnCloseClick" ToolTip="Fechar dock" />
+                    </StackPanel>
+                </Grid>
+            </Border>
+
+            <Border x:Name="DrawerSurface" Grid.Row="1" Visibility="Collapsed" Margin="0,6,0,0"
+                    Background="#1D2D40" BorderBrush="#415970" BorderThickness="1" CornerRadius="18" Padding="15,12">
+                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                    <StackPanel>
+                        <TextBlock Text="FILA DE FOCO" Foreground="#6DE3D0" FontWeight="Bold" FontSize="11" />
+                        <TextBlock Text="Uma tarefa por vez. Interrupções podem ser retomadas em ordem."
+                                   Foreground="{StaticResource TextSecondary}" TextWrapping="Wrap" Margin="0,2,0,10" />
+
+                        <Border x:Name="ResumeBanner" Visibility="Collapsed" Background="#163E43" CornerRadius="10" Padding="8" Margin="0,0,0,10">
+                            <DockPanel>
+                                <Button DockPanel.Dock="Right" Content="Retomar" Click="OnResumeClick" Style="{StaticResource AccentButton}" />
+                                <TextBlock x:Name="ResumeText" Foreground="White" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                            </DockPanel>
+                        </Border>
+
+                        <Border x:Name="UndoBanner" Visibility="Collapsed" Background="#3D3428" CornerRadius="10" Padding="8" Margin="0,0,0,10">
+                            <DockPanel>
+                                <Button DockPanel.Dock="Right" Content="Desfazer" Click="OnUndoClick" />
+                                <TextBlock x:Name="UndoText" Foreground="White" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                            </DockPanel>
+                        </Border>
+
+                        <TextBlock Text="CRIAR TAREFA" Foreground="{StaticResource TextSecondary}" FontSize="10" FontWeight="Bold" />
+                        <DockPanel>
+                            <Button DockPanel.Dock="Right" Content="Adicionar" Click="OnCreateClick" Style="{StaticResource AccentButton}" />
+                            <TextBox x:Name="NewTitleBox" KeyDown="OnNewTitleKeyDown" ToolTip="Nova tarefa sem prazo" />
+                        </DockPanel>
+
+                        <TextBlock Text="FIXAR TAREFA EXISTENTE" Foreground="{StaticResource TextSecondary}" FontSize="10" FontWeight="Bold" Margin="0,8,0,0" />
+                        <DockPanel>
+                            <Button DockPanel.Dock="Right" Content="Fixar" Click="OnPinClick" />
+                            <ComboBox x:Name="AvailableBox" DisplayMemberPath="Title" SelectedValuePath="Id"
+                                      IsTextSearchEnabled="True" MaxDropDownHeight="220" ToolTip="Escolha uma tarefa da agenda">
+                                <ComboBox.ItemContainerStyle>
+                                    <Style TargetType="ComboBoxItem">
+                                        <Setter Property="Background" Value="#172538" />
+                                        <Setter Property="Foreground" Value="White" />
+                                        <Setter Property="Padding" Value="8,6" />
+                                    </Style>
+                                </ComboBox.ItemContainerStyle>
+                                <ComboBox.Template>
+                                    <ControlTemplate TargetType="ComboBox">
+                                        <Grid>
+                                            <ToggleButton Focusable="False" IsChecked="{Binding IsDropDownOpen, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}">
+                                                <ToggleButton.Template>
+                                                    <ControlTemplate TargetType="ToggleButton">
+                                                        <Border Background="#172538" BorderBrush="#40566D" BorderThickness="1" Padding="8,4">
+                                                            <DockPanel>
+                                                                <TextBlock DockPanel.Dock="Right" Text="⌄" Foreground="#AFC1D3" Margin="8,0,0,0" />
+                                                                <TextBlock Text="{Binding SelectedItem.Title, RelativeSource={RelativeSource AncestorType={x:Type ComboBox}}, TargetNullValue=Selecionar tarefa, FallbackValue=Selecionar tarefa}"
+                                                                           Foreground="White" TextTrimming="CharacterEllipsis" />
+                                                            </DockPanel>
+                                                        </Border>
+                                                    </ControlTemplate>
+                                                </ToggleButton.Template>
+                                            </ToggleButton>
+                                            <Popup x:Name="PART_Popup" Placement="Bottom" IsOpen="{TemplateBinding IsDropDownOpen}"
+                                                   AllowsTransparency="True" Focusable="False" PopupAnimation="Slide">
+                                                <Border Background="#172538" BorderBrush="#40566D" BorderThickness="1"
+                                                        Width="{Binding ActualWidth, ElementName=AvailableBox}" MaxHeight="220">
+                                                    <ScrollViewer VerticalScrollBarVisibility="Auto">
+                                                        <ItemsPresenter />
+                                                    </ScrollViewer>
+                                                </Border>
+                                            </Popup>
+                                        </Grid>
+                                    </ControlTemplate>
+                                </ComboBox.Template>
+                            </ComboBox>
+                        </DockPanel>
+
+                        <TextBlock Text="NA FILA" Foreground="{StaticResource TextSecondary}" FontSize="10" FontWeight="Bold" Margin="0,10,0,5" />
+                        <ScrollViewer MaxHeight="180" VerticalScrollBarVisibility="Auto">
+                            <ItemsControl x:Name="QueueList">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Border Background="#263A50" CornerRadius="9" Padding="6" Margin="0,0,0,5">
+                                            <DockPanel LastChildFill="True">
+                                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                                                    <Button Content="↑" Tag="{Binding Id}" Click="OnUpClick" ToolTip="Subir na fila" />
+                                                    <Button Content="↓" Tag="{Binding Id}" Click="OnDownClick" ToolTip="Descer na fila" />
+                                                    <Button Content="▶" Tag="{Binding Id}" Click="OnStartClick" ToolTip="Iniciar esta tarefa" />
+                                                    <Button Content="✓" Tag="{Binding Id}" Click="OnCompleteClick" ToolTip="Concluir" />
+                                                    <Button Content="×" Tag="{Binding Id}" Click="OnUnpinClick" ToolTip="Retirar do dock" />
+                                                </StackPanel>
+                                                <Button Tag="{Binding Id}" Click="OnSelectClick" HorizontalContentAlignment="Left"
+                                                        Background="Transparent" BorderThickness="0" Padding="5,3">
+                                                    <StackPanel>
+                                                        <TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis" MaxWidth="125" />
+                                                        <TextBlock Text="{Binding ElapsedDisplay}" Foreground="#AFC1D3" FontSize="10" />
+                                                    </StackPanel>
+                                                </Button>
+                                            </DockPanel>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </ScrollViewer>
+
+                        <Border x:Name="EditorPanel" Visibility="Collapsed" Background="#172538" CornerRadius="10" Padding="10" Margin="0,9,0,0">
+                            <StackPanel>
+                                <TextBlock Text="DETALHES DA TAREFA" Foreground="#6DE3D0" FontSize="10" FontWeight="Bold" />
+                                <TextBox x:Name="EditTitleBox" ToolTip="Título" />
+                                <TextBox x:Name="EditNotesBox" Height="64" TextWrapping="Wrap" AcceptsReturn="True"
+                                         VerticalScrollBarVisibility="Auto" ToolTip="Anotações" />
+                                <DockPanel>
+                                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                                        <Button Content="−1 min" Click="OnSubtractMinuteClick" ToolTip="Corrigir tempo" />
+                                        <Button Content="+1 min" Click="OnAddMinuteClick" ToolTip="Corrigir tempo" />
+                                        <Button Content="Salvar" Click="OnSaveTaskClick" Style="{StaticResource AccentButton}" />
+                                    </StackPanel>
+                                </DockPanel>
+                            </StackPanel>
+                        </Border>
+                        <TextBlock x:Name="ScopeStatus" Foreground="#AFC1D3" FontSize="10" Margin="0,10,0,0" />
+                        <TextBlock x:Name="StatusText" Foreground="#FFBE88" FontSize="10" TextWrapping="Wrap" Margin="0,4,0,0" />
+                    </StackPanel>
+                </ScrollViewer>
+            </Border>
+        </Grid>
+
+        <Border x:Name="IndicatorSurface" Visibility="Collapsed" Width="54" Height="54" CornerRadius="27"
+                Background="#164C4A" BorderBrush="#49D3C1" BorderThickness="1" HorizontalAlignment="Left" VerticalAlignment="Top">
+            <Button Content="◉" FontSize="24" Foreground="White" Background="Transparent" BorderThickness="0"
+                    Width="48" Height="48" ToolTip="O tempo continua contando. Abrir dock."
+                    Click="OnIndicatorClick" />
+        </Border>
+    </Grid>
+</Window>

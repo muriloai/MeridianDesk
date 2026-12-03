@@ -19,13 +19,15 @@ public sealed class IdleLockMonitor : IDisposable
     private readonly DispatcherTimer _timer;
     private readonly Action _onLockRequested;
     private readonly Action _onPowerResumed;
+    private readonly Func<Task> _onPowerSuspending;
     private int _idleMinutes = 5;
     private bool _lockOnSessionLock = true;
 
-    public IdleLockMonitor(Action onLockRequested, Action onPowerResumed)
+    public IdleLockMonitor(Action onLockRequested, Action onPowerResumed, Func<Task> onPowerSuspending)
     {
         _onLockRequested = onLockRequested;
         _onPowerResumed = onPowerResumed;
+        _onPowerSuspending = onPowerSuspending;
 
         _timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(15) };
         _timer.Tick += OnTick;
@@ -65,7 +67,14 @@ public sealed class IdleLockMonitor : IDisposable
 
     private void OnPowerModeChanged(object sender, PowerModeChangedEventArgs e)
     {
-        if (e.Mode == PowerModes.Resume)
+        if (e.Mode == PowerModes.Suspend)
+        {
+            // Persist before Windows stops this process. The timer never
+            // restarts itself after resume.
+            try { _onPowerSuspending().GetAwaiter().GetResult(); }
+            catch { /* The dock surfaces a checkpoint failure on its next refresh. */ }
+        }
+        else if (e.Mode == PowerModes.Resume)
         {
             _onPowerResumed();
         }

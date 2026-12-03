@@ -5,6 +5,7 @@ public sealed class VaultSettings
     public int Id { get; set; } = 1;
     public bool StartWithWindows { get; set; }
     public bool MinimizeToTrayOnClose { get; set; } = true;
+    public bool ShowDockOnAllVirtualDesktops { get; set; } = true;
     public int IdleLockMinutes { get; set; } = 5;
     public bool LockOnWindowsSessionLock { get; set; } = true;
     public string TimeZoneId { get; set; } = TimeZoneInfo.Local.Id;

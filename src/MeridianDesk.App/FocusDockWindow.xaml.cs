@@ -1,0 +1,392 @@
+using System.Diagnostics;
+using System.ComponentModel;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Interop;
+using System.Windows.Threading;
+using MeridianDesk.App.Services;
+using MeridianDesk.Core.Focus;
+using MeridianDesk.Infrastructure.Focus;
+using Microsoft.Win32;
+
+namespace MeridianDesk.App;
+
+public partial class FocusDockWindow : Window
+{
+    private readonly VirtualDesktopWindowScope _desktopScope = new();
+    private readonly FocusDockService _focus;
+    private readonly DispatcherTimer _pollTimer = new() { Interval = TimeSpan.FromSeconds(4) };
+    private readonly DispatcherTimer _clockTimer = new() { Interval = TimeSpan.FromSeconds(1) };
+    private readonly DispatcherTimer _collapseTimer = new() { Interval = TimeSpan.FromSeconds(3) };
+    private FocusDockSnapshot? _snapshot;
+    private long _snapshotTimestamp;
+    private Guid? _selectedTaskId;
+    private bool _allDesktops;
+    private bool _sourceReady;
+    private bool _expanded;
+    private bool _hidden;
+    private bool _temporaryPreview;
+    private bool _refreshing;
+    private bool _allowClose;
+    private bool _settingEditorFields;
+    private readonly Dictionary<Guid, (string Title, string Notes)> _drafts = [];
+
+    public event EventHandler? CloseRequested;
+    public event EventHandler? HideRequested;
+    public bool IsDockHidden => _hidden;
+    public bool HasUnsavedDrafts => _drafts.Count > 0;
+
+    public void CloseConfirmed()
+    {
+        _allowClose = true;
+        Close();
+    }
+
+    public FocusDockWindow(bool allDesktops, FocusDockService focus)
+    {
+        InitializeComponent();
+        _focus = focus;
+        _allDesktops = allDesktops;
+        EditTitleBox.TextChanged += OnEditorTextChanged;
+        EditNotesBox.TextChanged += OnEditorTextChanged;
+        Loaded += OnLoaded;
+        Closed += OnClosed;
+        _pollTimer.Tick += async (_, _) => await RefreshAsync();
+        _clockTimer.Tick += (_, _) => UpdateClock();
+        _collapseTimer.Tick += (_, _) =>
+        {
+            _collapseTimer.Stop();
+            if (_hidden && !IsMouseOver && !IsKeyboardFocusWithin)
+            {
+                _temporaryPreview = false;
+                if (_snapshot?.IsRunning == true) ApplyPresentation();
+                else Hide();
+            }
+        };
+        SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
+        ApplyPresentation();
+    }
+
+    public void SetAllDesktops(bool allDesktops)
+    {
+        if (_allDesktops == allDesktops) return;
+        _allDesktops = allDesktops;
+        if (_sourceReady && IsVisible) ApplyScope();
+    }
+
+    public void SetHidden(bool hidden, bool isRunning)
+    {
+        _hidden = hidden;
+        _temporaryPreview = false;
+        if (hidden && !isRunning)
+        {
+            Hide();
+            return;
+        }
+        if (!IsVisible) Show();
+        ApplyPresentation();
+        if (_sourceReady) ApplyScope();
+    }
+
+    private async void OnLoaded(object sender, RoutedEventArgs e)
+    {
+        Reposition();
+        _pollTimer.Start();
+        _clockTimer.Start();
+        await RefreshAsync();
+        await Task.Delay(1000);
+        for (var attempt = 0; attempt < 3 && IsVisible; attempt++)
+        {
+            _sourceReady = true;
+            if (ApplyScope()) break;
+            await Task.Delay(500);
+        }
+    }
+
+    private void OnClosed(object? sender, EventArgs e)
+    {
+        _pollTimer.Stop();
+        _clockTimer.Stop();
+        _collapseTimer.Stop();
+        SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
+    }
+
+    protected override void OnClosing(CancelEventArgs e)
+    {
+        if (!_allowClose)
+        {
+            e.Cancel = true;
+            CloseRequested?.Invoke(this, EventArgs.Empty);
+        }
+        base.OnClosing(e);
+    }
+
+    private bool ApplyScope()
+    {
+        var hwnd = new WindowInteropHelper(this).Handle;
+        if (_desktopScope.TrySetVisibleOnAllDesktops(hwnd, _allDesktops, out var error))
+        {
+            ScopeStatus.Text = _allDesktops ? "Todas as áreas de trabalho" : "Somente esta área";
+            ScopeStatus.ToolTip = null;
+            ScopeWarning.Visibility = Visibility.Collapsed;
+            IndicatorSurface.BorderBrush = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(73, 211, 193));
+            return true;
+        }
+        ScopeStatus.Text = "Falha nas áreas de trabalho";
+        ScopeStatus.ToolTip = error;
+        StatusText.Text = error;
+        ScopeWarning.Visibility = Visibility.Visible;
+        ScopeWarning.ToolTip = error;
+        IndicatorSurface.BorderBrush = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(255, 190, 136));
+        return false;
+    }
+
+    private async Task RefreshAsync()
+    {
+        if (_refreshing || !_focus.IsAuthorized) return;
+        _refreshing = true;
+        try
+        {
+            var snapshot = await _focus.ReadAsync();
+            _snapshot = snapshot;
+            _snapshotTimestamp = Stopwatch.GetTimestamp();
+            QueueList.ItemsSource = snapshot.Queue;
+            AvailableBox.ItemsSource = snapshot.Available;
+            QueueCount.Text = $"{snapshot.Queue.Count} na fila";
+            var active = snapshot.Queue.FirstOrDefault(t => t.Id == snapshot.ActiveTaskId);
+            ActiveTitle.Text = active?.Title ?? "Escolha uma tarefa";
+            PlayPauseButton.Content = snapshot.IsRunning ? "Pausar" : "Iniciar";
+            PlayPauseButton.IsEnabled = snapshot.Queue.Count > 0;
+            ResumeBanner.Visibility = snapshot.ResumeTaskId is null ? Visibility.Collapsed : Visibility.Visible;
+            ResumeText.Text = $"Retomar: {snapshot.ResumeTaskTitle ?? "tarefa anterior"}";
+            UndoBanner.Visibility = snapshot.UndoTaskId is null ? Visibility.Collapsed : Visibility.Visible;
+            UndoText.Text = $"Concluída: {snapshot.UndoTaskTitle}";
+            if (snapshot.Error is not null) StatusText.Text = snapshot.Error;
+            if (_selectedTaskId is Guid selected)
+            {
+                var item = snapshot.Queue.FirstOrDefault(t => t.Id == selected);
+                if (item is null)
+                {
+                    _selectedTaskId = null;
+                    EditorPanel.Visibility = Visibility.Collapsed;
+                    ApplyPresentation();
+                }
+                else if (!_drafts.ContainsKey(selected) && !EditorPanel.IsKeyboardFocusWithin)
+                {
+                    SetEditorFields(item.Title, item.Notes ?? string.Empty);
+                }
+            }
+            UpdateClock();
+            if (_hidden && !_temporaryPreview && !snapshot.IsRunning && IsVisible) Hide();
+        }
+        catch (Exception ex)
+        {
+            StatusText.Text = ex.Message;
+        }
+        finally { _refreshing = false; }
+    }
+
+    private void UpdateClock()
+    {
+        var active = _snapshot?.Queue.FirstOrDefault(t => t.Id == _snapshot.ActiveTaskId);
+        var elapsed = active?.Elapsed ?? TimeSpan.Zero;
+        if (_snapshot?.IsRunning == true)
+            elapsed += Stopwatch.GetElapsedTime(_snapshotTimestamp);
+        TimerText.Text = $"{(int)elapsed.TotalHours:00}:{elapsed.Minutes:00}:{elapsed.Seconds:00}";
+    }
+
+    private void ApplyPresentation()
+    {
+        var indicator = _hidden && !_temporaryPreview;
+        MainSurface.Visibility = indicator ? Visibility.Collapsed : Visibility.Visible;
+        IndicatorSurface.Visibility = indicator ? Visibility.Visible : Visibility.Collapsed;
+        DrawerSurface.Visibility = !indicator && (_expanded || _temporaryPreview) ? Visibility.Visible : Visibility.Collapsed;
+        Width = indicator ? 54 : 400;
+        Height = indicator ? 54 : DrawerSurface.Visibility == Visibility.Visible
+            ? EditorPanel.Visibility == Visibility.Visible ? 680 : 475 : 88;
+        Reposition();
+    }
+
+    private void Reposition()
+    {
+        if (!IsLoaded)
+        {
+            var area = SystemParameters.WorkArea;
+            Left = area.Right - Width - 20;
+            Top = area.Bottom - Height - 20;
+            return;
+        }
+        var screen = System.Windows.Forms.Screen.FromHandle(new WindowInteropHelper(this).Handle);
+        var transform = PresentationSource.FromVisual(this)?.CompositionTarget?.TransformFromDevice
+            ?? System.Windows.Media.Matrix.Identity;
+        var topLeft = transform.Transform(new System.Windows.Point(screen.WorkingArea.Left, screen.WorkingArea.Top));
+        var bottomRight = transform.Transform(new System.Windows.Point(screen.WorkingArea.Right, screen.WorkingArea.Bottom));
+        Height = Math.Min(Height, Math.Max(88, bottomRight.Y - topLeft.Y - 16));
+        Left = Math.Max(topLeft.X + 8, bottomRight.X - Width - 20);
+        Top = Math.Max(topLeft.Y + 8, bottomRight.Y - Height - 20);
+    }
+
+    private void OnDisplaySettingsChanged(object? sender, EventArgs e) => Dispatcher.BeginInvoke(Reposition);
+
+    private async Task RunCommandAsync(Func<Task> action)
+    {
+        try
+        {
+            StatusText.Text = string.Empty;
+            await action();
+            await RefreshAsync();
+        }
+        catch (Exception ex) { StatusText.Text = ex.Message; }
+    }
+
+    private static Guid TagId(object sender) => (Guid)((FrameworkElement)sender).Tag;
+
+    private async void OnCreateClick(object sender, RoutedEventArgs e) => await RunCommandAsync(async () =>
+    {
+        await _focus.CreateTaskAsync(NewTitleBox.Text);
+        NewTitleBox.Clear();
+    });
+
+    private async void OnNewTitleKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter) { e.Handled = true; await RunCommandAsync(async () => { await _focus.CreateTaskAsync(NewTitleBox.Text); NewTitleBox.Clear(); }); }
+    }
+
+    private async void OnPinClick(object sender, RoutedEventArgs e) => await RunCommandAsync(() =>
+        AvailableBox.SelectedValue is Guid id ? _focus.PinAsync(id) : Task.CompletedTask);
+
+    private async void OnStartClick(object sender, RoutedEventArgs e) => await RunCommandAsync(() => _focus.StartAsync(TagId(sender)));
+    private async void OnUpClick(object sender, RoutedEventArgs e) => await RunCommandAsync(() => _focus.MoveAsync(TagId(sender), -1));
+    private async void OnDownClick(object sender, RoutedEventArgs e) => await RunCommandAsync(() => _focus.MoveAsync(TagId(sender), 1));
+    private async void OnUnpinClick(object sender, RoutedEventArgs e)
+    {
+        var id = TagId(sender);
+        if (!ConfirmDiscardDraft(id)) return;
+        await RunCommandAsync(async () =>
+        {
+            await _focus.UnpinAsync(id);
+            _drafts.Remove(id);
+        });
+    }
+    private async void OnCompleteClick(object sender, RoutedEventArgs e)
+    {
+        var id = TagId(sender);
+        if (!ConfirmDiscardDraft(id)) return;
+        await RunCommandAsync(async () =>
+        {
+            var next = await _focus.CompleteAsync(id);
+            _drafts.Remove(id);
+            if (next is not null) StatusText.Text = $"Próxima ocorrência: {next:dd/MM/yyyy}";
+        });
+    }
+
+    private bool ConfirmDiscardDraft(Guid id) => !_drafts.ContainsKey(id) ||
+        MessageBox.Show(this, "Há alterações não salvas nesta tarefa. Descartá-las?",
+            "Dock de foco", MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes;
+
+    private void OnSelectClick(object sender, RoutedEventArgs e)
+    {
+        _selectedTaskId = TagId(sender);
+        var item = _snapshot?.Queue.FirstOrDefault(t => t.Id == _selectedTaskId);
+        if (item is null) return;
+        EditorPanel.Visibility = Visibility.Visible;
+        ApplyPresentation();
+        if (_drafts.TryGetValue(item.Id, out var draft)) SetEditorFields(draft.Title, draft.Notes);
+        else SetEditorFields(item.Title, item.Notes ?? string.Empty);
+        EditTitleBox.Focus();
+    }
+
+    private void SetEditorFields(string title, string notes)
+    {
+        _settingEditorFields = true;
+        try
+        {
+            EditTitleBox.Text = title;
+            EditNotesBox.Text = notes;
+        }
+        finally { _settingEditorFields = false; }
+    }
+
+    private void OnEditorTextChanged(object sender, TextChangedEventArgs e)
+    {
+        if (_settingEditorFields || _selectedTaskId is not Guid id) return;
+        var original = _snapshot?.Queue.FirstOrDefault(item => item.Id == id);
+        var title = EditTitleBox.Text;
+        var notes = EditNotesBox.Text;
+        if (original is not null && title == original.Title && notes == (original.Notes ?? string.Empty))
+            _drafts.Remove(id);
+        else
+            _drafts[id] = (title, notes);
+    }
+
+    private async void OnSaveTaskClick(object sender, RoutedEventArgs e)
+    {
+        if (_selectedTaskId is Guid id)
+            await RunCommandAsync(async () =>
+            {
+                var submitted = (Title: EditTitleBox.Text, Notes: EditNotesBox.Text);
+                await _focus.EditAsync(id, submitted.Title, submitted.Notes);
+                if (_drafts.TryGetValue(id, out var current) && current == submitted)
+                    _drafts.Remove(id);
+            });
+    }
+
+    private async void OnAddMinuteClick(object sender, RoutedEventArgs e)
+    {
+        if (_selectedTaskId is Guid id) await RunCommandAsync(() => _focus.AdjustMinutesAsync(id, 1));
+    }
+
+    private async void OnSubtractMinuteClick(object sender, RoutedEventArgs e)
+    {
+        if (_selectedTaskId is Guid id) await RunCommandAsync(() => _focus.AdjustMinutesAsync(id, -1));
+    }
+
+    private async void OnPlayPauseClick(object sender, RoutedEventArgs e) => await RunCommandAsync(async () =>
+    {
+        if (_snapshot?.IsRunning == true) await _focus.PauseAsync();
+        else if (_snapshot?.ResumeTaskId is not null || _snapshot?.ActiveTaskId is not null) await _focus.ResumeAsync();
+        else if (_snapshot?.Queue.FirstOrDefault() is FocusDockItem first) await _focus.StartAsync(first.Id);
+    });
+
+    private async void OnResumeClick(object sender, RoutedEventArgs e) => await RunCommandAsync(() => _focus.ResumeAsync());
+    private async void OnUndoClick(object sender, RoutedEventArgs e) => await RunCommandAsync(() => _focus.UndoLastCompletionAsync());
+    private void OnExpandClick(object sender, RoutedEventArgs e) { _expanded = !_expanded; ApplyPresentation(); }
+    private void OnHideClick(object sender, RoutedEventArgs e) => HideRequested?.Invoke(this, EventArgs.Empty);
+    private void OnCloseClick(object sender, RoutedEventArgs e) => CloseRequested?.Invoke(this, EventArgs.Empty);
+    private void OnIndicatorClick(object sender, RoutedEventArgs e) { _temporaryPreview = true; ApplyPresentation(); }
+
+    private void OnDockMouseEnter(object sender, MouseEventArgs e)
+    {
+        _collapseTimer.Stop();
+        if (_hidden && !_temporaryPreview) { _temporaryPreview = true; ApplyPresentation(); }
+    }
+
+    private void OnDockMouseLeave(object sender, MouseEventArgs e)
+    {
+        if (_hidden && _temporaryPreview) _collapseTimer.Start();
+    }
+
+    private void OnDockLostKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e)
+    {
+        if (_hidden && _temporaryPreview && !IsMouseOver) _collapseTimer.Start();
+    }
+
+    private void OnDockPreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Escape) return;
+        if (_temporaryPreview)
+        {
+            _temporaryPreview = false;
+            if (_snapshot?.IsRunning == true) ApplyPresentation();
+            else Hide();
+        }
+        else if (_expanded)
+        {
+            _expanded = false;
+            ApplyPresentation();
+        }
+        else return;
+        e.Handled = true;
+    }
+}

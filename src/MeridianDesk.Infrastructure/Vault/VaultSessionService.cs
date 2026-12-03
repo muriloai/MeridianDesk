@@ -566,6 +566,28 @@ public sealed class VaultSessionService(TimeProvider timeProvider, VaultPaths? i
         {
             using var conn = SqlCipherConnectionFactory.OpenEncryptedConnection(dbPath, masterKey);
             EnsureColumnExists(conn, "Settings", "TodayHorizonDays", "INTEGER NOT NULL DEFAULT 7");
+            EnsureColumnExists(conn, "Settings", "ShowDockOnAllVirtualDesktops", "INTEGER NOT NULL DEFAULT 1");
+            using (var command = conn.CreateCommand())
+            {
+                command.CommandText = """
+                    CREATE TABLE IF NOT EXISTS "FocusDockStates" (
+                        "Id" INTEGER NOT NULL CONSTRAINT "PK_FocusDockStates" PRIMARY KEY,
+                        "QueueJson" TEXT NOT NULL,
+                        "ReturnStackJson" TEXT NOT NULL,
+                        "ActiveTaskId" TEXT NULL,
+                        "ResumeTaskId" TEXT NULL,
+                        "IsRunning" INTEGER NOT NULL,
+                        "CheckpointUtc" TEXT NULL
+                    );
+                    CREATE TABLE IF NOT EXISTS "FocusTimeEntries" (
+                        "TaskId" TEXT NOT NULL CONSTRAINT "PK_FocusTimeEntries" PRIMARY KEY,
+                        "TaskTitle" TEXT NOT NULL,
+                        "ElapsedTicks" INTEGER NOT NULL,
+                        "UpdatedAtUtc" TEXT NOT NULL
+                    );
+                    """;
+                command.ExecuteNonQuery();
+            }
             EnsureColumnExists(conn, "Settings", "EncryptedGoogleOAuthClientId", "TEXT NULL");
             EnsureColumnExists(conn, "Settings", "EncryptedGoogleOAuthClientSecret", "TEXT NULL");
             EnsureColumnExists(conn, "Settings", "GoogleContactsAccountId", "TEXT NULL");
