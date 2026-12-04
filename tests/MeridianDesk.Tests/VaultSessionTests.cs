@@ -162,7 +162,8 @@ public sealed class VaultSessionTests
                 await db.SaveChangesAsync();
             }
 
-            var meta = session.CurrentMetadata!;
+            var meta = session.CurrentMetadata! with { SchemaVersion = 2 };
+            await File.WriteAllTextAsync(paths.MetadataPath, VaultCrypto.SerializeMetadata(meta));
             var masterKey = VaultCrypto.TryUnprotectWithPassword(meta, "SenhaMigracao1")!;
             session.CloseVault();
 

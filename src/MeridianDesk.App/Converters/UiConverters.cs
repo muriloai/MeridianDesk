@@ -619,6 +619,14 @@ public sealed class ContactSyncStateLabelConverter : IValueConverter
         Binding.DoNothing;
 }
 
+public sealed class PendingSyncVisibilityConverter : IValueConverter
+{
+    public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture) =>
+        value is Core.People.SyncState.Pending or Core.People.SyncState.NeedsAttention ? Visibility.Visible : Visibility.Collapsed;
+
+    public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) => Binding.DoNothing;
+}
+
 public sealed class ContactSyncStateBrushConverter : IValueConverter
 {
     private static readonly SolidColorBrush SyncedBrush = BrushFactory.Frozen(5, 150, 105);

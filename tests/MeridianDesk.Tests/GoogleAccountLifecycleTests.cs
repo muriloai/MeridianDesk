@@ -7,9 +7,11 @@ using MeridianDesk.Core.Notes;
 using MeridianDesk.Core.People;
 using MeridianDesk.Core.Ports;
 using MeridianDesk.Core.Schedule;
+using MeridianDesk.Core.Settings;
 using MeridianDesk.Core.Subscriptions;
 using MeridianDesk.Core.Vault;
 using MeridianDesk.Infrastructure.Focus;
+using MeridianDesk.Infrastructure.Contexts;
 using MeridianDesk.Infrastructure.Google;
 using MeridianDesk.Infrastructure.Persistence;
 using MeridianDesk.Infrastructure.Vault;
@@ -214,20 +216,29 @@ public sealed class GoogleAccountLifecycleTests
                         new FocusQueuePin(localTask.Id, DateTimeOffset.UtcNow)
                     })
                 });
+                var settings = await db.Settings.FirstAsync();
+                settings.AllowLocalContext = false;
+                settings.DefaultOwnerAccountId = removed.Id;
                 await db.SaveChangesAsync();
             }
 
+            var contexts = new ContextService(vault.Session);
+            await contexts.InitializeAsync();
+            await contexts.SetCurrentAsync(OwnerContext.ForAccount(removed.Id));
             focus = CreateFocus(vault.Session);
             var removal = new GoogleAccountRemovalService(vault.Session, focus);
             var driveCallsBefore = remoteDrive.OperationCount;
             var result = await removal.RemoveLocallyAsync(removed.Id, discardPending: true);
             Assert.IsTrue(result.Removed, result.Message);
+            await contexts.InitializeAsync();
+            Assert.AreEqual(OwnerContext.ForAccount(retained.Id), contexts.CurrentContext);
             Assert.AreEqual(driveCallsBefore, remoteDrive.OperationCount, "Local removal must not call Google or Drive.");
             CollectionAssert.AreEqual(remoteBytes, remoteDrive.ReadFile("native-google-data.fake"));
 
             using var after = vault.Session.CreateDbContext();
             Assert.IsFalse(await after.ConnectedAccounts.AnyAsync(account => account.Id == removed.Id));
             Assert.IsTrue(await after.ConnectedAccounts.AnyAsync(account => account.Id == retained.Id));
+            Assert.AreEqual(retained.Id, (await after.Settings.SingleAsync()).DefaultOwnerAccountId);
             Assert.IsTrue(await after.TodoTasks.AnyAsync(task => task.Id == retainedTask.Id));
             Assert.IsTrue(await after.TodoTasks.AnyAsync(task => task.Id == localTask.Id));
             Assert.IsFalse(await after.TodoTasks.AnyAsync(task => task.Id == removedTask.Id));
@@ -240,6 +251,40 @@ public sealed class GoogleAccountLifecycleTests
             var dock = await after.FocusDockStates.SingleAsync();
             var pins = System.Text.Json.JsonSerializer.Deserialize<List<FocusQueuePin>>(dock.QueueJson)!;
             CollectionAssert.AreEquivalent(new[] { retainedTask.Id, localTask.Id }, pins.Select(pin => pin.TaskId).ToArray());
+        }
+        finally { Cleanup(vault, focus); }
+    }
+
+    [TestMethod]
+    public async Task AccountRemovalRequiresUpdatedConfirmationWhenPendingDataChangesAfterPreview()
+    {
+        var vault = await CreateVaultAsync("LifecycleA123");
+        FocusDockService? focus = null;
+        try
+        {
+            var account = await AddAccountAsync(vault.Session, "sub-removal-review", "review@example.test");
+            focus = CreateFocus(vault.Session);
+            var removal = new GoogleAccountRemovalService(vault.Session, focus);
+            var approvedReport = await removal.PreviewAsync(account.Id);
+            Assert.IsNotNull(approvedReport);
+            Assert.AreEqual(0, approvedReport.PendingCount);
+
+            using (var db = vault.Session.CreateDbContext())
+            {
+                db.Subscriptions.Add(AddSubscription(account.Id, "Nova assinatura pendente"));
+                await db.SaveChangesAsync();
+            }
+
+            var result = await removal.RemoveLocallyAsync(
+                account.Id, discardPending: true, approvedReport: approvedReport);
+
+            Assert.IsFalse(result.Removed);
+            Assert.IsTrue(result.NeedsDiscardConfirmation);
+            Assert.IsNotNull(result.Report);
+            Assert.AreEqual(1, result.Report.PendingCount);
+            using var after = vault.Session.CreateDbContext();
+            Assert.IsTrue(await after.ConnectedAccounts.AnyAsync(item => item.Id == account.Id));
+            Assert.IsTrue(await after.Subscriptions.AnyAsync(item => item.ServiceName == "Nova assinatura pendente"));
         }
         finally { Cleanup(vault, focus); }
     }
@@ -687,9 +732,14 @@ public sealed class GoogleAccountLifecycleTests
 
                 var preview = await service.GetMultiHeadConflictPreviewAsync(db, tracked, "token");
                 var laterRecord = preview.Records.Single(record => record.Key == $"subscription/{laterId:D}");
-                var laterHead = laterRecord.Variants.First(variant => !variant.IsLocal).HeadCommitId;
-                await service.ResolveMultiHeadConflictsAsync(db, tracked, "token",
-                    new Dictionary<string, string> { [laterRecord.Key] = laterHead });
+                var laterHead = laterRecord.Variants.First(variant => !variant.IsLocal && variant.Exists).HeadCommitId;
+                var currentSelections = preview.Records.ToDictionary(
+                    record => record.Key,
+                    record => record.Key == laterRecord.Key
+                        ? laterHead
+                        : record.Variants.First(variant => variant.IsLocal).HeadCommitId,
+                    StringComparer.Ordinal);
+                await service.ResolveMultiHeadConflictsAsync(db, tracked, "token", currentSelections);
                 Assert.IsTrue(await db.Subscriptions.AnyAsync(item => item.OwnerAccountId == account.Id && item.ServiceName == "Unrelated local record"));
                 Assert.IsTrue(await db.Subscriptions.AnyAsync(item => item.OwnerAccountId == account.Id && item.ServiceName == "Later remote record"));
             }

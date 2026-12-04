@@ -404,6 +404,8 @@
                             <Button Content="+ Tarefa" Style="{StaticResource QuickActionButtonStyle}" MinHeight="34" Click="OnQuickNewTaskNavClick" />
                             <Button Content="+ Compra" Style="{StaticResource QuickActionButtonStyle}" MinHeight="34" Click="OnQuickNewPurchaseNavClick" />
                             <Button Content="+ Nota" Style="{StaticResource QuickActionButtonStyle}" MinHeight="34" Click="OnQuickNewNoteNavClick" />
+                            <Button Content="⋮ Alterar dono" Style="{StaticResource QuickActionButtonStyle}" MinHeight="34"
+                                    Command="{Binding TransferSelectedRecordCommand}" Visibility="{Binding CanTransferSelectedRecord, Converter={StaticResource BoolToVis}}" />
                         </WrapPanel>
                     </DockPanel>
                 </Border>
@@ -630,6 +632,9 @@
                                                                     </WrapPanel>
                                                                     <TextBlock Text="{Binding Title}" FontWeight="SemiBold" FontSize="13.5" Foreground="{DynamicResource TextPrimaryBrush}" />
                                                                     <TextBlock Text="{Binding Subtitle}" Foreground="{DynamicResource TextMutedBrush}" FontSize="12" Margin="0,2,0,0" />
+                                                                    <Border Background="{DynamicResource SurfaceMutedBrush}" CornerRadius="4" Padding="5,0" HorizontalAlignment="Left" Margin="0,2,0,0" Visibility="{Binding DataContext.ShowOwnerBadges, RelativeSource={RelativeSource AncestorType=Window}, Converter={StaticResource BoolToVis}}">
+                                                                        <TextBlock FontSize="9.5" Foreground="{DynamicResource TextMutedBrush}"><TextBlock.Text><MultiBinding Converter="{StaticResource OwnerAccountLabelConv}"><Binding Path="OwnerAccountId" /><Binding Path="DataContext.ConnectedAccounts" RelativeSource="{RelativeSource AncestorType=Window}" /></MultiBinding></TextBlock.Text></TextBlock>
+                                                                    </Border>
                                                                 </StackPanel>
 
                                                                 <Viewbox Grid.Column="3" Width="15" Height="15" VerticalAlignment="Center" Margin="6,0,2,0">
@@ -1050,6 +1055,12 @@
                                                         <StackPanel Grid.Column="1" VerticalAlignment="Center">
                                                             <TextBlock Text="{Binding FullName}" FontWeight="SemiBold" FontSize="13" Foreground="{DynamicResource TextPrimaryBrush}" TextTrimming="CharacterEllipsis" />
                                                             <TextBlock Text="{Binding Converter={StaticResource PersonSummaryConv}}" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" TextTrimming="CharacterEllipsis" />
+                                                            <Border Background="{DynamicResource SurfaceMutedBrush}" CornerRadius="4" Padding="5,0" HorizontalAlignment="Left" Visibility="{Binding DataContext.ShowOwnerBadges, RelativeSource={RelativeSource AncestorType=Window}, Converter={StaticResource BoolToVis}}">
+                                                                <TextBlock FontSize="9.5" Foreground="{DynamicResource TextMutedBrush}"><TextBlock.Text><MultiBinding Converter="{StaticResource OwnerAccountLabelConv}"><Binding Path="OwnerAccountId" /><Binding Path="DataContext.ConnectedAccounts" RelativeSource="{RelativeSource AncestorType=Window}" /></MultiBinding></TextBlock.Text></TextBlock>
+                                                            </Border>
+                                                            <Border Background="{Binding SyncState, Converter={StaticResource ContactSyncStateBgBrushConv}}" CornerRadius="4" Padding="5,0" HorizontalAlignment="Left" Margin="0,2,0,0" Visibility="{Binding SyncState, Converter={StaticResource PendingSyncVisibilityConv}}">
+                                                                <TextBlock Text="{Binding SyncState, Converter={StaticResource ContactSyncStateLabelConv}}" FontSize="9.5" FontWeight="SemiBold" Foreground="{Binding SyncState, Converter={StaticResource ContactSyncStateBrushConv}}" />
+                                                            </Border>
                                                         </StackPanel>
                                                         <Border Grid.Column="2" Background="{DynamicResource WarningBgBrush}" BorderBrush="{DynamicResource WarningBorderBrush}" BorderThickness="1" CornerRadius="4" Padding="6,2" VerticalAlignment="Center" Margin="6,0,0,0"
                                                                 Visibility="{Binding MuteBirthdays, Converter={StaticResource BoolToVis}}">
@@ -1152,6 +1163,7 @@
                                                     </Border>
                                                     <StackPanel VerticalAlignment="Center">
                                                         <TextBlock Style="{StaticResource SectionTitleStyle}" Text="{Binding SelectedPerson.FullName}" TextTrimming="CharacterEllipsis" />
+                                                        <TextBlock FontSize="10.5" Foreground="{DynamicResource TextMutedBrush}" Visibility="{Binding ShowOwnerBadges, Converter={StaticResource BoolToVis}}"><TextBlock.Text><MultiBinding Converter="{StaticResource OwnerAccountLabelConv}" StringFormat="Dono: {0}"><Binding Path="SelectedPerson.OwnerAccountId" /><Binding Path="ConnectedAccounts" /></MultiBinding></TextBlock.Text></TextBlock>
                                                         <TextBlock Text="{Binding SelectedPerson, Converter={StaticResource PersonSummaryConv}}"
                                                                    FontSize="12"
                                                                    Foreground="{DynamicResource TextMutedBrush}"
@@ -1762,6 +1774,12 @@
                                                                 <TextBlock Text="{Binding Title}" FontSize="13.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap" Margin="0,2,0,0" />
                                                                 <TextBlock Text="{Binding Location}" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" Margin="0,2,0,0"
                                                                            Visibility="{Binding Location, Converter={StaticResource NotNullToVis}}" />
+                                                                <Border Background="{DynamicResource SurfaceMutedBrush}" CornerRadius="4" Padding="5,0" HorizontalAlignment="Left" Visibility="{Binding DataContext.ShowOwnerBadges, RelativeSource={RelativeSource AncestorType=Window}, Converter={StaticResource BoolToVis}}">
+                                                                    <TextBlock FontSize="9.5" Foreground="{DynamicResource TextMutedBrush}"><TextBlock.Text><MultiBinding Converter="{StaticResource OwnerAccountLabelConv}"><Binding Path="OwnerAccountId" /><Binding Path="DataContext.ConnectedAccounts" RelativeSource="{RelativeSource AncestorType=Window}" /></MultiBinding></TextBlock.Text></TextBlock>
+                                                                </Border>
+                                                                <Border Background="{Binding SyncState, Converter={StaticResource ContactSyncStateBgBrushConv}}" CornerRadius="4" Padding="5,0" HorizontalAlignment="Left" Margin="0,2,0,0" Visibility="{Binding SyncState, Converter={StaticResource PendingSyncVisibilityConv}}">
+                                                                    <TextBlock Text="{Binding SyncState, Converter={StaticResource ContactSyncStateLabelConv}}" FontSize="9.5" FontWeight="SemiBold" Foreground="{Binding SyncState, Converter={StaticResource ContactSyncStateBrushConv}}" />
+                                                                </Border>
                                                             </StackPanel>
                                                             <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" Margin="8,0,0,0">
                                                                 <Button Style="{StaticResource IconOnlyButtonStyle}"
@@ -2029,6 +2047,12 @@
                                                             </TextBlock.Style>
                                                         </TextBlock>
                                                         <TextBlock Text="{Binding Converter={StaticResource TaskMetaSummaryConv}}" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" Margin="0,2,0,0" />
+                                                        <Border Background="{DynamicResource SurfaceMutedBrush}" CornerRadius="4" Padding="5,0" HorizontalAlignment="Left" Visibility="{Binding DataContext.ShowOwnerBadges, RelativeSource={RelativeSource AncestorType=Window}, Converter={StaticResource BoolToVis}}">
+                                                            <TextBlock FontSize="9.5" Foreground="{DynamicResource TextMutedBrush}"><TextBlock.Text><MultiBinding Converter="{StaticResource OwnerAccountLabelConv}"><Binding Path="OwnerAccountId" /><Binding Path="DataContext.ConnectedAccounts" RelativeSource="{RelativeSource AncestorType=Window}" /></MultiBinding></TextBlock.Text></TextBlock>
+                                                        </Border>
+                                                        <Border Background="{Binding SyncState, Converter={StaticResource ContactSyncStateBgBrushConv}}" CornerRadius="4" Padding="5,0" HorizontalAlignment="Left" Margin="0,2,0,0" Visibility="{Binding SyncState, Converter={StaticResource PendingSyncVisibilityConv}}">
+                                                            <TextBlock Text="{Binding SyncState, Converter={StaticResource ContactSyncStateLabelConv}}" FontSize="9.5" FontWeight="SemiBold" Foreground="{Binding SyncState, Converter={StaticResource ContactSyncStateBrushConv}}" />
+                                                        </Border>
                                                     </StackPanel>
                                                 </DockPanel>
                                             </DataTemplate>
@@ -2379,11 +2403,15 @@
                                                                             <ColumnDefinition Width="Auto" />
                                                                             <ColumnDefinition Width="Auto" />
                                                                             <ColumnDefinition Width="Auto" />
+                                                                            <ColumnDefinition Width="Auto" />
                                                                         </Grid.ColumnDefinitions>
 
                                                                         <StackPanel Grid.Column="0" VerticalAlignment="Center">
                                                                             <TextBlock Text="{Binding Description}" FontWeight="SemiBold" FontSize="13" Foreground="{DynamicResource TextPrimaryBrush}" />
                                                                             <TextBlock Text="{Binding Converter={StaticResource ObligationMetaConv}}" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" Margin="0,2,0,0" />
+                                                                            <Border Background="{DynamicResource SurfaceMutedBrush}" CornerRadius="4" Padding="5,0" HorizontalAlignment="Left" Visibility="{Binding DataContext.ShowOwnerBadges, RelativeSource={RelativeSource AncestorType=Window}, Converter={StaticResource BoolToVis}}">
+                                                                                <TextBlock FontSize="9.5" Foreground="{DynamicResource TextMutedBrush}"><TextBlock.Text><MultiBinding Converter="{StaticResource OwnerAccountLabelConv}"><Binding Path="OwnerAccountId" /><Binding Path="DataContext.ConnectedAccounts" RelativeSource="{RelativeSource AncestorType=Window}" /></MultiBinding></TextBlock.Text></TextBlock>
+                                                                            </Border>
                                                                         </StackPanel>
 
                                                                         <TextBlock Grid.Column="1"
@@ -2424,6 +2452,11 @@
                                                                             <Viewbox Width="13" Height="13">
                                                                                 <Path Data="{StaticResource GeomTrash}" Width="24" Height="24" Stroke="{DynamicResource DangerBrush}" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" />
                                                                             </Viewbox>
+                                                                        </Button>
+                                                                        <Button Grid.Column="5" Style="{StaticResource IconOnlyButtonStyle}" ToolTip="Alterar dono deste lançamento"
+                                                                                Command="{Binding DataContext.RequestTransferRecordCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                                                CommandParameter="{Binding}">
+                                                                            <TextBlock Text="⋮" FontSize="17" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" />
                                                                         </Button>
                                                                     </Grid>
                                                                 </Border>
@@ -2506,6 +2539,9 @@
                                                     <StackPanel Grid.Column="0" VerticalAlignment="Center">
                                                         <WrapPanel VerticalAlignment="Center">
                                                             <TextBlock Style="{StaticResource SectionTitleStyle}" Text="{Binding ServiceName}" VerticalAlignment="Center" Margin="0,0,8,0" />
+                                                            <Border Background="{DynamicResource SurfaceMutedBrush}" CornerRadius="4" Padding="5,0" VerticalAlignment="Center" Visibility="{Binding DataContext.ShowOwnerBadges, RelativeSource={RelativeSource AncestorType=Window}, Converter={StaticResource BoolToVis}}">
+                                                                <TextBlock FontSize="9.5" Foreground="{DynamicResource TextMutedBrush}"><TextBlock.Text><MultiBinding Converter="{StaticResource OwnerAccountLabelConv}"><Binding Path="OwnerAccountId" /><Binding Path="DataContext.ConnectedAccounts" RelativeSource="{RelativeSource AncestorType=Window}" /></MultiBinding></TextBlock.Text></TextBlock>
+                                                            </Border>
                                                             <Border Background="{Binding Converter={StaticResource SubscriptionModalityBgConv}}"
                                                                     BorderBrush="{Binding Converter={StaticResource SubscriptionModalityBrushConv}}"
                                                                     BorderThickness="1"
@@ -2563,6 +2599,10 @@
                                                     </StackPanel>
 
                                                     <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                                                        <Button Style="{StaticResource IconOnlyButtonStyle}" Margin="0,0,6,0" ToolTip="Alterar dono da assinatura"
+                                                                Command="{Binding DataContext.RequestTransferRecordCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="{Binding}">
+                                                            <TextBlock Text="⋮" FontSize="17" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" />
+                                                        </Button>
                                                         <Button Style="{StaticResource IconOnlyButtonStyle}"
                                                                 ToolTip="Editar assinatura"
                                                                 Margin="0,0,6,0"
@@ -2697,8 +2737,15 @@
                                                 <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,8,0">
                                                     <TextBlock Text="{Binding Title}" FontWeight="SemiBold" FontSize="13" Foreground="{DynamicResource TextPrimaryBrush}" TextTrimming="CharacterEllipsis" />
                                                     <TextBlock Text="{Binding UpdatedAtUtc, StringFormat={}{0:dd/MM HH:mm}}" FontSize="10.5" Foreground="{DynamicResource TextMutedBrush}" Margin="0,2,0,0" />
+                                                    <Border Background="{DynamicResource SurfaceMutedBrush}" CornerRadius="4" Padding="5,0" HorizontalAlignment="Left" Visibility="{Binding DataContext.ShowOwnerBadges, RelativeSource={RelativeSource AncestorType=Window}, Converter={StaticResource BoolToVis}}">
+                                                        <TextBlock FontSize="9.5" Foreground="{DynamicResource TextMutedBrush}"><TextBlock.Text><MultiBinding Converter="{StaticResource OwnerAccountLabelConv}"><Binding Path="OwnerAccountId" /><Binding Path="DataContext.ConnectedAccounts" RelativeSource="{RelativeSource AncestorType=Window}" /></MultiBinding></TextBlock.Text></TextBlock>
+                                                    </Border>
                                                 </StackPanel>
                                                 <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                                    <Button Style="{StaticResource IconOnlyButtonStyle}" Width="26" Height="26" Padding="5" Margin="0,0,4,0" ToolTip="Alterar dono da nota"
+                                                            Command="{Binding DataContext.RequestTransferRecordCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="{Binding}">
+                                                        <TextBlock Text="⋮" FontSize="16" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" />
+                                                    </Button>
                                                     <Button Style="{StaticResource IconOnlyButtonStyle}" Width="26" Height="26" Padding="5" Margin="0,0,4,0" ToolTip="Mover para cima"
                                                             Command="{Binding DataContext.MoveNoteUpCommand, RelativeSource={RelativeSource AncestorType=Window}}"
                                                             CommandParameter="{Binding Id}">
@@ -2771,6 +2818,7 @@
                                         <StackPanel Grid.Column="0" Margin="0,0,10,0">
                                             <TextBlock Text="Título" Style="{StaticResource FormLabelStyle}" />
                                             <TextBox Text="{Binding SelectedNote.Title, UpdateSourceTrigger=PropertyChanged}" FontWeight="SemiBold" FontSize="14" LostFocus="OnSaveNoteAuto" />
+                                            <TextBlock FontSize="10.5" Foreground="{DynamicResource TextMutedBrush}" Visibility="{Binding ShowOwnerBadges, Converter={StaticResource BoolToVis}}"><TextBlock.Text><MultiBinding Converter="{StaticResource OwnerAccountLabelConv}" StringFormat="Dono: {0}"><Binding Path="SelectedNote.OwnerAccountId" /><Binding Path="ConnectedAccounts" /></MultiBinding></TextBlock.Text></TextBlock>
                                         </StackPanel>
                                         <Border Grid.Column="1"
                                                 Background="{DynamicResource PrimarySubtleBrush}"
@@ -3165,11 +3213,23 @@
                                         conv:NavAssist.IsActive="{Binding SyncAuditDomainFilter, Converter={StaticResource FilterMatchesConv}, ConverterParameter=Task}"
                                         Command="{Binding SetSyncAuditDomainFilterCommand}"
                                         CommandParameter="Task" />
+                                <Button Content="Histórico"
+                                        Style="{StaticResource UnderlineTabButtonStyle}"
+                                        conv:NavAssist.IsActive="{Binding ShowChangeHistoryTab}"
+                                        Command="{Binding ShowChangeHistoryTabCommand}" />
+                                <Button Content="Transferências"
+                                        Style="{StaticResource UnderlineTabButtonStyle}"
+                                        conv:NavAssist.IsActive="{Binding ShowTransferOperationsTab}"
+                                        Command="{Binding ShowTransferOperationsTabCommand}" />
+                                <Button Content="Cópia Meridian"
+                                        Style="{StaticResource UnderlineTabButtonStyle}"
+                                        conv:NavAssist.IsActive="{Binding ShowPrivateVaultConflictsTab}"
+                                        Command="{Binding ShowPrivateVaultConflictsTabCommand}" />
                             </StackPanel>
                         </Border>
 
                         <!-- Conteúdo da Aba Selecionada -->
-                        <Grid Grid.Row="3">
+                        <Grid Grid.Row="3" Visibility="{Binding ShowSyncAuditContent, Converter={StaticResource BoolToVis}}">
                             <Grid.RowDefinitions>
                                 <RowDefinition Height="Auto" />
                                 <RowDefinition Height="Auto" />
@@ -3370,7 +3430,7 @@
                                     <!-- Botões Rápidos de Solução / Envio -->
                                     <StackPanel Grid.Row="1" Margin="0,0,0,12">
                                         <!-- Ações para Conflito Bloqueante -->
-                                        <WrapPanel Visibility="{Binding SelectedSyncAuditEntry.IsConflict, Converter={StaticResource BoolToVis}}">
+                                        <WrapPanel Visibility="{Binding SelectedSyncAuditEntry.IsStandardConflict, Converter={StaticResource BoolToVis}}">
                                             <Button Content="Manter minha versão local"
                                                     Style="{StaticResource PrimaryButtonStyle}"
                                                     Margin="0,0,8,6"
@@ -3397,7 +3457,7 @@
                                         </WrapPanel>
 
                                         <!-- Ações para Item Pronto para Subir -->
-                                        <WrapPanel Visibility="{Binding SelectedSyncAuditEntry.IsReadyToPush, Converter={StaticResource BoolToVis}}">
+                                        <WrapPanel Visibility="{Binding SelectedSyncAuditEntry.IsOrdinaryReadyToPush, Converter={StaticResource BoolToVis}}">
                                             <Button Content="Enviar apenas este item"
                                                     Style="{StaticResource PrimaryButtonStyle}"
                                                     Margin="0,0,8,6"
@@ -3415,6 +3475,32 @@
                                                     Margin="0,0,8,6"
                                                     Visibility="{Binding SelectedSyncAuditEntry.CanKeepLocalOnly, Converter={StaticResource BoolToVis}}"
                                                     Command="{Binding KeepAuditContactLocalOnlyCommand}"
+                                                    CommandParameter="{Binding SelectedSyncAuditEntry}" />
+                                            <Button Content="Abrir cadastro"
+                                                    Style="{StaticResource SecondaryButtonStyle}"
+                                                    Margin="0,0,0,6"
+                                                    Command="{Binding OpenAuditItemOriginCommand}"
+                                                    CommandParameter="{Binding SelectedSyncAuditEntry}" />
+                                        </WrapPanel>
+
+                                        <WrapPanel Visibility="{Binding SelectedSyncAuditEntry.IsRecordDeletion, Converter={StaticResource BoolToVis}}">
+                                            <Button Content="Copiar alterações locais"
+                                                    Style="{StaticResource SecondaryButtonStyle}"
+                                                    Margin="0,0,8,6"
+                                                    Visibility="{Binding SelectedSyncAuditEntry.HasFieldDiffs, Converter={StaticResource BoolToVis}}"
+                                                    Command="{Binding CopySelectedGoogleDeletionLocalDataCommand}"
+                                                    ToolTip="Copia os campos locais divergentes para reaplicá-los manualmente após a revisão" />
+                                            <Button Content="Reconsultar e revisar exclusão"
+                                                    Style="{StaticResource PrimaryButtonStyle}"
+                                                    Margin="0,0,8,6"
+                                                    IsEnabled="{Binding IsSyncingGoogle, Converter={StaticResource InverseBoolConv}}"
+                                                    Command="{Binding ResumeGoogleRecordDeletionCommand}"
+                                                    CommandParameter="{Binding SelectedSyncAuditEntry}" />
+                                            <Button Content="Cancelar solicitação"
+                                                    Style="{StaticResource DangerButtonStyle}"
+                                                    Margin="0,0,8,6"
+                                                    Visibility="{Binding SelectedSyncAuditEntry.CanCancelDeletion, Converter={StaticResource BoolToVis}}"
+                                                    Command="{Binding RequestCancelGoogleRecordDeletionCommand}"
                                                     CommandParameter="{Binding SelectedSyncAuditEntry}" />
                                             <Button Content="Abrir cadastro"
                                                     Style="{StaticResource SecondaryButtonStyle}"
@@ -3505,6 +3591,140 @@
                                     </ScrollViewer>
                                 </Grid>
                             </Border>
+                        </Grid>
+                        <Grid Grid.Row="3" Visibility="{Binding ShowChangeHistoryTab, Converter={StaticResource BoolToVis}}">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="*" />
+                            </Grid.RowDefinitions>
+                            <DockPanel Grid.Row="0" Margin="0,0,0,10">
+                                <Button DockPanel.Dock="Right" Content="Copiar dados" Style="{StaticResource SecondaryButtonStyle}"
+                                        Command="{Binding CopySelectedChangeHistoryCommand}" Click="OnCopyHistorySnapshotClick"
+                                        IsEnabled="{Binding SelectedChangeHistoryItem, Converter={StaticResource IsNotNullBoolConv}}" />
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBox Width="260" Margin="0,0,8,0" Text="{Binding ChangeHistorySearchText, UpdateSourceTrigger=PropertyChanged}" ToolTip="Buscar no histórico" />
+                                    <ComboBox Width="150" ItemsSource="{Binding ChangeHistoryKindFilters}" SelectedItem="{Binding ChangeHistoryKindFilter}" />
+                                </StackPanel>
+                            </DockPanel>
+                            <Grid Grid.Row="1">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="1.1*" />
+                                    <ColumnDefinition Width="1.5*" />
+                                </Grid.ColumnDefinitions>
+                                <ListBox Grid.Column="0" ItemsSource="{Binding FilteredChangeHistoryItems}" SelectedItem="{Binding SelectedChangeHistoryItem}"
+                                         Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource BorderBrushLight}">
+                                    <ListBox.ItemTemplate>
+                                        <DataTemplate>
+                                            <StackPanel Margin="3,5">
+                                                <TextBlock Text="{Binding RecordLabel}" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" />
+                                                <TextBlock FontSize="11" Foreground="{DynamicResource TextMutedBrush}">
+                                                    <Run Text="{Binding ChangeLabel}" /><Run Text=" · " /><Run Text="{Binding OwnerLabel}" /><Run Text=" · " /><Run Text="{Binding Entry.OccurredAtUtc, StringFormat={}{0:dd/MM/yyyy HH:mm}}" />
+                                                </TextBlock>
+                                            </StackPanel>
+                                        </DataTemplate>
+                                    </ListBox.ItemTemplate>
+                                </ListBox>
+                                <TextBox Grid.Column="1" Margin="10,0,0,0" Text="{Binding SelectedChangeHistoryItem.SnapshotText}" IsReadOnly="True"
+                                         AcceptsReturn="True" TextWrapping="NoWrap" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto"
+                                         FontFamily="Consolas" Background="{DynamicResource SurfaceBrush}" Foreground="{DynamicResource TextPrimaryBrush}" />
+                            </Grid>
+                        </Grid>
+                        <Grid Grid.Row="3" Visibility="{Binding ShowTransferOperationsTab, Converter={StaticResource BoolToVis}}">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="*" />
+                            </Grid.RowDefinitions>
+                            <TextBlock Grid.Row="0" Text="Transferências registradas neste cofre. Operações pendentes podem ser retomadas online ou canceladas com restauração do registro original." FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" Margin="0,0,0,10" />
+                            <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
+                                <ItemsControl ItemsSource="{Binding TransferOperationItems}">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Border Style="{StaticResource CardBorderStyle}" Padding="12" Margin="0,0,0,8">
+                                                <Grid>
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <StackPanel Grid.Column="0" Margin="0,0,12,0">
+                                                        <TextBlock Text="{Binding RecordLabel}" FontWeight="SemiBold" FontSize="13" Foreground="{DynamicResource TextPrimaryBrush}" />
+                                                        <TextBlock FontSize="11" Foreground="{DynamicResource TextMutedBrush}" Margin="0,2,0,4">
+                                                            <Run Text="{Binding StateLabel}" /><Run Text=" · " /><Run Text="{Binding SourceOwnerLabel}" /><Run Text=" → " /><Run Text="{Binding DestinationOwnerLabel}" />
+                                                        </TextBlock>
+                                                        <TextBlock Text="{Binding StatusText}" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" />
+                                                    </StackPanel>
+                                                    <WrapPanel Grid.Column="1" VerticalAlignment="Center" HorizontalAlignment="Right">
+                                                        <Button Content="Copiar dados atuais" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,6,0"
+                                                                IsEnabled="{Binding CanCopyCurrentData}" Click="OnCopyTransferCurrentDataClick" />
+                                                        <Button Content="Retomar online" Style="{StaticResource PrimaryButtonStyle}" Margin="0,0,6,0"
+                                                                Visibility="{Binding CanResume, Converter={StaticResource BoolToVis}}"
+                                                                Command="{Binding DataContext.ResumeTransferOperationCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="{Binding}" />
+                                                        <Button Content="Cancelar e restaurar origem" Style="{StaticResource DangerButtonStyle}"
+                                                                Visibility="{Binding CanCancel, Converter={StaticResource BoolToVis}}"
+                                                                Command="{Binding DataContext.RequestCancelTransferOperationCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="{Binding}" />
+                                                    </WrapPanel>
+                                                </Grid>
+                                            </Border>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </ScrollViewer>
+                            <Border Grid.Row="1" Style="{StaticResource EmptyStateBorderStyle}" IsHitTestVisible="False"
+                                    Visibility="{Binding TransferOperationItems.Count, Converter={StaticResource EmptyCountToVis}}">
+                                <TextBlock Text="Nenhuma transferência registrada neste contexto." HorizontalAlignment="Center" Foreground="{DynamicResource TextMutedBrush}" />
+                            </Border>
+                        </Grid>
+                        <Grid Grid.Row="3" Visibility="{Binding ShowPrivateVaultConflictsTab, Converter={StaticResource BoolToVis}}">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="*" />
+                                <RowDefinition Height="Auto" />
+                            </Grid.RowDefinitions>
+                            <DockPanel Grid.Row="0" Margin="0,0,0,10">
+                                <Button DockPanel.Dock="Right" Content="Atualizar conflitos" Style="{StaticResource SecondaryButtonStyle}"
+                                        Command="{Binding LoadPrivateVaultConflictsCommand}" IsEnabled="{Binding IsLoadingPrivateVaultConflicts, Converter={StaticResource InverseBoolConv}}" />
+                                <ComboBox Width="320" ItemsSource="{Binding ConnectedAccounts}" SelectedItem="{Binding SelectedPrivateVaultAccount}" DisplayMemberPath="Email" />
+                            </DockPanel>
+                            <UniformGrid Grid.Row="1" Columns="4" Margin="0,0,0,8">
+                                <Border Style="{StaticResource MetricCardBorderStyle}" Margin="0,0,6,0"><StackPanel><TextBlock Text="ESTADO" FontSize="9.5" FontWeight="SemiBold" Foreground="{DynamicResource TextMutedBrush}" /><TextBlock Text="{Binding PrivateVaultStatus.BackupEnabled, StringFormat=Ativado: {0}}" FontSize="11.5" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,3,0,0" /></StackPanel></Border>
+                                <Border Style="{StaticResource MetricCardBorderStyle}" Margin="0,0,6,0"><StackPanel><TextBlock Text="ÚLTIMA PUBLICAÇÃO" FontSize="9.5" FontWeight="SemiBold" Foreground="{DynamicResource TextMutedBrush}" /><TextBlock Text="{Binding PrivateVaultLastPublishedText}" FontSize="11.5" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap" Margin="0,3,0,0" /></StackPanel></Border>
+                                <Border Style="{StaticResource MetricCardBorderStyle}" Margin="0,0,6,0"><StackPanel><TextBlock Text="ÚLTIMO DOWNLOAD LOCAL" FontSize="9.5" FontWeight="SemiBold" Foreground="{DynamicResource TextMutedBrush}" /><TextBlock Text="{Binding PrivateVaultLastDownloadedText}" FontSize="11.5" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap" Margin="0,3,0,0" /></StackPanel></Border>
+                                <Border Style="{StaticResource MetricCardBorderStyle}"><StackPanel><TextBlock Text="PENDÊNCIAS / CÓPIA REMOTA" FontSize="9.5" FontWeight="SemiBold" Foreground="{DynamicResource TextMutedBrush}" /><TextBlock FontSize="11.5" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap" Margin="0,3,0,0"><Run Text="{Binding PrivateVaultStatus.PendingLocalRecords}" /><Run Text=" locais · " /><Run Text="{Binding PrivateVaultStatus.PendingDownloadRecords}" /><Run Text=" para baixar · remota " /><Run Text="{Binding PrivateVaultStatus.RemoteArchiveExists}" /></TextBlock></StackPanel></Border>
+                            </UniformGrid>
+                            <StackPanel Grid.Row="2" Margin="0,0,0,8">
+                                <TextBlock Text="{Binding PrivateVaultConflictMessage}" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" />
+                                <TextBlock Text="{Binding PrivateVaultConflictNotice}" FontSize="11.5" Foreground="{DynamicResource DangerBrush}" TextWrapping="Wrap" Margin="0,3,0,0" Visibility="{Binding PrivateVaultConflictNotice, Converter={StaticResource NotNullToVis}}" />
+                                <TextBlock Text="{Binding PrivateVaultStatus.Notice}" FontSize="11.5" Foreground="{DynamicResource DangerBrush}" TextWrapping="Wrap" Margin="0,3,0,0" Visibility="{Binding PrivateVaultStatus.Notice, Converter={StaticResource NotNullToVis}}" />
+                            </StackPanel>
+                            <ScrollViewer Grid.Row="3" VerticalScrollBarVisibility="Auto">
+                                <ItemsControl ItemsSource="{Binding PrivateVaultConflictChoices}">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Border Style="{StaticResource CardBorderStyle}" Padding="12" Margin="0,0,0,8">
+                                                <StackPanel>
+                                                    <DockPanel>
+                                                        <TextBlock Text="{Binding Record.RecordType}" DockPanel.Dock="Right" FontSize="10.5" Foreground="{DynamicResource TextMutedBrush}" Margin="8,0,0,0" />
+                                                        <TextBlock Text="{Binding Record.DisplayName}" FontWeight="SemiBold" FontSize="13" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap" />
+                                                    </DockPanel>
+                                                    <TextBlock Text="Escolha a versão deste registro que deve compor a cópia final:" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,5,0,4" />
+                                                    <ComboBox ItemsSource="{Binding Variants}" SelectedItem="{Binding SelectedVariant}" DisplayMemberPath="Label" />
+                                                    <TextBlock Text="{Binding SelectedVariant.PreviewText}" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap" Margin="0,5,0,0" />
+                                                </StackPanel>
+                                            </Border>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </ScrollViewer>
+                            <Border Grid.Row="3" Style="{StaticResource EmptyStateBorderStyle}" IsHitTestVisible="False"
+                                    Visibility="{Binding PrivateVaultConflictChoices.Count, Converter={StaticResource EmptyCountToVis}}">
+                                <StackPanel HorizontalAlignment="Center">
+                                    <TextBlock Text="{Binding PrivateVaultConflictNotice}" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap" HorizontalAlignment="Center" />
+                                    <TextBlock Text="Nenhum conflito por registro precisa de escolha." Foreground="{DynamicResource TextMutedBrush}" HorizontalAlignment="Center" Margin="0,4,0,0" />
+                                </StackPanel>
+                            </Border>
+                            <Button Grid.Row="4" Content="Salvar escolhas e reconciliar" Style="{StaticResource PrimaryButtonStyle}" HorizontalAlignment="Right"
+                                    Command="{Binding ResolvePrivateVaultConflictsCommand}" IsEnabled="{Binding CanResolvePrivateVaultConflicts}" Margin="0,8,0,0" />
                         </Grid>
                         </Grid>
                     </Grid>
@@ -3846,6 +4066,21 @@
                                                                 <Button Content="Backup dos dados Meridian: ativar / desativar" Style="{StaticResource SecondaryButtonStyle}" HorizontalAlignment="Left" Margin="0,8,0,0" FontSize="10.5"
                                                                         Command="{Binding DataContext.ToggleAccountMeridianBackupCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="{Binding}" />
                                                                 <TextBlock Text="{Binding EnableMeridianDataBackup, StringFormat=Backup Meridian habilitado: {0}}" FontSize="10.5" Foreground="{DynamicResource TextMutedBrush}" Margin="0,4,0,0" />
+                                                                <TextBlock Text="Domínios privados: cada um pode ser pausado sem alterar os demais; os dados ficam neste cofre e a cópia remota existente não é apagada." FontSize="10.5" Foreground="{DynamicResource DangerBrush}" TextWrapping="Wrap" Margin="0,8,0,4" />
+                                                                <WrapPanel>
+                                                                    <Button Content="Financeiro" Style="{StaticResource SegmentedTabButtonStyle}" Padding="9,3" Margin="0,0,4,4"
+                                                                            conv:NavAssist.IsActive="{Binding EnableFinanceBackup}"
+                                                                            Command="{Binding DataContext.ToggleAccountFinanceBackupCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="{Binding}" />
+                                                                    <Button Content="Assinaturas" Style="{StaticResource SegmentedTabButtonStyle}" Padding="9,3" Margin="0,0,4,4"
+                                                                            conv:NavAssist.IsActive="{Binding EnableSubscriptionsBackup}"
+                                                                            Command="{Binding DataContext.ToggleAccountSubscriptionsBackupCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="{Binding}" />
+                                                                    <Button Content="Notas" Style="{StaticResource SegmentedTabButtonStyle}" Padding="9,3" Margin="0,0,4,4"
+                                                                            conv:NavAssist.IsActive="{Binding EnableNotesBackup}"
+                                                                            Command="{Binding DataContext.ToggleAccountNotesBackupCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="{Binding}" />
+                                                                    <Button Content="Tempo do Dock" Style="{StaticResource SegmentedTabButtonStyle}" Padding="9,3" Margin="0,0,4,4"
+                                                                            conv:NavAssist.IsActive="{Binding EnableFocusTimeBackup}"
+                                                                            Command="{Binding DataContext.ToggleAccountFocusTimeBackupCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="{Binding}" />
+                                                                </WrapPanel>
                                                             </StackPanel>
                                                         </Border>
                                                     </DataTemplate>
@@ -4157,7 +4392,7 @@
                         <DockPanel>
                             <Button DockPanel.Dock="Right"
                                     Style="{StaticResource IconOnlyButtonStyle}"
-                                    Command="{Binding CloseModalCommand}"
+                                    Command="{Binding RequestModalCloseCommand}"
                                     ToolTip="Fechar (Esc)">
                                 <Viewbox Width="13" Height="13">
                                     <Path Data="{StaticResource GeomClose}" Width="24" Height="24" Stroke="{DynamicResource TextPrimaryBrush}" StrokeThickness="2.2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
@@ -4526,8 +4761,8 @@
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
                                     <StackPanel Grid.Column="0">
-                                        <TextBlock Text="Lista" Style="{StaticResource FormLabelStyle}" />
-                                        <TextBox Text="{Binding ModalTaskListName, UpdateSourceTrigger=PropertyChanged}" conv:InputAssist.Placeholder="Ex: Minhas tarefas, Trabalho..." />
+                                        <TextBlock Text="Lista de tarefas *" Style="{StaticResource FormLabelStyle}" />
+                                        <ComboBox ItemsSource="{Binding ModalTaskListSources}" SelectedItem="{Binding ModalTaskListSource}" DisplayMemberPath="Name" />
                                     </StackPanel>
                                     <CheckBox Grid.Column="2" Content="Destacar ★" IsChecked="{Binding ModalTaskIsStarred}" VerticalAlignment="Bottom" Margin="0,0,0,6" />
                                 </Grid>
@@ -4637,6 +4872,9 @@
                             <StackPanel Visibility="{Binding ActiveModal, Converter={StaticResource EnumToVis}, ConverterParameter=EventForm}">
                                 <TextBlock Text="Título do compromisso *" Style="{StaticResource FormLabelStyle}" />
                                 <TextBox Text="{Binding ModalEventTitle, UpdateSourceTrigger=PropertyChanged}" conv:InputAssist.Placeholder="Ex: Reunião de alinhamento" Margin="0,0,0,12" />
+
+                                <TextBlock Text="Agenda / categoria *" Style="{StaticResource FormLabelStyle}" />
+                                <ComboBox ItemsSource="{Binding ModalCalendarSources}" SelectedItem="{Binding ModalCalendarSource}" DisplayMemberPath="Name" Margin="0,0,0,12" />
 
                                 <Grid Margin="0,0,0,12">
                                     <Grid.ColumnDefinitions>
@@ -4851,6 +5089,12 @@
                                     </StackPanel>
                                 </Grid>
 
+                                <StackPanel Margin="0,0,0,12">
+                                    <TextBlock Text="Avisar com quantos dias de antecedência? *" Style="{StaticResource FormLabelStyle}" />
+                                    <TextBox Text="{Binding ModalSubReminderOffsetsDays, UpdateSourceTrigger=PropertyChanged}" conv:InputAssist.Placeholder="30, 7, 0" />
+                                    <TextBlock Text="Informe vários prazos separados por vírgula. Exemplo: 30, 7, 0 (mês, semana e no vencimento)." Foreground="{DynamicResource TextMutedBrush}" FontSize="11" Margin="0,4,0,0" />
+                                </StackPanel>
+
                                 <!-- Intervalo personalizado (visível apenas quando Modalidade = Personalizada) -->
                                 <Grid Margin="0,0,0,12" Visibility="{Binding IsModalSubCustomBilling, Converter={StaticResource BoolToVis}}">
                                     <Grid.ColumnDefinitions>
@@ -4915,6 +5159,26 @@
                                          MinHeight="140"
                                          ScrollViewer.VerticalScrollBarVisibility="Auto"
                                          conv:InputAssist.Placeholder="Escreva aqui..." />
+                            </StackPanel>
+
+                            <StackPanel Visibility="{Binding ActiveModal, Converter={StaticResource EnumToVis}, ConverterParameter=TransferOwner}">
+                                <TextBlock Text="Registro selecionado" Style="{StaticResource FormLabelStyle}" />
+                                <TextBlock Text="{Binding TransferRecordLabel}" FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,14" />
+                                <TextBlock Text="Dono atual" Style="{StaticResource FormLabelStyle}" />
+                                <TextBlock Text="{Binding ModalOwnerLabel}" FontSize="13" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,0,0,14" />
+                                <TextBlock Text="Novo dono" Style="{StaticResource FormLabelStyle}" />
+                                <ComboBox ItemsSource="{Binding TransferDestinationChoices}" SelectedItem="{Binding SelectedTransferDestination}" DisplayMemberPath="Label" Margin="0,0,0,12" />
+                                <StackPanel Visibility="{Binding TransferDestinationContainers.Count, Converter={StaticResource NonEmptyCountToVis}}">
+                                    <TextBlock Text="{Binding TransferContainerLabel}" Style="{StaticResource FormLabelStyle}" />
+                                    <ComboBox ItemsSource="{Binding TransferDestinationContainers}" SelectedItem="{Binding SelectedTransferContainer}" DisplayMemberPath="Label" Margin="0,0,0,12" />
+                                </StackPanel>
+                                <TextBlock Text="Como transferir" Style="{StaticResource FormLabelStyle}" />
+                                <ComboBox ItemsSource="{Binding TransferModeOptions}" SelectedValuePath="Key" SelectedValue="{Binding SelectedTransferMode}" DisplayMemberPath="Label" Margin="0,0,0,12" />
+                                <TextBlock Text="No modo online, o Meridian valida a origem e o destino antes de concluir. No modo pendente, muda o dono no cofre e mantém a operação rastreada para concluir ou cancelar depois." TextWrapping="Wrap" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,0,0,12" />
+                                <Border Background="{DynamicResource WarningBgBrush}" BorderBrush="{DynamicResource WarningBorderBrush}" BorderThickness="1" CornerRadius="6" Padding="10" Margin="0,0,0,10" Visibility="{Binding TransferStatusText, Converter={StaticResource NotNullToVis}}">
+                                    <TextBlock Text="{Binding TransferStatusText}" Foreground="{DynamicResource WarningTextBrush}" FontSize="12" TextWrapping="Wrap" />
+                                </Border>
+                                <CheckBox Content="Prosseguir mesmo assim após revisar possíveis correspondências" IsChecked="{Binding TransferProceedDespiteDuplicates}" Visibility="{Binding TransferNeedsDuplicateConfirmation, Converter={StaticResource BoolToVis}}" />
                             </StackPanel>
 
                             <!-- 10. Modal: Confirmar Remoção de Alerta -->
@@ -5012,10 +5276,10 @@
                         <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
                             <Button Content="Cancelar"
                                     Style="{StaticResource SecondaryButtonStyle}"
-                                    Command="{Binding CloseModalCommand}"
+                                    Command="{Binding RequestModalCloseCommand}"
                                     Visibility="{Binding ConfirmActionIsInfoOnly, Converter={StaticResource InverseBoolToVis}}"
                                     Margin="0,0,8,0" />
-                            <Button Content="{Binding ModalPrimaryActionText}" Command="{Binding RequestModalPrimaryActionCommand}" IsDefault="True">
+                            <Button Content="{Binding ModalPrimaryActionText}" Command="{Binding RequestModalPrimaryActionCommand}" IsEnabled="{Binding CanSaveModal}" IsDefault="True">
                                 <Button.Style>
                                     <Style TargetType="Button" BasedOn="{StaticResource PrimaryButtonStyle}">
                                         <Style.Triggers>
@@ -5050,7 +5314,7 @@
                                 <DropShadowEffect Color="#0F172A" BlurRadius="22" ShadowDepth="6" Opacity="0.24" />
                             </Border.Effect>
                             <StackPanel>
-                                <TextBlock Style="{StaticResource SectionTitleStyle}" Text="Confirmar gravação"
+                                <TextBlock Style="{StaticResource SectionTitleStyle}" Text="{Binding SaveConfirmTitle}"
                                            FontFamily="{StaticResource AppFontFamily}"
                                            Margin="0,0,0,8" />
                                 <TextBlock Text="{Binding PersonSaveConfirmMessage}"
@@ -5065,7 +5329,7 @@
                                             MinWidth="84"
                                             Margin="0,0,8,0" />
                                     <Button x:Name="PersonSaveConfirmYesButton"
-                                            Content="Sim"
+                                            Content="{Binding SaveConfirmPrimaryText}"
                                             Style="{StaticResource PrimaryButtonStyle}"
                                             Command="{Binding ConfirmPersonSaveCommand}"
                                             IsDefault="True"

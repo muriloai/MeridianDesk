@@ -53,7 +53,8 @@ public sealed class GoogleAccountRemovalService(
     public async Task<GoogleAccountRemovalResult> RemoveLocallyAsync(
         Guid accountId,
         bool discardPending,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        GoogleAccountRemovalReport? approvedReport = null)
     {
         await using var accountOperation = await (operationCoordinator ?? new GoogleAccountOperationCoordinator())
             .AcquireAsync([accountId], cancellationToken);
@@ -65,6 +66,11 @@ public sealed class GoogleAccountRemovalService(
         if (report is null)
         {
             return new GoogleAccountRemovalResult(false, false, null, "Conta Google não encontrada.");
+        }
+        if (approvedReport is not null && report != approvedReport)
+        {
+            return new GoogleAccountRemovalResult(false, true, report,
+                "O estado ou as pendências da conta mudaram desde a revisão. Confira o impacto atualizado antes de remover.");
         }
         if (report.PendingCount > 0 && !discardPending)
         {
@@ -79,6 +85,11 @@ public sealed class GoogleAccountRemovalService(
         using var db = vaultSession.CreateDbContext();
         report = await BuildReportAsync(db, accountId, cancellationToken);
         if (report is null) return new GoogleAccountRemovalResult(false, false, null, "Conta Google não encontrada.");
+        if (approvedReport is not null && report != approvedReport)
+        {
+            return new GoogleAccountRemovalResult(false, true, report,
+                "O estado ou as pendências da conta mudaram antes da confirmação final. Confira o impacto atualizado antes de remover.");
+        }
         if (report.PendingCount > 0 && !discardPending)
         {
             return new GoogleAccountRemovalResult(false, true, report, "Surgiram pendências durante a remoção. Revise o relatório antes de confirmar o descarte.");
@@ -161,6 +172,16 @@ public sealed class GoogleAccountRemovalService(
         // Clear the deprecated primary-contact preference if this account was selected.
         var settings = await db.Settings.FirstOrDefaultAsync(cancellationToken);
         if (settings?.GoogleContactsAccountId == accountId) settings.GoogleContactsAccountId = null;
+        if (settings?.DefaultOwnerAccountId == accountId)
+        {
+            settings.DefaultOwnerAccountId = settings.AllowLocalContext
+                ? null
+                : await db.ConnectedAccounts.AsNoTracking()
+                    .Where(candidate => candidate.Id != accountId)
+                    .OrderBy(candidate => candidate.Email)
+                    .Select(candidate => (Guid?)candidate.Id)
+                    .FirstOrDefaultAsync(cancellationToken);
+        }
         await db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         focusLease.MarkCommitted();

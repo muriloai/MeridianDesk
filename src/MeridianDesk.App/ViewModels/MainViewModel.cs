@@ -794,11 +794,50 @@ public partial class MainViewModel : ObservableObject
     {
         if (_contextService is null)
         {
+            using (var localDb = _vaultSession.CreateDbContext())
+            {
+                var localCalendar = await localDb.CalendarSources.FirstOrDefaultAsync(source => source.ConnectedAccountId == null && source.IsDefault);
+                if (localCalendar is null && !await localDb.CalendarSources.AnyAsync(source => source.ConnectedAccountId == null))
+                    localDb.CalendarSources.Add(new CalendarSource
+                    {
+                        ConnectedAccountId = null,
+                        ExternalCalendarId = $"local:{Guid.NewGuid():N}",
+                        Name = "Pessoal",
+                        ColorHex = "#2563EB",
+                        IsDefault = true,
+                        IsPrimary = true,
+                        AccessRole = "owner"
+                    });
+
+                var localTaskLists = await localDb.TaskListSources.Where(source => source.ConnectedAccountId == null)
+                    .ToListAsync(cancellationToken);
+                foreach (var name in new[] { "Minhas tarefas", "Trabalho", "Pessoal", "Projetos" })
+                {
+                    if (localTaskLists.Any(source => string.Equals(source.Name, name, StringComparison.OrdinalIgnoreCase))) continue;
+                    localDb.TaskListSources.Add(new TaskListSource
+                    {
+                        ConnectedAccountId = null,
+                        ExternalTaskListId = $"local:{Guid.NewGuid():N}",
+                        Name = name,
+                        IsDefault = string.Equals(name, "Minhas tarefas", StringComparison.OrdinalIgnoreCase)
+                    });
+                }
+                await localDb.SaveChangesAsync(cancellationToken);
+                CalendarSources.Clear();
+                foreach (var source in await localDb.CalendarSources.AsNoTracking().OrderBy(source => source.Name).ToListAsync(cancellationToken))
+                    CalendarSources.Add(source);
+                TaskListSources.Clear();
+                foreach (var source in await localDb.TaskListSources.AsNoTracking().OrderBy(source => source.Name).ToListAsync(cancellationToken))
+                    TaskListSources.Add(source);
+            }
+
             _isRefreshingOwnerChoices = true;
             ContextChoices.Clear();
             ContextChoices.Add(new OwnerChoice(OwnerContext.Local, "Local"));
             AvailableOwnerChoices.Clear();
             AvailableOwnerChoices.Add(new OwnerChoice(OwnerContext.Local, "Local"));
+            SelectedDefaultOwnerChoice = AvailableOwnerChoices[0];
+            SelectedCreationOwnerChoice = AvailableOwnerChoices[0];
             SelectedContextChoice = AvailableOwnerChoices[0];
             HasNoAvailableOwnerContext = false;
             OwnerContextLabel = "Local";
@@ -817,9 +856,19 @@ public partial class MainViewModel : ObservableObject
                 localCalendar = new CalendarSource { ConnectedAccountId = null, ExternalCalendarId = $"local:{Guid.NewGuid():N}", Name = "Pessoal", ColorHex = "#2563EB", IsDefault = true, IsPrimary = true, AccessRole = "owner" };
                 db.CalendarSources.Add(localCalendar);
             }
-            var localTaskList = await db.TaskListSources.FirstOrDefaultAsync(source => source.ConnectedAccountId == null && source.IsDefault);
-            if (localTaskList is null && !await db.TaskListSources.AnyAsync(source => source.ConnectedAccountId == null))
-                db.TaskListSources.Add(new TaskListSource { ConnectedAccountId = null, ExternalTaskListId = $"local:{Guid.NewGuid():N}", Name = "Minhas tarefas", IsDefault = true });
+            var localTaskLists = await db.TaskListSources.Where(source => source.ConnectedAccountId == null)
+                .ToListAsync(cancellationToken);
+            foreach (var name in new[] { "Minhas tarefas", "Trabalho", "Pessoal", "Projetos" })
+            {
+                if (localTaskLists.Any(source => string.Equals(source.Name, name, StringComparison.OrdinalIgnoreCase))) continue;
+                db.TaskListSources.Add(new TaskListSource
+                {
+                    ConnectedAccountId = null,
+                    ExternalTaskListId = $"local:{Guid.NewGuid():N}",
+                    Name = name,
+                    IsDefault = string.Equals(name, "Minhas tarefas", StringComparison.OrdinalIgnoreCase)
+                });
+            }
             if (db.ChangeTracker.HasChanges()) await db.SaveChangesAsync();
         }
         var allCalendars = await db.CalendarSources.AsNoTracking().OrderBy(source => source.Name).ToListAsync();
@@ -2195,7 +2244,14 @@ public partial class MainViewModel : ObservableObject
     private async Task RefreshOAuthProfilesAsync()
     {
         OAuthProfileChoices.Clear();
-        if (_oauthProfileService is null) return;
+        if (_oauthProfileService is null)
+        {
+            using var db = _vaultSession.CreateDbContext();
+            HasSavedGoogleOAuthCredentials = await db.GoogleOAuthProfiles.AnyAsync() ||
+                await db.Settings.AnyAsync(settings => settings.EncryptedGoogleOAuthClientId != null);
+            RefreshGoogleOAuthStatus();
+            return;
+        }
         foreach (var profile in await _oauthProfileService.ListAsync()) OAuthProfileChoices.Add(profile);
         SelectedOAuthProfile ??= OAuthProfileChoices.FirstOrDefault();
         HasSavedGoogleOAuthCredentials = OAuthProfileChoices.Count > 0 || HasSavedGoogleOAuthCredentials;

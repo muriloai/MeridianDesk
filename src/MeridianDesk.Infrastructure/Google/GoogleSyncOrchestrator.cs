@@ -1166,23 +1166,45 @@ public sealed class GoogleSyncOrchestrator(
         var newlyFlaggedConflicts = 0;
         GooglePrivateVaultSyncResult? privateVaultResult = null;
 
+        var isContactsEnabledForAccount =
+            (domainFilter is null or SyncAuditDomainKind.Contact) &&
+            account.EnableContactsSync &&
+            HasScopeOrEmpty(account.GrantedScopes, "contacts");
+        var isCalendarEnabledForAccount =
+            (domainFilter is null or SyncAuditDomainKind.Event) &&
+            account.EnableCalendarSync &&
+            HasScopeOrEmpty(account.GrantedScopes, "calendar");
+        var isTasksEnabledForAccount =
+            (domainFilter is null or SyncAuditDomainKind.Task) &&
+            account.EnableTasksSync &&
+            HasScopeOrEmpty(account.GrantedScopes, "tasks");
+        var isPrivateBackupEnabledForAccount = domainFilter is null && privateVaultSync is not null &&
+            account.EnableMeridianDataBackup &&
+            account.GrantedScopes.Contains("drive.appdata", StringComparison.OrdinalIgnoreCase);
+
+        var selectedDomainIsEnabled = domainFilter switch
+        {
+            SyncAuditDomainKind.Contact => isContactsEnabledForAccount,
+            SyncAuditDomainKind.Event => isCalendarEnabledForAccount,
+            SyncAuditDomainKind.Task => isTasksEnabledForAccount,
+            null => true,
+            _ => false
+        };
+        if (domainFilter.HasValue && !selectedDomainIsEnabled)
+        {
+            return new AccountSyncReport(account.Id, account.Email, 0, 0, 0, 0, 0, AccountStatus.Active,
+                $"A sincronização de {domainFilter.Value} está desabilitada para esta conta.");
+        }
+
+        if (!isContactsEnabledForAccount && !isCalendarEnabledForAccount && !isTasksEnabledForAccount && !isPrivateBackupEnabledForAccount)
+        {
+            return new AccountSyncReport(account.Id, account.Email, 0, 0, 0, 0, 0, AccountStatus.Active,
+                "Nenhum serviço Google está habilitado para sincronização nesta conta.");
+        }
+
         try
         {
             var accessToken = await EnsureValidAccessTokenAsync(account, cancellationToken);
-            var isContactsEnabledForAccount =
-                (domainFilter is null or SyncAuditDomainKind.Contact) &&
-                account.EnableContactsSync &&
-                HasScopeOrEmpty(account.GrantedScopes, "contacts");
-
-            var isCalendarEnabledForAccount =
-                (domainFilter is null or SyncAuditDomainKind.Event) &&
-                account.EnableCalendarSync &&
-                HasScopeOrEmpty(account.GrantedScopes, "calendar");
-
-            var isTasksEnabledForAccount =
-                (domainFilter is null or SyncAuditDomainKind.Task) &&
-                account.EnableTasksSync &&
-                HasScopeOrEmpty(account.GrantedScopes, "tasks");
 
             var activeTransferOperations = await db.RecordTransferOperations
                 .Where(operation => (operation.SourceAccountId == account.Id || operation.DestinationAccountId == account.Id) &&
@@ -1622,9 +1644,10 @@ public sealed class GoogleSyncOrchestrator(
                     .Include(p => p.Provenances)
                     .ToListAsync(cancellationToken);
 
+                var ownedPeople = allPeople.Where(person => person.OwnerAccountId == account.Id);
                 var targets = specificPersonIds is { Count: > 0 }
-                    ? allPeople.Where(p => specificPersonIds.Contains(p.Id) && !deletionPersonIds.Contains(p.Id)).ToList()
-                    : allPeople.Where(p =>
+                    ? ownedPeople.Where(p => specificPersonIds.Contains(p.Id) && !deletionPersonIds.Contains(p.Id)).ToList()
+                    : ownedPeople.Where(p =>
                     {
                         if (p.ExcludeFromGoogleSync || deletionPersonIds.Contains(p.Id)) return false;
                         var prov = p.Provenances.FirstOrDefault(pr =>
@@ -1717,8 +1740,8 @@ public sealed class GoogleSyncOrchestrator(
         var deletionOperations = await db.GoogleRecordDeletionOperations.AsNoTracking()
             .Where(item => accountsById.Keys.Contains(item.ConnectedAccountId) &&
                            item.State != GoogleRecordDeletionState.Completed && item.State != GoogleRecordDeletionState.Cancelled)
-            .OrderBy(item => item.UpdatedAtUtc)
             .ToListAsync(cancellationToken);
+        deletionOperations = deletionOperations.OrderBy(item => item.UpdatedAtUtc).ToList();
         var deletingContactIds = deletionOperations.Where(item => item.RecordKind == TransferRecordKind.Contact).Select(item => item.RecordId).ToHashSet();
         var deletingEventIds = deletionOperations.Where(item => item.RecordKind == TransferRecordKind.Event).Select(item => item.RecordId).ToHashSet();
         var deletingTaskIds = deletionOperations.Where(item => item.RecordKind == TransferRecordKind.Task).Select(item => item.RecordId).ToHashSet();

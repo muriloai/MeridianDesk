@@ -143,6 +143,10 @@ public sealed class GoogleRecordTransferService(
         using (var db = vaultSession.CreateDbContext())
         {
             operation = await db.RecordTransferOperations.AsNoTracking().FirstAsync(o => o.Id == operationId, cancellationToken);
+            if (operation.State == TransferOperationState.Completed)
+                return new TransferActionResult(true, false, operation.Id, "Transferência já concluída.");
+            if (operation.State is TransferOperationState.Cancelled or TransferOperationState.Failed)
+                return new TransferActionResult(false, false, operation.Id, "Esta transferência não pode mais ser concluída.");
             if (await db.GoogleRecordDeletionOperations.AnyAsync(item => item.RecordKind == operation.RecordKind && item.RecordId == operation.RecordId &&
                     item.State != GoogleRecordDeletionState.Completed && item.State != GoogleRecordDeletionState.Cancelled, cancellationToken))
                 return new TransferActionResult(false, false, operation.Id, "Este registro tem uma exclusão Google pendente. Resolva-a na Auditoria antes de continuar a transferência.");
@@ -265,7 +269,6 @@ public sealed class GoogleRecordTransferService(
             try
             {
                 await MarkDestinationAttemptAsync(operationId, destinationValidation, cancellationToken);
-                operation.DestinationApplyAttemptedAtUtc ??= timeProvider.GetUtcNow();
                 var copied = await remoteTransferPort.ApplyDestinationAsync(operation, destinationJson, cancellationToken);
                 using var stageDb = vaultSession.CreateDbContext();
                 var staged = await stageDb.RecordTransferOperations.FirstAsync(o => o.Id == operationId, cancellationToken);
@@ -701,6 +704,7 @@ public sealed class GoogleRecordTransferService(
     {
         var owned = (MeridianDesk.Core.Contexts.IOwnedRecord)entity;
         owned.OwnerAccountId = operation.DestinationAccountId;
+        var now = timeProvider.GetUtcNow();
         switch (entity)
         {
             case ScheduleEvent ev:
@@ -708,12 +712,14 @@ public sealed class GoogleRecordTransferService(
                 ev.ExternalEventId = operation.DestinationRemoteRecordId;
                 ev.RemoteETag = operation.DestinationRemoteVersion;
                 ev.SyncState = SyncState.Synced;
+                ev.UpdatedAtUtc = now;
                 break;
             case TodoTask task:
                 task.TaskListSourceId = operation.DestinationContainerId;
                 task.ExternalTaskId = operation.DestinationRemoteRecordId;
                 task.RemoteETag = operation.DestinationRemoteVersion;
                 task.SyncState = SyncState.Synced;
+                task.UpdatedAtUtc = now;
                 string? destinationExternalAccountId = null;
                 string? destinationExternalListId = null;
                 if (operation.DestinationAccountId is Guid taskDestination && operation.DestinationContainerId is Guid taskListId)
@@ -733,6 +739,7 @@ public sealed class GoogleRecordTransferService(
                 break;
             case Person person:
             {
+                person.UpdatedAtUtc = now;
                 var sourceExternal = operation.SourceAccountId is Guid sourceId
                     ? await db.ConnectedAccounts.Where(a => a.Id == sourceId).Select(a => a.ExternalAccountId).FirstOrDefaultAsync(cancellationToken)
                     : null;
@@ -763,8 +770,10 @@ public sealed class GoogleRecordTransferService(
                 break;
             case NoteItem note:
                 note.GroupId = operation.DestinationContainerId;
+                note.UpdatedAtUtc = now;
                 break;
             case SubscriptionItem subscription:
+                subscription.UpdatedAtUtc = now;
                 foreach (var history in await db.SubscriptionNotes.Where(n => n.SubscriptionItemId == subscription.Id).ToListAsync(cancellationToken))
                     history.OwnerAccountId = operation.DestinationAccountId;
                 break;
@@ -816,19 +825,30 @@ public sealed class GoogleRecordTransferService(
         CancellationToken cancellationToken)
     {
         ((MeridianDesk.Core.Contexts.IOwnedRecord)entity).OwnerAccountId = destinationAccountId;
-        if (entity is ScheduleEvent ev) ev.CalendarSourceId = destinationContainerId;
+        var now = timeProvider.GetUtcNow();
+        if (entity is ScheduleEvent ev)
+        {
+            ev.CalendarSourceId = destinationContainerId;
+            ev.UpdatedAtUtc = now;
+        }
         if (entity is TodoTask task)
         {
             task.TaskListSourceId = destinationContainerId;
+            task.UpdatedAtUtc = now;
             foreach (var segment in await db.FocusTimeSegments.Where(s => s.TaskId == task.Id).ToListAsync(cancellationToken))
             {
                 segment.OwnerAccountId = destinationAccountId;
                 segment.SyncState = SyncState.Pending;
             }
         }
-        if (entity is NoteItem note) note.GroupId = destinationContainerId;
+        if (entity is NoteItem note)
+        {
+            note.GroupId = destinationContainerId;
+            note.UpdatedAtUtc = now;
+        }
         if (entity is SubscriptionItem subscription)
         {
+            subscription.UpdatedAtUtc = now;
             foreach (var item in await db.SubscriptionNotes.Where(n => n.SubscriptionItemId == subscription.Id).ToListAsync(cancellationToken))
             {
                 item.OwnerAccountId = destinationAccountId;
@@ -847,6 +867,7 @@ public sealed class GoogleRecordTransferService(
             {
                 item.OwnerAccountId = destinationAccountId;
                 item.PaymentAccountId = destinationPaymentAccountId;
+                item.UpdatedAtUtc = now;
             }
             var settlements = await db.SettlementEntries.Where(s => s.FinancialObligationId.HasValue && ids.Contains(s.FinancialObligationId.Value)).ToListAsync(cancellationToken);
             foreach (var item in settlements) item.OwnerAccountId = destinationAccountId;
@@ -1079,7 +1100,7 @@ public sealed class GoogleRecordTransferService(
     {
         using var document = JsonDocument.Parse(json);
         var properties = document.RootElement.EnumerateObject()
-            .Where(property => property.Name is not "ownerAccountId" and not "paymentAccountId")
+            .Where(property => property.Name is not "ownerAccountId" and not "paymentAccountId" and not "updatedAtUtc")
             .OrderBy(property => property.Name, StringComparer.Ordinal)
             .ToDictionary(property => property.Name, property => property.Value.Clone());
         return JsonSerializer.Serialize(properties, JsonOptions);

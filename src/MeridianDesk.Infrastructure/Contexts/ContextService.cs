@@ -28,8 +28,9 @@ public sealed class ContextService(IVaultSession vaultSession) : IContextService
     public async Task InitializeAsync(CancellationToken cancellationToken = default)
     {
         _ = CurrentContext;
-        if (current.Kind != OwnerContextKind.Unavailable) return;
         var contexts = await GetAvailableContextsAsync(cancellationToken);
+        if (current.Kind != OwnerContextKind.Unavailable && contexts.Contains(current)) return;
+        current = OwnerContext.Unavailable;
         if (contexts.Count == 1 && contexts[0].Kind == OwnerContextKind.Unavailable) return;
         var preferred = await GetDefaultOwnerAsync(cancellationToken);
         var initial = preferred is null ? null : OwnerContext.ForAccount(preferred.Value);

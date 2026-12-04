@@ -50,7 +50,7 @@ public partial class MainWindow : Window
             }
             else
             {
-                _vm.CloseModal();
+                _vm.RequestModalClose();
             }
             e.Handled = true;
         }
@@ -58,6 +58,14 @@ public partial class MainWindow : Window
 
     protected override void OnClosing(CancelEventArgs e)
     {
+        if (!_vm.IsLocked && _vm.ModalHasChanges)
+        {
+            e.Cancel = true;
+            Show();
+            Activate();
+            _vm.RequestModalClose();
+            return;
+        }
         if (!_vm.IsLocked && _vm.HasPendingGoogleOAuthDraft)
         {
             e.Cancel = true;
@@ -86,6 +94,20 @@ public partial class MainWindow : Window
             return;
         }
         base.OnClosing(e);
+    }
+
+    private void OnCopyHistorySnapshotClick(object sender, RoutedEventArgs e)
+    {
+        if (_vm.SelectedChangeHistoryItem is null) return;
+        Clipboard.SetText(_vm.SelectedChangeHistoryItem.SnapshotText);
+        _vm.StatusMessage = "Dados do histórico copiados.";
+    }
+
+    private void OnCopyTransferCurrentDataClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement { DataContext: MeridianDesk.App.ViewModels.TransferOperationDisplayItem item } || string.IsNullOrWhiteSpace(item.CurrentRecordJson)) return;
+        Clipboard.SetText(item.CurrentRecordJson);
+        _vm.StatusMessage = "Dados atuais da transferência copiados. Revise antes de restaurar a origem.";
     }
 
     private void OnVmPropertyChanged(object? sender, PropertyChangedEventArgs e)

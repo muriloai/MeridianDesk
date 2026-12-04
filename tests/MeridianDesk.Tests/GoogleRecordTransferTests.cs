@@ -103,6 +103,85 @@ public sealed class GoogleRecordTransferTests
     }
 
     [TestMethod]
+    public async Task LocalTaskWithMeridianOnlyFieldsIsBlockedBeforeGoogleMutation()
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"md_transfer_local_task_fields_{Guid.NewGuid():N}");
+        var paths = VaultPaths.CreateDefault(Path.Combine(root, "data"), Path.Combine(root, "backups"));
+        var time = new FakeTimeProvider(new DateTimeOffset(2026, 12, 4, 12, 0, 0, TimeSpan.Zero));
+        var session = new VaultSessionService(time, paths);
+        var opened = await session.CreateVaultAsync("SenhaTransferLocal", Argon2Parameters.FastForTests);
+        Assert.IsTrue(opened.IsSuccess, opened.ErrorMessage);
+        try
+        {
+            var destination = CreateConnectedAccount("google-destination-local-task", "destination-local-task-token", time);
+            var destinationList = new TaskListSource { ConnectedAccountId = destination.Id, ExternalTaskListId = "destination-list", Name = "Destination" };
+            var task = new TodoTask
+            {
+                OwnerAccountId = null,
+                Title = "Tarefa Meridian",
+                LocalReminderTime = new TimeOnly(9, 30),
+                IsStarred = true,
+                Recurrence = TaskRecurrenceKind.Weekly,
+                SubtasksJson = "[{\"title\":\"Etapa local\",\"isDone\":false}]"
+            };
+            await using (var db = session.CreateDbContext())
+            {
+                db.ConnectedAccounts.Add(destination);
+                db.TaskListSources.Add(destinationList);
+                db.TodoTasks.Add(task);
+                await db.SaveChangesAsync();
+            }
+            var sync = new FakeGoogleSyncPort();
+            var service = CreateService(session, sync, time);
+
+            var result = await service.StartOnlineAsync(TransferRecordKind.Task, task.Id, destination.Id, destinationList.Id);
+
+            Assert.IsFalse(result.Succeeded);
+            Assert.Contains("não preserva", result.Message);
+            Assert.IsEmpty(sync.UpsertedTasks);
+            Assert.AreEqual(0, sync.DeletedTasksCount);
+            await using var verify = session.CreateDbContext();
+            var unchanged = await verify.TodoTasks.SingleAsync(item => item.Id == task.Id);
+            Assert.IsNull(unchanged.OwnerAccountId);
+            Assert.IsNull(unchanged.ExternalTaskId);
+            Assert.AreEqual(TaskRecurrenceKind.Weekly, unchanged.Recurrence);
+            Assert.IsTrue(unchanged.IsStarred);
+            Assert.AreEqual(new TimeOnly(9, 30), unchanged.LocalReminderTime);
+
+            var offlineTask = new TodoTask
+            {
+                OwnerAccountId = null,
+                Title = "Tarefa pendente offline",
+                LocalReminderTime = new TimeOnly(10, 15),
+                IsStarred = true,
+                Recurrence = TaskRecurrenceKind.Weekly,
+                SubtasksJson = "[{\"title\":\"Etapa local\",\"isDone\":false}]"
+            };
+            await using (var db = session.CreateDbContext())
+            {
+                db.TodoTasks.Add(offlineTask);
+                await db.SaveChangesAsync();
+            }
+            var deferred = await service.StartDeferredAsync(
+                TransferRecordKind.Task, offlineTask.Id, destination.Id, destinationList.Id);
+            Assert.IsTrue(deferred.Succeeded, deferred.Message);
+            await using var deferredDb = session.CreateDbContext();
+            var deferredTask = await deferredDb.TodoTasks.SingleAsync(item => item.Id == offlineTask.Id);
+            Assert.AreEqual(destination.Id, deferredTask.OwnerAccountId);
+            Assert.AreEqual(TaskRecurrenceKind.Weekly, deferredTask.Recurrence);
+            Assert.IsTrue(deferredTask.IsStarred);
+            Assert.AreEqual(new TimeOnly(10, 15), deferredTask.LocalReminderTime);
+            Assert.IsNull(deferredTask.ExternalTaskId, "A deferred transfer must not claim success in Google.");
+            Assert.IsEmpty(sync.UpsertedTasks);
+        }
+        finally
+        {
+            session.Dispose();
+            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [TestMethod]
     public async Task SharedCalendarEventTransfer_IsBlockedBeforeAnyRemoteCreateOrDelete()
     {
         var root = Path.Combine(Path.GetTempPath(), $"md_transfer_shared_{Guid.NewGuid():N}");
@@ -329,6 +408,61 @@ public sealed class GoogleRecordTransferTests
             var restored = await verify.TodoTasks.SingleAsync(x => x.Id == task.Id);
             Assert.IsNull(restored.OwnerAccountId);
             Assert.AreEqual("Original title", restored.Title);
+        }
+        finally
+        {
+            session.Dispose();
+            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [TestMethod]
+    public async Task CompletingAndCancellingSameTransfer_OnlyOneOperationWins()
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"md_transfer_race_{Guid.NewGuid():N}");
+        var paths = VaultPaths.CreateDefault(Path.Combine(root, "data"), Path.Combine(root, "backups"));
+        var time = new FakeTimeProvider(new DateTimeOffset(2026, 12, 4, 12, 0, 0, TimeSpan.Zero));
+        var session = new VaultSessionService(time, paths);
+        var opened = await session.CreateVaultAsync("SenhaTransferRace", Argon2Parameters.FastForTests);
+        Assert.IsTrue(opened.IsSuccess, opened.ErrorMessage);
+        try
+        {
+            var destination = CreateConnectedAccount("google-race-dest", "race-token", time);
+            var list = new TaskListSource { ConnectedAccountId = destination.Id, ExternalTaskListId = "race-list", Name = "Destination" };
+            var task = new TodoTask { Title = "Task under transfer" };
+            await using (var db = session.CreateDbContext())
+            {
+                db.ConnectedAccounts.Add(destination);
+                db.TaskListSources.Add(list);
+                db.TodoTasks.Add(task);
+                await db.SaveChangesAsync();
+            }
+
+            var sync = new FakeGoogleSyncPort();
+            var service = CreateService(session, sync, time);
+            var started = await service.StartDeferredAsync(TransferRecordKind.Task, task.Id, destination.Id, list.Id);
+            Assert.IsTrue(started.Succeeded, started.Message);
+            Assert.IsNotNull(started.OperationId);
+
+            var outcomes = await Task.WhenAll(
+                service.CompleteOnlineAsync(started.OperationId.Value),
+                service.CancelAsync(started.OperationId.Value, discardEditedDestinationData: true));
+
+            Assert.AreEqual(1, outcomes.Count(outcome => outcome.Succeeded), "Completion and cancellation must serialize; only one can commit.");
+            await using var verify = session.CreateDbContext();
+            var operation = await verify.RecordTransferOperations.SingleAsync(item => item.Id == started.OperationId.Value);
+            var finalTask = await verify.TodoTasks.SingleAsync(item => item.Id == task.Id);
+            if (operation.State == TransferOperationState.Completed)
+            {
+                Assert.AreEqual(destination.Id, finalTask.OwnerAccountId);
+                Assert.AreEqual(1, sync.UpsertedTasks.Count);
+            }
+            else
+            {
+                Assert.AreEqual(TransferOperationState.Cancelled, operation.State);
+                Assert.IsNull(finalTask.OwnerAccountId);
+                Assert.AreEqual(0, sync.UpsertedTasks.Count);
+            }
         }
         finally
         {

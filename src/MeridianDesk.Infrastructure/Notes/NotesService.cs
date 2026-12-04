@@ -178,12 +178,20 @@ public sealed class NotesService(
         return note;
     }
 
-    public async Task UpdateNoteAsync(Guid noteId, string title, string body, CancellationToken cancellationToken = default)
+    public async Task UpdateNoteAsync(
+        Guid noteId,
+        string title,
+        string body,
+        DateTimeOffset? expectedUpdatedAtUtc = null,
+        CancellationToken cancellationToken = default)
     {
         await using var mutation = await AcquireNoteMutationAsync(noteId, null, false, cancellationToken);
         using var db = vaultSession.CreateDbContext();
         var note = await db.Notes.InContext(Scope).FirstOrDefaultAsync(n => n.Id == noteId, cancellationToken);
-        if (note is null) return;
+        if (note is null)
+            throw new InvalidOperationException("Esta nota não está mais disponível. Atualize a lista antes de tentar salvar novamente.");
+        if (expectedUpdatedAtUtc.HasValue && note.UpdatedAtUtc != expectedUpdatedAtUtc.Value)
+            throw new InvalidOperationException("Esta nota foi alterada desde que foi carregada. Suas alterações continuam no formulário; atualize a nota e reaplique o que deseja manter.");
 
         note.Title = title.Trim();
         note.Body = body;

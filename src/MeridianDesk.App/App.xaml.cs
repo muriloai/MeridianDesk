@@ -72,6 +72,13 @@ public partial class App : System.Windows.Application
         builder.Services.AddSingleton<IFocusOwnerRemovalGuard>(sp => sp.GetRequiredService<FocusDockService>());
         builder.Services.AddSingleton<GoogleOAuthProfileService>();
         builder.Services.AddSingleton<GooglePrivateVaultSyncService>();
+        builder.Services.AddSingleton<IGooglePrivateVaultTransferPort>(sp => sp.GetRequiredService<GooglePrivateVaultSyncService>());
+        builder.Services.AddSingleton<GoogleAccountAccessTokenProvider>();
+        builder.Services.AddSingleton<GoogleAccountOperationCoordinator>();
+        builder.Services.AddSingleton<RecordMutationCoordinator>();
+        builder.Services.AddSingleton<TransferDiagnosticLog>();
+        builder.Services.AddSingleton<IGoogleRecordTransferPort, GoogleRecordTransferPort>();
+        builder.Services.AddSingleton<GoogleRecordTransferService>();
         builder.Services.AddSingleton<GoogleAccountRemovalService>();
         builder.Services.AddSingleton<ChangeHistoryService>();
         builder.Services.AddSingleton<GoogleSyncOrchestrator>();

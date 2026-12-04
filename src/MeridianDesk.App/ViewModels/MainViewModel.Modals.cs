@@ -21,6 +21,14 @@ namespace MeridianDesk.App.ViewModels;
 
 public partial class MainViewModel
 {
+    partial void OnModalTaskListNameChanged(string value)
+    {
+        if (_modalTaskEditId.HasValue) return;
+        var matchingSource = ModalTaskListSources.FirstOrDefault(source =>
+            string.Equals(source.Name, value, StringComparison.OrdinalIgnoreCase));
+        if (matchingSource is not null) ModalTaskListSource = matchingSource;
+    }
+
     private void RefreshModalSourceChoices(Guid? ownerId, Guid? selectedCalendarId = null, Guid? selectedTaskListId = null)
     {
         ModalCalendarSources.Clear();
@@ -1178,7 +1186,7 @@ public partial class MainViewModel
 
         var now = _timeProvider.GetUtcNow();
         using var db = _vaultSession.CreateDbContext();
-        Person person;
+        Person? person;
         var isEdit = _modalPersonEditId.HasValue;
         if (isEdit)
         {
@@ -1188,7 +1196,7 @@ public partial class MainViewModel
                 .Include(p => p.Addresses)
                 .Include(p => p.SocialProfiles)
                 .Include(p => p.Provenances)
-                .FirstOrDefaultAsync(p => p.Id == _modalPersonEditId!.Value)!;
+                .FirstOrDefaultAsync(p => p.Id == _modalPersonEditId!.Value);
             if (person is null)
             {
                 ModalErrorMessage = "Este contato não está mais disponível. Feche o formulário, atualize a lista e tente novamente.";
@@ -1620,24 +1628,33 @@ public partial class MainViewModel
 
         if (_modalSubEditId.HasValue)
         {
+            await using var recordMutation = await AcquireRecordMutationAsync(TransferRecordKind.Subscription, _modalSubEditId.Value);
             using var db = _vaultSession.CreateDbContext();
             var sub = await InActiveContext(db.Subscriptions).FirstOrDefaultAsync(s => s.Id == _modalSubEditId.Value);
-            if (sub is not null)
+            if (sub is null)
             {
-                sub.ServiceName = ModalSubService.Trim();
-                sub.InformativeAmountCents = cents;
-                sub.IsPaidBySelf = ModalSubIsPaidBySelf;
-                sub.PaidBy = payer;
-                sub.PeriodUnit = periodUnit;
-                sub.PeriodInterval = periodInterval;
-                sub.NextRenewalDate = nextDate;
-                sub.ReminderOffsetsDaysJson = reminderOffsetsJson;
-                sub.LeadDays = reminderOffsets.Max();
-                sub.UpdatedAtUtc = _timeProvider.GetUtcNow();
-                await db.SaveChangesAsync();
-                await LoadSubscriptionsAsync();
-                StatusMessage = "Assinatura atualizada.";
+                ModalErrorMessage = "Esta assinatura não está mais disponível. Feche o formulário, atualize a lista e tente novamente.";
+                return;
             }
+            if (_modalSubOriginalUpdatedAtUtc != sub.UpdatedAtUtc)
+            {
+                ModalErrorMessage = "Esta assinatura foi alterada depois que o formulário foi aberto. Suas alterações foram preservadas no formulário; feche-o, atualize a assinatura e reaplique o que deseja manter.";
+                return;
+            }
+
+            sub.ServiceName = ModalSubService.Trim();
+            sub.InformativeAmountCents = cents;
+            sub.IsPaidBySelf = ModalSubIsPaidBySelf;
+            sub.PaidBy = payer;
+            sub.PeriodUnit = periodUnit;
+            sub.PeriodInterval = periodInterval;
+            sub.NextRenewalDate = nextDate;
+            sub.ReminderOffsetsDaysJson = reminderOffsetsJson;
+            sub.LeadDays = reminderOffsets.Max();
+            sub.UpdatedAtUtc = _timeProvider.GetUtcNow();
+            await db.SaveChangesAsync();
+            await LoadSubscriptionsAsync();
+            StatusMessage = "Assinatura atualizada.";
         }
         else
         {

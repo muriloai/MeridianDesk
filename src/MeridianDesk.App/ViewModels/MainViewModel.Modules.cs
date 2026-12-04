@@ -242,6 +242,7 @@ public partial class MainViewModel
         if (SelectedImportEvaluation is null || SelectedImportEvaluation.MatchedPersonIds.Count == 0) return;
         var targetId = SelectedImportEvaluation.MatchedPersonIds[0];
         var cand = SelectedImportEvaluation.Candidate;
+        await using var recordMutation = await AcquireRecordMutationAsync(TransferRecordKind.Contact, targetId);
 
         var phoneDigits = cand.Phones
             .Select(p => PhoneNormalizer.ExtractDigits(PhoneNormalizer.Normalize(p.Number).NormalizedE164 ?? p.Number))
@@ -940,7 +941,16 @@ public partial class MainViewModel
     public async Task SaveSelectedNoteAsync()
     {
         if (SelectedNote is null) return;
-        await _notesService.UpdateNoteAsync(SelectedNote.Id, SelectedNote.Title, SelectedNote.Body);
+        var note = SelectedNote;
+        try
+        {
+            await _notesService.UpdateNoteAsync(note.Id, note.Title, note.Body, note.UpdatedAtUtc);
+        }
+        catch (InvalidOperationException ex)
+        {
+            StatusMessage = ex.Message;
+            return;
+        }
         await LoadNotesAsync();
         StatusMessage = "Nota salva automaticamente.";
     }
@@ -1290,22 +1300,24 @@ public partial class MainViewModel
     [RelayCommand]
     public void RequestRemoveGoogleOAuthCredential()
     {
+        if (ConnectedAccounts.Count > 0)
+        {
+            OpenNoticeModal(
+                "Contas Google conectadas",
+                "Remova as contas Google vinculadas antes de apagar as credenciais OAuth.",
+                [
+                    "A remoção de cada conta revisa e apaga somente a cópia local pertencente àquela conta.",
+                    "Depois que não houver contas vinculadas, as credenciais OAuth poderão ser removidas deste cofre."
+                ]);
+            return;
+        }
         if (!HasSavedGoogleOAuthCredentials) return;
 
         var bullets = new List<string>
         {
             "Remove permanentemente o Client ID e o Client Secret criptografados no cofre."
         };
-
-        if (ConnectedAccounts.Count > 0)
-        {
-            bullets.Add($"Desconecta {ConnectedAccounts.Count} conta(s) Google vinculada(s) e remove seus tokens locais, pois dependem desta credencial.");
-            bullets.Add("Seus contatos, eventos e tarefas já salvos localmente permanecem intactos no cofre.");
-        }
-        else
-        {
-            bullets.Add("Para vincular novas contas Google depois, basta preencher ou importar uma nova credencial e conectar.");
-        }
+        bullets.Add("Para vincular novas contas Google depois, basta preencher ou importar uma nova credencial e conectar.");
 
         OpenConfirmActionModal(
             "Remover credencial OAuth",
@@ -1391,6 +1403,11 @@ public partial class MainViewModel
             DiscardPendingGoogleOAuthDraft();
             IsGoogleOAuthPanelExpanded = false;
             await LoadSettingsAsync();
+            if (savedNewCred)
+            {
+                HasSavedGoogleOAuthCredentials = true;
+                RefreshGoogleOAuthStatus();
+            }
             await RefreshSyncAuditIndicatorsAsync();
             StatusMessage = savedNewCred
                 ? $"Conta Google '{res.Value!.Email}' conectada e credencial salva com segurança."
@@ -1417,85 +1434,89 @@ public partial class MainViewModel
     public async Task ToggleAccountContactsSyncAsync(ConnectedAccount? account)
     {
         if (account is null) return;
-        if (account.EnableContactsSync && !ConfirmDisableGoogleService(account.Email, "Contatos")) return;
-        bool enabledAfter;
-        using (var db = _vaultSession.CreateDbContext())
+        var enabled = !account.EnableContactsSync;
+        if (!enabled)
         {
-            var target = await db.ConnectedAccounts.FirstOrDefaultAsync(a => a.Id == account.Id);
-            if (target is null) return;
-            enabledAfter = target.EnableContactsSync = !target.EnableContactsSync;
-            await db.SaveChangesAsync();
+            RequestDisableGoogleService(account, "Contatos", () => SetAccountSyncServiceAsync(account, SyncAuditDomainKind.Contact, enabled: false));
+            return;
         }
-
-        await LoadSettingsAsync();
-        await RefreshSyncAuditIndicatorsAsync();
-        var needsReauth = enabledAfter && !string.IsNullOrWhiteSpace(account.GrantedScopes) &&
-                          !account.GrantedScopes.Contains("contacts", StringComparison.OrdinalIgnoreCase);
-        StatusMessage = needsReauth
-            ? $"Contatos marcado para '{account.Email}'. Clique em 'Conectar Google' com Contatos selecionado para autorizar o escopo no navegador."
-            : enabledAfter
-                ? $"Serviço Contatos habilitado para '{account.Email}'."
-                : $"Serviço Contatos desativado para '{account.Email}'.";
+        await SetAccountSyncServiceAsync(account, SyncAuditDomainKind.Contact, enabled: true);
     }
 
     [RelayCommand]
     public async Task ToggleAccountCalendarSyncAsync(ConnectedAccount? account)
     {
         if (account is null) return;
-        if (account.EnableCalendarSync && !ConfirmDisableGoogleService(account.Email, "Agenda")) return;
-        bool nextState;
-        using (var db = _vaultSession.CreateDbContext())
+        var enabled = !account.EnableCalendarSync;
+        if (!enabled)
         {
-            var target = await db.ConnectedAccounts.FirstOrDefaultAsync(a => a.Id == account.Id);
-            if (target is null) return;
-            target.EnableCalendarSync = !target.EnableCalendarSync;
-            nextState = target.EnableCalendarSync;
-            await db.SaveChangesAsync();
+            RequestDisableGoogleService(account, "Agenda", () => SetAccountSyncServiceAsync(account, SyncAuditDomainKind.Event, enabled: false));
+            return;
         }
-
-        await LoadSettingsAsync();
-        await RefreshSyncAuditIndicatorsAsync();
-        var needsReauth = nextState && !string.IsNullOrWhiteSpace(account.GrantedScopes) &&
-                          !account.GrantedScopes.Contains("calendar", StringComparison.OrdinalIgnoreCase);
-        StatusMessage = needsReauth
-            ? $"Agenda marcada para '{account.Email}'. Clique em 'Conectar Google' com Agenda selecionada para autorizar o escopo no navegador."
-            : nextState
-                ? $"Serviço Agenda habilitado para '{account.Email}'."
-                : $"Serviço Agenda desativado para '{account.Email}'.";
+        await SetAccountSyncServiceAsync(account, SyncAuditDomainKind.Event, enabled: true);
     }
 
     [RelayCommand]
     public async Task ToggleAccountTasksSyncAsync(ConnectedAccount? account)
     {
         if (account is null) return;
-        if (account.EnableTasksSync && !ConfirmDisableGoogleService(account.Email, "Tarefas")) return;
-        bool nextState;
+        var enabled = !account.EnableTasksSync;
+        if (!enabled)
+        {
+            RequestDisableGoogleService(account, "Tarefas", () => SetAccountSyncServiceAsync(account, SyncAuditDomainKind.Task, enabled: false));
+            return;
+        }
+        await SetAccountSyncServiceAsync(account, SyncAuditDomainKind.Task, enabled: true);
+    }
+
+    private void RequestDisableGoogleService(ConnectedAccount account, string service, Func<Task> onConfirm) =>
+        OpenConfirmActionModal(
+            $"Desativar {service}",
+            $"Desativar a sincronização de {service} para {account.Email}?",
+            [
+                "Os dados locais deste serviço serão preservados.",
+                "Esta conta deixará de receber dados novos e de enviar alterações até o serviço ser reativado.",
+                "Registros pendentes poderão permanecer somente neste cofre; a Auditoria indicará que a sincronização está desabilitada."
+            ],
+            $"Desativar {service}",
+            isDanger: true,
+            onConfirm);
+
+    private async Task SetAccountSyncServiceAsync(ConnectedAccount account, SyncAuditDomainKind domain, bool enabled)
+    {
+        await using var accountOperation = await _accountOperationCoordinator.AcquireAsync([account.Id]);
         using (var db = _vaultSession.CreateDbContext())
         {
-            var target = await db.ConnectedAccounts.FirstOrDefaultAsync(a => a.Id == account.Id);
+            var target = await db.ConnectedAccounts.FirstOrDefaultAsync(item => item.Id == account.Id);
             if (target is null) return;
-            target.EnableTasksSync = !target.EnableTasksSync;
-            nextState = target.EnableTasksSync;
+            switch (domain)
+            {
+                case SyncAuditDomainKind.Contact: target.EnableContactsSync = enabled; break;
+                case SyncAuditDomainKind.Event: target.EnableCalendarSync = enabled; break;
+                case SyncAuditDomainKind.Task: target.EnableTasksSync = enabled; break;
+                default: throw new ArgumentOutOfRangeException(nameof(domain));
+            }
             await db.SaveChangesAsync();
         }
 
         await LoadSettingsAsync();
         await RefreshSyncAuditIndicatorsAsync();
-        var needsReauth = nextState && !string.IsNullOrWhiteSpace(account.GrantedScopes) &&
-                          !account.GrantedScopes.Contains("tasks", StringComparison.OrdinalIgnoreCase);
+        var updated = ConnectedAccounts.FirstOrDefault(item => item.Id == account.Id) ?? account;
+        var (service, scope) = domain switch
+        {
+            SyncAuditDomainKind.Contact => ("Contatos", "contacts"),
+            SyncAuditDomainKind.Event => ("Agenda", "calendar"),
+            SyncAuditDomainKind.Task => ("Tarefas", "tasks"),
+            _ => throw new ArgumentOutOfRangeException(nameof(domain))
+        };
+        var needsReauth = enabled && !string.IsNullOrWhiteSpace(updated.GrantedScopes) &&
+                          !updated.GrantedScopes.Contains(scope, StringComparison.OrdinalIgnoreCase);
         StatusMessage = needsReauth
-            ? $"Tarefas marcado para '{account.Email}'. Clique em 'Conectar Google' com Tarefas selecionado para autorizar o escopo no navegador."
-            : nextState
-                ? $"Serviço Tarefas habilitado para '{account.Email}'."
-                : $"Serviço Tarefas desativado para '{account.Email}'.";
+            ? $"{service} marcado para '{updated.Email}'. Clique em 'Conectar Google' com {service} selecionado para autorizar o escopo no navegador."
+            : enabled
+                ? $"Serviço {service} habilitado para '{updated.Email}'."
+                : $"Serviço {service} desativado para '{updated.Email}'.";
     }
-
-    private static bool ConfirmDisableGoogleService(string email, string service) =>
-        System.Windows.MessageBox.Show(
-            $"Desativar a sincronização de {service} para {email}? Os dados locais ficam preservados, mas deixam de receber atualizações e de enviar alterações para esta conta até você reativar o serviço. Registros pendentes podem continuar somente neste cofre.",
-            $"Desativar {service}",
-            System.Windows.MessageBoxButton.YesNo,
-            System.Windows.MessageBoxImage.Warning) == System.Windows.MessageBoxResult.Yes;
 
     [RelayCommand]
     public async Task GoToPendingMetaReviewAsync()
@@ -1931,20 +1952,16 @@ public partial class MainViewModel
     }
 
     [RelayCommand]
-    public void RequestDisconnectGoogleAccount(ConnectedAccount? account)
+    public async Task RequestDisconnectGoogleAccountAsync(ConnectedAccount? account)
     {
         if (account is null) return;
-        OpenConfirmActionModal(
-            "Desconectar conta Google",
-            $"Deseja desconectar a conta '{account.Email}'?",
-            [
-                "Remove os tokens OAuth desta conta armazenados no cofre.",
-                "Se ela for a conta ativa de Contatos, a área de sincronização de contatos será desabilitada até escolher outra conta.",
-                "Seus contatos, eventos e tarefas já salvos localmente permanecem no cofre."
-            ],
-            "Desconectar",
-            isDanger: true,
-            () => DisconnectGoogleAccountAsync(account.Id));
+        if (_accountRemovalService is null)
+        {
+            StatusMessage = "A remoção segura da conta não está disponível nesta sessão.";
+            return;
+        }
+        var report = await _accountRemovalService.PreviewAsync(account.Id);
+        if (report is not null) PresentGoogleAccountRemovalReview(report);
     }
 
     public async Task DisconnectGoogleAccountAsync(Guid accountId)
@@ -1955,18 +1972,49 @@ public partial class MainViewModel
             return;
         }
         var report = await _accountRemovalService.PreviewAsync(accountId);
-        if (report is null) return;
+        if (report is not null) PresentGoogleAccountRemovalReview(report);
+    }
+
+    private void PresentGoogleAccountRemovalReview(GoogleAccountRemovalReport report)
+    {
         var impact = new List<string>
         {
             $"Remove do cofre local os dados pertencentes a {report.Email}: {report.OwnedContacts} contatos, {report.OwnedEvents} eventos, {report.OwnedTasks} tarefas e {report.MeridianOnlyRecords} registros Meridian.",
-            "Nenhum dado será apagado ou alterado na conta Google."
+            "Nenhum dado nativo ou Meridian será apagado ou alterado na conta Google.",
+            "Outras contas e os registros Locais serão preservados."
         };
         if (report.PendingCount > 0)
-            impact.Insert(0, $"Há {report.PendingCount} alterações locais pendentes que serão descartadas.");
-        var choice = System.Windows.MessageBox.Show(string.Join(Environment.NewLine + Environment.NewLine, impact) + Environment.NewLine + Environment.NewLine + (report.PendingCount > 0 ? "Deseja remover a conta e descartar essas pendências?" : "Deseja continuar?"), "Remover conta Google", System.Windows.MessageBoxButton.YesNo, System.Windows.MessageBoxImage.Warning);
-        if (choice != System.Windows.MessageBoxResult.Yes) return;
-        var result = await _accountRemovalService.RemoveLocallyAsync(accountId, discardPending: report.PendingCount > 0);
-        if (!result.Removed) { StatusMessage = result.Message ?? "A conta não foi removida."; return; }
+            impact.Insert(0,
+                $"{report.PendingCount} itens pendentes serão descartados: contatos {report.PendingContacts}, eventos {report.PendingEvents}, tarefas {report.PendingTasks}, dados Meridian {report.PendingPrivateRecords}, segmentos de tempo {report.PendingFocusTimeSegments}, transferências {report.PendingTransfers}, fila Google {report.PendingOutboxItems}, exclusões pendentes {report.PendingRecordDeletions}.");
+        OpenConfirmActionModal(
+            "Remover conta Google",
+            $"Remover '{report.Email}' e os dados desta conta do cofre Meridian?",
+            impact,
+            report.PendingCount > 0 ? "Remover e descartar pendências" : "Remover conta",
+            isDanger: true,
+            async () => await ConfirmGoogleAccountRemovalAsync(report));
+    }
+
+    private async Task ConfirmGoogleAccountRemovalAsync(GoogleAccountRemovalReport approvedReport)
+    {
+        if (_accountRemovalService is null) return;
+        var result = await _accountRemovalService.RemoveLocallyAsync(
+            approvedReport.AccountId,
+            discardPending: approvedReport.PendingCount > 0,
+            approvedReport: approvedReport);
+        if (!result.Removed)
+        {
+            if (result.NeedsDiscardConfirmation && result.Report is not null)
+            {
+                PresentGoogleAccountRemovalReview(result.Report);
+                StatusMessage = result.Message ?? "O impacto da remoção mudou. Revise a nova confirmação.";
+            }
+            else
+            {
+                StatusMessage = result.Message ?? "A conta não foi removida.";
+            }
+            return;
+        }
         await LoadSettingsAsync();
         await RefreshOwnerContextsAsync();
         StatusMessage = result.Message ?? "Conta e dados locais removidos.";

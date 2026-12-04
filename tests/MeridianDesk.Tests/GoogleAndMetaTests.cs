@@ -6,6 +6,7 @@ using MeridianDesk.Core.People;
 using MeridianDesk.Core.Contexts;
 using MeridianDesk.Core.Ports;
 using MeridianDesk.Core.Schedule;
+using MeridianDesk.Core.Sync;
 using MeridianDesk.Core.Vault;
 using MeridianDesk.Infrastructure.Google;
 using MeridianDesk.Infrastructure.Contexts;
@@ -64,6 +65,7 @@ internal sealed class FakeGoogleSyncPort : IGoogleSyncPort
     public List<RemoteContactPayload> UpsertedContacts { get; } = [];
     public List<RemoteTaskPayload> UpsertedTasks { get; } = [];
     public List<RemoteTaskPayload> Tasks { get; } = [];
+    public int DeletedContactsCount { get; private set; }
     public int DeletedTasksCount { get; private set; }
     public int UpsertedEventsCount { get; private set; }
     public int DeletedEventsCount { get; private set; }
@@ -90,6 +92,15 @@ internal sealed class FakeGoogleSyncPort : IGoogleSyncPort
         if (SimulateAmbiguousTimeoutOnUpsert) throw new TimeoutException("Network dropped after send.");
         UpsertedContacts.Add(contact);
         return Task.FromResult((existingResourceName ?? "people/new-1", "etag-updated-2"));
+    }
+
+    public Task DeleteContactAsync(string accessToken, string resourceName, CancellationToken cancellationToken = default)
+    {
+        if (SimulateUnauthorized) throw new HttpRequestException("Unauthorized", null, HttpStatusCode.Unauthorized);
+        DeletedContactsCount++;
+        foreach (var contacts in ContactsByToken.Values)
+            contacts.RemoveAll(contact => contact.ExternalRecordId == resourceName);
+        return Task.CompletedTask;
     }
 
     public Task<IReadOnlyList<RemoteCalendarInfo>> ListCalendarsAsync(string accessToken, CancellationToken cancellationToken = default)
@@ -200,6 +211,310 @@ public sealed class GoogleAndMetaTests
             Assert.AreEqual(0, sync.UpsertedContacts.Count);
             using var after = session.CreateDbContext();
             Assert.AreEqual("Preservar contato", (await after.People.SingleAsync(person => person.Id == personId)).FullName);
+        }
+        finally { Cleanup(session, paths); }
+    }
+
+    [TestMethod]
+    public async Task DisabledContactAuditSyncDoesNotRefreshExpiredTokenOrCallGoogle()
+    {
+        var (session, paths, time) = await CreateVaultAsync();
+        try
+        {
+            var auth = new FakeGoogleAuthPort();
+            var sync = new FakeGoogleSyncPort();
+            var orchestrator = new GoogleSyncOrchestrator(session, auth, sync, time);
+            var connected = await orchestrator.ConnectAccountAsync(
+                ["contacts"], enableContacts: false, enableCalendar: false, enableTasks: false,
+                enableMeridianDataBackup: false);
+            Assert.IsTrue(connected.IsSuccess, connected.ErrorMessage);
+            using (var db = session.CreateDbContext())
+            {
+                var account = await db.ConnectedAccounts.SingleAsync();
+                account.TokenExpiresAtUtc = time.GetUtcNow().AddMinutes(-1);
+                await db.SaveChangesAsync();
+            }
+
+            var report = await orchestrator.SyncDomainForAccountAsync(connected.Value!.Id, SyncAuditDomainKind.Contact);
+
+            Assert.AreEqual(0, report.ContactsPulled);
+            Assert.AreEqual(0, report.OutboxProcessed);
+            Assert.AreEqual(0, auth.RefreshCallCount);
+            Assert.IsEmpty(sync.FetchedContactTokens);
+            Assert.IsEmpty(sync.UpsertedContacts);
+        }
+        finally { Cleanup(session, paths); }
+    }
+
+    [TestMethod]
+    public async Task GoogleContactDeletionRechecksRemoteChangesBeforeConfirmingAndDeleting()
+    {
+        var (session, paths, time) = await CreateVaultAsync();
+        try
+        {
+            var auth = new FakeGoogleAuthPort();
+            var sync = new FakeGoogleSyncPort();
+            var orchestrator = new GoogleSyncOrchestrator(session, auth, sync, time);
+            var connected = await orchestrator.ConnectAccountAsync(["contacts"]);
+            Assert.IsTrue(connected.IsSuccess, connected.ErrorMessage);
+            var account = connected.Value!;
+            var recordId = Guid.NewGuid();
+            var original = new RemoteContactPayload("people/contact-1", "etag-1", "Ana", null, null, null, null, [], [], [], "nota original");
+            sync.ContactsByToken["tok-1"] = [original];
+            using (var db = session.CreateDbContext())
+            {
+                db.People.Add(new Person
+                {
+                    Id = recordId,
+                    OwnerAccountId = account.Id,
+                    FullName = original.FullName,
+                    Notes = original.Notes,
+                    CreatedAtUtc = time.GetUtcNow(),
+                    UpdatedAtUtc = time.GetUtcNow(),
+                    Provenances =
+                    [
+                        new PersonProvenance
+                        {
+                            SourceKind = ContactSourceKind.GooglePeople,
+                            ExternalAccountId = account.Id.ToString(),
+                            ExternalRecordId = original.ExternalRecordId,
+                            RemoteETag = original.ETag,
+                            SyncState = SyncState.Synced,
+                            BaseSnapshotJson = ContactAuditSnapshot.FromRemote(original).Serialize(),
+                            LastSyncedAtUtc = time.GetUtcNow()
+                        }
+                    ]
+                });
+                await db.SaveChangesAsync();
+            }
+
+            var initial = await orchestrator.BeginRecordDeletionAsync(TransferRecordKind.Contact, recordId);
+            Assert.IsNotNull(initial);
+            Assert.IsTrue(initial.NeedsFinalConfirmation, initial.Message);
+            Assert.AreEqual(0, sync.DeletedContactsCount);
+
+            var changedRemote = original with { ETag = "etag-2", FullName = "Ana atualizada no Google", Notes = "nova nota remota" };
+            sync.ContactsByToken["tok-1"] = [changedRemote];
+            var changedReview = await orchestrator.ConfirmRecordDeletionAsync(initial.OperationId, initial.ConfirmationFingerprint);
+
+            Assert.IsNotNull(changedReview);
+            Assert.IsTrue(changedReview.NeedsRestoreConfirmation, changedReview.Message);
+            Assert.IsTrue(changedReview.Differences.Any(diff => diff.FieldName == "Nome" && diff.RemoteValue == "Ana atualizada no Google"));
+            Assert.AreEqual(0, sync.DeletedContactsCount, "A mudança remota deve invalidar a confirmação anterior.");
+            using (var db = session.CreateDbContext())
+                Assert.AreEqual("Ana", (await db.People.SingleAsync(person => person.Id == recordId)).FullName);
+
+            var restoredReview = await orchestrator.AcceptRemoteVersionForDeletionAsync(
+                changedReview.OperationId, changedReview.ConfirmationFingerprint);
+            Assert.IsNotNull(restoredReview);
+            Assert.IsTrue(restoredReview.NeedsFinalConfirmation, restoredReview.Message);
+            using (var db = session.CreateDbContext())
+            {
+                var person = await db.People.SingleAsync(item => item.Id == recordId);
+                Assert.AreEqual("Ana atualizada no Google", person.FullName);
+                Assert.AreEqual("nova nota remota", person.Notes);
+            }
+            Assert.AreEqual(0, sync.DeletedContactsCount, "Restaurar a cópia local ainda exige confirmação final.");
+
+            var completed = await orchestrator.ConfirmRecordDeletionAsync(
+                restoredReview.OperationId, restoredReview.ConfirmationFingerprint);
+            Assert.IsNotNull(completed);
+            Assert.IsTrue(completed.IsComplete, completed.Message);
+            Assert.AreEqual(1, sync.DeletedContactsCount);
+            using (var db = session.CreateDbContext())
+            {
+                Assert.IsFalse(await db.People.AnyAsync(person => person.Id == recordId));
+                var history = await db.ChangeHistoryEntries.SingleAsync(entry =>
+                    entry.RecordId == recordId && entry.ChangeKind == ChangeHistoryKind.Deleted);
+                Assert.AreEqual(ChangeHistoryKind.Deleted, history.ChangeKind);
+                Assert.AreEqual("Meridian → Google", history.ChangeOrigin);
+            }
+        }
+        finally { Cleanup(session, paths); }
+    }
+
+    [TestMethod]
+    public async Task GoogleContactDeletionNetworkFailureKeepsLocalRecordAndQueuesAuditOperation()
+    {
+        var (session, paths, time) = await CreateVaultAsync();
+        try
+        {
+            var auth = new FakeGoogleAuthPort();
+            var sync = new FakeGoogleSyncPort { SimulateUnauthorized = true };
+            var orchestrator = new GoogleSyncOrchestrator(session, auth, sync, time);
+            var connected = await orchestrator.ConnectAccountAsync(["contacts"]);
+            Assert.IsTrue(connected.IsSuccess, connected.ErrorMessage);
+            var account = connected.Value!;
+            var recordId = Guid.NewGuid();
+            var remote = new RemoteContactPayload("people/contact-2", "etag-1", "Bruna", null, null, null, null, [], [], [], null);
+            using (var db = session.CreateDbContext())
+            {
+                db.People.Add(new Person
+                {
+                    Id = recordId,
+                    OwnerAccountId = account.Id,
+                    FullName = remote.FullName,
+                    CreatedAtUtc = time.GetUtcNow(),
+                    UpdatedAtUtc = time.GetUtcNow(),
+                    Provenances =
+                    [
+                        new PersonProvenance
+                        {
+                            SourceKind = ContactSourceKind.GooglePeople,
+                            ExternalAccountId = account.Id.ToString(),
+                            ExternalRecordId = remote.ExternalRecordId,
+                            RemoteETag = remote.ETag,
+                            SyncState = SyncState.Synced,
+                            BaseSnapshotJson = ContactAuditSnapshot.FromRemote(remote).Serialize(),
+                            LastSyncedAtUtc = time.GetUtcNow()
+                        }
+                    ]
+                });
+                await db.SaveChangesAsync();
+            }
+
+            var review = await orchestrator.BeginRecordDeletionAsync(TransferRecordKind.Contact, recordId);
+
+            Assert.IsNotNull(review);
+            Assert.IsTrue(review.IsPending, review.Message);
+            Assert.AreEqual(0, sync.DeletedContactsCount);
+            using (var db = session.CreateDbContext())
+            {
+                Assert.AreEqual("Bruna", (await db.People.SingleAsync(person => person.Id == recordId)).FullName);
+                Assert.IsTrue(await db.GoogleRecordDeletionOperations.AnyAsync(operation =>
+                    operation.RecordId == recordId && operation.State == GoogleRecordDeletionState.PendingConnectivity));
+            }
+        }
+        finally { Cleanup(session, paths); }
+    }
+
+    [TestMethod]
+    public async Task GoogleContactRemovedExternallyIsDeletedLocallyAndRecordedInHistory()
+    {
+        var (session, paths, time) = await CreateVaultAsync();
+        try
+        {
+            var auth = new FakeGoogleAuthPort();
+            var sync = new FakeGoogleSyncPort();
+            var orchestrator = new GoogleSyncOrchestrator(session, auth, sync, time);
+            var connected = await orchestrator.ConnectAccountAsync(["contacts"]);
+            Assert.IsTrue(connected.IsSuccess, connected.ErrorMessage);
+            var account = connected.Value!;
+            var recordId = Guid.NewGuid();
+            var remote = new RemoteContactPayload("people/contact-3", "etag-1", "Caio", null, null, null, null, [], [], [], "preservar histórico");
+            using (var db = session.CreateDbContext())
+            {
+                db.People.Add(new Person
+                {
+                    Id = recordId,
+                    OwnerAccountId = account.Id,
+                    FullName = remote.FullName,
+                    Notes = remote.Notes,
+                    CreatedAtUtc = time.GetUtcNow(),
+                    UpdatedAtUtc = time.GetUtcNow(),
+                    Provenances =
+                    [
+                        new PersonProvenance
+                        {
+                            SourceKind = ContactSourceKind.GooglePeople,
+                            ExternalAccountId = account.Id.ToString(),
+                            ExternalRecordId = remote.ExternalRecordId,
+                            RemoteETag = remote.ETag,
+                            SyncState = SyncState.Synced,
+                            BaseSnapshotJson = ContactAuditSnapshot.FromRemote(remote).Serialize(),
+                            LastSyncedAtUtc = time.GetUtcNow()
+                        }
+                    ]
+                });
+                await db.SaveChangesAsync();
+            }
+            sync.ContactsByToken["tok-1"] = [remote with { IsDeleted = true }];
+
+            var report = await orchestrator.SyncContactsForAccountAsync(account.Id, pushPending: false, pullFromGoogle: true);
+
+            Assert.AreEqual(1, report.ContactsPulled);
+            using (var db = session.CreateDbContext())
+            {
+                Assert.IsFalse(await db.People.AnyAsync(person => person.Id == recordId));
+                var history = await db.ChangeHistoryEntries.SingleAsync(entry => entry.RecordId == recordId);
+                Assert.AreEqual(ChangeHistoryKind.Deleted, history.ChangeKind);
+                Assert.AreEqual("Google (removido no Google)", history.ChangeOrigin);
+            }
+        }
+        finally { Cleanup(session, paths); }
+    }
+
+    [TestMethod]
+    public async Task GoogleCalendarAndTaskRemovalsAreAppliedLocallyAndRecordedInHistory()
+    {
+        var (session, paths, time) = await CreateVaultAsync();
+        try
+        {
+            var sync = new FakeGoogleSyncPort();
+            var orchestrator = new GoogleSyncOrchestrator(session, new FakeGoogleAuthPort(), sync, time);
+            var connected = await orchestrator.ConnectAccountAsync(
+                ["https://www.googleapis.com/auth/calendar", "https://www.googleapis.com/auth/tasks"],
+                enableContacts: false, enableMeridianDataBackup: false);
+            Assert.IsTrue(connected.IsSuccess, connected.ErrorMessage);
+            var account = connected.Value!;
+
+            await orchestrator.SyncSingleAccountAsync(account.Id);
+
+            MeridianDesk.Core.Schedule.CalendarSource calendar;
+            MeridianDesk.Core.Schedule.TaskListSource taskList;
+            using (var db = session.CreateDbContext())
+            {
+                calendar = await db.CalendarSources.SingleAsync(item => item.ConnectedAccountId == account.Id);
+                taskList = await db.TaskListSources.SingleAsync(item => item.ConnectedAccountId == account.Id);
+            }
+            var eventId = Guid.NewGuid();
+            var taskId = Guid.NewGuid();
+            var remoteEvent = new RemoteEventPayload(
+                "event-removed", null, "event-etag-1", "Evento removido", null, null,
+                time.GetUtcNow(), time.GetUtcNow().AddHours(1), "UTC", false, null, null, true);
+            using (var db = session.CreateDbContext())
+            {
+                db.ScheduleEvents.Add(new ScheduleEvent
+                {
+                    Id = eventId,
+                    OwnerAccountId = account.Id,
+                    CalendarSourceId = calendar.Id,
+                    ExternalEventId = remoteEvent.ExternalEventId,
+                    RemoteETag = "event-etag-1",
+                    Title = remoteEvent.Title,
+                    StartAtUtc = remoteEvent.StartAtUtc,
+                    EndAtUtc = remoteEvent.EndAtUtc,
+                    TimeZoneId = "UTC",
+                    SyncState = MeridianDesk.Core.People.SyncState.Synced,
+                    UpdatedAtUtc = time.GetUtcNow()
+                });
+                db.TodoTasks.Add(new MeridianDesk.Core.Schedule.TodoTask
+                {
+                    Id = taskId,
+                    OwnerAccountId = account.Id,
+                    TaskListSourceId = taskList.Id,
+                    ExternalTaskId = "task-removed",
+                    RemoteETag = "task-etag-1",
+                    Title = "Tarefa removida",
+                    SyncState = MeridianDesk.Core.People.SyncState.Synced,
+                    UpdatedAtUtc = time.GetUtcNow()
+                });
+                await db.SaveChangesAsync();
+            }
+            sync.EventsByCalendar["primary"] = [remoteEvent];
+
+            await orchestrator.SyncSingleAccountAsync(account.Id);
+
+            using (var db = session.CreateDbContext())
+            {
+                Assert.IsFalse(await db.ScheduleEvents.AnyAsync(item => item.Id == eventId));
+                Assert.IsFalse(await db.TodoTasks.AnyAsync(item => item.Id == taskId));
+                var history = await db.ChangeHistoryEntries.Where(item => item.RecordId == eventId || item.RecordId == taskId)
+                    .ToListAsync();
+                Assert.HasCount(2, history);
+                Assert.IsTrue(history.All(item => item.ChangeKind == ChangeHistoryKind.Deleted));
+                Assert.IsTrue(history.All(item => item.ChangeOrigin == "Google (removido no Google)"));
+            }
         }
         finally { Cleanup(session, paths); }
     }
@@ -369,9 +684,11 @@ public sealed class GoogleAndMetaTests
             Assert.AreEqual("Rafael Costa", sync.UpsertedContacts.Single().FullName);
 
             var report2 = await orchestrator.SyncSingleAccountAsync(acc2!.Id);
-            Assert.AreEqual(1, report2.OutboxProcessed);
-            Assert.HasCount(2, sync.UpsertedContacts);
-            Assert.AreEqual("Somente conta dois", sync.UpsertedContacts.Last().FullName);
+            Assert.AreEqual(2, report2.OutboxProcessed);
+            Assert.HasCount(3, sync.UpsertedContacts);
+            Assert.IsTrue(sync.UpsertedContacts.Any(contact => contact.FullName == "Somente conta dois"));
+            Assert.IsTrue(sync.UpsertedContacts.Any(contact => contact.FullName == "Privado"));
+            Assert.HasCount(1, sync.UpsertedContacts.Where(contact => contact.FullName == "Rafael Costa"));
             Assert.IsTrue(account2OnlyPersonId != localId);
 
             await using (var verifyDb = session.CreateDbContext())
@@ -439,6 +756,28 @@ public sealed class GoogleAndMetaTests
         Assert.AreEqual("etag-1", etag);
         Assert.IsNotNull(capturedBody);
         Assert.Contains("\"due\":\"2026-12-02T00:00:00.000Z\"", capturedBody);
+    }
+
+    [TestMethod]
+    public async Task GoogleCalendarDeleteSendsIfMatchAndSurfacesPreconditionFailure()
+    {
+        HttpMethod? capturedMethod = null;
+        string? capturedIfMatch = null;
+        var handler = new StubHttpMessageHandler(req =>
+        {
+            capturedMethod = req.Method;
+            capturedIfMatch = req.Headers.GetValues("If-Match").Single();
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.PreconditionFailed));
+        });
+        using var http = new HttpClient(handler);
+        var adapter = new GoogleRestSyncAdapter(http);
+
+        var error = await Assert.ThrowsAsync<HttpRequestException>(() =>
+            adapter.DeleteEventIfMatchAsync("token", "calendar-1", "event-1", "\"etag-42\""));
+
+        Assert.AreEqual(HttpMethod.Delete, capturedMethod);
+        Assert.AreEqual("\"etag-42\"", capturedIfMatch);
+        Assert.AreEqual(HttpStatusCode.PreconditionFailed, error.StatusCode);
     }
 
     private sealed class StubHttpMessageHandler(Func<HttpRequestMessage, Task<HttpResponseMessage>> responder) : HttpMessageHandler
