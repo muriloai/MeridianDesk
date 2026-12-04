@@ -241,15 +241,6 @@ public partial class MainViewModel : ObservableObject
     [ObservableProperty] private bool _mergeUseImportedName;
     [ObservableProperty] private bool _mergeUseImportedBirthday = true;
     [ObservableProperty] private bool _mergeQueuePushToGoogle;
-    [ObservableProperty] private bool _isManagingGoogleContacts;
-    [ObservableProperty] private string _googleContactsFilterMode = "All";
-    [ObservableProperty] private bool _isGoogleContactsSyncAvailable;
-    [ObservableProperty] private string _googleContactsAccountEmail = string.Empty;
-    [ObservableProperty] private string _googleContactsButtonTooltip = "Conecte uma conta Google em Configurações e habilite Contatos.";
-    [ObservableProperty] private int _googleContactsTotalCount;
-    [ObservableProperty] private int _googleContactsSyncedCount;
-    [ObservableProperty] private int _googleContactsUnsyncedCount;
-    [ObservableProperty] private int _googleContactsConflictCount;
     public IReadOnlyList<ContactSearchModeOption> ContactSearchModes { get; } =
     [
         new(ContactSearchMatchMode.Contains, "Qualquer parte"),
@@ -258,8 +249,6 @@ public partial class MainViewModel : ObservableObject
     ];
     public ObservableCollection<Person> PeopleList { get; } = [];
     public ObservableCollection<ImportCandidateEvaluation> PendingImportEvaluations { get; } = [];
-    public ObservableCollection<GoogleContactSyncItem> GoogleContactSyncItems { get; } = [];
-    public ObservableCollection<GoogleContactSyncItem> FilteredGoogleContactSyncItems { get; } = [];
 
     // Sync & Audit (3-way Base vs Local vs Google Cloud)
     [ObservableProperty] private int _syncAuditReadyCount;
@@ -1786,7 +1775,6 @@ public partial class MainViewModel : ObservableObject
             SelectedSubscription = null;
         }
         finally { _bypassInlineUnsavedGuard = false; }
-        IsManagingGoogleContacts = false;
         CurrentSection = section;
         await RefreshCurrentSectionAsync();
     }
@@ -2013,7 +2001,7 @@ public partial class MainViewModel : ObservableObject
             .ToListAsync();
 
         ApplyPeopleFilterFromCache();
-        await RefreshGoogleContactsAvailabilityAsync(db);
+        await RefreshConnectedAccountsListAsync(db);
         await RefreshPendingTransferIdsAsync();
     }
 
@@ -2049,48 +2037,15 @@ public partial class MainViewModel : ObservableObject
         }
     }
 
-    private async Task RefreshGoogleContactsAvailabilityAsync(MeridianDesk.Infrastructure.Persistence.MeridianDeskDbContext? existingDb = null)
+    private async Task RefreshConnectedAccountsListAsync(MeridianDesk.Infrastructure.Persistence.MeridianDeskDbContext db)
     {
-        var db = existingDb ?? _vaultSession.CreateDbContext();
-        try
+        var accounts = await db.ConnectedAccounts.AsNoTracking().OrderBy(a => a.Email).ToListAsync();
+        ConnectedAccounts.Clear();
+        foreach (var a in accounts)
         {
-            var settings = await db.Settings.AsNoTracking().FirstOrDefaultAsync();
-            var accounts = await db.ConnectedAccounts.AsNoTracking().OrderBy(a => a.Email).ToListAsync();
-            if (settings is not null)
-            {
-                HasSavedGoogleOAuthCredentials = !string.IsNullOrWhiteSpace(settings.EncryptedGoogleOAuthClientId);
-                settings.EncryptedGoogleOAuthClientId = null;
-                settings.EncryptedGoogleOAuthClientSecret = null;
-                Settings = settings;
-                RefreshGoogleOAuthStatus();
-            }
-
-            ConnectedAccounts.Clear();
-            foreach (var a in accounts)
-            {
-                a.EncryptedAccessToken = null;
-                a.EncryptedRefreshToken = null;
-                ConnectedAccounts.Add(a);
-            }
-
-            var chosen = Settings.GoogleContactsAccountId.HasValue
-                ? accounts.FirstOrDefault(a => a.Id == Settings.GoogleContactsAccountId.Value && a.EnableContactsSync)
-                : accounts.FirstOrDefault(a => a.EnableContactsSync);
-
-            IsGoogleContactsSyncAvailable = chosen is not null;
-            GoogleContactsAccountEmail = chosen?.Email ?? string.Empty;
-            GoogleContactsButtonTooltip = chosen is not null
-                ? $"Auditoria e sincronização de contatos vinculada a {chosen.Email}"
-                : accounts.Count == 0
-                    ? "Conecte uma conta Google em Configurações e habilite o serviço Contatos."
-                    : "Habilite o serviço Contatos em uma conta Google em Configurações.";
-        }
-        finally
-        {
-            if (existingDb is null)
-            {
-                await db.DisposeAsync();
-            }
+            a.EncryptedAccessToken = null;
+            a.EncryptedRefreshToken = null;
+            ConnectedAccounts.Add(a);
         }
     }
 
@@ -2642,21 +2597,10 @@ public partial class MainViewModel : ObservableObject
         using var db = _vaultSession.CreateDbContext();
         var loadedSettings = await db.Settings.AsNoTracking().FirstOrDefaultAsync() ?? new VaultSettings();
         _persistedAllowLocalContext = loadedSettings.AllowLocalContext;
-        HasSavedGoogleOAuthCredentials = !string.IsNullOrWhiteSpace(loadedSettings.EncryptedGoogleOAuthClientId);
-        // Nunca expor nem manter textos cifrados de credenciais OAuth no objeto Settings da UI
-        loadedSettings.EncryptedGoogleOAuthClientId = null;
-        loadedSettings.EncryptedGoogleOAuthClientSecret = null;
         Settings = loadedSettings;
 
         SelectedTodayHorizonDays = Settings.TodayHorizonDays switch { 15 => 15, 30 => 30, _ => 7 };
-        var accs = await db.ConnectedAccounts.AsNoTracking().ToListAsync();
-        ConnectedAccounts.Clear();
-        foreach (var a in accs)
-        {
-            a.EncryptedAccessToken = null;
-            a.EncryptedRefreshToken = null;
-            ConnectedAccounts.Add(a);
-        }
+        await RefreshConnectedAccountsListAsync(db);
 
         var muted = ApplyTemporaryOwnerFilter(await InActiveContext(db.People).AsNoTracking().Where(p => p.MuteBirthdays).OrderBy(p => p.FullName).ToListAsync());
         MutedPeople.Clear();
@@ -2665,7 +2609,6 @@ public partial class MainViewModel : ObservableObject
         RefreshGoogleOAuthStatus();
         await RefreshOwnerContextsAsync();
         await RefreshOAuthProfilesAsync();
-        await RefreshGoogleContactsAvailabilityAsync(db);
     }
 
     public ObservableCollection<GoogleOAuthProfileSummary> OAuthProfileChoices { get; } = [];
@@ -2679,14 +2622,13 @@ public partial class MainViewModel : ObservableObject
         if (_oauthProfileService is null)
         {
             using var db = _vaultSession.CreateDbContext();
-            HasSavedGoogleOAuthCredentials = await db.GoogleOAuthProfiles.AnyAsync() ||
-                await db.Settings.AnyAsync(settings => settings.EncryptedGoogleOAuthClientId != null);
+            HasSavedGoogleOAuthCredentials = await db.GoogleOAuthProfiles.AnyAsync();
             RefreshGoogleOAuthStatus();
             return;
         }
         foreach (var profile in await _oauthProfileService.ListAsync()) OAuthProfileChoices.Add(profile);
         SelectedOAuthProfile ??= OAuthProfileChoices.FirstOrDefault();
-        HasSavedGoogleOAuthCredentials = OAuthProfileChoices.Count > 0 || HasSavedGoogleOAuthCredentials;
+        HasSavedGoogleOAuthCredentials = OAuthProfileChoices.Count > 0;
         RefreshGoogleOAuthStatus();
     }
 
@@ -2736,10 +2678,7 @@ public partial class MainViewModel : ObservableObject
         var existing = await db.Settings.FirstOrDefaultAsync();
         if (existing is null)
         {
-            updated.EncryptedGoogleOAuthClientId = null;
-            updated.EncryptedGoogleOAuthClientSecret = null;
             db.Settings.Add(updated);
-            HasSavedGoogleOAuthCredentials = false;
         }
         else
         {
@@ -2760,22 +2699,19 @@ public partial class MainViewModel : ObservableObject
             existing.FloatingBannerEnabled = updated.FloatingBannerEnabled;
             existing.TodayHorizonDays = updated.TodayHorizonDays;
             existing.BackupDirectory = updated.BackupDirectory;
-            existing.GoogleContactsAccountId = updated.GoogleContactsAccountId;
             existing.AllowLocalContext = updated.AllowLocalContext;
             existing.DefaultOwnerAccountId = SelectedDefaultOwnerChoice is not null
                 ? SelectedDefaultOwnerChoice.AccountId
                 : updated.DefaultOwnerAccountId;
-            HasSavedGoogleOAuthCredentials = !string.IsNullOrWhiteSpace(existing.EncryptedGoogleOAuthClientId);
         }
+        HasSavedGoogleOAuthCredentials = await db.GoogleOAuthProfiles.AnyAsync();
         await db.SaveChangesAsync();
         _persistedAllowLocalContext = updated.AllowLocalContext;
-        updated.EncryptedGoogleOAuthClientId = null;
-        updated.EncryptedGoogleOAuthClientSecret = null;
         Settings = updated;
         SettingsSaved?.Invoke(this, EventArgs.Empty);
         SelectedTodayHorizonDays = updated.TodayHorizonDays switch { 15 => 15, 30 => 30, _ => 7 };
         RefreshGoogleOAuthStatus();
-        await RefreshGoogleContactsAvailabilityAsync(db);
+        await RefreshConnectedAccountsListAsync(db);
         await RefreshOwnerContextsAsync();
         StatusMessage = "Configurações salvas.";
     }

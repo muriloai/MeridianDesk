@@ -125,7 +125,6 @@
     <conv:TaskMetaSummaryConverter x:Key="TaskMetaSummaryConv" />
     <conv:OwnerAccountLabelConverter x:Key="OwnerAccountLabelConv" />
     <conv:IsNotNullToBoolConverter x:Key="IsNotNullBoolConv" />
-    <conv:PendingSyncVisibilityConverter x:Key="PendingSyncVisibilityConv" />
     <conv:PendingRecordStatusVisibilityConverter x:Key="PendingRecordStatusVisConv" />
     <conv:PendingRecordStatusLabelConverter x:Key="PendingRecordStatusLabelConv" />
     <conv:PendingRecordStatusBrushConverter x:Key="PendingRecordStatusBrushConv" />
@@ -141,7 +140,6 @@
     <conv:ContactSourceLabelConverter x:Key="ContactSourceLabelConv" />
     <conv:ContactSyncStateLabelConverter x:Key="ContactSyncStateLabelConv" />
     <conv:ContactSyncStateBrushConverter x:Key="ContactSyncStateBrushConv" />
-    <conv:ContactSyncStateBgBrushConverter x:Key="ContactSyncStateBgBrushConv" />
     <conv:ContactOriginGeometryConverter x:Key="ContactOriginGeomConv" />
     <conv:SubscriptionModalityBgBrushConverter x:Key="SubscriptionModalityBgConv" />
     <conv:SubscriptionModalityBrushConverter x:Key="SubscriptionModalityBrushConv" />

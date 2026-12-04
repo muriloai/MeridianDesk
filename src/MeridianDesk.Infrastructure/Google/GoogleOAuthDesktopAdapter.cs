@@ -188,11 +188,14 @@ public sealed class GoogleOAuthDesktopAdapter(
         if (vaultSession is not null && vaultSession.IsVaultOpened)
         {
             using var db = vaultSession.CreateDbContext();
-            var settings = await db.Settings.AsNoTracking().FirstOrDefaultAsync(cancellationToken);
-            if (!string.IsNullOrWhiteSpace(settings?.EncryptedGoogleOAuthClientId))
+            var profile = (await db.GoogleOAuthProfiles.AsNoTracking()
+                .ToListAsync(cancellationToken))
+                .OrderBy(p => p.CreatedAtUtc)
+                .FirstOrDefault();
+            if (profile is not null)
             {
-                var decId = vaultSession.UnprotectSecret(settings.EncryptedGoogleOAuthClientId, VaultCrypto.GoogleOAuthClientIdPurpose);
-                var decSecret = vaultSession.UnprotectSecret(settings.EncryptedGoogleOAuthClientSecret, VaultCrypto.GoogleOAuthClientSecretPurpose);
+                var decId = vaultSession.UnprotectSecret(profile.EncryptedClientId, VaultCrypto.GoogleOAuthClientIdPurpose);
+                var decSecret = vaultSession.UnprotectSecret(profile.EncryptedClientSecret, VaultCrypto.GoogleOAuthClientSecretPurpose);
                 if (!string.IsNullOrWhiteSpace(decId))
                 {
                     return (decId.Trim(), string.IsNullOrWhiteSpace(decSecret) ? null : decSecret.Trim());

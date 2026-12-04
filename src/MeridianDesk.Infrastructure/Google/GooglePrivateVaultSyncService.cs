@@ -55,7 +55,6 @@ public sealed class GooglePrivateVaultSyncService(
 {
     public const string LocalVariantId = "local";
     private const string DataFileName = "meridian-private-vault-v2-";
-    private const string UnsupportedLegacyDataFileName = "meridian-private-vault-v1.bin";
     private const string KeyFileName = "meridian-private-vault-key-v1.json";
     private const string KeyPurpose = "meridian-desk:google-private-vault-account-key:v1";
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
@@ -84,13 +83,6 @@ public sealed class GooglePrivateVaultSyncService(
         }
 
         var keyFile = await drivePort.FindAsync(accessToken, KeyFileName, cancellationToken);
-        if (await drivePort.FindAsync(accessToken, UnsupportedLegacyDataFileName, cancellationToken) is not null)
-        {
-            const string legacyMessage = "Foi encontrada uma cópia privada de uma versão anterior, não compatível com este cofre. Ela foi preservada; exporte os dados antes de iniciar uma nova cópia.";
-            state.LastError = legacyMessage;
-            await db.SaveChangesAsync(cancellationToken);
-            return new GooglePrivateVaultSyncResult(0, 0, ["unsupported-legacy-archive"], legacyMessage);
-        }
         var commitFiles = await drivePort.FindAllAsync(accessToken, DataFileName, cancellationToken);
         var key = TryUnprotectLocalKey(state.EncryptedAccountKey);
         try

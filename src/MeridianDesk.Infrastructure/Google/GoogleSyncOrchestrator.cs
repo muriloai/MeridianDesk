@@ -894,7 +894,6 @@ public sealed class GoogleSyncOrchestrator(
             existing.EnableMeridianDataBackup = enableMeridianDataBackup;
             existing.Status = AccountStatus.Active;
             existing.LastError = null;
-            await SyncPrimaryContactsAccountSettingAsync(dbCheck, existing, cancellationToken);
             await dbCheck.SaveChangesAsync(cancellationToken);
             return Result<ConnectedAccount>.Ok(existing);
         }
@@ -921,7 +920,6 @@ public sealed class GoogleSyncOrchestrator(
         };
 
         dbCheck.ConnectedAccounts.Add(account);
-        await SyncPrimaryContactsAccountSettingAsync(dbCheck, account, cancellationToken);
         await dbCheck.SaveChangesAsync(cancellationToken);
         return Result<ConnectedAccount>.Ok(account);
     }
@@ -931,18 +929,15 @@ public sealed class GoogleSyncOrchestrator(
         GoogleOAuthClientCredentials? credentials,
         CancellationToken cancellationToken)
     {
+        var profiles = await db.GoogleOAuthProfiles.ToListAsync(cancellationToken);
         string? clientId = credentials?.ClientId;
         string? clientSecret = credentials?.ClientSecret;
         if (string.IsNullOrWhiteSpace(clientId))
         {
-            var settings = await db.Settings.AsNoTracking().FirstOrDefaultAsync(cancellationToken);
-            clientId = vaultSession.UnprotectSecret(settings?.EncryptedGoogleOAuthClientId, VaultCrypto.GoogleOAuthClientIdPurpose);
-            clientSecret = vaultSession.UnprotectSecret(settings?.EncryptedGoogleOAuthClientSecret, VaultCrypto.GoogleOAuthClientSecretPurpose);
+            return profiles.Count == 1 ? profiles[0].Id : null;
         }
-        if (string.IsNullOrWhiteSpace(clientId)) return null;
 
         // Reuse an identical profile across this person's Google accounts, avoiding duplicate secrets.
-        var profiles = await db.GoogleOAuthProfiles.ToListAsync(cancellationToken);
         foreach (var profile in profiles)
         {
             var existingId = vaultSession.UnprotectSecret(profile.EncryptedClientId, VaultCrypto.GoogleOAuthClientIdPurpose);
@@ -976,33 +971,8 @@ public sealed class GoogleSyncOrchestrator(
         {
             throw new InvalidOperationException("Há contas Google conectadas. Remova cada conta pelo fluxo de remoção local para revisar pendências e limpar os dados com segurança.");
         }
-        var settings = await db.Settings.FirstOrDefaultAsync(cancellationToken);
-        if (settings is not null)
-        {
-            settings.EncryptedGoogleOAuthClientId = null;
-            settings.EncryptedGoogleOAuthClientSecret = null;
-            settings.GoogleContactsAccountId = null;
-        }
         db.GoogleOAuthProfiles.RemoveRange(await db.GoogleOAuthProfiles.ToListAsync(cancellationToken));
         await db.SaveChangesAsync(cancellationToken);
-    }
-
-    private static async Task SyncPrimaryContactsAccountSettingAsync(
-        Persistence.MeridianDeskDbContext db,
-        ConnectedAccount account,
-        CancellationToken cancellationToken)
-    {
-        var settings = await db.Settings.FirstOrDefaultAsync(cancellationToken);
-        if (settings is null) return;
-
-        if (account.EnableContactsSync && !settings.GoogleContactsAccountId.HasValue)
-        {
-            settings.GoogleContactsAccountId = account.Id;
-        }
-        else if (!account.EnableContactsSync && settings.GoogleContactsAccountId == account.Id)
-        {
-            settings.GoogleContactsAccountId = null;
-        }
     }
 
     public async Task<IReadOnlyList<AccountSyncReport>> SyncAllAccountsAsync(CancellationToken cancellationToken = default) =>
@@ -2918,28 +2888,6 @@ public sealed class GoogleSyncOrchestrator(
             OutboxOperationKind.UpsertTask or OutboxOperationKind.DeleteTask => tasks,
             _ => false
         };
-
-    private static async Task<Guid?> ResolvePrimaryContactsAccountIdAsync(
-        Persistence.MeridianDeskDbContext db,
-        MeridianDesk.Core.Settings.VaultSettings? settings,
-        CancellationToken cancellationToken)
-    {
-        var enabledAccounts = await db.ConnectedAccounts
-            .AsNoTracking()
-            .Where(a => a.Provider == AccountProviderKind.Google && a.EnableContactsSync)
-            .OrderBy(a => a.Email)
-            .ToListAsync(cancellationToken);
-
-        if (enabledAccounts.Count == 0) return null;
-
-        if (settings?.GoogleContactsAccountId is Guid preferred &&
-            enabledAccounts.Any(a => a.Id == preferred && HasScopeOrEmpty(a.GrantedScopes, "contacts")))
-        {
-            return preferred;
-        }
-
-        return enabledAccounts.FirstOrDefault(a => HasScopeOrEmpty(a.GrantedScopes, "contacts"))?.Id;
-    }
 
     private static async Task<int> CountAccountOpenConflictsAsync(
         Persistence.MeridianDeskDbContext db,

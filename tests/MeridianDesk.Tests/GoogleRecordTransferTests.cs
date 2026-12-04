@@ -1389,7 +1389,7 @@ public sealed class GoogleRecordTransferTests
         {
             var devRoot = Path.Combine(root, "dev-repo");
             Directory.CreateDirectory(devRoot);
-            await File.WriteAllTextAsync(Path.Combine(devRoot, "plano_contextos.md"), "spec");
+            await File.WriteAllTextAsync(Path.Combine(devRoot, "MeridianDesk.slnx"), "solution");
             var devSubdir = Path.Combine(devRoot, "bin", "Debug");
             Directory.CreateDirectory(devSubdir);
             var devLog = new TransferDiagnosticLog(baseDirectory: devSubdir);

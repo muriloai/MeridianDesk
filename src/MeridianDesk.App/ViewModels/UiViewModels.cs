@@ -141,24 +141,6 @@ public sealed partial class PersonPhoneDraft : ObservableObject
     }
 }
 
-public enum GoogleContactSyncStatus
-{
-    Synced = 0,
-    UnsyncedNew = 1,
-    UnsyncedModified = 2,
-    Conflict = 3
-}
-
-public sealed record GoogleContactSyncItem(
-    Guid PersonId,
-    string FullName,
-    string ContactSummary,
-    GoogleContactSyncStatus Status,
-    string StatusLabel,
-    string OriginLabel,
-    string DetailText,
-    bool CanSync);
-
 public enum ActiveModalKind
 {
     None = 0,

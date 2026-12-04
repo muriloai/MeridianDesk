@@ -169,9 +169,7 @@ public sealed class GoogleAccountRemovalService(
             if (profile is not null) db.GoogleOAuthProfiles.Remove(profile);
         }
 
-        // Clear the deprecated primary-contact preference if this account was selected.
         var settings = await db.Settings.FirstOrDefaultAsync(cancellationToken);
-        if (settings?.GoogleContactsAccountId == accountId) settings.GoogleContactsAccountId = null;
         if (settings?.DefaultOwnerAccountId == accountId)
         {
             settings.DefaultOwnerAccountId = settings.AllowLocalContext

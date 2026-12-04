@@ -619,14 +619,6 @@ public sealed class ContactSyncStateLabelConverter : IValueConverter
         Binding.DoNothing;
 }
 
-public sealed class PendingSyncVisibilityConverter : IValueConverter
-{
-    public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture) =>
-        value is Core.People.SyncState.Pending or Core.People.SyncState.NeedsAttention ? Visibility.Visible : Visibility.Collapsed;
-
-    public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) => Binding.DoNothing;
-}
-
 public sealed class PendingRecordStatusVisibilityConverter : IMultiValueConverter
 {
     public object Convert(object[] values, Type targetType, object parameter, CultureInfo culture)
@@ -728,24 +720,6 @@ public sealed class ContactSyncStateBrushConverter : IValueConverter
             Core.People.SyncState.Synced => SyncedBrush,
             Core.People.SyncState.NeedsAttention => AttentionBrush,
             _ => PendingBrush
-        };
-
-    public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
-        Binding.DoNothing;
-}
-
-public sealed class ContactSyncStateBgBrushConverter : IValueConverter
-{
-    private static readonly SolidColorBrush SyncedBg = BrushFactory.Frozen(236, 253, 245);
-    private static readonly SolidColorBrush PendingBg = BrushFactory.Frozen(255, 251, 235);
-    private static readonly SolidColorBrush AttentionBg = BrushFactory.Frozen(254, 242, 242);
-
-    public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture) =>
-        value switch
-        {
-            Core.People.SyncState.Synced => SyncedBg,
-            Core.People.SyncState.NeedsAttention => AttentionBg,
-            _ => PendingBg
         };
 
     public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
@@ -912,42 +886,6 @@ public sealed class PhoneDisplayConverter : IValueConverter
         if (value is not PersonPhone phone) return string.Empty;
         return PhoneNormalizer.FormatBrDisplay(phone.NormalizedE164 ?? phone.RawNumber, phone.Label);
     }
-
-    public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
-        Binding.DoNothing;
-}
-
-public sealed class GoogleSyncStatusBrushConverter : IValueConverter
-{
-    private static readonly SolidColorBrush SyncedBrush = BrushFactory.Frozen(5, 150, 105);
-    private static readonly SolidColorBrush PendingBrush = BrushFactory.Frozen(180, 83, 9);
-    private static readonly SolidColorBrush ConflictBrush = BrushFactory.Frozen(220, 38, 38);
-
-    public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture) =>
-        value switch
-        {
-            GoogleContactSyncStatus.Synced => SyncedBrush,
-            GoogleContactSyncStatus.Conflict => ConflictBrush,
-            _ => PendingBrush
-        };
-
-    public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
-        Binding.DoNothing;
-}
-
-public sealed class GoogleSyncStatusBgBrushConverter : IValueConverter
-{
-    private static readonly SolidColorBrush SyncedBg = BrushFactory.Frozen(236, 253, 245);
-    private static readonly SolidColorBrush PendingBg = BrushFactory.Frozen(255, 251, 235);
-    private static readonly SolidColorBrush ConflictBg = BrushFactory.Frozen(254, 242, 242);
-
-    public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture) =>
-        value switch
-        {
-            GoogleContactSyncStatus.Synced => SyncedBg,
-            GoogleContactSyncStatus.Conflict => ConflictBg,
-            _ => PendingBg
-        };
 
     public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
         Binding.DoNothing;

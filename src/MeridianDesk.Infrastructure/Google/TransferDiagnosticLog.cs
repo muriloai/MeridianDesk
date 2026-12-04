@@ -40,7 +40,7 @@ public sealed partial class TransferDiagnosticLog
         for (var directory = new DirectoryInfo(startDirectory); directory is not null; directory = directory.Parent)
         {
             if (Directory.Exists(Path.Combine(directory.FullName, ".git")) ||
-                File.Exists(Path.Combine(directory.FullName, "plano_contextos.md")))
+                File.Exists(Path.Combine(directory.FullName, "MeridianDesk.slnx")))
                 return directory.FullName;
         }
         return Environment.GetEnvironmentVariable("MERIDIAN_PROJECT_ROOT") is { Length: > 0 } configured && Directory.Exists(configured)

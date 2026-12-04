@@ -798,8 +798,6 @@ public sealed class MainViewModelTests
             Assert.IsFalse(vm.HasPendingGoogleOAuthDraft);
             Assert.IsTrue(vm.HasSavedGoogleOAuthCredentials);
             Assert.IsTrue(vm.IsGoogleOAuthConfigured);
-            Assert.IsNull(vm.Settings.EncryptedGoogleOAuthClientId);
-            Assert.IsNull(vm.Settings.EncryptedGoogleOAuthClientSecret);
             Assert.IsNull(vm.ConnectedAccounts.Single().EncryptedAccessToken);
 
             await using (var dbSec = session.CreateDbContext())
@@ -870,9 +868,13 @@ public sealed class MainViewModelTests
                 Assert.IsTrue(removalResult.Removed, removalResult.Message);
             }
             await vm.LoadSettingsAsync();
+            Assert.IsEmpty(vm.ConnectedAccounts);
+            vm.RequestRemoveGoogleOAuthCredential();
+            Assert.AreEqual(ActiveModalKind.ConfirmAction, vm.ActiveModal);
+            Assert.IsFalse(vm.ConfirmActionIsInfoOnly);
+            await vm.SaveActiveModalAsync();
             Assert.IsFalse(vm.HasSavedGoogleOAuthCredentials);
             Assert.IsFalse(vm.IsGoogleOAuthConfigured);
-            Assert.IsEmpty(vm.ConnectedAccounts);
 
             // Confirmar descarte ao sair de Configurações com rascunho não conectado
             vm.StageGoogleOAuthDraft("temp-discard.apps.googleusercontent.com", "temp-sec");
@@ -900,7 +902,7 @@ public sealed class MainViewModelTests
     }
 
     [TestMethod]
-    public async Task UxFlows_SelectionReset_NoteGroupSafety_Deletions_MultiPhone_And_GoogleContactsSyncManager_Work()
+    public async Task UxFlows_SelectionReset_NoteGroupSafety_Deletions_MultiPhone_And_ContactsAudit_Work()
     {
         var root = Path.Combine(Path.GetTempPath(), $"md_ux_{Guid.NewGuid():N}");
         var paths = VaultPaths.CreateDefault(Path.Combine(root, "data"), Path.Combine(root, "backups"));
@@ -1015,20 +1017,20 @@ public sealed class MainViewModelTests
             await vm.SaveActiveModalAsync();
             Assert.IsEmpty(vm.SubscriptionsList);
 
-            // 5. Google Contacts account selection & service toggles
+            // 5. Google Contacts account service toggles & SyncAudit isolation
             await vm.ConnectGoogleAccountCommand.ExecuteAsync(null);
-            Assert.IsTrue(vm.IsGoogleContactsSyncAvailable);
+            Assert.IsTrue(vm.ConnectedAccounts.Single().EnableContactsSync);
 
             await vm.NavigateAsync(AppSection.Settings);
             await vm.ToggleAccountContactsSyncAsync(vm.ConnectedAccounts.Single());
             Assert.AreEqual(ActiveModalKind.ConfirmAction, vm.ActiveModal);
             Assert.IsTrue(vm.ConfirmActionIsDanger);
-            Assert.IsTrue(string.Join(" ", vm.ConfirmActionBulletPoints).Contains("preservados", StringComparison.OrdinalIgnoreCase));
+            Assert.Contains("preservados", string.Join(" ", vm.ConfirmActionBulletPoints), StringComparison.OrdinalIgnoreCase);
             await vm.RequestModalPrimaryActionAsync();
-            Assert.IsFalse(vm.IsGoogleContactsSyncAvailable); // Disabled via service toggle
+            Assert.IsFalse(vm.ConnectedAccounts.Single().EnableContactsSync); // Disabled via service toggle
 
             await vm.ToggleAccountContactsSyncAsync(vm.ConnectedAccounts.Single());
-            Assert.IsTrue(vm.IsGoogleContactsSyncAvailable); // Re-enabled via service toggle
+            Assert.IsTrue(vm.ConnectedAccounts.Single().EnableContactsSync); // Re-enabled via service toggle
 
             // Seed one remote Google contact ready to pull
             Guid connectedId = vm.ConnectedAccounts.Single().Id;
@@ -1045,44 +1047,28 @@ public sealed class MainViewModelTests
                     [("+5511977771111", "Celular")], [("carlos@gmail.com", "Pessoal")], [], "Importado")
             ];
 
-            await vm.NavigateAsync(AppSection.People);
-            await vm.OpenGoogleContactsManagerAsync();
-            Assert.IsTrue(vm.IsManagingGoogleContacts);
-
-            // Pull from Google with confirmation bullet points
-            vm.RequestPullGoogleContacts();
-            Assert.IsTrue(vm.IsModalOpen);
-            Assert.IsNotEmpty(vm.ConfirmActionBulletPoints);
-            await vm.SaveActiveModalAsync();
+            await vm.NavigateAsync(AppSection.SyncAudit);
+            vm.SetSyncAuditDomainFilter("Contact");
+            await vm.SyncActiveAuditDomainCommand.ExecuteAsync(null);
 
             // A tela da conta Google trabalha apenas com registros pertencentes a ela; Empresa Alfa continua local.
-            Assert.AreEqual(1, vm.GoogleContactsTotalCount);
-            Assert.AreEqual(1, vm.GoogleContactsSyncedCount);
-            Assert.AreEqual(0, vm.GoogleContactsUnsyncedCount);
-            Assert.IsTrue(vm.GoogleContactSyncItems.Any(i => i.FullName == "Carlos Google" && i.Status == GoogleContactSyncStatus.Synced));
-            Assert.IsFalse(vm.GoogleContactSyncItems.Any(i => i.FullName == "Empresa Alfa"));
+            await vm.NavigateAsync(AppSection.People);
+            Assert.IsTrue(vm.PeopleList.Any(p => p.FullName == "Carlos Google" && p.OwnerAccountId == connectedId));
+            Assert.IsFalse(vm.PeopleList.Any(p => p.FullName == "Empresa Alfa"));
 
-            // Editing Carlos Google locally marks him as UnsyncedModified
-            await vm.CloseGoogleContactsManagerAsync();
+            // Editing Carlos Google locally marks him Pending -> SyncAudit pushes update
             var carlos = vm.PeopleList.Single(p => p.FullName == "Carlos Google");
             vm.SelectedPerson = carlos;
             vm.SelectedPerson.Nickname = "Carlão";
             await vm.SaveSelectedPersonAsync();
 
-            await vm.OpenGoogleContactsManagerAsync();
-            Assert.AreEqual(1, vm.GoogleContactsUnsyncedCount);
-            Assert.AreEqual(0, vm.GoogleContactsSyncedCount);
-            Assert.IsTrue(vm.GoogleContactSyncItems.Any(i => i.FullName == "Carlos Google" && i.Status == GoogleContactSyncStatus.UnsyncedModified));
+            await vm.NavigateAsync(AppSection.SyncAudit);
+            vm.SetSyncAuditDomainFilter("Contact");
+            Assert.IsTrue(vm.FilteredSyncAuditEntries.Any(e => e.Title == "Carlos Google"));
+            await vm.SyncActiveAuditDomainCommand.ExecuteAsync(null);
 
-            // Sync all pending with confirmation bullet points -> pushes the selected owner's contact and marks it Synced
-            vm.RequestSyncAllPendingContacts();
-            Assert.IsTrue(vm.IsModalOpen);
-            Assert.IsGreaterThanOrEqualTo(3, vm.ConfirmActionBulletPoints.Count);
-            await vm.SaveActiveModalAsync();
-
-            Assert.AreEqual(1, vm.GoogleContactsSyncedCount);
-            Assert.AreEqual(0, vm.GoogleContactsUnsyncedCount);
             Assert.HasCount(1, fakeSync.UpsertedContacts);
+            Assert.AreEqual("Carlão", fakeSync.UpsertedContacts[0].Nickname);
         }
         finally
         {
