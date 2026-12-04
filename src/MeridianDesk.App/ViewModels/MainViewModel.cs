@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using System.Globalization;
 using System.IO;
+using System.Text.Json;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using MeridianDesk.Core.Alerts;
@@ -65,6 +66,9 @@ public partial class MainViewModel : ObservableObject
     private readonly GoogleOAuthProfileService? _oauthProfileService;
     private readonly GoogleAccountRemovalService? _accountRemovalService;
     private readonly ChangeHistoryService? _changeHistoryService;
+    private readonly GoogleRecordTransferService? _recordTransferService;
+    private readonly RecordMutationCoordinator _recordMutationCoordinator;
+    private readonly GoogleAccountOperationCoordinator _accountOperationCoordinator;
 
     public MainViewModel(
         IVaultSession vaultSession,
@@ -79,7 +83,10 @@ public partial class MainViewModel : ObservableObject
         IContextService? contextService = null,
         GoogleOAuthProfileService? oauthProfileService = null,
         GoogleAccountRemovalService? accountRemovalService = null,
-        ChangeHistoryService? changeHistoryService = null)
+        ChangeHistoryService? changeHistoryService = null,
+        GoogleRecordTransferService? recordTransferService = null,
+        RecordMutationCoordinator? recordMutationCoordinator = null,
+        GoogleAccountOperationCoordinator? accountOperationCoordinator = null)
     {
         _vaultSession = vaultSession;
         _todayService = todayService;
@@ -94,6 +101,10 @@ public partial class MainViewModel : ObservableObject
         _oauthProfileService = oauthProfileService;
         _accountRemovalService = accountRemovalService;
         _changeHistoryService = changeHistoryService;
+        _recordTransferService = recordTransferService;
+        _recordMutationCoordinator = recordMutationCoordinator ?? new RecordMutationCoordinator();
+        _accountOperationCoordinator = accountOperationCoordinator ?? new GoogleAccountOperationCoordinator();
+        PropertyChanged += OnModalDraftPropertyChanged;
 
         VaultExists = _vaultSession.Paths.VaultExists();
         IsLocked = _vaultSession.IsUiLocked || !_vaultSession.IsVaultOpened;
@@ -109,6 +120,70 @@ public partial class MainViewModel : ObservableObject
         SelectedCalendarDate = now;
         FocusedDashboardDate = now;
         TodayDateDisplay = FormatDateHeader(nowLocal);
+    }
+
+    private sealed class CombinedRecordMutationLease(IAsyncDisposable accountLease, IAsyncDisposable recordLease) : IAsyncDisposable
+    {
+        public async ValueTask DisposeAsync()
+        {
+            await recordLease.DisposeAsync();
+            await accountLease.DisposeAsync();
+        }
+    }
+
+    private async Task<IAsyncDisposable> AcquireRecordMutationAsync(
+        TransferRecordKind kind, Guid recordId, CancellationToken cancellationToken = default)
+    {
+        while (true)
+        {
+            var accountIds = await FindMutationAccountIdsAsync(kind, recordId, cancellationToken);
+            var accountLease = await _accountOperationCoordinator.AcquireAsync(accountIds, cancellationToken);
+            IAsyncDisposable? recordLease = null;
+            try
+            {
+                recordLease = await _recordMutationCoordinator.AcquireAsync(kind, recordId, cancellationToken);
+                var currentAccountIds = await FindMutationAccountIdsAsync(kind, recordId, cancellationToken);
+                if (currentAccountIds.All(accountIds.Contains))
+                    return new CombinedRecordMutationLease(accountLease, recordLease);
+            }
+            catch
+            {
+                if (recordLease is not null) await recordLease.DisposeAsync();
+                await accountLease.DisposeAsync();
+                throw;
+            }
+            if (recordLease is not null) await recordLease.DisposeAsync();
+            await accountLease.DisposeAsync();
+        }
+    }
+
+    private async Task<HashSet<Guid>> FindMutationAccountIdsAsync(
+        TransferRecordKind kind, Guid recordId, CancellationToken cancellationToken)
+    {
+        using var db = _vaultSession.CreateDbContext();
+        var ids = new HashSet<Guid>();
+        Guid? ownerId = kind switch
+        {
+            TransferRecordKind.Contact => await db.People.Where(item => item.Id == recordId).Select(item => item.OwnerAccountId).FirstOrDefaultAsync(cancellationToken),
+            TransferRecordKind.Event => await db.ScheduleEvents.Where(item => item.Id == recordId).Select(item => item.OwnerAccountId).FirstOrDefaultAsync(cancellationToken),
+            TransferRecordKind.Task => await db.TodoTasks.Where(item => item.Id == recordId).Select(item => item.OwnerAccountId).FirstOrDefaultAsync(cancellationToken),
+            TransferRecordKind.Finance => await db.FinancialObligations.Where(item => item.Id == recordId).Select(item => item.OwnerAccountId).FirstOrDefaultAsync(cancellationToken),
+            TransferRecordKind.Subscription => await db.Subscriptions.Where(item => item.Id == recordId).Select(item => item.OwnerAccountId).FirstOrDefaultAsync(cancellationToken),
+            TransferRecordKind.Note => await db.Notes.Where(item => item.Id == recordId).Select(item => item.OwnerAccountId).FirstOrDefaultAsync(cancellationToken),
+            _ => null
+        };
+        if (ownerId is Guid owner) ids.Add(owner);
+        var activeTransfers = await db.RecordTransferOperations.AsNoTracking()
+            .Where(item => item.RecordKind == kind && item.RecordId == recordId &&
+                           item.State != TransferOperationState.Completed && item.State != TransferOperationState.Cancelled)
+            .Select(item => new { item.SourceAccountId, item.DestinationAccountId })
+            .ToListAsync(cancellationToken);
+        foreach (var transfer in activeTransfers)
+        {
+            if (transfer.SourceAccountId is Guid source) ids.Add(source);
+            if (transfer.DestinationAccountId is Guid destination) ids.Add(destination);
+        }
+        return ids;
     }
 
     [ObservableProperty] private bool _vaultExists;
@@ -203,9 +278,379 @@ public partial class MainViewModel : ObservableObject
     [ObservableProperty] private bool _activeDomainHasConflicts;
     [ObservableProperty] private string _activeDomainSyncButtonLabel = "Sincronizar Contatos";
     [ObservableProperty] private SyncAuditEntry? _selectedSyncAuditEntry;
+    [ObservableProperty] private bool _showChangeHistoryTab;
+    [ObservableProperty] private bool _showTransferOperationsTab;
+    [ObservableProperty] private bool _showPrivateVaultConflictsTab;
+    [ObservableProperty] private ConnectedAccount? _selectedPrivateVaultAccount;
+    [ObservableProperty] private string _privateVaultConflictMessage = string.Empty;
+    [ObservableProperty] private string _privateVaultConflictNotice = string.Empty;
+    [ObservableProperty] private bool _isLoadingPrivateVaultConflicts;
+    [ObservableProperty] private GooglePrivateVaultConflictPreview? _privateVaultConflictPreview;
+    [ObservableProperty] private GooglePrivateVaultStatus? _privateVaultStatus;
+    [ObservableProperty] private string _changeHistorySearchText = string.Empty;
+    [ObservableProperty] private string _changeHistoryKindFilter = "Todos";
+    [ObservableProperty] private ChangeHistoryDisplayItem? _selectedChangeHistoryItem;
     public ObservableCollection<SyncModulePublicSummary> SyncModuleSummaries { get; } = [];
     public ObservableCollection<SyncAuditEntry> SyncAuditEntries { get; } = [];
     public ObservableCollection<SyncAuditEntry> FilteredSyncAuditEntries { get; } = [];
+    public ObservableCollection<ChangeHistoryDisplayItem> ChangeHistoryItems { get; } = [];
+    public ObservableCollection<TransferOperationDisplayItem> TransferOperationItems { get; } = [];
+    public ObservableCollection<PrivateVaultRecordConflictChoice> PrivateVaultConflictChoices { get; } = [];
+    public bool ShowSyncAuditContent => !ShowChangeHistoryTab && !ShowTransferOperationsTab && !ShowPrivateVaultConflictsTab;
+    public bool CanResolvePrivateVaultConflicts => SelectedPrivateVaultAccount?.EnableMeridianDataBackup == true &&
+        PrivateVaultConflictPreview?.CanResolve == true &&
+        PrivateVaultConflictChoices.Count > 0 && PrivateVaultConflictChoices.All(choice => choice.SelectedVariant is not null);
+    public string PrivateVaultLastPublishedText => PrivateVaultStatus?.LastPublishedAtUtc?.ToLocalTime().ToString("dd/MM/yyyy HH:mm")
+        ?? (PrivateVaultStatus?.RemoteArchiveExists == true && PrivateVaultStatus.LatestRemoteSnapshotAtUtc is DateTimeOffset remote
+            ? remote.ToLocalTime().ToString("dd/MM/yyyy HH:mm") + " (cópia remota encontrada)"
+            : PrivateVaultStatus?.RemoteArchiveExists == true ? "Cópia remota existente; data de publicação local indisponível" : "Ainda sem publicação");
+    public string PrivateVaultLastDownloadedText => PrivateVaultStatus?.LastLocalDownloadAtUtc?.ToLocalTime().ToString("dd/MM/yyyy HH:mm") ?? "Esta instalação ainda não baixou a cópia";
+
+    public IReadOnlyList<string> ChangeHistoryKindFilters { get; } = ["Todos", "Contato", "Evento", "Tarefa", "Financeiro", "Assinatura", "Nota"];
+
+    partial void OnChangeHistorySearchTextChanged(string value) => ApplyChangeHistoryFilters();
+    partial void OnChangeHistoryKindFilterChanged(string value) => ApplyChangeHistoryFilters();
+    partial void OnShowChangeHistoryTabChanged(bool value) => OnPropertyChanged(nameof(ShowSyncAuditContent));
+    partial void OnShowTransferOperationsTabChanged(bool value) => OnPropertyChanged(nameof(ShowSyncAuditContent));
+    partial void OnShowPrivateVaultConflictsTabChanged(bool value) => OnPropertyChanged(nameof(ShowSyncAuditContent));
+    partial void OnSelectedPrivateVaultAccountChanged(ConnectedAccount? value)
+    {
+        PrivateVaultStatus = null;
+        PrivateVaultConflictPreview = null;
+        PrivateVaultConflictNotice = string.Empty;
+        PrivateVaultConflictMessage = value is null ? "Selecione uma conta Google." : "Carregue a auditoria desta conta.";
+        foreach (var choice in PrivateVaultConflictChoices) choice.PropertyChanged -= OnPrivateVaultConflictChoiceChanged;
+        PrivateVaultConflictChoices.Clear();
+        OnPropertyChanged(nameof(CanResolvePrivateVaultConflicts));
+        OnPropertyChanged(nameof(PrivateVaultLastPublishedText));
+        OnPropertyChanged(nameof(PrivateVaultLastDownloadedText));
+    }
+
+    partial void OnPrivateVaultStatusChanged(GooglePrivateVaultStatus? value)
+    {
+        OnPropertyChanged(nameof(PrivateVaultLastPublishedText));
+        OnPropertyChanged(nameof(PrivateVaultLastDownloadedText));
+    }
+
+    [RelayCommand]
+    public void ShowSyncAuditTab()
+    {
+        ShowChangeHistoryTab = false;
+        ShowTransferOperationsTab = false;
+        ShowPrivateVaultConflictsTab = false;
+    }
+
+    [RelayCommand]
+    public async Task ShowChangeHistoryTabAsync()
+    {
+        ShowChangeHistoryTab = true;
+        ShowTransferOperationsTab = false;
+        ShowPrivateVaultConflictsTab = false;
+        await LoadChangeHistoryAsync();
+    }
+
+    [RelayCommand]
+    public async Task ShowTransferOperationsTabAsync()
+    {
+        ShowChangeHistoryTab = false;
+        ShowTransferOperationsTab = true;
+        ShowPrivateVaultConflictsTab = false;
+        await LoadTransferOperationsAsync();
+    }
+
+    [RelayCommand]
+    public async Task ShowPrivateVaultConflictsTabAsync()
+    {
+        ShowChangeHistoryTab = false;
+        ShowTransferOperationsTab = false;
+        ShowPrivateVaultConflictsTab = true;
+        if (ActiveOwnerContext.Kind == OwnerContextKind.Account && ActiveOwnerContext.AccountId is Guid activeId)
+            SelectedPrivateVaultAccount = ConnectedAccounts.FirstOrDefault(account => account.Id == activeId);
+        else if (SelectedPrivateVaultAccount is null)
+            SelectedPrivateVaultAccount = ConnectedAccounts.FirstOrDefault();
+        await LoadPrivateVaultConflictsAsync();
+    }
+
+    [RelayCommand]
+    public async Task LoadPrivateVaultConflictsAsync()
+    {
+        var account = SelectedPrivateVaultAccount;
+        if (account is null)
+        {
+            PrivateVaultConflictMessage = "Selecione uma conta Google para verificar os conflitos da cópia Meridian.";
+            PrivateVaultConflictChoices.Clear();
+            OnPropertyChanged(nameof(CanResolvePrivateVaultConflicts));
+            return;
+        }
+        if (!account.EnableMeridianDataBackup)
+        {
+            PrivateVaultConflictMessage = "A cópia Meridian está desativada para esta conta. Nenhum conteúdo será lido ou sincronizado.";
+            PrivateVaultConflictChoices.Clear();
+            PrivateVaultConflictPreview = null;
+            PrivateVaultConflictNotice = string.Empty;
+            OnPropertyChanged(nameof(CanResolvePrivateVaultConflicts));
+            return;
+        }
+
+        IsLoadingPrivateVaultConflicts = true;
+        PrivateVaultConflictMessage = "Lendo conflitos da cópia criptografada desta conta…";
+        try
+        {
+            PrivateVaultStatus = await _googleSync.GetPrivateVaultStatusAsync(account.Id);
+            PrivateVaultConflictPreview = await _googleSync.GetPrivateVaultConflictPreviewAsync(account.Id);
+            PrivateVaultConflictNotice = PrivateVaultConflictPreview.Notice ?? string.Empty;
+            foreach (var choice in PrivateVaultConflictChoices) choice.PropertyChanged -= OnPrivateVaultConflictChoiceChanged;
+            PrivateVaultConflictChoices.Clear();
+            foreach (var record in PrivateVaultConflictPreview.Records)
+            {
+                var choice = new PrivateVaultRecordConflictChoice(record);
+                choice.PropertyChanged += OnPrivateVaultConflictChoiceChanged;
+                PrivateVaultConflictChoices.Add(choice);
+            }
+            if (!PrivateVaultConflictPreview.CanResolve && PrivateVaultConflictChoices.Any(choice => !choice.Record.DomainSyncEnabled))
+                PrivateVaultConflictNotice = "Há registros de domínios desativados. Reative a cópia desse domínio nas configurações da conta antes de resolver; isso preserva as alterações locais e remotas.";
+            PrivateVaultConflictMessage = PrivateVaultConflictChoices.Count == 0
+                ? "Nenhum conflito por registro precisa de escolha nesta conta."
+                : $"{PrivateVaultConflictChoices.Count} registro(s) precisam de uma escolha explícita.";
+        }
+        catch (Exception ex)
+        {
+            PrivateVaultConflictMessage = "Não foi possível carregar a auditoria da cópia Meridian. Verifique a conexão e a autorização da conta e tente novamente. " + ex.Message;
+            PrivateVaultConflictChoices.Clear();
+            PrivateVaultConflictNotice = string.Empty;
+        }
+        finally
+        {
+            IsLoadingPrivateVaultConflicts = false;
+            OnPropertyChanged(nameof(CanResolvePrivateVaultConflicts));
+        }
+    }
+
+    private void OnPrivateVaultConflictChoiceChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e) =>
+        OnPropertyChanged(nameof(CanResolvePrivateVaultConflicts));
+
+    [RelayCommand]
+    public async Task ResolvePrivateVaultConflictsAsync()
+    {
+        if (!CanResolvePrivateVaultConflicts || SelectedPrivateVaultAccount is null) return;
+        var accountId = SelectedPrivateVaultAccount.Id;
+        var selections = PrivateVaultConflictChoices.ToDictionary(
+            choice => choice.Record.Key,
+            choice => choice.SelectedVariant!.IsLocal ? GooglePrivateVaultSyncService.LocalVariantId : choice.SelectedVariant.HeadCommitId);
+        IsLoadingPrivateVaultConflicts = true;
+        try
+        {
+            var resolved = await _googleSync.ResolvePrivateVaultConflictsAsync(accountId, selections);
+            PrivateVaultConflictMessage = $"Resolução salva. {resolved} registro(s) foram aplicados à base local.";
+            await LoadPrivateVaultConflictsAsync();
+        }
+        catch (Exception ex)
+        {
+            await LoadPrivateVaultConflictsAsync();
+            PrivateVaultConflictMessage = "A resolução não foi gravada. A auditoria preservou os ramos; atualize a prévia e reveja cada registro. " + ex.Message;
+        }
+        finally
+        {
+            IsLoadingPrivateVaultConflicts = false;
+        }
+    }
+
+    [RelayCommand]
+    public void CopySelectedChangeHistory()
+    {
+        if (SelectedChangeHistoryItem is not null)
+            ChangeHistorySnapshotToCopy = SelectedChangeHistoryItem.SnapshotText;
+    }
+
+    [ObservableProperty] private string _changeHistorySnapshotToCopy = string.Empty;
+
+    private async Task LoadChangeHistoryAsync()
+    {
+        if (_changeHistoryService is null || IsLocked) return;
+        var entries = await _changeHistoryService.ListAsync(ActiveOwnerContext);
+        ChangeHistoryItems.Clear();
+        foreach (var entry in entries)
+        {
+            ChangeHistoryItems.Add(new ChangeHistoryDisplayItem(
+                entry,
+                OwnerLabelFor(entry.OwnerAccountId),
+                entry.RecordKind switch
+                {
+                    TransferRecordKind.Contact => "Contato",
+                    TransferRecordKind.Event => "Evento",
+                    TransferRecordKind.Task => "Tarefa",
+                    TransferRecordKind.Finance => "Financeiro",
+                    TransferRecordKind.Subscription => "Assinatura",
+                    TransferRecordKind.Note => "Nota",
+                    _ => entry.RecordKind.ToString()
+                },
+                FormatChangeHistoryLabel(entry),
+                FormatHistorySnapshot(entry.SnapshotJson)));
+        }
+        ApplyChangeHistoryFilters();
+    }
+
+    private static string FormatChangeHistoryLabel(ChangeHistoryEntry entry)
+    {
+        var label = entry.ChangeKind switch
+        {
+            ChangeHistoryKind.Created => "Criado",
+            ChangeHistoryKind.Updated => "Alterado",
+            ChangeHistoryKind.Deleted => "Removido",
+            ChangeHistoryKind.ConflictDiscarded => "Conflito descartado",
+            ChangeHistoryKind.Transfer => "Transferido",
+            _ => entry.ChangeKind.ToString()
+        };
+        return string.IsNullOrWhiteSpace(entry.ChangeOrigin) ? label : $"{label} · {entry.ChangeOrigin}";
+    }
+
+    private static string FormatHistorySnapshot(string json)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(json);
+            return JsonSerializer.Serialize(document.RootElement, new JsonSerializerOptions { WriteIndented = true });
+        }
+        catch (JsonException) { return json; }
+    }
+
+    private void ApplyChangeHistoryFilters()
+    {
+        var kind = ChangeHistoryKindFilter;
+        var search = ChangeHistorySearchText.Trim();
+        var items = ChangeHistoryItems.Where(item => (kind == "Todos" || item.RecordLabel == kind) &&
+            (search.Length == 0 || item.SnapshotText.Contains(search, StringComparison.OrdinalIgnoreCase) ||
+             item.OwnerLabel.Contains(search, StringComparison.OrdinalIgnoreCase) || item.RecordLabel.Contains(search, StringComparison.OrdinalIgnoreCase)))
+            .ToList();
+        FilteredChangeHistoryItems.Clear();
+        foreach (var item in items) FilteredChangeHistoryItems.Add(item);
+    }
+
+    public ObservableCollection<ChangeHistoryDisplayItem> FilteredChangeHistoryItems { get; } = [];
+
+    private async Task LoadTransferOperationsAsync()
+    {
+        if (_recordTransferService is null || IsLocked) return;
+        using var db = _vaultSession.CreateDbContext();
+        var query = db.RecordTransferOperations.AsNoTracking();
+        query = ActiveOwnerContext.Kind switch
+        {
+            OwnerContextKind.Local => query.Where(item => item.SourceAccountId == null || item.DestinationAccountId == null),
+            OwnerContextKind.Account when ActiveOwnerContext.AccountId.HasValue => query.Where(item => item.SourceAccountId == ActiveOwnerContext.AccountId || item.DestinationAccountId == ActiveOwnerContext.AccountId),
+            OwnerContextKind.All => query,
+            _ => query.Where(_ => false)
+        };
+        var operations = await query.OrderByDescending(item => item.UpdatedAtUtc).Take(250).ToListAsync();
+        TransferOperationItems.Clear();
+        PrivateVaultConflictChoices.Clear();
+        PrivateVaultConflictPreview = null;
+        PrivateVaultConflictNotice = string.Empty;
+        PrivateVaultConflictMessage = string.Empty;
+        foreach (var operation in operations)
+        {
+            var currentJson = string.Empty;
+            if (operation.State is TransferOperationState.Deferred or TransferOperationState.ReadyToApply or TransferOperationState.Conflict or TransferOperationState.DestinationApplied)
+            {
+                try { currentJson = (await _recordTransferService.PreviewCancellationAsync(operation.Id)).CurrentRecordJson; }
+                catch (InvalidOperationException) { }
+            }
+            TransferOperationItems.Add(new TransferOperationDisplayItem(
+                operation,
+                GetTransferRecordLabel(operation),
+                OwnerLabelFor(operation.SourceAccountId),
+                OwnerLabelFor(operation.DestinationAccountId),
+                GetTransferStateLabel(operation.State),
+                operation.LastError ?? (operation.State == TransferOperationState.Deferred ? "Aguardando transferência online." : operation.State == TransferOperationState.Completed ? "Transferência concluída." : "Operação pode ser retomada."),
+                currentJson,
+                operation.State is TransferOperationState.Deferred or TransferOperationState.ReadyToApply or TransferOperationState.Conflict or TransferOperationState.DestinationApplied,
+                operation.State is TransferOperationState.Deferred or TransferOperationState.ReadyToApply or TransferOperationState.Conflict or TransferOperationState.DestinationApplied,
+                currentJson.Length > 0));
+        }
+    }
+
+    private static string GetTransferRecordLabel(RecordTransferOperation operation)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(operation.SnapshotJson);
+            foreach (var key in new[] { "title", "fullName", "description", "serviceName" })
+                if (doc.RootElement.TryGetProperty(key, out var value) && value.ValueKind == JsonValueKind.String)
+                    return value.GetString() ?? operation.RecordId.ToString("N");
+        }
+        catch (JsonException) { }
+        return $"{operation.RecordKind}: {operation.RecordId:N}";
+    }
+
+    private static string GetTransferStateLabel(TransferOperationState state) => state switch
+    {
+        TransferOperationState.Deferred => "Pendente",
+        TransferOperationState.ReadyToApply => "Pronto para validar",
+        TransferOperationState.Validating => "Validando",
+        TransferOperationState.DestinationApplied => "Destino gravado; origem preservada",
+        TransferOperationState.Conflict => "Conflito para revisar",
+        TransferOperationState.Completed => "Concluída",
+        TransferOperationState.Cancelled => "Cancelada",
+        TransferOperationState.Failed => "Falhou",
+        _ => state.ToString()
+    };
+
+    [RelayCommand]
+    public async Task ResumeTransferOperationAsync(TransferOperationDisplayItem? item)
+    {
+        if (item is null || _recordTransferService is null) return;
+        var result = await _recordTransferService.CompleteOnlineAsync(item.Operation.Id);
+        if (result.NeedsUserChoice)
+        {
+            OpenConfirmActionModal("Possível registro duplicado", result.Message,
+                result.MatchingHints ?? ["O destino contém algo parecido. Confirme somente depois de revisar os dados do registro."],
+                "Prosseguir com a transferência", true,
+                async () =>
+                {
+                    var confirmed = await _recordTransferService.CompleteOnlineAsync(item.Operation.Id, proceedDespitePossibleDuplicate: true);
+                    StatusMessage = confirmed.Message;
+                    await LoadTransferOperationsAsync();
+                    await RefreshCurrentSectionAsync();
+                });
+            return;
+        }
+        StatusMessage = result.Message;
+        await LoadTransferOperationsAsync();
+        await RefreshCurrentSectionAsync();
+    }
+
+    [RelayCommand]
+    public async Task RequestCancelTransferOperation(TransferOperationDisplayItem? item)
+    {
+        if (item is null || _recordTransferService is null) return;
+        TransferCancellationPreview preview;
+        try
+        {
+            preview = await _recordTransferService.PreviewCancellationAsync(item.Operation.Id);
+        }
+        catch (Exception ex)
+        {
+            StatusMessage = ex.Message;
+            return;
+        }
+        OpenConfirmActionModal("Cancelar transferência?",
+            $"'{item.RecordLabel}' voltará para {item.SourceOwnerLabel}. As alterações feitas enquanto estava em {item.DestinationOwnerLabel} serão descartadas.",
+            ["Se quiser guardar uma cópia das alterações atuais, use 'Copiar dados atuais' nesta operação antes de confirmar.", item.StatusText],
+            "Restaurar registro original", true,
+            async () =>
+            {
+                var result = await _recordTransferService.CancelAsync(item.Operation.Id, discardEditedDestinationData: true,
+                    expectedPreviewFingerprint: preview.Fingerprint);
+                StatusMessage = result.Message;
+                await LoadTransferOperationsAsync();
+                await RefreshCurrentSectionAsync();
+            });
+    }
+
+    [RelayCommand]
+    public void CopyTransferOperationCurrentData(TransferOperationDisplayItem? item)
+    {
+        if (item is not null) ChangeHistorySnapshotToCopy = item.CurrentRecordJson;
+    }
 
     // Schedule & Tasks (Google Calendar style + Tasks Tab)
     [ObservableProperty] private bool _showTasksTabInSchedule;
@@ -219,7 +664,13 @@ public partial class MainViewModel : ObservableObject
     [ObservableProperty] private TodoTask? _selectedTask;
     [ObservableProperty] private string _selectedTaskDueDateText = string.Empty;
     [ObservableProperty] private ScheduleEvent? _selectedEvent;
+    [ObservableProperty] private CalendarSource? _modalCalendarSource;
+    [ObservableProperty] private TaskListSource? _modalTaskListSource;
     public ObservableCollection<ScheduleEvent> EventsList { get; } = [];
+    public ObservableCollection<CalendarSource> CalendarSources { get; } = [];
+    public ObservableCollection<TaskListSource> TaskListSources { get; } = [];
+    public ObservableCollection<CalendarSource> ModalCalendarSources { get; } = [];
+    public ObservableCollection<TaskListSource> ModalTaskListSources { get; } = [];
     public ObservableCollection<ScheduleEvent> SelectedDayEvents { get; } = [];
     public ObservableCollection<CalendarDayCell> CalendarDays { get; } = [];
     public ObservableCollection<TodoTask> TasksList { get; } = [];
@@ -297,14 +748,38 @@ public partial class MainViewModel : ObservableObject
     [ObservableProperty] private OwnerChoice? _selectedContextChoice;
     [ObservableProperty] private OwnerChoice? _selectedDefaultOwnerChoice;
     [ObservableProperty] private OwnerChoice? _selectedCreationOwnerChoice;
+    partial void OnSelectedCreationOwnerChoiceChanged(OwnerChoice? value)
+    {
+        if (ActiveModal is ActiveModalKind.TaskForm or ActiveModalKind.EventForm)
+            RefreshModalSourceChoices(value?.AccountId);
+    }
     [ObservableProperty] private bool _hasNoAvailableOwnerContext;
     [ObservableProperty] private string _ownerContextLabel = "Local";
     [ObservableProperty] private bool _showModalOwnerSelector;
     [ObservableProperty] private bool _showModalOwnerBadge;
     [ObservableProperty] private string _modalOwnerLabel = string.Empty;
+    [ObservableProperty] private bool _modalHasChanges;
+    [ObservableProperty] private string _saveConfirmTitle = "Confirmar gravação";
+    [ObservableProperty] private string _saveConfirmPrimaryText = "Sim";
+    private string _modalDraftBaseline = string.Empty;
+    private bool _discardModalOnConfirm;
+    private readonly HashSet<object> _observedModalDraftObjects = [];
+    public bool CanSaveModal => (!IsModalEditing || ModalHasChanges) &&
+        (ActiveModal != ActiveModalKind.TransferOwner || !TransferNeedsDuplicateConfirmation || TransferProceedDespiteDuplicates);
+    public bool IsModalEditing => ActiveModal switch
+    {
+        ActiveModalKind.PersonForm => _modalPersonEditId.HasValue,
+        ActiveModalKind.TaskForm => _modalTaskEditId.HasValue,
+        ActiveModalKind.EventForm => _modalEventEditId.HasValue,
+        ActiveModalKind.SubscriptionForm => _modalSubEditId.HasValue,
+        _ => false
+    };
     public bool IsAllOwnerContext => _contextService?.CurrentContext.Kind == OwnerContextKind.All;
+    public bool ShowOwnerBadges => IsAllOwnerContext;
     public bool ShowOwnerFilters => IsAllOwnerContext && OwnerFilterChoices.Count > 1;
     public bool CanCreateRecords => !HasNoAvailableOwnerContext && !IsLocked;
+    public bool CanTransferSelectedRecord => !IsLocked && _recordTransferService is not null &&
+        (SelectedPerson is not null || SelectedTask is not null || SelectedEvent is not null || SelectedSubscription is not null || SelectedNote is not null);
     private bool _isRefreshingOwnerChoices;
     private bool _persistedAllowLocalContext = true;
 
@@ -334,6 +809,25 @@ public partial class MainViewModel : ObservableObject
         await _contextService.InitializeAsync(cancellationToken);
         var available = await _contextService.GetAvailableContextsAsync(cancellationToken);
         using var db = _vaultSession.CreateDbContext();
+        if (Settings.AllowLocalContext)
+        {
+            var localCalendar = await db.CalendarSources.FirstOrDefaultAsync(source => source.ConnectedAccountId == null && source.IsDefault);
+            if (localCalendar is null && !await db.CalendarSources.AnyAsync(source => source.ConnectedAccountId == null))
+            {
+                localCalendar = new CalendarSource { ConnectedAccountId = null, ExternalCalendarId = $"local:{Guid.NewGuid():N}", Name = "Pessoal", ColorHex = "#2563EB", IsDefault = true, IsPrimary = true, AccessRole = "owner" };
+                db.CalendarSources.Add(localCalendar);
+            }
+            var localTaskList = await db.TaskListSources.FirstOrDefaultAsync(source => source.ConnectedAccountId == null && source.IsDefault);
+            if (localTaskList is null && !await db.TaskListSources.AnyAsync(source => source.ConnectedAccountId == null))
+                db.TaskListSources.Add(new TaskListSource { ConnectedAccountId = null, ExternalTaskListId = $"local:{Guid.NewGuid():N}", Name = "Minhas tarefas", IsDefault = true });
+            if (db.ChangeTracker.HasChanges()) await db.SaveChangesAsync();
+        }
+        var allCalendars = await db.CalendarSources.AsNoTracking().OrderBy(source => source.Name).ToListAsync();
+        var allTaskLists = await db.TaskListSources.AsNoTracking().OrderBy(source => source.Name).ToListAsync();
+        CalendarSources.Clear();
+        foreach (var source in allCalendars) CalendarSources.Add(source);
+        TaskListSources.Clear();
+        foreach (var source in allTaskLists) TaskListSources.Add(source);
         var contextSettings = await db.Settings.AsNoTracking().FirstOrDefaultAsync(cancellationToken);
         if (contextSettings is not null)
         {
@@ -349,6 +843,8 @@ public partial class MainViewModel : ObservableObject
             account.EncryptedRefreshToken = null;
             ConnectedAccounts.Add(account);
         }
+        if (SelectedPrivateVaultAccount is not null)
+            SelectedPrivateVaultAccount = ConnectedAccounts.FirstOrDefault(account => account.Id == SelectedPrivateVaultAccount.Id);
         _isRefreshingOwnerChoices = true;
         ContextChoices.Clear();
         if (available.Any(c => c.Kind == OwnerContextKind.Local))
@@ -375,6 +871,7 @@ public partial class MainViewModel : ObservableObject
 
         RebuildOwnerFilterChoices(accounts, available);
         OnPropertyChanged(nameof(IsAllOwnerContext));
+        OnPropertyChanged(nameof(ShowOwnerBadges));
         OnPropertyChanged(nameof(ShowOwnerFilters));
         OnPropertyChanged(nameof(CanCreateRecords));
         _isRefreshingOwnerChoices = false;
@@ -423,14 +920,10 @@ public partial class MainViewModel : ObservableObject
             ResetOwnerFilters();
             await RefreshCurrentSectionAsync();
             OnPropertyChanged(nameof(IsAllOwnerContext));
+            OnPropertyChanged(nameof(ShowOwnerBadges));
             OnPropertyChanged(nameof(ShowOwnerFilters));
         }
         catch (Exception ex) { StatusMessage = ex.Message; }
-    }
-
-    private void ResetOwnerFilters()
-    {
-        foreach (var filter in OwnerFilterChoices) filter.IsSelected = false;
     }
 
     private OwnerContext ActiveOwnerContext => _contextService?.CurrentContext ?? OwnerContext.Local;
@@ -448,6 +941,11 @@ public partial class MainViewModel : ObservableObject
     }
 
     private IQueryable<T> InActiveContext<T>(IQueryable<T> query) where T : IOwnedRecord => query.InContext(ActiveOwnerContext);
+
+    private void ResetOwnerFilters()
+    {
+        foreach (var filter in OwnerFilterChoices) filter.IsSelected = false;
+    }
 
     private void ResetCreationOwnerToDefault()
     {
@@ -592,6 +1090,9 @@ public partial class MainViewModel : ObservableObject
         SyncModuleSummaries.Clear();
         SyncAuditEntries.Clear();
         FilteredSyncAuditEntries.Clear();
+        ChangeHistoryItems.Clear();
+        FilteredChangeHistoryItems.Clear();
+        TransferOperationItems.Clear();
         ActiveAlertsCount = 0;
         ActiveAlertsBadge = string.Empty;
         HasNoAvailableOwnerContext = false;
@@ -602,6 +1103,7 @@ public partial class MainViewModel : ObservableObject
         HasSyncConflicts = false;
         SelectedPerson = null;
         SelectedSyncAuditEntry = null;
+        SelectedChangeHistoryItem = null;
         SelectedNote = null;
         SelectedTask = null;
         SelectedEvent = null;
@@ -1043,7 +1545,7 @@ public partial class MainViewModel : ObservableObject
             _ => "Esta semana"
         };
 
-        var focusedItems = ApplyTemporaryOwnerFilter(snap.FocusedDayItems, i => i.OwnerAccountId).ToList();
+        var focusedItems = (await DeduplicateTodaySharedCalendarEventsAsync(ApplyTemporaryOwnerFilter(snap.FocusedDayItems, i => i.OwnerAccountId))).ToList();
         TodayItems.Clear();
         foreach (var i in focusedItems) TodayItems.Add(i);
 
@@ -1051,10 +1553,10 @@ public partial class MainViewModel : ObservableObject
         foreach (var b in ApplyTemporaryOwnerFilter(snap.FocusedDayBirthdays, b => b.OwnerAccountId)) TodayBirthdays.Add(b);
 
         WeekItems.Clear();
-        foreach (var i in ApplyTemporaryOwnerFilter(snap.WeekItems, i => i.OwnerAccountId)) WeekItems.Add(i);
+        foreach (var i in await DeduplicateTodaySharedCalendarEventsAsync(ApplyTemporaryOwnerFilter(snap.WeekItems, i => i.OwnerAccountId))) WeekItems.Add(i);
 
         TodayPeriodItems.Clear();
-        foreach (var i in ApplyTemporaryOwnerFilter(snap.PeriodItems, i => i.OwnerAccountId)) TodayPeriodItems.Add(i);
+        foreach (var i in await DeduplicateTodaySharedCalendarEventsAsync(ApplyTemporaryOwnerFilter(snap.PeriodItems, i => i.OwnerAccountId))) TodayPeriodItems.Add(i);
 
         TodayPeriodBirthdays.Clear();
         foreach (var b in ApplyTemporaryOwnerFilter(snap.Birthdays, b => b.OwnerAccountId)) TodayPeriodBirthdays.Add(b);
@@ -1223,7 +1725,7 @@ public partial class MainViewModel : ObservableObject
     {
         if (IsLocked || !_vaultSession.IsVaultOpened) return;
         using var db = _vaultSession.CreateDbContext();
-        var evs = ApplyTemporaryOwnerFilter(await InActiveContext(db.ScheduleEvents).AsNoTracking().Where(e => !e.IsCancelled).ToListAsync())
+        var evs = DeduplicateSharedCalendarEvents(ApplyTemporaryOwnerFilter(await InActiveContext(db.ScheduleEvents).AsNoTracking().Where(e => !e.IsCancelled).ToListAsync()))
             .OrderBy(e => e.StartAtUtc).ToList();
         var tks = ApplyTemporaryOwnerFilter(await InActiveContext(db.TodoTasks).AsNoTracking()
             .OrderBy(t => t.IsCompleted)
@@ -1249,6 +1751,40 @@ public partial class MainViewModel : ObservableObject
 
         RebuildFilteredTasks();
         RebuildCalendarGrid();
+    }
+
+    private IReadOnlyList<ScheduleEvent> DeduplicateSharedCalendarEvents(IEnumerable<ScheduleEvent> visibleEvents)
+    {
+        var calendarsById = CalendarSources.ToDictionary(source => source.Id, source => source.ExternalCalendarId);
+        var seen = new HashSet<(string CalendarId, string EventId)>();
+        var result = new List<ScheduleEvent>();
+        foreach (var ev in visibleEvents)
+        {
+            if (ev.CalendarSourceId is Guid sourceId && !string.IsNullOrWhiteSpace(ev.ExternalEventId) &&
+                calendarsById.TryGetValue(sourceId, out var externalCalendarId) && !string.IsNullOrWhiteSpace(externalCalendarId))
+            {
+                if (!seen.Add((externalCalendarId, ev.ExternalEventId))) continue;
+            }
+            result.Add(ev);
+        }
+        return result;
+    }
+
+    private async Task<IReadOnlyList<TodayAttentionItem>> DeduplicateTodaySharedCalendarEventsAsync(IEnumerable<TodayAttentionItem> visibleItems)
+    {
+        var items = visibleItems.ToList();
+        var eventIds = items.Where(item => item.SourceKind == AlertSourceKind.Event).Select(item => item.SourceEntityId).Distinct().ToArray();
+        if (eventIds.Length < 2) return items;
+        using var db = _vaultSession.CreateDbContext();
+        var identity = await db.ScheduleEvents.AsNoTracking().Where(ev => eventIds.Contains(ev.Id))
+            .Join(db.CalendarSources.AsNoTracking(), ev => ev.CalendarSourceId, source => (Guid?)source.Id,
+                (ev, source) => new { ev.Id, ev.ExternalEventId, source.ExternalCalendarId })
+            .ToListAsync();
+        var keyByEvent = identity.Where(row => !string.IsNullOrWhiteSpace(row.ExternalEventId) && !string.IsNullOrWhiteSpace(row.ExternalCalendarId))
+            .ToDictionary(row => row.Id, row => (row.ExternalCalendarId, row.ExternalEventId!));
+        var seen = new HashSet<(string CalendarId, string EventId)>();
+        return items.Where(item => item.SourceKind != AlertSourceKind.Event ||
+            !keyByEvent.TryGetValue(item.SourceEntityId, out var key) || seen.Add(key)).ToList();
     }
 
     private void RefreshTaskListMetadata(IEnumerable<TodoTask> tasks)

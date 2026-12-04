@@ -1,6 +1,7 @@
 namespace MeridianDesk.Core.People;
 
 using MeridianDesk.Core.Contexts;
+using System.ComponentModel.DataAnnotations.Schema;
 
 public enum ContactSourceKind
 {
@@ -37,6 +38,20 @@ public sealed class Person : IOwnedRecord
     public string? Notes { get; set; }
     public DateTimeOffset CreatedAtUtc { get; set; }
     public DateTimeOffset UpdatedAtUtc { get; set; }
+
+    [NotMapped]
+    public SyncState SyncState
+    {
+        get
+        {
+            var provenance = OwnerAccountId is Guid owner
+                ? Provenances.FirstOrDefault(item => item.SourceKind == ContactSourceKind.GooglePeople && item.ExternalAccountId == owner.ToString())
+                : null;
+            return provenance?.SyncState ?? (OwnerAccountId.HasValue
+                ? MeridianDesk.Core.People.SyncState.Pending
+                : MeridianDesk.Core.People.SyncState.Synced);
+        }
+    }
 
     public List<PersonPhone> Phones { get; set; } = [];
     public List<PersonEmail> Emails { get; set; } = [];

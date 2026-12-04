@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json;
+using System.Windows;
 using CommunityToolkit.Mvvm.Input;
 using MeridianDesk.Core.Alerts;
 using MeridianDesk.Core.Common;
@@ -58,11 +59,17 @@ public partial class MainViewModel
         }
 
         var id = SelectedPerson.Id;
+        await using var recordMutation = await AcquireRecordMutationAsync(TransferRecordKind.Contact, id);
         using var db = _vaultSession.CreateDbContext();
         var person = await InActiveContext(db.People)
             .Include(p => p.Provenances)
             .FirstOrDefaultAsync(p => p.Id == id);
         if (person is null) return;
+        if (person.UpdatedAtUtc != SelectedPerson.UpdatedAtUtc)
+        {
+            StatusMessage = "Este contato foi alterado desde que foi carregado. Atualize a tela e reaplique suas mudanças.";
+            return;
+        }
 
         person.FullName = SelectedPerson.FullName.Trim();
         person.Nickname = string.IsNullOrWhiteSpace(SelectedPerson.Nickname) ? null : SelectedPerson.Nickname.Trim();
@@ -101,7 +108,7 @@ public partial class MainViewModel
             [
                 "Remove o contato, seus telefones, e-mails e histórico de vínculo local.",
                 "Alertas de aniversário associados a este contato também serão removidos.",
-                "Se o contato estiver vinculado ao Google, o registro no Google Contatos não é apagado automaticamente."
+                "Se estiver vinculado ao Google, será consultada a versão atual e a exclusão exigirá confirmar qualquer restauração e depois a remoção na nuvem."
             ],
             "Excluir contato",
             isDanger: true,
@@ -110,6 +117,14 @@ public partial class MainViewModel
 
     public async Task DeletePersonAsync(Guid personId)
     {
+        var remoteDeletion = await _googleSync.BeginRecordDeletionAsync(TransferRecordKind.Contact, personId);
+        if (remoteDeletion is not null)
+        {
+            await PresentGoogleRecordDeletionReviewAsync(remoteDeletion);
+            return;
+        }
+
+        await using var recordMutation = await AcquireRecordMutationAsync(TransferRecordKind.Contact, personId);
         using var db = _vaultSession.CreateDbContext();
         var person = await InActiveContext(db.People).FirstOrDefaultAsync(p => p.Id == personId);
         if (person is null) return;
@@ -130,10 +145,12 @@ public partial class MainViewModel
     public async Task ToggleMuteSelectedPersonAsync()
     {
         if (SelectedPerson is null) return;
+        var id = SelectedPerson.Id;
         var next = !SelectedPerson.MuteBirthdays;
-        await _alertEngine.MutePersonBirthdaysAsync(SelectedPerson.Id, next);
+        await using var recordMutation = await AcquireRecordMutationAsync(TransferRecordKind.Contact, id);
+        await _alertEngine.MutePersonBirthdaysAsync(id, next);
         await LoadPeopleAsync();
-        SelectedPerson = PeopleList.FirstOrDefault(p => p.Id == SelectedPerson.Id);
+        SelectedPerson = PeopleList.FirstOrDefault(p => p.Id == id);
         StatusMessage = next ? "Aniversários silenciados para este contato." : "Aniversários reativados para este contato.";
     }
 
@@ -143,7 +160,10 @@ public partial class MainViewModel
         if (SelectedPerson is null) return;
         var id = SelectedPerson.Id;
         var next = SelectedPerson.MuteBirthdays;
+        await using var recordMutation = await AcquireRecordMutationAsync(TransferRecordKind.Contact, id);
         await _alertEngine.MutePersonBirthdaysAsync(id, next);
+        await LoadPeopleAsync();
+        SelectedPerson = PeopleList.FirstOrDefault(p => p.Id == id);
         await RefreshDashboardIndicatorsAsync();
         StatusMessage = next
             ? "Avisos de aniversário silenciados automaticamente."
@@ -156,6 +176,7 @@ public partial class MainViewModel
         if (SelectedPerson is null) return;
         var id = SelectedPerson.Id;
         var exclude = SelectedPerson.ExcludeFromGoogleSync;
+        await using var recordMutation = await AcquireRecordMutationAsync(TransferRecordKind.Contact, id);
         using var db = _vaultSession.CreateDbContext();
         var person = await InActiveContext(db.People).FirstOrDefaultAsync(p => p.Id == id);
         if (person is null) return;
@@ -293,6 +314,7 @@ public partial class MainViewModel
     [RelayCommand]
     public async Task ToggleTaskCompletedAsync(Guid taskId)
     {
+        await using var recordMutation = await AcquireRecordMutationAsync(TransferRecordKind.Task, taskId);
         using var db = _vaultSession.CreateDbContext();
         var task = await InActiveContext(db.TodoTasks).FirstOrDefaultAsync(t => t.Id == taskId);
         if (task is null) return;
@@ -335,6 +357,7 @@ public partial class MainViewModel
     [RelayCommand]
     public async Task ToggleTaskStarredAsync(Guid taskId)
     {
+        await using var recordMutation = await AcquireRecordMutationAsync(TransferRecordKind.Task, taskId);
         using var db = _vaultSession.CreateDbContext();
         var task = await InActiveContext(db.TodoTasks).FirstOrDefaultAsync(t => t.Id == taskId);
         if (task is null) return;
@@ -376,9 +399,15 @@ public partial class MainViewModel
         }
 
         var id = SelectedTask.Id;
+        await using var recordMutation = await AcquireRecordMutationAsync(TransferRecordKind.Task, id);
         using var db = _vaultSession.CreateDbContext();
         var task = await InActiveContext(db.TodoTasks).FirstOrDefaultAsync(t => t.Id == id);
         if (task is null) return;
+        if (task.UpdatedAtUtc != SelectedTask.UpdatedAtUtc)
+        {
+            StatusMessage = "Esta tarefa foi alterada desde que foi carregada. Atualize a tela e reaplique suas mudanças.";
+            return;
+        }
 
         task.Title = SelectedTask.Title.Trim();
         task.DueDate = parsedDueDate;
@@ -410,8 +439,8 @@ public partial class MainViewModel
             "Excluir compromisso",
             $"Deseja excluir o compromisso '{ev.Title}'?",
             [
-                "Remove o compromisso da agenda local e da fila de alertas.",
-                "Caso este compromisso tenha origem sincronizada, será necessário sincronizar se desejar refletir na nuvem."
+                "Um compromisso vinculado ao Google será consultado antes de qualquer remoção.",
+                "Se houver diferenças locais, primeiro será mostrada a versão que voltará a valer; a exclusão no Google terá uma confirmação separada."
             ],
             "Excluir compromisso",
             isDanger: true,
@@ -420,29 +449,18 @@ public partial class MainViewModel
 
     public async Task DeleteEventAsync(Guid eventId)
     {
+        var remoteDeletion = await _googleSync.BeginRecordDeletionAsync(TransferRecordKind.Event, eventId);
+        if (remoteDeletion is not null)
+        {
+            await PresentGoogleRecordDeletionReviewAsync(remoteDeletion);
+            return;
+        }
+
+        await using var recordMutation = await AcquireRecordMutationAsync(TransferRecordKind.Event, eventId);
         var now = _timeProvider.GetUtcNow();
         using var db = _vaultSession.CreateDbContext();
         var ev = await InActiveContext(db.ScheduleEvents).FirstOrDefaultAsync(e => e.Id == eventId);
         if (ev is null) return;
-
-        if (!string.IsNullOrWhiteSpace(ev.ExternalEventId) && ev.CalendarSourceId.HasValue)
-        {
-            var cal = await db.CalendarSources.AsNoTracking().FirstOrDefaultAsync(c => c.Id == ev.CalendarSourceId.Value);
-            if (cal is not null && !cal.IsReadOnly)
-            {
-                db.SyncOutboxItems.Add(new SyncOutboxItem
-                {
-                    ConnectedAccountId = cal.ConnectedAccountId,
-                    OperationKind = OutboxOperationKind.DeleteEvent,
-                    EntityType = nameof(ScheduleEvent),
-                    EntityId = ev.Id,
-                    PayloadJson = JsonSerializer.Serialize(new GoogleSyncOrchestrator.DeleteRemoteRef(cal.ExternalCalendarId, ev.ExternalEventId, ev.Title)),
-                    Status = OutboxStatus.Pending,
-                    CreatedAtUtc = now,
-                    UpdatedAtUtc = now
-                });
-            }
-        }
 
         var alerts = await InActiveContext(db.AlertItems)
             .Where(a => a.SourceKind == AlertSourceKind.Event && a.SourceEntityId == eventId)
@@ -468,7 +486,8 @@ public partial class MainViewModel
             $"Deseja excluir a tarefa '{target.Title}'?",
             [
                 "Remove permanentemente a tarefa e suas subtarefas locais.",
-                "Alertas pendentes vinculados a esta tarefa serão removidos."
+                "Alertas pendentes vinculados a esta tarefa serão removidos.",
+                "Se estiver vinculada ao Google, a versão atual será conferida e a exclusão local aguardará a confirmação remota."
             ],
             "Excluir tarefa",
             isDanger: true,
@@ -477,29 +496,18 @@ public partial class MainViewModel
 
     public async Task DeleteTaskAsync(Guid taskId)
     {
+        var remoteDeletion = await _googleSync.BeginRecordDeletionAsync(TransferRecordKind.Task, taskId);
+        if (remoteDeletion is not null)
+        {
+            await PresentGoogleRecordDeletionReviewAsync(remoteDeletion);
+            return;
+        }
+
+        await using var recordMutation = await AcquireRecordMutationAsync(TransferRecordKind.Task, taskId);
         var now = _timeProvider.GetUtcNow();
         using var db = _vaultSession.CreateDbContext();
         var task = await InActiveContext(db.TodoTasks).FirstOrDefaultAsync(t => t.Id == taskId);
         if (task is null) return;
-
-        if (!string.IsNullOrWhiteSpace(task.ExternalTaskId) && task.TaskListSourceId.HasValue)
-        {
-            var list = await db.TaskListSources.AsNoTracking().FirstOrDefaultAsync(l => l.Id == task.TaskListSourceId.Value);
-            if (list is not null)
-            {
-                db.SyncOutboxItems.Add(new SyncOutboxItem
-                {
-                    ConnectedAccountId = list.ConnectedAccountId,
-                    OperationKind = OutboxOperationKind.DeleteTask,
-                    EntityType = nameof(TodoTask),
-                    EntityId = task.Id,
-                    PayloadJson = JsonSerializer.Serialize(new GoogleSyncOrchestrator.DeleteRemoteRef(list.ExternalTaskListId, task.ExternalTaskId, task.Title)),
-                    Status = OutboxStatus.Pending,
-                    CreatedAtUtc = now,
-                    UpdatedAtUtc = now
-                });
-            }
-        }
 
         var alerts = await InActiveContext(db.AlertItems)
             .Where(a => a.SourceKind == AlertSourceKind.Task && a.SourceEntityId == taskId)
@@ -513,6 +521,146 @@ public partial class MainViewModel
         await RefreshDashboardIndicatorsAsync();
         await RefreshSyncAuditIndicatorsAsync();
         StatusMessage = $"Tarefa '{task.Title}' excluída.";
+    }
+
+    private async Task PresentGoogleRecordDeletionReviewAsync(GoogleRecordDeletionReview? review)
+    {
+        if (review is null) return;
+        await RefreshSyncAuditIndicatorsAsync();
+        if (review.IsComplete)
+        {
+            switch (review.RecordKind)
+            {
+                case TransferRecordKind.Contact:
+                    if (SelectedPerson?.Id == review.RecordId) SelectedPerson = null;
+                    await LoadPeopleAsync();
+                    await RefreshDashboardIndicatorsAsync();
+                    break;
+                case TransferRecordKind.Event:
+                case TransferRecordKind.Task:
+                    if (SelectedEvent?.Id == review.RecordId) SelectedEvent = null;
+                    if (SelectedTask?.Id == review.RecordId) SelectedTask = null;
+                    await LoadScheduleAsync();
+                    await RefreshDashboardIndicatorsAsync();
+                    break;
+            }
+            StatusMessage = review.Message;
+            return;
+        }
+
+        if (review.IsPending)
+        {
+            if (review.OperationId == Guid.Empty)
+            {
+                OpenNoticeModal("Exclusão aguardando a transferência", review.Message,
+                    ["O registro continua preservado. Depois de resolver a transferência, solicite a exclusão novamente."]);
+            }
+            else
+            {
+                OpenNoticeModal("Exclusão pendente na Auditoria", review.Message,
+                [
+                    "O registro continua no cofre até o resultado no Google ser confirmado.",
+                    "Abra Auditoria para consultar a origem e retomar ou cancelar a solicitação."
+                ]);
+            }
+            StatusMessage = review.Message;
+            return;
+        }
+
+        if (review.NeedsRestoreConfirmation)
+        {
+            var diffLines = review.Differences.Select(diff =>
+                $"{diff.FieldName}: local atual = {diff.LocalValue}; versão do Google = {diff.RemoteValue ?? "(indisponível)"}");
+            OpenConfirmActionModal(
+                "Restaurar antes de excluir?",
+                $"'{review.Title}' mudou localmente ou no Google desde a última cópia. Confirme a versão mais recente do Google antes de apagar o registro.",
+                diffLines.Concat(["Se aceitar, o estado local será atualizado para a versão exibida. O registro anterior ficará copiável no Histórico por um mês."]),
+                "Restaurar versão do Google",
+                isDanger: true,
+                async () =>
+                {
+                    var next = await _googleSync.AcceptRemoteVersionForDeletionAsync(review.OperationId, review.ConfirmationFingerprint);
+                    await PresentGoogleRecordDeletionReviewAsync(next);
+                });
+            return;
+        }
+
+        if (review.NeedsFinalConfirmation)
+        {
+            OpenConfirmActionModal(
+                "Excluir também no Google?",
+                $"A versão atual de '{review.Title}' foi consultada novamente. Esta confirmação apaga o registro da conta Google e, após confirmação remota, remove a cópia do Meridian.",
+                [
+                    "A sincronização fará uma última conferência imediatamente antes da exclusão.",
+                    "Se a rede falhar ou o Google apresentar uma versão diferente, a solicitação ficará na Auditoria e pedirá nova revisão.",
+                    "O registro anterior ficará no Histórico por um mês."
+                ],
+                "Excluir definitivamente",
+                isDanger: true,
+                async () =>
+                {
+                    var next = await _googleSync.ConfirmRecordDeletionAsync(review.OperationId, review.ConfirmationFingerprint);
+                    await PresentGoogleRecordDeletionReviewAsync(next);
+                });
+        }
+    }
+
+    [RelayCommand]
+    public async Task ResumeGoogleRecordDeletionAsync(SyncAuditEntry? entry)
+    {
+        var target = entry ?? SelectedSyncAuditEntry;
+        if (target?.DeletionOperationId is not Guid operationId) return;
+        var review = await _googleSync.RefreshRecordDeletionAsync(operationId);
+        await PresentGoogleRecordDeletionReviewAsync(review);
+    }
+
+    [RelayCommand]
+    public void CopySelectedGoogleDeletionLocalData()
+    {
+        if (SelectedSyncAuditEntry is not { IsRecordDeletion: true } entry) return;
+        var changedFields = entry.FieldDiffs.Where(diff => diff.IsChangedLocal).ToList();
+        if (changedFields.Count == 0)
+        {
+            StatusMessage = "Não há campos locais alterados para copiar.";
+            return;
+        }
+
+        var text = string.Join(Environment.NewLine, changedFields.Select(diff => $"{diff.FieldName}: {diff.LocalValue}"));
+        try
+        {
+            Clipboard.SetText(text);
+            StatusMessage = "Dados locais que seriam substituídos foram copiados para a área de transferência.";
+        }
+        catch (Exception ex)
+        {
+            StatusMessage = $"Não foi possível copiar os dados: {ex.Message}";
+        }
+    }
+
+    [RelayCommand]
+    public void RequestCancelGoogleRecordDeletion(SyncAuditEntry? entry)
+    {
+        var target = entry ?? SelectedSyncAuditEntry;
+        if (target?.DeletionOperationId is not Guid operationId) return;
+        OpenConfirmActionModal(
+            "Cancelar solicitação de exclusão?",
+            $"'{target.Title}' continuará no Meridian e nenhuma nova tentativa de exclusão será enviada.",
+            ["Se o Google já confirmou a exclusão, a consulta de estado será necessária antes de cancelar."],
+            "Cancelar solicitação",
+            isDanger: true,
+            async () =>
+            {
+                try
+                {
+                    await _googleSync.CancelRecordDeletionAsync(operationId);
+                    await LoadSyncAuditAsync();
+                    StatusMessage = "Solicitação cancelada. O registro local foi preservado.";
+                }
+                catch (InvalidOperationException ex)
+                {
+                    StatusMessage = ex.Message;
+                }
+            });
     }
 
     [RelayCommand]
@@ -1090,6 +1238,7 @@ public partial class MainViewModel
     [RelayCommand]
     public async Task UnmutePersonAsync(Guid personId)
     {
+        await using var recordMutation = await AcquireRecordMutationAsync(TransferRecordKind.Contact, personId);
         await _alertEngine.MutePersonBirthdaysAsync(personId, false);
         await LoadSettingsAsync();
         StatusMessage = "Aniversários reativados.";
@@ -1370,6 +1519,8 @@ public partial class MainViewModel
     public async Task LoadSyncAuditAsync()
     {
         if (IsLocked || !_vaultSession.IsVaultOpened) return;
+        ShowChangeHistoryTab = false;
+        ShowTransferOperationsTab = false;
         var overview = await BuildActiveAuditOverviewAsync();
         ApplyOverviewCounters(overview);
         PopulateSyncAuditCollections(overview);
@@ -1850,6 +2001,56 @@ public partial class MainViewModel
         await db.SaveChangesAsync();
         await LoadSettingsAsync();
         StatusMessage = next ? "Backup Meridian habilitado; envie os dados na próxima sincronização." : "Backup Meridian desabilitado.";
+    }
+
+    [RelayCommand]
+    public Task ToggleAccountFinanceBackupAsync(ConnectedAccount? account) => ToggleAccountPrivateDomainAsync(
+        account, "financeiro", x => x.EnableFinanceBackup, (x, value) => x.EnableFinanceBackup = value);
+
+    [RelayCommand]
+    public Task ToggleAccountSubscriptionsBackupAsync(ConnectedAccount? account) => ToggleAccountPrivateDomainAsync(
+        account, "assinaturas", x => x.EnableSubscriptionsBackup, (x, value) => x.EnableSubscriptionsBackup = value);
+
+    [RelayCommand]
+    public Task ToggleAccountNotesBackupAsync(ConnectedAccount? account) => ToggleAccountPrivateDomainAsync(
+        account, "notas", x => x.EnableNotesBackup, (x, value) => x.EnableNotesBackup = value);
+
+    [RelayCommand]
+    public Task ToggleAccountFocusTimeBackupAsync(ConnectedAccount? account) => ToggleAccountPrivateDomainAsync(
+        account, "tempo do Dock", x => x.EnableFocusTimeBackup, (x, value) => x.EnableFocusTimeBackup = value);
+
+    private async Task ToggleAccountPrivateDomainAsync(
+        ConnectedAccount? account,
+        string domainLabel,
+        Func<ConnectedAccount, bool> isEnabled,
+        Action<ConnectedAccount, bool> setEnabled)
+    {
+        if (account is null) return;
+        using var db = _vaultSession.CreateDbContext();
+        var current = await db.ConnectedAccounts.FirstOrDefaultAsync(x => x.Id == account.Id);
+        if (current is null) return;
+        var next = !isEnabled(current);
+        var count = domainLabel switch
+        {
+            "financeiro" => await db.FinancialObligations.CountAsync(x => x.OwnerAccountId == current.Id) +
+                            await db.ExpectedIncomes.CountAsync(x => x.OwnerAccountId == current.Id) +
+                            await db.PaymentAccounts.CountAsync(x => x.OwnerAccountId == current.Id) +
+                            await db.Purchases.CountAsync(x => x.OwnerAccountId == current.Id) +
+                            await db.BalanceSnapshots.CountAsync(x => x.OwnerAccountId == current.Id),
+            "assinaturas" => await db.Subscriptions.CountAsync(x => x.OwnerAccountId == current.Id),
+            "notas" => await db.Notes.CountAsync(x => x.OwnerAccountId == current.Id) + await db.NoteGroups.CountAsync(x => x.OwnerAccountId == current.Id),
+            _ => await db.FocusTimeSegments.CountAsync(x => x.OwnerAccountId == current.Id)
+        };
+        var master = current.EnableMeridianDataBackup ? "A cópia Meridian geral está ativada." : "A cópia Meridian geral está desativada; esta opção não a reativa.";
+        var message = next
+            ? $"Ativar a cópia criptografada de {domainLabel} para {current.Email}? {count} registro(s) deste domínio poderão entrar na próxima sincronização. {master}"
+            : $"Desativar a cópia criptografada de {domainLabel} para {current.Email}? {count} registro(s) passarão a existir somente neste cofre e deixarão de ser baixados/publicados neste domínio. A cópia remota atual não será apagada. {master}";
+        if (System.Windows.MessageBox.Show(message, $"Cópia Meridian: {domainLabel}", System.Windows.MessageBoxButton.YesNo,
+                next ? System.Windows.MessageBoxImage.Question : System.Windows.MessageBoxImage.Warning) != System.Windows.MessageBoxResult.Yes) return;
+        setEnabled(current, next);
+        await db.SaveChangesAsync();
+        await LoadSettingsAsync();
+        StatusMessage = next ? $"Cópia de {domainLabel} habilitada para a próxima sincronização." : $"Cópia de {domainLabel} desabilitada. Os registros permanecem no cofre local.";
     }
 
     [RelayCommand]

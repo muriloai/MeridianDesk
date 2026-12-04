@@ -1,9 +1,11 @@
+using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using MeridianDesk.Core.Alerts;
 using MeridianDesk.Core.Finance;
 using MeridianDesk.Core.Schedule;
-using MeridianDesk.Core.Sync;
 using MeridianDesk.Core.Contexts;
+using MeridianDesk.Core.Sync;
+using MeridianDesk.Infrastructure.Google;
 
 namespace MeridianDesk.App.ViewModels;
 
@@ -24,6 +26,9 @@ public sealed record OwnerChoice(OwnerContext Context, string Label)
     public bool IsAll => Context.Kind == OwnerContextKind.All;
     public OwnerSelection Selection => AccountId is Guid id ? OwnerSelection.ForAccount(id) : OwnerSelection.Local;
 }
+
+public sealed record OwnerContainerChoice(Guid Id, string Label);
+public sealed record TransferModeOption(string Key, string Label);
 
 public sealed partial class OwnerFilterChoice : ObservableObject
 {
@@ -60,6 +65,39 @@ public sealed record AlertHistoryDisplayItem(
     string DetailsText,
     DateTimeOffset OccurredAtUtc,
     bool CanRestore);
+
+public sealed record ChangeHistoryDisplayItem(
+    ChangeHistoryEntry Entry,
+    string OwnerLabel,
+    string RecordLabel,
+    string ChangeLabel,
+    string SnapshotText);
+
+public sealed record TransferOperationDisplayItem(
+    MeridianDesk.Core.Sync.RecordTransferOperation Operation,
+    string RecordLabel,
+    string SourceOwnerLabel,
+    string DestinationOwnerLabel,
+    string StateLabel,
+    string StatusText,
+    string CurrentRecordJson,
+    bool CanResume,
+    bool CanCancel,
+    bool CanCopyCurrentData);
+
+public sealed partial class PrivateVaultRecordConflictChoice : ObservableObject
+{
+    public PrivateVaultRecordConflictChoice(GooglePrivateVaultRecordConflict record)
+    {
+        Record = record;
+        Variants = new ObservableCollection<GooglePrivateVaultConflictVariant>(record.Variants);
+        SelectedVariant = Variants.FirstOrDefault();
+    }
+
+    public GooglePrivateVaultRecordConflict Record { get; }
+    public ObservableCollection<GooglePrivateVaultConflictVariant> Variants { get; }
+    [ObservableProperty] private GooglePrivateVaultConflictVariant? _selectedVariant;
+}
 
 public sealed record TaskRecurrenceOption(TaskRecurrenceKind Kind, string Label);
 
@@ -119,7 +157,8 @@ public enum ActiveModalKind
     NoteGroupForm = 8,
     NoteForm = 9,
     ConfirmRemoveAlert = 10,
-    ConfirmAction = 11
+    ConfirmAction = 11,
+    TransferOwner = 12
 }
 
 public sealed record CalendarDayCell(

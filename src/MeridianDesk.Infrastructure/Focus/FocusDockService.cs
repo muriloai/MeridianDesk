@@ -3,15 +3,18 @@ using System.Security.Cryptography;
 using MeridianDesk.Core.Focus;
 using MeridianDesk.Core.People;
 using MeridianDesk.Core.Schedule;
+using MeridianDesk.Core.Sync;
 using MeridianDesk.Core.Vault;
 using MeridianDesk.Infrastructure.Persistence;
 using MeridianDesk.Infrastructure.Vault;
+using MeridianDesk.Infrastructure.Google;
 using Microsoft.EntityFrameworkCore;
 
 namespace MeridianDesk.Infrastructure.Focus;
 
-public sealed class FocusDockService(IVaultSession vault, TimeProvider clock) : IDisposable, IFocusOwnerRemovalGuard
+public sealed class FocusDockService(IVaultSession vault, TimeProvider clock, RecordMutationCoordinator? recordMutations = null) : IDisposable, IFocusOwnerRemovalGuard
 {
+    private readonly RecordMutationCoordinator _recordMutations = recordMutations ?? new RecordMutationCoordinator();
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly HashSet<Guid> _quiescedOwnerIds = new();
     private readonly HashSet<Guid> _quiescedTaskIds = new();
@@ -358,7 +361,7 @@ public sealed class FocusDockService(IVaultSession vault, TimeProvider clock) : 
             await db.SaveChangesAsync();
         }
         return true;
-    });
+    }, taskId);
 
     public Task UnpinAsync(Guid taskId) => RunProtectedAsync(async db =>
     {
@@ -383,7 +386,7 @@ public sealed class FocusDockService(IVaultSession vault, TimeProvider clock) : 
         state.QueueJson = JsonSerializer.Serialize(queue);
         await db.SaveChangesAsync();
         return true;
-    });
+    }, taskId);
 
     public Task MoveAsync(Guid taskId, int direction) => RunProtectedAsync(async db =>
     {
@@ -400,7 +403,7 @@ public sealed class FocusDockService(IVaultSession vault, TimeProvider clock) : 
             await db.SaveChangesAsync();
         }
         return true;
-    });
+    }, taskId);
 
     public Task StartAsync(Guid taskId) => RunAsync(async db =>
     {
@@ -440,7 +443,7 @@ public sealed class FocusDockService(IVaultSession vault, TimeProvider clock) : 
         _editingUnlocked = false;
         _lastCompletion = null;
         return true;
-    });
+    }, taskMutationId: taskId, lockActiveTask: true);
 
     public Task PauseAsync() => RunAsync(async db =>
     {
@@ -454,7 +457,7 @@ public sealed class FocusDockService(IVaultSession vault, TimeProvider clock) : 
             _runningSince = null;
         }
         return true;
-    });
+    }, lockActiveTask: true);
 
     public Task ResumeAsync() => RunAsync(async db =>
     {
@@ -486,7 +489,7 @@ public sealed class FocusDockService(IVaultSession vault, TimeProvider clock) : 
         _editingUnlocked = false;
         _lastCompletion = null;
         return true;
-    });
+    }, lockActiveTask: true);
 
     public Task<DateOnly?> CompleteAsync(Guid taskId) => RunProtectedMutationAsync(async db =>
     {
@@ -530,7 +533,7 @@ public sealed class FocusDockService(IVaultSession vault, TimeProvider clock) : 
             oldSubtasks, oldSyncState, now, originalPin, originalIndex, oldActive, oldResume, oldStack,
             state.ActiveTaskId, state.ResumeTaskId, state.ReturnStackJson);
         return next;
-    });
+    }, taskId);
 
     public Task UndoLastCompletionAsync() => RunProtectedMutationAsync(async db =>
     {
@@ -564,7 +567,7 @@ public sealed class FocusDockService(IVaultSession vault, TimeProvider clock) : 
         await db.SaveChangesAsync();
         _lastCompletion = null;
         return true;
-    });
+    }, _lastCompletion?.TaskId, lockActiveTask: _lastCompletion is null);
 
     public Task EditAsync(Guid taskId, string title, string? notes) => RunProtectedMutationAsync(async db =>
     {
@@ -582,7 +585,7 @@ public sealed class FocusDockService(IVaultSession vault, TimeProvider clock) : 
         if (entry is not null) entry.TaskTitle = title;
         await db.SaveChangesAsync();
         return true;
-    });
+    }, taskId);
 
     public Task AdjustMinutesAsync(Guid taskId, int minutes) => RunProtectedAsync(async db =>
     {
@@ -608,7 +611,7 @@ public sealed class FocusDockService(IVaultSession vault, TimeProvider clock) : 
         });
         await db.SaveChangesAsync();
         return true;
-    });
+    }, taskId);
 
     public Task CheckpointAsync() => RunAsync(async db =>
     {
@@ -619,7 +622,7 @@ public sealed class FocusDockService(IVaultSession vault, TimeProvider clock) : 
             await db.SaveChangesAsync();
         }
         return true;
-    });
+    }, lockActiveTask: true);
 
     public Task SuspendAsync() => PauseAsync();
 
@@ -637,7 +640,8 @@ public sealed class FocusDockService(IVaultSession vault, TimeProvider clock) : 
         catch (OperationCanceledException) { }
     }
 
-    private async Task<T> RunAsync<T>(Func<MeridianDeskDbContext, Task<T>> operation, bool notify = true)
+    private async Task<T> RunAsync<T>(Func<MeridianDeskDbContext, Task<T>> operation, bool notify = true,
+        Guid? taskMutationId = null, bool lockActiveTask = false)
     {
         await _gate.WaitAsync();
         var runningBefore = _runningSince;
@@ -645,7 +649,26 @@ public sealed class FocusDockService(IVaultSession vault, TimeProvider clock) : 
         {
             if (!IsAuthorized) throw new InvalidOperationException("A sessão do dock foi encerrada. Desbloqueie o cofre para reabrir.");
             await using var db = vault.CreateDbContext();
-            var result = await operation(db);
+            IAsyncDisposable? mutationLease = null;
+            var mutationTaskIds = new HashSet<Guid>();
+            if (taskMutationId is Guid id) mutationTaskIds.Add(id);
+            if (lockActiveTask && (await GetStateAsync(db)).ActiveTaskId is Guid activeId) mutationTaskIds.Add(activeId);
+            try
+            {
+                foreach (var mutationId in mutationTaskIds.OrderBy(id => id))
+                {
+                    var nextLease = await _recordMutations.AcquireAsync(TransferRecordKind.Task, mutationId);
+                    mutationLease = mutationLease is null ? nextLease : new CompositeLease(mutationLease, nextLease);
+                }
+            }
+            catch
+            {
+                if (mutationLease is not null) await mutationLease.DisposeAsync();
+                throw;
+            }
+            T result;
+            try { result = await operation(db); }
+            finally { if (mutationLease is not null) await mutationLease.DisposeAsync(); }
             if (notify) _lastError = null;
             return result;
         }
@@ -674,17 +697,28 @@ public sealed class FocusDockService(IVaultSession vault, TimeProvider clock) : 
             throw new InvalidOperationException("A conta desta tarefa está sendo removida.");
     }
 
-    private Task<T> RunProtectedAsync<T>(Func<MeridianDeskDbContext, Task<T>> operation) => RunAsync(db =>
+    private Task<T> RunProtectedAsync<T>(Func<MeridianDeskDbContext, Task<T>> operation, Guid? taskMutationId = null) => RunAsync(db =>
     {
         if (!IsEditingUnlocked) throw new InvalidOperationException("Desbloqueie as edições do Dock com a senha do cofre.");
         return operation(db);
-    });
+    }, taskMutationId: taskMutationId);
 
-    private async Task<T> RunProtectedMutationAsync<T>(Func<MeridianDeskDbContext, Task<T>> operation)
+    private async Task<T> RunProtectedMutationAsync<T>(Func<MeridianDeskDbContext, Task<T>> operation, Guid? taskMutationId = null, bool lockActiveTask = false)
     {
-        var result = await RunProtectedAsync(operation);
+        var result = taskMutationId is null && lockActiveTask
+            ? await RunAsync(db => { if (!IsEditingUnlocked) throw new InvalidOperationException("Desbloqueie as edições do Dock com a senha do cofre."); return operation(db); }, lockActiveTask: true)
+            : await RunProtectedAsync(operation, taskMutationId);
         TasksChanged?.Invoke(this, EventArgs.Empty);
         return result;
+    }
+
+    private sealed class CompositeLease(IAsyncDisposable first, IAsyncDisposable second) : IAsyncDisposable
+    {
+        public async ValueTask DisposeAsync()
+        {
+            await second.DisposeAsync();
+            await first.DisposeAsync();
+        }
     }
 
     private async Task<bool> ReconcileAsync(MeridianDeskDbContext db, FocusDockState state, List<FocusQueuePin> queue)

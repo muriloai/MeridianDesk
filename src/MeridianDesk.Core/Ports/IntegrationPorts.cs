@@ -39,9 +39,11 @@ public sealed record RemoteContactPayload(
     string? Notes,
     bool HasUnmodeledFields = false,
     IReadOnlyList<string>? ClientDataKeys = null,
-    IReadOnlyList<(string Key, string Value)>? ClientData = null);
+    IReadOnlyList<(string Key, string Value)>? ClientData = null,
+    bool IsDeleted = false);
 
-public sealed record RemoteCalendarInfo(string ExternalCalendarId, string Name, string ColorHex, bool IsReadOnly);
+public sealed record RemoteCalendarInfo(string ExternalCalendarId, string Name, string ColorHex, bool IsReadOnly,
+    string AccessRole = "reader", string? DataOwner = null, bool IsPrimary = false);
 
 public sealed record RemoteEventPayload(
     string ExternalEventId,
@@ -112,6 +114,9 @@ public interface IGoogleSyncPort
         RemoteContactPayload contact,
         CancellationToken cancellationToken = default);
 
+    Task DeleteContactAsync(string accessToken, string resourceName, CancellationToken cancellationToken = default) =>
+        throw new NotSupportedException("Este adaptador não oferece exclusão segura de contatos.");
+
     Task<IReadOnlyList<RemoteCalendarInfo>> ListCalendarsAsync(string accessToken, CancellationToken cancellationToken = default);
 
     Task<GoogleSyncPageResult<RemoteEventPayload>> FetchEventsAsync(
@@ -141,6 +146,10 @@ public interface IGoogleSyncPort
         string externalCalendarId,
         string externalEventId,
         CancellationToken cancellationToken = default);
+
+    Task DeleteEventIfMatchAsync(string accessToken, string externalCalendarId, string externalEventId, string expectedETag,
+        CancellationToken cancellationToken = default) =>
+        throw new NotSupportedException("Este adaptador não oferece exclusão condicional de eventos.");
 
     Task<IReadOnlyList<RemoteTaskListInfo>> ListTaskListsAsync(string accessToken, CancellationToken cancellationToken = default);
 
@@ -199,18 +208,28 @@ public sealed record PrivateVaultTransferCommit(string CommitId, DateTimeOffset 
 /// <summary>Append-only remote half for Meridian-only bundles moved between account archives.</summary>
 public interface IGooglePrivateVaultTransferPort
 {
+    Task<GoogleTransferValidation> ValidateTransferBundleAsync(
+        ConnectedAccount? source,
+        string? sourceAccessToken,
+        ConnectedAccount? destination,
+        string? destinationAccessToken,
+        RecordTransferOperation operation,
+        string sourceBundleJson,
+        string destinationBundleJson,
+        CancellationToken cancellationToken = default);
+
     Task<PrivateVaultTransferCommit> UpsertTransferBundleAsync(
         ConnectedAccount destination,
         string accessToken,
         RecordTransferOperation operation,
-        string bundleJson,
+        string destinationBundleJson,
         CancellationToken cancellationToken = default);
 
     Task<PrivateVaultTransferCommit> DeleteTransferBundleFromSourceAsync(
         ConnectedAccount source,
         string accessToken,
         RecordTransferOperation operation,
-        string bundleJson,
+        string sourceBundleJson,
         CancellationToken cancellationToken = default);
 
     Task RollbackTransferBundleAsync(

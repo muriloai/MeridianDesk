@@ -6,7 +6,9 @@ using MeridianDesk.Core.Common;
 using MeridianDesk.Core.Contexts;
 using MeridianDesk.Infrastructure.Contexts;
 using MeridianDesk.Core.Finance;
+using MeridianDesk.Core.Sync;
 using MeridianDesk.Infrastructure.Vault;
+using MeridianDesk.Infrastructure.Google;
 using Microsoft.EntityFrameworkCore;
 
 namespace MeridianDesk.Infrastructure.Finance;
@@ -41,9 +43,133 @@ public sealed record MonthlyProjectionReport(
     IReadOnlyList<AccountGroupSummary> GroupedByCollector,
     IReadOnlyList<DailyCashFlowPoint> DailyTimeline);
 
-public sealed class FinanceService(IVaultSession vaultSession, TimeProvider timeProvider, IContextService? contexts = null)
+public sealed class FinanceService(
+    IVaultSession vaultSession,
+    TimeProvider timeProvider,
+    IContextService? contexts = null,
+    GoogleAccountOperationCoordinator? operationCoordinator = null,
+    RecordMutationCoordinator? mutationCoordinator = null)
 {
+    private readonly GoogleAccountOperationCoordinator _operationCoordinator = operationCoordinator ?? new GoogleAccountOperationCoordinator();
+    private readonly RecordMutationCoordinator _mutationCoordinator = mutationCoordinator ?? new RecordMutationCoordinator();
     private OwnerContext Scope => contexts?.CurrentContext ?? OwnerContext.Local;
+
+    private async Task<IAsyncDisposable> AcquireFinanceRecordMutationAsync(Guid obligationId, CancellationToken cancellationToken)
+    {
+        for (var attempt = 0; attempt < 4; attempt++)
+        {
+            Guid? expectedOwner;
+            using (var lookup = vaultSession.CreateDbContext())
+                expectedOwner = await lookup.FinancialObligations.InContext(Scope).AsNoTracking()
+                    .Where(item => item.Id == obligationId).Select(item => (Guid?)item.OwnerAccountId)
+                    .FirstOrDefaultAsync(cancellationToken);
+
+            var accounts = await _operationCoordinator.AcquireAsync(
+                expectedOwner is Guid owner ? [owner] : [], cancellationToken);
+            try
+            {
+                var record = await _mutationCoordinator.AcquireAsync(TransferRecordKind.Finance, obligationId, cancellationToken);
+                using var verify = vaultSession.CreateDbContext();
+                var currentOwner = await verify.FinancialObligations.InContext(Scope).AsNoTracking()
+                    .Where(item => item.Id == obligationId).Select(item => (Guid?)item.OwnerAccountId)
+                    .FirstOrDefaultAsync(cancellationToken);
+                if (expectedOwner == currentOwner) return new MutationLease(accounts, record);
+                await record.DisposeAsync();
+            }
+            catch
+            {
+                await accounts.DisposeAsync();
+                throw;
+            }
+            await accounts.DisposeAsync();
+        }
+        throw new InvalidOperationException("O dono do lançamento financeiro mudou durante a operação. Reabra o registro e tente novamente.");
+    }
+
+    private async Task<IAsyncDisposable> AcquirePaymentAccountMutationAsync(Guid paymentAccountId, CancellationToken cancellationToken)
+    {
+        for (var attempt = 0; attempt < 4; attempt++)
+        {
+            Guid? expectedOwner;
+            List<Guid> expectedObligationIds;
+            using (var lookup = vaultSession.CreateDbContext())
+            {
+                expectedOwner = await lookup.PaymentAccounts.InContext(Scope).AsNoTracking()
+                    .Where(item => item.Id == paymentAccountId).Select(item => (Guid?)item.OwnerAccountId)
+                    .FirstOrDefaultAsync(cancellationToken);
+                expectedObligationIds = await lookup.FinancialObligations.InContext(Scope).AsNoTracking()
+                    .Where(item => item.PaymentAccountId == paymentAccountId).Select(item => item.Id)
+                    .OrderBy(id => id).ToListAsync(cancellationToken);
+            }
+            var accounts = await _operationCoordinator.AcquireAsync(
+                expectedOwner is Guid owner ? [owner] : [], cancellationToken);
+            try
+            {
+                var records = await _mutationCoordinator.AcquireManyAsync(
+                    expectedObligationIds.Append(paymentAccountId).Select(id => (TransferRecordKind.Finance, id)), cancellationToken);
+                using var verify = vaultSession.CreateDbContext();
+                var currentOwner = await verify.PaymentAccounts.InContext(Scope).AsNoTracking()
+                    .Where(item => item.Id == paymentAccountId).Select(item => (Guid?)item.OwnerAccountId)
+                    .FirstOrDefaultAsync(cancellationToken);
+                var currentObligationIds = await verify.FinancialObligations.InContext(Scope).AsNoTracking()
+                    .Where(item => item.PaymentAccountId == paymentAccountId).Select(item => item.Id)
+                    .OrderBy(id => id).ToListAsync(cancellationToken);
+                if (expectedOwner == currentOwner && expectedObligationIds.SequenceEqual(currentObligationIds))
+                    return new MutationLease(accounts, records);
+                await records.DisposeAsync();
+            }
+            catch
+            {
+                await accounts.DisposeAsync();
+                throw;
+            }
+            await accounts.DisposeAsync();
+        }
+        throw new InvalidOperationException("A conta de pagamento mudou durante a operação. Reabra o registro e tente novamente.");
+    }
+
+    private async Task<IAsyncDisposable> AcquireFinanceBatchMutationAsync(IReadOnlyCollection<Guid> obligationIds, CancellationToken cancellationToken)
+    {
+        for (var attempt = 0; attempt < 4; attempt++)
+        {
+            Dictionary<Guid, Guid?> expectedOwners;
+            using (var lookup = vaultSession.CreateDbContext())
+                expectedOwners = await lookup.FinancialObligations.InContext(Scope).AsNoTracking()
+                    .Where(item => obligationIds.Contains(item.Id))
+                    .ToDictionaryAsync(item => item.Id, item => item.OwnerAccountId, cancellationToken);
+
+            var accounts = await _operationCoordinator.AcquireAsync(expectedOwners.Values.OfType<Guid>(), cancellationToken);
+            try
+            {
+                var records = await _mutationCoordinator.AcquireManyAsync(
+                    obligationIds.Select(id => (TransferRecordKind.Finance, id)), cancellationToken);
+                using var verify = vaultSession.CreateDbContext();
+                var currentOwners = await verify.FinancialObligations.InContext(Scope).AsNoTracking()
+                    .Where(item => obligationIds.Contains(item.Id))
+                    .ToDictionaryAsync(item => item.Id, item => item.OwnerAccountId, cancellationToken);
+                if (expectedOwners.Count == currentOwners.Count && expectedOwners.All(pair =>
+                        currentOwners.TryGetValue(pair.Key, out var owner) && owner == pair.Value))
+                    return new MutationLease(accounts, records);
+                await records.DisposeAsync();
+            }
+            catch
+            {
+                await accounts.DisposeAsync();
+                throw;
+            }
+            await accounts.DisposeAsync();
+        }
+        throw new InvalidOperationException("O dono de um ou mais lançamentos mudou durante o pagamento. Reabra a seleção e tente novamente.");
+    }
+
+    private sealed class MutationLease(IAsyncDisposable accounts, IAsyncDisposable records) : IAsyncDisposable
+    {
+        public async ValueTask DisposeAsync()
+        {
+            await records.DisposeAsync();
+            await accounts.DisposeAsync();
+        }
+    }
     public async Task<Purchase> CreatePurchaseAsync(
         string description,
         long totalAmountCents,
@@ -58,6 +184,7 @@ public sealed class FinanceService(IVaultSession vaultSession, TimeProvider time
         DateOnly? explicitSingleDueDate = null,
         CancellationToken cancellationToken = default)
     {
+        await using var mutation = await AcquirePaymentAccountMutationAsync(paymentAccountId, cancellationToken);
         var now = timeProvider.GetUtcNow();
         using var db = vaultSession.CreateDbContext();
         using var tx = await db.Database.BeginTransactionAsync(cancellationToken);
@@ -100,6 +227,7 @@ public sealed class FinanceService(IVaultSession vaultSession, TimeProvider time
         bool confirmCycle = true,
         CancellationToken cancellationToken = default)
     {
+        await using var mutation = await AcquireFinanceRecordMutationAsync(obligationId, cancellationToken);
         using var db = vaultSession.CreateDbContext();
         var ob = await db.FinancialObligations.InContext(Scope).FirstOrDefaultAsync(o => o.Id == obligationId, cancellationToken);
         if (ob is null) return Result.Fail("Obrigação não encontrada.");
@@ -109,6 +237,7 @@ public sealed class FinanceService(IVaultSession vaultSession, TimeProvider time
         if (newClosingDate.HasValue) ob.CycleClosingDate = newClosingDate;
         ob.IsProjectedDate = false;
         ob.IsCycleConfirmed = confirmCycle;
+        ob.UpdatedAtUtc = timeProvider.GetUtcNow();
         await db.SaveChangesAsync(cancellationToken);
         return Result.Ok();
     }
@@ -122,6 +251,7 @@ public sealed class FinanceService(IVaultSession vaultSession, TimeProvider time
     {
         if (paidAmountCents <= 0) return Result.Fail("O valor pago deve ser positivo.");
 
+        await using var mutation = await AcquireFinanceRecordMutationAsync(obligationId, cancellationToken);
         using var db = vaultSession.CreateDbContext();
         using var tx = await db.Database.BeginTransactionAsync(cancellationToken);
 
@@ -133,6 +263,7 @@ public sealed class FinanceService(IVaultSession vaultSession, TimeProvider time
         }
 
         ob.PaidAmountCents += paidAmountCents;
+        ob.UpdatedAtUtc = timeProvider.GetUtcNow();
         db.SettlementEntries.Add(new SettlementEntry
         {
             OwnerAccountId = ob.OwnerAccountId,
@@ -158,6 +289,7 @@ public sealed class FinanceService(IVaultSession vaultSession, TimeProvider time
     {
         if (totalPaymentCents <= 0) return Result.Fail("O valor pago deve ser positivo.");
 
+        await using var mutation = await AcquireFinanceBatchMutationAsync(obligationIds, cancellationToken);
         using var db = vaultSession.CreateDbContext();
         using var tx = await db.Database.BeginTransactionAsync(cancellationToken);
 
@@ -181,6 +313,7 @@ public sealed class FinanceService(IVaultSession vaultSession, TimeProvider time
 
             var apply = Math.Min(open, remainingToApply);
             ob.PaidAmountCents += apply;
+            ob.UpdatedAtUtc = now;
             remainingToApply -= apply;
 
             db.SettlementEntries.Add(new SettlementEntry
@@ -251,18 +384,28 @@ public sealed class FinanceService(IVaultSession vaultSession, TimeProvider time
         var allObligations = await db.FinancialObligations.InContext(Scope).AsNoTracking().Where(o => !o.IsCancelled).ToListAsync(cancellationToken);
         var allIncomes = await db.ExpectedIncomes.InContext(Scope).AsNoTracking().Where(i => !i.IsCancelled).ToListAsync(cancellationToken);
 
-        var latestSnapshot = snapshots.FirstOrDefault(s => s.AsOfDate <= periodEnd);
-        var baseBalance = latestSnapshot?.AmountCents ?? 0;
-        var baseDate = latestSnapshot?.AsOfDate ?? DateOnly.MinValue;
-
-        var realizedIn = settlements
-            .Where(s => s.Kind == SettlementKind.IncomeReceipt && s.SettledDate >= baseDate && s.SettledDate <= periodEnd)
-            .Sum(s => s.AmountCents);
-        var realizedOut = settlements
-            .Where(s => s.Kind == SettlementKind.ObligationPayment && s.SettledDate >= baseDate && s.SettledDate <= periodEnd)
-            .Sum(s => s.AmountCents);
-
-        var availableBalance = baseBalance + realizedIn - realizedOut;
+        // Each owner has an independent balance baseline. A snapshot in one Google
+        // account must never suppress settlements belonging to another account.
+        var balanceOwners = snapshots.Select(s => s.OwnerAccountId)
+            .Concat(settlements.Select(s => s.OwnerAccountId))
+            .Distinct();
+        var availableBalance = balanceOwners.Sum(ownerId =>
+        {
+            var latestSnapshot = snapshots
+                .Where(s => s.OwnerAccountId == ownerId && s.AsOfDate <= periodEnd)
+                .OrderByDescending(s => s.AsOfDate)
+                .FirstOrDefault();
+            var baseDate = latestSnapshot?.AsOfDate ?? DateOnly.MinValue;
+            var ownerSettlements = settlements.Where(s => s.OwnerAccountId == ownerId &&
+                s.SettledDate >= baseDate && s.SettledDate <= periodEnd);
+            var realizedIn = ownerSettlements
+                .Where(s => s.Kind == SettlementKind.IncomeReceipt)
+                .Sum(s => s.AmountCents);
+            var realizedOut = ownerSettlements
+                .Where(s => s.Kind == SettlementKind.ObligationPayment)
+                .Sum(s => s.AmountCents);
+            return (latestSnapshot?.AmountCents ?? 0) + realizedIn - realizedOut;
+        });
 
         var periodObligations = allObligations
             .Where(o => o.DueDate >= periodStart && o.DueDate <= periodEnd)
@@ -394,6 +537,7 @@ public sealed class FinanceService(IVaultSession vaultSession, TimeProvider time
 
     public async Task<Result> DeleteObligationAsync(Guid obligationId, CancellationToken cancellationToken = default)
     {
+        await using var mutation = await AcquireFinanceRecordMutationAsync(obligationId, cancellationToken);
         using var db = vaultSession.CreateDbContext();
         using var tx = await db.Database.BeginTransactionAsync(cancellationToken);
 
@@ -440,6 +584,7 @@ public sealed class FinanceService(IVaultSession vaultSession, TimeProvider time
 
     public async Task<Result> DeletePaymentAccountAsync(Guid accountId, CancellationToken cancellationToken = default)
     {
+        await using var mutation = await AcquirePaymentAccountMutationAsync(accountId, cancellationToken);
         using var db = vaultSession.CreateDbContext();
         var acc = await db.PaymentAccounts.InContext(Scope).FirstOrDefaultAsync(a => a.Id == accountId, cancellationToken);
         if (acc is null)

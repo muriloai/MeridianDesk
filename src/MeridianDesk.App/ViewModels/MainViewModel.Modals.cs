@@ -1,5 +1,9 @@
 using System.Collections.ObjectModel;
+using System.Collections.Specialized;
+using System.ComponentModel;
 using System.Globalization;
+using System.Reflection;
+using System.Text.Json;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using MeridianDesk.Core.Common;
@@ -9,22 +13,259 @@ using MeridianDesk.Core.Notes;
 using MeridianDesk.Core.People;
 using MeridianDesk.Core.Schedule;
 using MeridianDesk.Core.Subscriptions;
+using MeridianDesk.Core.Sync;
+using MeridianDesk.Infrastructure.Google;
 using Microsoft.EntityFrameworkCore;
 
 namespace MeridianDesk.App.ViewModels;
 
 public partial class MainViewModel
 {
+    private void RefreshModalSourceChoices(Guid? ownerId, Guid? selectedCalendarId = null, Guid? selectedTaskListId = null)
+    {
+        ModalCalendarSources.Clear();
+        foreach (var source in CalendarSources.Where(source => source.ConnectedAccountId == ownerId && !source.IsReadOnly))
+            ModalCalendarSources.Add(source);
+        ModalTaskListSources.Clear();
+        foreach (var source in TaskListSources.Where(source => source.ConnectedAccountId == ownerId))
+            ModalTaskListSources.Add(source);
+        ModalCalendarSource = ModalCalendarSources.FirstOrDefault(source => source.Id == selectedCalendarId)
+            ?? ModalCalendarSources.FirstOrDefault(source => source.IsDefault || source.IsPrimary);
+        ModalTaskListSource = ModalTaskListSources.FirstOrDefault(source => source.Id == selectedTaskListId)
+            ?? ModalTaskListSources.FirstOrDefault(source => source.IsDefault);
+    }
+
     [ObservableProperty] private ActiveModalKind _activeModal = ActiveModalKind.None;
     [ObservableProperty] private bool _isModalOpen;
     [ObservableProperty] private bool _isPersonSaveConfirmOpen;
     [ObservableProperty] private string _personSaveConfirmMessage = string.Empty;
     [ObservableProperty] private string _modalTitle = string.Empty;
     [ObservableProperty] private string _modalErrorMessage = string.Empty;
-    [ObservableProperty] private bool _showModalOwnerSelector;
-    [ObservableProperty] private bool _showModalOwnerBadge;
-    [ObservableProperty] private string _modalOwnerLabel = string.Empty;
     [ObservableProperty] private string _modalPrimaryActionText = "Salvar";
+    private TransferRecordKind? _transferRecordKind;
+    private Guid? _transferRecordId;
+    private Guid? _activeTransferOperationId;
+    [ObservableProperty] private string _transferRecordLabel = string.Empty;
+    [ObservableProperty] private string _transferContainerLabel = "Destino";
+    [ObservableProperty] private OwnerChoice? _selectedTransferDestination;
+    [ObservableProperty] private OwnerContainerChoice? _selectedTransferContainer;
+    [ObservableProperty] private string _selectedTransferMode = "Online";
+    [ObservableProperty] private string _transferStatusText = string.Empty;
+    [ObservableProperty] private bool _transferNeedsDuplicateConfirmation;
+    [ObservableProperty] private bool _transferProceedDespiteDuplicates;
+    public ObservableCollection<OwnerChoice> TransferDestinationChoices { get; } = [];
+    public ObservableCollection<OwnerContainerChoice> TransferDestinationContainers { get; } = [];
+    public IReadOnlyList<TransferModeOption> TransferModeOptions { get; } =
+    [
+        new("Online", "Transferir agora (online)"),
+        new("Pendente", "Registrar e sincronizar depois")
+    ];
+
+    partial void OnSelectedTransferDestinationChanged(OwnerChoice? value)
+    {
+        if (ActiveModal == ActiveModalKind.TransferOwner) _ = LoadTransferDestinationContainersAsync(value);
+    }
+
+    partial void OnTransferNeedsDuplicateConfirmationChanged(bool value) => OnPropertyChanged(nameof(CanSaveModal));
+    partial void OnTransferProceedDespiteDuplicatesChanged(bool value) => OnPropertyChanged(nameof(CanSaveModal));
+
+    [RelayCommand]
+    public async Task RequestTransferRecordAsync(object? item)
+    {
+        if (_recordTransferService is null || item is not IOwnedRecord owned) return;
+        switch (item)
+        {
+            case Person person: _transferRecordKind = TransferRecordKind.Contact; _transferRecordId = person.Id; TransferRecordLabel = person.FullName; break;
+            case ScheduleEvent ev: _transferRecordKind = TransferRecordKind.Event; _transferRecordId = ev.Id; TransferRecordLabel = ev.Title; break;
+            case TodoTask task: _transferRecordKind = TransferRecordKind.Task; _transferRecordId = task.Id; TransferRecordLabel = task.Title; break;
+            case FinancialObligation obligation: _transferRecordKind = TransferRecordKind.Finance; _transferRecordId = obligation.Id; TransferRecordLabel = obligation.Description; break;
+            case SubscriptionItem subscription: _transferRecordKind = TransferRecordKind.Subscription; _transferRecordId = subscription.Id; TransferRecordLabel = subscription.ServiceName; break;
+            case NoteItem note: _transferRecordKind = TransferRecordKind.Note; _transferRecordId = note.Id; TransferRecordLabel = note.Title; break;
+            default: return;
+        }
+        if (_transferRecordKind is null || _transferRecordId is null) return;
+        TransferDestinationChoices.Clear();
+        foreach (var choice in AvailableOwnerChoices.Where(choice => choice.AccountId != owned.OwnerAccountId))
+            TransferDestinationChoices.Add(choice);
+        SelectedTransferDestination = TransferDestinationChoices.FirstOrDefault(choice => choice.AccountId == Settings.DefaultOwnerAccountId)
+            ?? TransferDestinationChoices.FirstOrDefault();
+        SelectedTransferMode = "Online";
+        TransferStatusText = string.Empty;
+        TransferNeedsDuplicateConfirmation = false;
+        TransferProceedDespiteDuplicates = false;
+        _activeTransferOperationId = null;
+        ModalOwnerLabel = OwnerLabelFor(owned.OwnerAccountId);
+        TransferContainerLabel = _transferRecordKind.Value switch
+        {
+            TransferRecordKind.Event => "Agenda do destino",
+            TransferRecordKind.Task => "Lista de tarefas do destino",
+            TransferRecordKind.Note => "Agrupamento do destino",
+            TransferRecordKind.Finance => "Conta de pagamento de destino",
+            _ => "Destino"
+        };
+        OpenModal(ActiveModalKind.TransferOwner, "Alterar dono do registro", "Transferir dono");
+        await LoadTransferDestinationContainersAsync(SelectedTransferDestination);
+    }
+
+    private async Task LoadTransferDestinationContainersAsync(OwnerChoice? destination)
+    {
+        TransferDestinationContainers.Clear();
+        SelectedTransferContainer = null;
+        if (destination is null || _transferRecordKind is null) return;
+        var accountId = destination.AccountId;
+        using var db = _vaultSession.CreateDbContext();
+        switch (_transferRecordKind.Value)
+        {
+            case TransferRecordKind.Event:
+                foreach (var source in await db.CalendarSources.AsNoTracking().Where(x => x.ConnectedAccountId == accountId && !x.IsReadOnly).OrderBy(x => x.Name).ToListAsync())
+                    TransferDestinationContainers.Add(new OwnerContainerChoice(source.Id, source.Name));
+                break;
+            case TransferRecordKind.Task:
+                foreach (var source in await db.TaskListSources.AsNoTracking().Where(x => x.ConnectedAccountId == accountId).OrderBy(x => x.Name).ToListAsync())
+                    TransferDestinationContainers.Add(new OwnerContainerChoice(source.Id, source.Name));
+                break;
+            case TransferRecordKind.Note:
+                foreach (var group in await db.NoteGroups.AsNoTracking().Where(x => x.OwnerAccountId == accountId).OrderBy(x => x.SortOrder).ThenBy(x => x.Name).ToListAsync())
+                    TransferDestinationContainers.Add(new OwnerContainerChoice(group.Id, group.Name));
+                break;
+            case TransferRecordKind.Finance:
+                foreach (var paymentAccount in await db.PaymentAccounts.AsNoTracking().Where(x => x.OwnerAccountId == accountId).OrderBy(x => x.Name).ToListAsync())
+                    TransferDestinationContainers.Add(new OwnerContainerChoice(paymentAccount.Id, paymentAccount.Name));
+                break;
+        }
+        SelectedTransferContainer = TransferDestinationContainers.FirstOrDefault();
+    }
+
+    private async Task SaveTransferOwnerModalAsync()
+    {
+        if (_recordTransferService is null || _transferRecordKind is null || _transferRecordId is null || SelectedTransferDestination is null)
+        {
+            ModalErrorMessage = "Selecione um destino disponível.";
+            return;
+        }
+        var destinationAccountId = SelectedTransferDestination.AccountId;
+        var destinationContainerId = SelectedTransferContainer?.Id;
+        if ((_transferRecordKind is TransferRecordKind.Event or TransferRecordKind.Task or TransferRecordKind.Note or TransferRecordKind.Finance) && !destinationContainerId.HasValue)
+        {
+            ModalErrorMessage = "Escolha o destino de agenda, tarefa, notas ou financeiro pertencente ao novo dono.";
+            return;
+        }
+
+        ModalErrorMessage = string.Empty;
+        try
+        {
+            TransferActionResult result;
+            if (SelectedTransferMode == "Pendente")
+            {
+                result = await _recordTransferService.StartDeferredAsync(_transferRecordKind.Value, _transferRecordId.Value, destinationAccountId, destinationContainerId);
+            }
+            else if (_activeTransferOperationId is Guid operationId)
+            {
+                result = await _recordTransferService.CompleteOnlineAsync(operationId, TransferProceedDespiteDuplicates);
+            }
+            else
+            {
+                result = await _recordTransferService.StartOnlineAsync(_transferRecordKind.Value, _transferRecordId.Value, destinationAccountId, destinationContainerId, TransferProceedDespiteDuplicates);
+            }
+
+            if (result.OperationId.HasValue) _activeTransferOperationId = result.OperationId;
+            if (result.NeedsUserChoice)
+            {
+                TransferNeedsDuplicateConfirmation = true;
+                TransferStatusText = result.Message + (result.MatchingHints is { Count: > 0 } ? "\n" + string.Join("\n", result.MatchingHints) : string.Empty);
+                ModalErrorMessage = "Foram encontrados possíveis registros correspondentes. Revise os detalhes antes de prosseguir.";
+                TransferProceedDespiteDuplicates = false;
+                return;
+            }
+            if (!result.Succeeded)
+            {
+                TransferStatusText = result.Message;
+                ModalErrorMessage = result.Message;
+                return;
+            }
+
+            StatusMessage = result.Message;
+            CloseModal();
+            await RefreshCurrentSectionAsync();
+            await LoadSyncAuditAsync();
+        }
+        catch (Exception ex)
+        {
+            ModalErrorMessage = "Não foi possível concluir a transferência. O registro e o estado da operação foram preservados para auditoria. " + ex.Message;
+        }
+    }
+
+    private void OnModalDraftPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (ReferenceEquals(sender, this) && e.PropertyName?.StartsWith("Selected", StringComparison.Ordinal) == true)
+            OnPropertyChanged(nameof(CanTransferSelectedRecord));
+        if (!ReferenceEquals(sender, this) || e.PropertyName is null || e.PropertyName.StartsWith("Modal", StringComparison.Ordinal) ||
+            e.PropertyName == nameof(SelectedCreationOwnerChoice) || e.PropertyName.StartsWith("SelectedTransfer", StringComparison.Ordinal))
+            UpdateModalDirtyState();
+    }
+
+    [RelayCommand]
+    public async Task TransferSelectedRecordAsync()
+    {
+        object? selected = SelectedPerson ?? (object?)SelectedEvent ?? (object?)SelectedTask ?? (object?)SelectedSubscription ?? (object?)SelectedNote;
+        if (selected is not null) await RequestTransferRecordAsync(selected);
+    }
+
+    private void ObserveModalDraftItems()
+    {
+        foreach (var property in GetType().GetProperties(BindingFlags.Instance | BindingFlags.Public).Where(p => p.Name.StartsWith("Modal", StringComparison.Ordinal)))
+        {
+            if (property.GetValue(this) is not INotifyCollectionChanged collection || !_observedModalDraftObjects.Add(collection)) continue;
+            collection.CollectionChanged += OnModalDraftCollectionChanged;
+        }
+        foreach (var property in GetType().GetProperties(BindingFlags.Instance | BindingFlags.Public).Where(p => p.Name.StartsWith("Modal", StringComparison.Ordinal)))
+        {
+            if (property.GetValue(this) is not System.Collections.IEnumerable items || property.GetValue(this) is string) continue;
+            foreach (var item in items)
+                if (item is INotifyPropertyChanged observable && _observedModalDraftObjects.Add(observable))
+                    observable.PropertyChanged += OnModalDraftPropertyChanged;
+        }
+    }
+
+    private void OnModalDraftCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        ObserveModalDraftItems();
+        UpdateModalDirtyState();
+    }
+
+    private string CaptureModalDraft()
+    {
+        var values = new SortedDictionary<string, object?>();
+        foreach (var property in GetType().GetProperties(BindingFlags.Instance | BindingFlags.Public)
+                     .Where(p => p.Name.StartsWith("Modal", StringComparison.Ordinal) &&
+                         p.Name is not ("ModalErrorMessage" or "ModalTitle" or "ModalPrimaryActionText" or "ModalOwnerLabel") &&
+                         !p.Name.EndsWith("PreviewText", StringComparison.Ordinal)))
+        {
+            var value = property.GetValue(this);
+            if (value is System.Collections.IEnumerable items && value is not string)
+            {
+                values[property.Name] = items.Cast<object?>().Select(item => item is null ? null : item is INotifyPropertyChanged
+                    ? JsonSerializer.Serialize(item, item.GetType())
+                    : item.GetType().GetProperty("Id")?.GetValue(item)?.ToString() ?? item.ToString()).ToArray();
+            }
+            else if (value is null || value.GetType().IsValueType || value is string)
+                values[property.Name] = value;
+            else
+                values[property.Name] = value.GetType().GetProperty("Id")?.GetValue(value)?.ToString() ?? value.ToString();
+        }
+        values[nameof(SelectedCreationOwnerChoice)] = SelectedCreationOwnerChoice?.AccountId?.ToString("D") ?? "Local";
+        values[nameof(SelectedTransferDestination)] = SelectedTransferDestination?.AccountId?.ToString("D") ?? "";
+        values[nameof(SelectedTransferContainer)] = SelectedTransferContainer?.Id.ToString("D") ?? "";
+        values[nameof(SelectedTransferMode)] = SelectedTransferMode;
+        return JsonSerializer.Serialize(values);
+    }
+
+    private void UpdateModalDirtyState()
+    {
+        if (!IsModalOpen || ActiveModal is ActiveModalKind.ConfirmAction or ActiveModalKind.ConfirmRemoveAlert) return;
+        ModalHasChanges = _modalDraftBaseline.Length > 0 && CaptureModalDraft() != _modalDraftBaseline;
+        OnPropertyChanged(nameof(CanSaveModal));
+    }
 
     // --- Modal: Confirmação de remoção de alerta ---
     private Guid? _modalRemoveAlertId;
@@ -42,6 +283,7 @@ public partial class MainViewModel
 
     // --- Modal: Pessoa ---
     private Guid? _modalPersonEditId;
+    private DateTimeOffset? _modalPersonOriginalUpdatedAtUtc;
     [ObservableProperty] private bool _isModalPersonEdit;
     [ObservableProperty] private string _modalPersonFullName = string.Empty;
     [ObservableProperty] private string _modalPersonNickname = string.Empty;
@@ -62,6 +304,7 @@ public partial class MainViewModel
 
     // --- Modal: Tarefa (estilo Google Tasks: lista, estrela, prazo opcional, hora, recorrência e subtarefas) ---
     private Guid? _modalTaskEditId;
+    private DateTimeOffset? _modalTaskOriginalUpdatedAtUtc;
     [ObservableProperty] private string _modalTaskTitle = string.Empty;
     [ObservableProperty] private string _modalTaskListName = "Minhas tarefas";
     [ObservableProperty] private string _modalTaskDueDate = string.Empty;
@@ -84,6 +327,7 @@ public partial class MainViewModel
 
     // --- Modal: Evento ---
     private Guid? _modalEventEditId;
+    private DateTimeOffset? _modalEventOriginalUpdatedAtUtc;
     [ObservableProperty] private string _modalEventTitle = string.Empty;
     [ObservableProperty] private string _modalEventDate = string.Empty;
     [ObservableProperty] private string _modalEventStartTime = "09:00";
@@ -115,12 +359,14 @@ public partial class MainViewModel
 
     // --- Modal: Assinatura (com inteligência Pago por mim -> Quem paga + modalidade de cobrança) ---
     private Guid? _modalSubEditId;
+    private DateTimeOffset? _modalSubOriginalUpdatedAtUtc;
     [ObservableProperty] private string _modalSubService = string.Empty;
     [ObservableProperty] private string _modalSubAmount = string.Empty;
     [ObservableProperty] private bool _modalSubIsPaidBySelf = true;
     [ObservableProperty] private string _modalSubPaidBy = "Eu";
     [ObservableProperty] private bool _isModalSubPaidByEditable;
     [ObservableProperty] private string _modalSubNextRenewal = string.Empty;
+    [ObservableProperty] private string _modalSubReminderOffsetsDays = "30, 7, 0";
     [ObservableProperty] private SubscriptionBillingOption? _modalSubBillingOption;
     [ObservableProperty] private bool _isModalSubCustomBilling;
     [ObservableProperty] private string _modalSubCustomInterval = "1";
@@ -269,26 +515,53 @@ public partial class MainViewModel
             ActiveModalKind.SubscriptionForm => _modalSubEditId.HasValue,
             _ => false
         };
-        ShowModalOwnerSelector = !editing && IsAllOwnerContext;
-        ShowModalOwnerBadge = editing && IsAllOwnerContext;
+        var hasCreationOwner = kind is ActiveModalKind.PersonForm or ActiveModalKind.TaskForm or ActiveModalKind.EventForm or
+            ActiveModalKind.PurchaseForm or ActiveModalKind.AccountForm or ActiveModalKind.BalanceIncomeForm or
+            ActiveModalKind.SubscriptionForm or ActiveModalKind.NoteGroupForm or ActiveModalKind.NoteForm;
+        ShowModalOwnerSelector = !editing && hasCreationOwner && IsAllOwnerContext;
+        ShowModalOwnerBadge = editing;
         if (!editing) ResetCreationOwnerToDefault();
         IsModalOpen = true;
+        ObserveModalDraftItems();
+        _modalDraftBaseline = CaptureModalDraft();
+        ModalHasChanges = false;
+        OnPropertyChanged(nameof(IsModalEditing));
+        OnPropertyChanged(nameof(CanSaveModal));
     }
 
     [RelayCommand]
     public void CloseModal()
     {
+        _discardModalOnConfirm = false;
         IsPersonSaveConfirmOpen = false;
         IsModalOpen = false;
         ActiveModal = ActiveModalKind.None;
         ModalErrorMessage = string.Empty;
         ModalPrimaryActionText = "Salvar";
+        _modalDraftBaseline = string.Empty;
+        ModalHasChanges = false;
+    }
+
+    [RelayCommand]
+    public void RequestModalClose()
+    {
+        if (!ModalHasChanges)
+        {
+            CloseModal();
+            return;
+        }
+        _discardModalOnConfirm = true;
+        SaveConfirmTitle = "Descartar alterações?";
+        SaveConfirmPrimaryText = "Descartar";
+        PersonSaveConfirmMessage = "Existem alterações neste formulário que ainda não foram salvas. Deseja descartá-las?";
+        IsPersonSaveConfirmOpen = true;
     }
 
     [RelayCommand]
     public async Task RequestModalPrimaryActionAsync()
     {
         ModalErrorMessage = string.Empty;
+        if (IsModalEditing && !ModalHasChanges) return;
         if (ActiveModal == ActiveModalKind.PersonForm)
         {
             if (!TryValidatePersonModal(out _, out _, out _))
@@ -307,6 +580,11 @@ public partial class MainViewModel
     public async Task ConfirmPersonSaveAsync()
     {
         IsPersonSaveConfirmOpen = false;
+        if (_discardModalOnConfirm)
+        {
+            CloseModal();
+            return;
+        }
         await SaveActiveModalAsync();
     }
 
@@ -314,6 +592,9 @@ public partial class MainViewModel
     public void CancelPersonSave()
     {
         IsPersonSaveConfirmOpen = false;
+        _discardModalOnConfirm = false;
+        SaveConfirmTitle = "Confirmar gravação";
+        SaveConfirmPrimaryText = "Sim";
     }
 
     private bool TryValidatePersonModal(out int? bdayDay, out int? bdayMonth, out int? bdayYear)
@@ -407,6 +688,7 @@ public partial class MainViewModel
     public void OpenNewPersonModal()
     {
         _modalPersonEditId = null;
+        _modalPersonOriginalUpdatedAtUtc = null;
         IsModalPersonEdit = false;
         ModalPersonFullName = string.Empty;
         ModalPersonNickname = string.Empty;
@@ -430,6 +712,7 @@ public partial class MainViewModel
     {
         if (person is null) return;
         _modalPersonEditId = person.Id;
+        _modalPersonOriginalUpdatedAtUtc = person.UpdatedAtUtc;
         ModalOwnerLabel = OwnerLabelFor(person.OwnerAccountId);
         IsModalPersonEdit = true;
         ModalPersonFullName = person.FullName;
@@ -565,6 +848,8 @@ public partial class MainViewModel
     public void OpenNewTaskModal()
     {
         _modalTaskEditId = null;
+        _modalTaskOriginalUpdatedAtUtc = null;
+        RefreshModalSourceChoices(IsAllOwnerContext ? SelectedCreationOwnerChoice?.AccountId : ActiveOwnerContext.AccountId);
         ModalTaskTitle = string.Empty;
         ModalTaskListName = string.Equals(SelectedTaskListFilter, "Todas", StringComparison.OrdinalIgnoreCase)
             ? "Minhas tarefas"
@@ -585,6 +870,8 @@ public partial class MainViewModel
     {
         if (task is null) return;
         _modalTaskEditId = task.Id;
+        _modalTaskOriginalUpdatedAtUtc = task.UpdatedAtUtc;
+        RefreshModalSourceChoices(task.OwnerAccountId, selectedTaskListId: task.TaskListSourceId);
         ModalOwnerLabel = OwnerLabelFor(task.OwnerAccountId);
         ModalTaskTitle = task.Title;
         ModalTaskListName = string.IsNullOrWhiteSpace(task.ListName) ? "Minhas tarefas" : task.ListName;
@@ -641,6 +928,8 @@ public partial class MainViewModel
     public void OpenNewEventModal(DateOnly? initialDate = null)
     {
         _modalEventEditId = null;
+        _modalEventOriginalUpdatedAtUtc = null;
+        RefreshModalSourceChoices(IsAllOwnerContext ? SelectedCreationOwnerChoice?.AccountId : ActiveOwnerContext.AccountId);
         var targetDate = initialDate ?? (SelectedCalendarDate == default
             ? DateOnly.FromDateTime(_timeProvider.GetLocalNow().DateTime)
             : SelectedCalendarDate);
@@ -658,6 +947,8 @@ public partial class MainViewModel
     {
         if (ev is null) return;
         _modalEventEditId = ev.Id;
+        _modalEventOriginalUpdatedAtUtc = ev.UpdatedAtUtc;
+        RefreshModalSourceChoices(ev.OwnerAccountId, selectedCalendarId: ev.CalendarSourceId);
         ModalOwnerLabel = OwnerLabelFor(ev.OwnerAccountId);
         ModalEventTitle = ev.Title;
         if (ev.IsAllDay && ev.AllDayStartDate.HasValue)
@@ -731,6 +1022,7 @@ public partial class MainViewModel
     public void OpenNewSubscriptionModal()
     {
         _modalSubEditId = null;
+        _modalSubOriginalUpdatedAtUtc = null;
         ModalSubService = string.Empty;
         ModalSubAmount = string.Empty;
         ModalSubIsPaidBySelf = true;
@@ -740,6 +1032,7 @@ public partial class MainViewModel
         ModalSubCustomInterval = "1";
         ModalSubCustomUnit = RecurrenceUnit.Months;
         ModalSubNextRenewal = DateOnly.FromDateTime(_timeProvider.GetLocalNow().DateTime.AddMonths(1)).ToString("dd/MM/yyyy", CultureInfo.InvariantCulture);
+        ModalSubReminderOffsetsDays = "30, 7, 0";
         OpenModal(ActiveModalKind.SubscriptionForm, "Nova assinatura");
     }
 
@@ -748,6 +1041,7 @@ public partial class MainViewModel
     {
         if (sub is null) return;
         _modalSubEditId = sub.Id;
+        _modalSubOriginalUpdatedAtUtc = sub.UpdatedAtUtc;
         ModalOwnerLabel = OwnerLabelFor(sub.OwnerAccountId);
         ModalSubService = sub.ServiceName;
         ModalSubAmount = (sub.InformativeAmountCents / 100m).ToString("N2", DomainPrimitives.PtBrCulture);
@@ -763,6 +1057,11 @@ public partial class MainViewModel
         ModalSubCustomUnit = sub.PeriodUnit;
 
         ModalSubNextRenewal = sub.NextRenewalDate.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture);
+        try
+        {
+            ModalSubReminderOffsetsDays = string.Join(", ", JsonSerializer.Deserialize<int[]>(sub.ReminderOffsetsDaysJson) ?? [30, 7, 0]);
+        }
+        catch (JsonException) { ModalSubReminderOffsetsDays = "30, 7, 0"; }
         OpenModal(ActiveModalKind.SubscriptionForm, "Editar assinatura");
     }
 
@@ -822,6 +1121,9 @@ public partial class MainViewModel
             case ActiveModalKind.NoteForm:
                 await SaveNoteModalAsync();
                 break;
+            case ActiveModalKind.TransferOwner:
+                await SaveTransferOwnerModalAsync();
+                break;
             case ActiveModalKind.ConfirmRemoveAlert:
                 await ConfirmRemoveAlertModalAsync();
                 break;
@@ -868,6 +1170,7 @@ public partial class MainViewModel
 
     private async Task SavePersonModalAsync()
     {
+        await using var recordMutation = await AcquireRecordMutationAsync(TransferRecordKind.Contact, _modalPersonEditId ?? Guid.Empty);
         if (!TryValidatePersonModal(out var bdayDay, out var bdayMonth, out var bdayYear))
         {
             return;
@@ -885,9 +1188,17 @@ public partial class MainViewModel
                 .Include(p => p.Addresses)
                 .Include(p => p.SocialProfiles)
                 .Include(p => p.Provenances)
-                .FirstOrDefaultAsync(p => p.Id == _modalPersonEditId!.Value)
-                ?? new Person { CreatedAtUtc = now };
-            if (person.Id == Guid.Empty) db.People.Add(person);
+                .FirstOrDefaultAsync(p => p.Id == _modalPersonEditId!.Value)!;
+            if (person is null)
+            {
+                ModalErrorMessage = "Este contato não está mais disponível. Feche o formulário, atualize a lista e tente novamente.";
+                return;
+            }
+            if (_modalPersonOriginalUpdatedAtUtc != person.UpdatedAtUtc)
+            {
+                ModalErrorMessage = "Este contato foi alterado depois que o formulário foi aberto. Suas alterações foram preservadas no formulário; feche-o, atualize o contato e reaplique o que deseja manter.";
+                return;
+            }
         }
         else
         {
@@ -996,6 +1307,7 @@ public partial class MainViewModel
 
     private async Task SaveTaskModalAsync()
     {
+        await using var recordMutation = await AcquireRecordMutationAsync(TransferRecordKind.Task, _modalTaskEditId ?? Guid.Empty);
         if (string.IsNullOrWhiteSpace(ModalTaskTitle))
         {
             ModalErrorMessage = "Informe o título da tarefa.";
@@ -1032,22 +1344,39 @@ public partial class MainViewModel
 
         var now = _timeProvider.GetUtcNow();
         using var db = _vaultSession.CreateDbContext();
+        var taskOwnerId = _modalTaskEditId.HasValue
+            ? await InActiveContext(db.TodoTasks).Where(existing => existing.Id == _modalTaskEditId.Value).Select(existing => existing.OwnerAccountId).FirstOrDefaultAsync()
+            : await ResolveNewRecordOwnerAsync();
+        if (ModalTaskListSource is null || ModalTaskListSource.ConnectedAccountId != taskOwnerId)
+        {
+            ModalErrorMessage = "Selecione uma lista de tarefas pertencente ao dono escolhido.";
+            return;
+        }
         TodoTask task;
         if (_modalTaskEditId.HasValue)
         {
             task = await InActiveContext(db.TodoTasks).FirstOrDefaultAsync(t => t.Id == _modalTaskEditId.Value)
-                ?? new TodoTask();
-            if (task.Id == Guid.Empty) db.TodoTasks.Add(task);
+                ?? null!;
+            if (task is null)
+            {
+                ModalErrorMessage = "Esta tarefa não está mais disponível. Feche o formulário, atualize a lista e tente novamente.";
+                return;
+            }
+            if (_modalTaskOriginalUpdatedAtUtc != task.UpdatedAtUtc)
+            {
+                ModalErrorMessage = "Esta tarefa foi alterada depois que o formulário foi aberto. Suas alterações foram preservadas no formulário; feche-o, atualize a tarefa e reaplique o que deseja manter.";
+                return;
+            }
         }
         else
         {
-            var ownerId = await ResolveNewRecordOwnerAsync();
-            task = new TodoTask { OwnerAccountId = ownerId, SyncState = ownerId is null ? SyncState.Synced : SyncState.Pending };
+            task = new TodoTask { OwnerAccountId = taskOwnerId, SyncState = taskOwnerId is null ? SyncState.Synced : SyncState.Pending };
             db.TodoTasks.Add(task);
         }
 
         task.Title = ModalTaskTitle.Trim();
-        task.ListName = string.IsNullOrWhiteSpace(ModalTaskListName) ? "Minhas tarefas" : ModalTaskListName.Trim();
+        task.TaskListSourceId = ModalTaskListSource.Id;
+        task.ListName = ModalTaskListSource.Name;
         task.DueDate = dueDate;
         task.LocalReminderTime = reminderTime;
         task.IsStarred = ModalTaskIsStarred;
@@ -1075,6 +1404,7 @@ public partial class MainViewModel
 
     private async Task SaveEventModalAsync()
     {
+        await using var recordMutation = await AcquireRecordMutationAsync(TransferRecordKind.Event, _modalEventEditId ?? Guid.Empty);
         if (string.IsNullOrWhiteSpace(ModalEventTitle))
         {
             ModalErrorMessage = "Informe o título do evento.";
@@ -1100,20 +1430,38 @@ public partial class MainViewModel
         var endUtc = ModalEventIsAllDay ? startUtc.AddDays(1) : startUtc.AddHours(1);
 
         using var db = _vaultSession.CreateDbContext();
+        var eventOwnerId = _modalEventEditId.HasValue
+            ? await InActiveContext(db.ScheduleEvents).Where(existing => existing.Id == _modalEventEditId.Value).Select(existing => existing.OwnerAccountId).FirstOrDefaultAsync()
+            : await ResolveNewRecordOwnerAsync();
+        if (ModalCalendarSource is null || ModalCalendarSource.ConnectedAccountId != eventOwnerId)
+        {
+            ModalErrorMessage = "Selecione uma agenda pertencente ao dono escolhido.";
+            return;
+        }
         ScheduleEvent ev;
         if (_modalEventEditId.HasValue)
         {
-            ev = await InActiveContext(db.ScheduleEvents).FirstOrDefaultAsync(e => e.Id == _modalEventEditId.Value) ?? new ScheduleEvent();
-            if (ev.Id == Guid.Empty) db.ScheduleEvents.Add(ev);
+            ev = await InActiveContext(db.ScheduleEvents).FirstOrDefaultAsync(e => e.Id == _modalEventEditId.Value)
+                ?? null!;
+            if (ev is null)
+            {
+                ModalErrorMessage = "Este evento não está mais disponível. Feche o formulário, atualize a agenda e tente novamente.";
+                return;
+            }
+            if (_modalEventOriginalUpdatedAtUtc != ev.UpdatedAtUtc)
+            {
+                ModalErrorMessage = "Este evento foi alterado depois que o formulário foi aberto. Suas alterações foram preservadas no formulário; feche-o, atualize o evento e reaplique o que deseja manter.";
+                return;
+            }
         }
         else
         {
-            var ownerId = await ResolveNewRecordOwnerAsync();
-            ev = new ScheduleEvent { OwnerAccountId = ownerId, SyncState = ownerId is null ? SyncState.Synced : SyncState.Pending };
+            ev = new ScheduleEvent { OwnerAccountId = eventOwnerId, SyncState = eventOwnerId is null ? SyncState.Synced : SyncState.Pending };
             db.ScheduleEvents.Add(ev);
         }
 
         ev.Title = ModalEventTitle.Trim();
+        ev.CalendarSourceId = ModalCalendarSource.Id;
         ev.StartAtUtc = startUtc;
         ev.EndAtUtc = endUtc;
         ev.TimeZoneId = tz.Id;
@@ -1260,6 +1608,15 @@ public partial class MainViewModel
         var nextDate = TryParsePtBrDate(ModalSubNextRenewal, out var parsed)
             ? parsed
             : DateOnly.FromDateTime(_timeProvider.GetLocalNow().DateTime.AddMonths(1));
+        var reminderOffsets = ModalSubReminderOffsetsDays.Split([',', ';', ' '], StringSplitOptions.RemoveEmptyEntries)
+            .Select(value => int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var days) ? days : -1)
+            .ToArray();
+        if (reminderOffsets.Length is 0 or > 10 || reminderOffsets.Any(days => days is < 0 or > 365))
+        {
+            ModalErrorMessage = "Informe de 1 a 10 antecedências entre 0 e 365 dias, separadas por vírgula. Exemplo: 30, 7, 0.";
+            return;
+        }
+        var reminderOffsetsJson = JsonSerializer.Serialize(reminderOffsets.Distinct().OrderByDescending(days => days));
 
         if (_modalSubEditId.HasValue)
         {
@@ -1274,6 +1631,8 @@ public partial class MainViewModel
                 sub.PeriodUnit = periodUnit;
                 sub.PeriodInterval = periodInterval;
                 sub.NextRenewalDate = nextDate;
+                sub.ReminderOffsetsDaysJson = reminderOffsetsJson;
+                sub.LeadDays = reminderOffsets.Max();
                 sub.UpdatedAtUtc = _timeProvider.GetUtcNow();
                 await db.SaveChangesAsync();
                 await LoadSubscriptionsAsync();
@@ -1284,7 +1643,8 @@ public partial class MainViewModel
         {
             await _subscriptionService.CreateSubscriptionAsync(
                 ModalSubService, payer, ModalSubIsPaidBySelf, cents, nextDate, periodUnit, periodInterval,
-                ownerSelection: IsAllOwnerContext ? SelectedCreationOwnerChoice?.Selection : null);
+                ownerSelection: IsAllOwnerContext ? SelectedCreationOwnerChoice?.Selection : null,
+                reminderOffsetsDaysJson: reminderOffsetsJson);
             await LoadSubscriptionsAsync();
         }
 

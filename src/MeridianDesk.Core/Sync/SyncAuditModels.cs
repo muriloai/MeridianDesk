@@ -389,10 +389,15 @@ public sealed record SyncAuditEntry(
     DateTimeOffset? LastSyncedAtUtc,
     IReadOnlyList<SyncFieldDiff> FieldDiffs,
     bool CanRevertToGoogleBase,
-    bool CanKeepLocalOnly)
+    bool CanKeepLocalOnly,
+    Guid? DeletionOperationId = null,
+    bool CanCancelDeletion = false)
 {
     public bool IsConflict => State == SyncAuditItemState.Conflict;
+    public bool IsStandardConflict => IsConflict && !IsRecordDeletion;
     public bool IsReadyToPush => State is SyncAuditItemState.PendingCreate or SyncAuditItemState.PendingUpdate or SyncAuditItemState.PendingDelete;
+    public bool IsRecordDeletion => DeletionOperationId.HasValue;
+    public bool IsOrdinaryReadyToPush => IsReadyToPush && !IsRecordDeletion;
     public bool HasFieldDiffs => FieldDiffs.Count > 0;
 }
 

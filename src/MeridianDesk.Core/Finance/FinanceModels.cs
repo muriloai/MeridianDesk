@@ -85,6 +85,7 @@ public sealed class FinancialObligation : IOwnedRecord
     public long AmountCents { get; set; }
     public long PaidAmountCents { get; set; }
     public bool IsCancelled { get; set; }
+    public DateTimeOffset UpdatedAtUtc { get; set; }
 
     public long RemainingCents => IsCancelled ? 0 : Math.Max(0, AmountCents - PaidAmountCents);
     public bool IsSettled => IsCancelled || RemainingCents == 0;

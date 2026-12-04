@@ -1,3 +1,4 @@
+using System.Globalization;
 using MeridianDesk.Core.Alerts;
 using MeridianDesk.Core.Common;
 using MeridianDesk.Core.Contexts;
@@ -156,18 +157,37 @@ public sealed class AlertEngineService(
         }
 
         // 5. Subscriptions
-        var subs = await db.Subscriptions.InContext(Scope).AsNoTracking().Where(s => s.IsActive).ToListAsync(cancellationToken);
+        var subs = await db.Subscriptions.InContext(Scope).AsNoTracking().ToListAsync(cancellationToken);
         foreach (var sub in subs)
         {
-            var lead = Math.Max(settings.SubscriptionLeadDays, sub.LeadDays);
-            if (sub.NextRenewalDate <= today.AddDays(lead))
+            var prefix = $"subscription:{sub.Id:N}:{sub.NextRenewalDate:yyyyMMdd}:";
+            var existingKeys = existingAlerts.Keys.Where(key => key.StartsWith(prefix, StringComparison.Ordinal)).ToArray();
+            if (!sub.IsActive)
             {
-                var key = $"subscription:{sub.Id:N}:{sub.NextRenewalDate:yyyyMMdd}";
-                UpsertAlert(db, existingAlerts, newAlertsToDeliver, key, AlertSourceKind.Subscription,
-                    sub.Id, null, $"Assinatura: {sub.ServiceName}",
-                    $"Renovacao em {sub.NextRenewalDate:dd/MM} ({sub.PaidBy})",
-                    sub.NextRenewalDate, null, nowUtc, sub.OwnerAccountId);
+                foreach (var staleKey in existingKeys) CompleteAlertIfActive(db, existingAlerts, staleKey, "Assinatura inativa.", nowUtc);
+                continue;
             }
+
+            int[] offsets;
+            try { offsets = System.Text.Json.JsonSerializer.Deserialize<int[]>(sub.ReminderOffsetsDaysJson) ?? []; }
+            catch (System.Text.Json.JsonException) { offsets = []; }
+            if (offsets.Length == 0) offsets = [Math.Max(settings.SubscriptionLeadDays, sub.LeadDays)];
+            offsets = offsets.Where(days => days is >= 0 and <= 365).Distinct().Order().ToArray();
+            var daysUntilRenewal = sub.NextRenewalDate.DayNumber - today.DayNumber;
+            var dueOffset = offsets.Where(offset => daysUntilRenewal <= offset).OrderBy(offset => offset).FirstOrDefault(-1);
+            if (dueOffset < 0)
+            {
+                foreach (var staleKey in existingKeys) CompleteAlertIfActive(db, existingAlerts, staleKey, "Próxima antecedência ainda não chegou.", nowUtc);
+                continue;
+            }
+
+            var key = prefix + dueOffset.ToString(CultureInfo.InvariantCulture);
+            foreach (var staleKey in existingKeys.Where(existing => existing != key))
+                CompleteAlertIfActive(db, existingAlerts, staleKey, "Antecedência atualizada.", nowUtc);
+            UpsertAlert(db, existingAlerts, newAlertsToDeliver, key, AlertSourceKind.Subscription,
+                sub.Id, null, $"Assinatura: {sub.ServiceName}",
+                $"Renovação em {sub.NextRenewalDate:dd/MM} ({sub.PaidBy}); aviso de {dueOffset} dia(s)",
+                sub.NextRenewalDate, null, nowUtc, sub.OwnerAccountId);
         }
 
         // Persist occurrences before external delivery

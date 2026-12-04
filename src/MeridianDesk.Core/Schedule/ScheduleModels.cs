@@ -43,6 +43,10 @@ public sealed class ConnectedAccount
     public bool EnableTasksSync { get; set; } = true;
     /// <summary>Whether Meridian-only encrypted records are copied to this account's appDataFolder.</summary>
     public bool EnableMeridianDataBackup { get; set; } = true;
+    public bool EnableFinanceBackup { get; set; } = true;
+    public bool EnableSubscriptionsBackup { get; set; } = true;
+    public bool EnableNotesBackup { get; set; } = true;
+    public bool EnableFocusTimeBackup { get; set; } = true;
     public AccountStatus Status { get; set; } = AccountStatus.Active;
     public SyncOutcomeKind LastSyncOutcome { get; set; } = SyncOutcomeKind.Never;
     public string? LastSyncSummary { get; set; }
@@ -53,12 +57,16 @@ public sealed class ConnectedAccount
 public sealed class CalendarSource
 {
     public Guid Id { get; set; } = Guid.NewGuid();
-    public Guid ConnectedAccountId { get; set; }
+    public Guid? ConnectedAccountId { get; set; }
     public string ExternalCalendarId { get; set; } = string.Empty;
     public string Name { get; set; } = string.Empty;
     public string ColorHex { get; set; } = "#2563EB";
     public bool IsReadOnly { get; set; }
     public bool IsVisible { get; set; } = true;
+    public string AccessRole { get; set; } = "reader";
+    public string? DataOwner { get; set; }
+    public bool IsPrimary { get; set; }
+    public bool IsDefault { get; set; }
     public string? SyncToken { get; set; }
 }
 
@@ -91,11 +99,12 @@ public sealed class ScheduleEvent : MeridianDesk.Core.Contexts.IOwnedRecord
 public sealed class TaskListSource
 {
     public Guid Id { get; set; } = Guid.NewGuid();
-    public Guid ConnectedAccountId { get; set; }
+    public Guid? ConnectedAccountId { get; set; }
     public string ExternalTaskListId { get; set; } = string.Empty;
     public string Name { get; set; } = string.Empty;
     public string ColorHex { get; set; } = "#0D9488";
     public bool IsVisible { get; set; } = true;
+    public bool IsDefault { get; set; }
 }
 
 public enum TaskRecurrenceKind
