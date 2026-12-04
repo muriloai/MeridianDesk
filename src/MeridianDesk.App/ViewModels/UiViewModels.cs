@@ -38,6 +38,21 @@ public sealed partial class OwnerFilterChoice : ObservableObject
     [ObservableProperty] private bool _isSelected;
 }
 
+public sealed partial class CalendarFilterChoice : ObservableObject
+{
+    public CalendarFilterChoice(Guid id, string label, Guid? ownerAccountId)
+    {
+        Id = id;
+        Label = label;
+        OwnerAccountId = ownerAccountId;
+    }
+
+    public Guid Id { get; }
+    public string Label { get; }
+    public Guid? OwnerAccountId { get; }
+    [ObservableProperty] private bool _isSelected;
+}
+
 public sealed partial class PersonEmailDraft : ObservableObject
 {
     [ObservableProperty] private string _label = "Pessoal";

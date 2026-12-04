@@ -147,7 +147,6 @@ public partial class MainViewModel
         if (SelectedPerson is null) return;
         var id = SelectedPerson.Id;
         var next = !SelectedPerson.MuteBirthdays;
-        await using var recordMutation = await AcquireRecordMutationAsync(TransferRecordKind.Contact, id);
         await _alertEngine.MutePersonBirthdaysAsync(id, next);
         await LoadPeopleAsync();
         SelectedPerson = PeopleList.FirstOrDefault(p => p.Id == id);
@@ -160,7 +159,6 @@ public partial class MainViewModel
         if (SelectedPerson is null) return;
         var id = SelectedPerson.Id;
         var next = SelectedPerson.MuteBirthdays;
-        await using var recordMutation = await AcquireRecordMutationAsync(TransferRecordKind.Contact, id);
         await _alertEngine.MutePersonBirthdaysAsync(id, next);
         await LoadPeopleAsync();
         SelectedPerson = PeopleList.FirstOrDefault(p => p.Id == id);
@@ -242,7 +240,6 @@ public partial class MainViewModel
         if (SelectedImportEvaluation is null || SelectedImportEvaluation.MatchedPersonIds.Count == 0) return;
         var targetId = SelectedImportEvaluation.MatchedPersonIds[0];
         var cand = SelectedImportEvaluation.Candidate;
-        await using var recordMutation = await AcquireRecordMutationAsync(TransferRecordKind.Contact, targetId);
 
         var phoneDigits = cand.Phones
             .Select(p => PhoneNormalizer.ExtractDigits(PhoneNormalizer.Normalize(p.Number).NormalizedE164 ?? p.Number))
@@ -294,9 +291,15 @@ public partial class MainViewModel
 
         using var db = _vaultSession.CreateDbContext();
         var ownerId = await ResolveNewRecordOwnerAsync();
+        var defaultCalendar = await db.CalendarSources.AsNoTracking()
+            .Where(c => c.ConnectedAccountId == ownerId && !c.IsReadOnly)
+            .OrderByDescending(c => c.IsDefault)
+            .ThenByDescending(c => c.IsPrimary)
+            .FirstOrDefaultAsync();
         db.ScheduleEvents.Add(new ScheduleEvent
         {
             OwnerAccountId = ownerId,
+            CalendarSourceId = defaultCalendar?.Id,
             SyncState = ownerId is null ? SyncState.Synced : SyncState.Pending,
             Title = title.Trim(),
             StartAtUtc = startUtc,
@@ -420,8 +423,10 @@ public partial class MainViewModel
         task.UpdatedAtUtc = _timeProvider.GetUtcNow();
         await db.SaveChangesAsync();
 
+        _selectedTaskBaseline = string.Empty;
         await LoadScheduleAsync();
         SelectedTask = TasksList.FirstOrDefault(t => t.Id == id);
+        ResetInlineDirtyBaselines();
         var active = await _alertEngine.ReconcileAndDeliverAsync(deliverExternal: false);
         ActiveAlertsCount = active.Count;
         ActiveAlertsBadge = active.Count > 0 ? active.Count.ToString(CultureInfo.InvariantCulture) : string.Empty;
@@ -572,17 +577,19 @@ public partial class MainViewModel
         {
             var diffLines = review.Differences.Select(diff =>
                 $"{diff.FieldName}: local atual = {diff.LocalValue}; versão do Google = {diff.RemoteValue ?? "(indisponível)"}");
+            var diffList = diffLines.ToList();
             OpenConfirmActionModal(
                 "Restaurar antes de excluir?",
                 $"'{review.Title}' mudou localmente ou no Google desde a última cópia. Confirme a versão mais recente do Google antes de apagar o registro.",
-                diffLines.Concat(["Se aceitar, o estado local será atualizado para a versão exibida. O registro anterior ficará copiável no Histórico por um mês."]),
+                diffList.Concat(["Se aceitar, o estado local será atualizado para a versão exibida. O registro anterior ficará copiável no Histórico por um mês."]),
                 "Restaurar versão do Google",
                 isDanger: true,
                 async () =>
                 {
                     var next = await _googleSync.AcceptRemoteVersionForDeletionAsync(review.OperationId, review.ConfirmationFingerprint);
                     await PresentGoogleRecordDeletionReviewAsync(next);
-                });
+                },
+                copyDiffText: diffList.Count > 0 ? string.Join(Environment.NewLine, diffList) : null);
             return;
         }
 
@@ -938,10 +945,12 @@ public partial class MainViewModel
         StatusMessage = "Nota criada.";
     }
 
+    [RelayCommand]
     public async Task SaveSelectedNoteAsync()
     {
         if (SelectedNote is null) return;
         var note = SelectedNote;
+        var id = note.Id;
         try
         {
             await _notesService.UpdateNoteAsync(note.Id, note.Title, note.Body, note.UpdatedAtUtc);
@@ -951,7 +960,10 @@ public partial class MainViewModel
             StatusMessage = ex.Message;
             return;
         }
+        _selectedNoteBaseline = string.Empty;
         await LoadNotesAsync();
+        SelectedNote = NotesList.FirstOrDefault(n => n.Id == id);
+        ResetInlineDirtyBaselines();
         StatusMessage = "Nota salva automaticamente.";
     }
 
@@ -1248,7 +1260,6 @@ public partial class MainViewModel
     [RelayCommand]
     public async Task UnmutePersonAsync(Guid personId)
     {
-        await using var recordMutation = await AcquireRecordMutationAsync(TransferRecordKind.Contact, personId);
         await _alertEngine.MutePersonBirthdaysAsync(personId, false);
         await LoadSettingsAsync();
         StatusMessage = "Aniversários reativados.";
@@ -2034,21 +2045,42 @@ public partial class MainViewModel
     }
 
     [RelayCommand]
-    public async Task ToggleAccountMeridianBackupAsync(ConnectedAccount? account)
+    public Task ToggleAccountMeridianBackupAsync(ConnectedAccount? account)
     {
-        if (account is null) return;
+        if (account is null) return Task.CompletedTask;
         var next = !account.EnableMeridianDataBackup;
-        var message = next
+        var subtitle = next
             ? $"Ativar cópia criptografada dos dados Meridian pertencentes a {account.Email} na nuvem?"
-            : $"Desativar o backup deixará os registros Meridian desta conta somente neste cofre. A cópia remota existente não será apagada. Continuar?";
-        if (System.Windows.MessageBox.Show(message, "Backup Meridian na nuvem", System.Windows.MessageBoxButton.YesNo, next ? System.Windows.MessageBoxImage.Question : System.Windows.MessageBoxImage.Warning) != System.Windows.MessageBoxResult.Yes) return;
-        using var db = _vaultSession.CreateDbContext();
-        var current = await db.ConnectedAccounts.FirstOrDefaultAsync(a => a.Id == account.Id);
-        if (current is null) return;
-        current.EnableMeridianDataBackup = next;
-        await db.SaveChangesAsync();
-        await LoadSettingsAsync();
-        StatusMessage = next ? "Backup Meridian habilitado; envie os dados na próxima sincronização." : "Backup Meridian desabilitado.";
+            : $"Desativar a cópia criptografada deixará os registros Meridian de {account.Email} somente neste cofre.";
+        var bullets = next
+            ? new[]
+            {
+                "Os dados dos domínios privados habilitados passam a ser protegidos e publicados no Drive appDataFolder na próxima sincronização.",
+                "Contatos, Agenda e Tarefas nativos do Google continuam independentes."
+            }
+            : new[]
+            {
+                "Os registros existentes neste cofre permanecem preservados localmente.",
+                "A cópia remota existente no Google Drive não será apagada.",
+                "Novas edições privadas desta conta não serão enviadas até reativação."
+            };
+        OpenConfirmActionModal(
+            "Backup Meridian na nuvem",
+            subtitle,
+            bullets,
+            next ? "Ativar backup Meridian" : "Desativar backup Meridian",
+            isDanger: !next,
+            async () =>
+            {
+                using var db = _vaultSession.CreateDbContext();
+                var current = await db.ConnectedAccounts.FirstOrDefaultAsync(a => a.Id == account.Id);
+                if (current is null) return;
+                current.EnableMeridianDataBackup = next;
+                await db.SaveChangesAsync();
+                await LoadSettingsAsync();
+                StatusMessage = next ? "Backup Meridian habilitado; envie os dados na próxima sincronização." : "Backup Meridian desabilitado.";
+            });
+        return Task.CompletedTask;
     }
 
     [RelayCommand]
@@ -2090,15 +2122,33 @@ public partial class MainViewModel
             _ => await db.FocusTimeSegments.CountAsync(x => x.OwnerAccountId == current.Id)
         };
         var master = current.EnableMeridianDataBackup ? "A cópia Meridian geral está ativada." : "A cópia Meridian geral está desativada; esta opção não a reativa.";
-        var message = next
-            ? $"Ativar a cópia criptografada de {domainLabel} para {current.Email}? {count} registro(s) deste domínio poderão entrar na próxima sincronização. {master}"
-            : $"Desativar a cópia criptografada de {domainLabel} para {current.Email}? {count} registro(s) passarão a existir somente neste cofre e deixarão de ser baixados/publicados neste domínio. A cópia remota atual não será apagada. {master}";
-        if (System.Windows.MessageBox.Show(message, $"Cópia Meridian: {domainLabel}", System.Windows.MessageBoxButton.YesNo,
-                next ? System.Windows.MessageBoxImage.Question : System.Windows.MessageBoxImage.Warning) != System.Windows.MessageBoxResult.Yes) return;
-        setEnabled(current, next);
-        await db.SaveChangesAsync();
-        await LoadSettingsAsync();
-        StatusMessage = next ? $"Cópia de {domainLabel} habilitada para a próxima sincronização." : $"Cópia de {domainLabel} desabilitada. Os registros permanecem no cofre local.";
+        var subtitle = next
+            ? $"Ativar a cópia criptografada de {domainLabel} para {current.Email}?"
+            : $"Desativar a cópia criptografada de {domainLabel} para {current.Email}?";
+        var bullets = next
+            ? new[] { $"{count} registro(s) deste domínio poderão entrar na próxima sincronização.", master }
+            : new[]
+            {
+                $"{count} registro(s) passarão a existir somente neste cofre e deixarão de ser baixados/publicados neste domínio.",
+                "A cópia remota atual não será apagada.",
+                master
+            };
+        OpenConfirmActionModal(
+            $"Cópia Meridian: {domainLabel}",
+            subtitle,
+            bullets,
+            next ? $"Ativar {domainLabel}" : $"Desativar {domainLabel}",
+            isDanger: !next,
+            async () =>
+            {
+                using var saveDb = _vaultSession.CreateDbContext();
+                var tracked = await saveDb.ConnectedAccounts.FirstOrDefaultAsync(x => x.Id == current.Id);
+                if (tracked is null) return;
+                setEnabled(tracked, next);
+                await saveDb.SaveChangesAsync();
+                await LoadSettingsAsync();
+                StatusMessage = next ? $"Cópia de {domainLabel} habilitada para a próxima sincronização." : $"Cópia de {domainLabel} desabilitada. Os registros permanecem no cofre local.";
+            });
     }
 
     [RelayCommand]

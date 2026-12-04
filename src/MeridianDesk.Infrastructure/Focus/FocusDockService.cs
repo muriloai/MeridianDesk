@@ -12,15 +12,21 @@ using Microsoft.EntityFrameworkCore;
 
 namespace MeridianDesk.Infrastructure.Focus;
 
-public sealed class FocusDockService(IVaultSession vault, TimeProvider clock, RecordMutationCoordinator? recordMutations = null) : IDisposable, IFocusOwnerRemovalGuard
+public sealed class FocusDockService(
+    IVaultSession vault,
+    TimeProvider clock,
+    RecordMutationCoordinator? recordMutations = null,
+    GoogleAccountOperationCoordinator? accountCoordinator = null) : IDisposable, IFocusOwnerRemovalGuard
 {
     private readonly RecordMutationCoordinator _recordMutations = recordMutations ?? new RecordMutationCoordinator();
+    private readonly GoogleAccountOperationCoordinator _accountCoordinator = accountCoordinator ?? new GoogleAccountOperationCoordinator();
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly HashSet<Guid> _quiescedOwnerIds = new();
     private readonly HashSet<Guid> _quiescedTaskIds = new();
     private CancellationTokenSource? _checkpointCancellation;
     private bool _authorized;
     private bool _editingUnlocked;
+    private DateTimeOffset? _lastProtectedActivityUtc;
     private bool _subscribedVaultState;
     private string? _vaultPath;
     private long? _runningSince;
@@ -42,6 +48,7 @@ public sealed class FocusDockService(IVaultSession vault, TimeProvider clock, Re
     public void LockEditing()
     {
         _editingUnlocked = false;
+        _lastProtectedActivityUtc = null;
         Changed?.Invoke(this, EventArgs.Empty);
     }
 
@@ -52,6 +59,7 @@ public sealed class FocusDockService(IVaultSession vault, TimeProvider clock, Re
         if (key is null) return false;
         CryptographicOperations.ZeroMemory(key);
         _editingUnlocked = true;
+        _lastProtectedActivityUtc = clock.GetUtcNow();
         Changed?.Invoke(this, EventArgs.Empty);
         return true;
     }
@@ -203,6 +211,7 @@ public sealed class FocusDockService(IVaultSession vault, TimeProvider clock, Re
             _runningSince = null;
             _authorized = true;
             _editingUnlocked = false;
+            _lastProtectedActivityUtc = null;
             _lastError = recoveredAfterCrash ? "Sessão recuperada pausada no último tempo salvo." : null;
             _lastCompletion = null;
             _checkpointCancellation = new CancellationTokenSource();
@@ -228,6 +237,7 @@ public sealed class FocusDockService(IVaultSession vault, TimeProvider clock, Re
             _runningSince = null;
             _authorized = false;
             _editingUnlocked = false;
+            _lastProtectedActivityUtc = null;
             _lastCompletion = null;
             _checkpointCancellation?.Cancel();
             _checkpointCancellation?.Dispose();
@@ -250,6 +260,7 @@ public sealed class FocusDockService(IVaultSession vault, TimeProvider clock, Re
     {
         _authorized = false;
         _editingUnlocked = false;
+        _lastProtectedActivityUtc = null;
         _vaultPath = null;
         _runningSince = null;
         _lastCompletion = null;
@@ -320,31 +331,89 @@ public sealed class FocusDockService(IVaultSession vault, TimeProvider clock, Re
 
     public Task<Guid> CreateTaskAsync(string title, Guid? ownerAccountId) => CreateTaskCoreAsync(title, ownerAccountId, useDefault: false);
 
-    private Task<Guid> CreateTaskCoreAsync(string title, Guid? ownerAccountId, bool useDefault) => RunProtectedMutationAsync(async db =>
+    private async Task<Guid> CreateTaskCoreAsync(string title, Guid? ownerAccountId, bool useDefault)
     {
         title = title.Trim();
         if (title.Length == 0) throw new ArgumentException("Informe o título da tarefa.", nameof(title));
-        var now = clock.GetUtcNow();
-        var settings = await db.Settings.FirstOrDefaultAsync();
-        var selectedOwner = useDefault ? settings?.DefaultOwnerAccountId : ownerAccountId;
-        if (selectedOwner is null && settings?.AllowLocalContext == false)
-            throw new InvalidOperationException("A conta Local está desabilitada.");
-        if (selectedOwner is Guid selected && !await db.ConnectedAccounts.AnyAsync(a => a.Id == selected))
-            throw new InvalidOperationException("A conta escolhida não está conectada.");
-        if (selectedOwner is Guid quiescedOwner && _quiescedOwnerIds.Contains(quiescedOwner))
-            throw new InvalidOperationException("A conta está sendo removida e não pode receber tarefas agora.");
-        var task = new TodoTask { Title = title, DueDate = null, UpdatedAtUtc = now,
-            SyncState = selectedOwner is null ? SyncState.Synced : SyncState.Pending,
-            OwnerAccountId = selectedOwner };
-        db.TodoTasks.Add(task);
-        var state = await GetStateAsync(db);
-        var queue = ParseQueue(state.QueueJson);
-        queue.Add(new FocusQueuePin(task.Id, now));
-        state.QueueJson = JsonSerializer.Serialize(queue);
-        await db.SaveChangesAsync();
-        _lastCompletion = null;
-        return task.Id;
-    });
+        for (var attempt = 0; attempt < 6; attempt++)
+        {
+            if (!IsAuthorized) throw new InvalidOperationException("A sessão do dock foi encerrada. Desbloqueie o cofre para reabrir.");
+            Guid? expectedOwner;
+            if (useDefault)
+            {
+                await using var lookup = vault.CreateDbContext();
+                expectedOwner = (await lookup.Settings.AsNoTracking().FirstOrDefaultAsync())?.DefaultOwnerAccountId;
+            }
+            else
+            {
+                expectedOwner = ownerAccountId;
+            }
+            await using var accountLease = await _accountCoordinator.AcquireAsync(
+                expectedOwner is Guid expectedId ? [expectedId] : []);
+            await _gate.WaitAsync();
+            var released = false;
+            try
+            {
+                if (!IsAuthorized) throw new InvalidOperationException("A sessão do dock foi encerrada. Desbloqueie o cofre para reabrir.");
+                await using var db = vault.CreateDbContext();
+                await EnforceEditingInactivityAsync(db);
+                if (!IsEditingUnlocked) throw new InvalidOperationException("Desbloqueie as edições do Dock com a senha do cofre.");
+                var now = clock.GetUtcNow();
+                var settings = await db.Settings.FirstOrDefaultAsync();
+                var selectedOwner = useDefault ? settings?.DefaultOwnerAccountId : ownerAccountId;
+                if (selectedOwner != expectedOwner)
+                {
+                    _gate.Release();
+                    released = true;
+                    continue;
+                }
+                if (selectedOwner is null && settings?.AllowLocalContext == false)
+                    throw new InvalidOperationException("A conta Local está desabilitada.");
+                if (selectedOwner is Guid selected && !await db.ConnectedAccounts.AnyAsync(a => a.Id == selected))
+                    throw new InvalidOperationException("A conta escolhida não está conectada.");
+                if (selectedOwner is Guid quiescedOwner && _quiescedOwnerIds.Contains(quiescedOwner))
+                    throw new InvalidOperationException("A conta está sendo removida e não pode receber tarefas agora.");
+                var defaultList = await db.TaskListSources.AsNoTracking()
+                    .Where(list => list.ConnectedAccountId == selectedOwner)
+                    .OrderByDescending(list => list.IsDefault)
+                    .ThenBy(list => list.Name)
+                    .FirstOrDefaultAsync();
+                var task = new TodoTask
+                {
+                    Title = title,
+                    DueDate = null,
+                    TaskListSourceId = defaultList?.Id,
+                    ListName = defaultList?.Name ?? "Minhas tarefas",
+                    UpdatedAtUtc = now,
+                    SyncState = selectedOwner is null ? SyncState.Synced : SyncState.Pending,
+                    OwnerAccountId = selectedOwner
+                };
+                db.TodoTasks.Add(task);
+                var state = await GetStateAsync(db);
+                var queue = ParseQueue(state.QueueJson);
+                queue.Add(new FocusQueuePin(task.Id, now));
+                state.QueueJson = JsonSerializer.Serialize(queue);
+                await db.SaveChangesAsync();
+                _lastCompletion = null;
+                _lastError = null;
+                _gate.Release();
+                released = true;
+                Changed?.Invoke(this, EventArgs.Empty);
+                TasksChanged?.Invoke(this, EventArgs.Empty);
+                return task.Id;
+            }
+            catch (Exception ex)
+            {
+                _lastError = ex.Message;
+                throw;
+            }
+            finally
+            {
+                if (!released) _gate.Release();
+            }
+        }
+        throw new InvalidOperationException("A conta padrão mudou durante a criação da tarefa. Tente novamente.");
+    }
 
     public Task PinAsync(Guid taskId) => RunProtectedAsync(async db =>
     {
@@ -414,7 +483,7 @@ public sealed class FocusDockService(IVaultSession vault, TimeProvider clock, Re
             ?? throw new InvalidOperationException("A tarefa não existe mais.");
         if (_quiescedTaskIds.Contains(targetTask.Id) || (targetTask.OwnerAccountId is Guid targetOwner && _quiescedOwnerIds.Contains(targetOwner)))
             throw new InvalidOperationException("A conta desta tarefa está sendo removida.");
-        if (state.ActiveTaskId == taskId && state.IsRunning) { _editingUnlocked = false; return true; }
+        if (state.ActiveTaskId == taskId && state.IsRunning) { _editingUnlocked = false; _lastProtectedActivityUtc = null; return true; }
         if (state.IsRunning) Checkpoint(db, state);
         EndActiveSegment(db, state);
         var stack = ParseStack(state.ReturnStackJson);
@@ -441,6 +510,7 @@ public sealed class FocusDockService(IVaultSession vault, TimeProvider clock, Re
         await db.SaveChangesAsync();
         _runningSince = clock.GetTimestamp();
         _editingUnlocked = false;
+        _lastProtectedActivityUtc = null;
         _lastCompletion = null;
         return true;
     }, taskMutationId: taskId, lockActiveTask: true);
@@ -462,7 +532,7 @@ public sealed class FocusDockService(IVaultSession vault, TimeProvider clock, Re
     public Task ResumeAsync() => RunAsync(async db =>
     {
         var state = await GetStateAsync(db);
-        if (state.IsRunning) { _editingUnlocked = false; return true; }
+        if (state.IsRunning) { _editingUnlocked = false; _lastProtectedActivityUtc = null; return true; }
         var target = state.ResumeTaskId ?? state.ActiveTaskId;
         if (target is null) return true;
         if (!ParseQueue(state.QueueJson).Any(p => p.TaskId == target)) return true;
@@ -487,6 +557,7 @@ public sealed class FocusDockService(IVaultSession vault, TimeProvider clock, Re
         await db.SaveChangesAsync();
         _runningSince = clock.GetTimestamp();
         _editingUnlocked = false;
+        _lastProtectedActivityUtc = null;
         _lastCompletion = null;
         return true;
     }, lockActiveTask: true);
@@ -643,46 +714,152 @@ public sealed class FocusDockService(IVaultSession vault, TimeProvider clock, Re
     private async Task<T> RunAsync<T>(Func<MeridianDeskDbContext, Task<T>> operation, bool notify = true,
         Guid? taskMutationId = null, bool lockActiveTask = false)
     {
-        await _gate.WaitAsync();
-        var runningBefore = _runningSince;
-        try
+        if (!taskMutationId.HasValue && !lockActiveTask)
         {
-            if (!IsAuthorized) throw new InvalidOperationException("A sessão do dock foi encerrada. Desbloqueie o cofre para reabrir.");
-            await using var db = vault.CreateDbContext();
-            IAsyncDisposable? mutationLease = null;
-            var mutationTaskIds = new HashSet<Guid>();
-            if (taskMutationId is Guid id) mutationTaskIds.Add(id);
-            if (lockActiveTask && (await GetStateAsync(db)).ActiveTaskId is Guid activeId) mutationTaskIds.Add(activeId);
+            await _gate.WaitAsync();
+            var runningBefore = _runningSince;
             try
             {
-                foreach (var mutationId in mutationTaskIds.OrderBy(id => id))
-                {
-                    var nextLease = await _recordMutations.AcquireAsync(TransferRecordKind.Task, mutationId);
-                    mutationLease = mutationLease is null ? nextLease : new CompositeLease(mutationLease, nextLease);
-                }
+                if (!IsAuthorized) throw new InvalidOperationException("A sessão do dock foi encerrada. Desbloqueie o cofre para reabrir.");
+                await using var db = vault.CreateDbContext();
+                var result = await operation(db);
+                if (notify) _lastError = null;
+                return result;
             }
-            catch
+            catch (Exception ex)
             {
-                if (mutationLease is not null) await mutationLease.DisposeAsync();
+                _runningSince = runningBefore;
+                _lastError = ex.Message;
                 throw;
             }
-            T result;
-            try { result = await operation(db); }
-            finally { if (mutationLease is not null) await mutationLease.DisposeAsync(); }
-            if (notify) _lastError = null;
-            return result;
+            finally
+            {
+                _gate.Release();
+                if (notify) Changed?.Invoke(this, EventArgs.Empty);
+            }
         }
-        catch (Exception ex)
+
+        // Strict lock order: GoogleAccountOperationCoordinator -> FocusDockService._gate -> RecordMutationCoordinator.
+        for (var attempt = 0; attempt < 6; attempt++)
         {
-            _runningSince = runningBefore;
-            _lastError = ex.Message;
-            throw;
+            if (!IsAuthorized) throw new InvalidOperationException("A sessão do dock foi encerrada. Desbloqueie o cofre para reabrir.");
+            HashSet<Guid> expectedTasks;
+            HashSet<Guid> expectedAccounts;
+            await using (var lookup = vault.CreateDbContext())
+            {
+                expectedTasks = await CollectTaskIdsInDbAsync(lookup, taskMutationId, lockActiveTask);
+                expectedAccounts = await CollectAccountIdsForTasksAsync(lookup, expectedTasks);
+            }
+
+            await using var accountLease = await _accountCoordinator.AcquireAsync(expectedAccounts);
+            await _gate.WaitAsync();
+            var runningBefore = _runningSince;
+            var gateReleased = false;
+            try
+            {
+                if (!IsAuthorized) throw new InvalidOperationException("A sessão do dock foi encerrada. Desbloqueie o cofre para reabrir.");
+                await using var db = vault.CreateDbContext();
+                var currentTasks = await CollectTaskIdsInDbAsync(db, taskMutationId, lockActiveTask);
+                var currentAccounts = await CollectAccountIdsForTasksAsync(db, currentTasks);
+                if (!currentTasks.SetEquals(expectedTasks) || !currentAccounts.IsSubsetOf(expectedAccounts))
+                {
+                    _gate.Release();
+                    gateReleased = true;
+                    continue;
+                }
+
+                IAsyncDisposable? mutationLease = null;
+                try
+                {
+                    foreach (var mutationId in currentTasks.OrderBy(id => id))
+                    {
+                        var nextLease = await _recordMutations.AcquireAsync(TransferRecordKind.Task, mutationId);
+                        mutationLease = mutationLease is null ? nextLease : new CompositeLease(mutationLease, nextLease);
+                    }
+                }
+                catch
+                {
+                    if (mutationLease is not null) await mutationLease.DisposeAsync();
+                    throw;
+                }
+
+                T result;
+                try { result = await operation(db); }
+                finally { if (mutationLease is not null) await mutationLease.DisposeAsync(); }
+                if (notify) _lastError = null;
+                _gate.Release();
+                gateReleased = true;
+                if (notify) Changed?.Invoke(this, EventArgs.Empty);
+                return result;
+            }
+            catch (Exception ex)
+            {
+                _runningSince = runningBefore;
+                _lastError = ex.Message;
+                if (!gateReleased)
+                {
+                    _gate.Release();
+                    gateReleased = true;
+                }
+                if (notify) Changed?.Invoke(this, EventArgs.Empty);
+                throw;
+            }
+            finally
+            {
+                if (!gateReleased) _gate.Release();
+            }
         }
-        finally
+        throw new InvalidOperationException("A tarefa ou conta envolvida mudou repetidamente durante a operação. Tente novamente.");
+    }
+
+    private static async Task<HashSet<Guid>> CollectTaskIdsInDbAsync(
+        MeridianDeskDbContext db, Guid? taskMutationId, bool lockActiveTask)
+    {
+        var ids = new HashSet<Guid>();
+        if (taskMutationId is Guid id) ids.Add(id);
+        if (lockActiveTask)
         {
-            _gate.Release();
-            if (notify) Changed?.Invoke(this, EventArgs.Empty);
+            var state = await db.FocusDockStates.AsNoTracking().FirstOrDefaultAsync(x => x.Id == 1);
+            if (state?.ActiveTaskId is Guid activeId) ids.Add(activeId);
+            if (state?.ResumeTaskId is Guid resumeId) ids.Add(resumeId);
         }
+        return ids;
+    }
+
+    private static async Task<HashSet<Guid>> CollectAccountIdsForTasksAsync(
+        MeridianDeskDbContext db, IReadOnlyCollection<Guid> taskIds)
+    {
+        var accountIds = new HashSet<Guid>();
+        if (taskIds.Count == 0) return accountIds;
+        var owners = await db.TodoTasks.AsNoTracking()
+            .Where(t => taskIds.Contains(t.Id) && t.OwnerAccountId.HasValue)
+            .Select(t => t.OwnerAccountId!.Value)
+            .ToListAsync();
+        accountIds.UnionWith(owners);
+        var activeTransfers = await db.RecordTransferOperations.AsNoTracking()
+            .Where(op => op.RecordKind == TransferRecordKind.Task && taskIds.Contains(op.RecordId) &&
+                         op.State != TransferOperationState.Completed && op.State != TransferOperationState.Cancelled)
+            .Select(op => new { op.SourceAccountId, op.DestinationAccountId })
+            .ToListAsync();
+        foreach (var transfer in activeTransfers)
+        {
+            if (transfer.SourceAccountId is Guid source) accountIds.Add(source);
+            if (transfer.DestinationAccountId is Guid dest) accountIds.Add(dest);
+        }
+        return accountIds;
+    }
+
+    private async Task EnforceEditingInactivityAsync(MeridianDeskDbContext db)
+    {
+        if (!_editingUnlocked || _lastProtectedActivityUtc is not DateTimeOffset last) return;
+        var idleMinutes = await db.Settings.AsNoTracking().Select(s => (int?)s.IdleLockMinutes).FirstOrDefaultAsync() ?? 5;
+        if (idleMinutes > 0 && clock.GetUtcNow() - last >= TimeSpan.FromMinutes(idleMinutes))
+        {
+            _editingUnlocked = false;
+            _lastProtectedActivityUtc = null;
+            return;
+        }
+        _lastProtectedActivityUtc = clock.GetUtcNow();
     }
 
     private void OnVaultStateChanged(object? sender, EventArgs e)
@@ -697,16 +874,22 @@ public sealed class FocusDockService(IVaultSession vault, TimeProvider clock, Re
             throw new InvalidOperationException("A conta desta tarefa está sendo removida.");
     }
 
-    private Task<T> RunProtectedAsync<T>(Func<MeridianDeskDbContext, Task<T>> operation, Guid? taskMutationId = null) => RunAsync(db =>
+    private Task<T> RunProtectedAsync<T>(Func<MeridianDeskDbContext, Task<T>> operation, Guid? taskMutationId = null) => RunAsync(async db =>
     {
+        await EnforceEditingInactivityAsync(db);
         if (!IsEditingUnlocked) throw new InvalidOperationException("Desbloqueie as edições do Dock com a senha do cofre.");
-        return operation(db);
+        return await operation(db);
     }, taskMutationId: taskMutationId);
 
     private async Task<T> RunProtectedMutationAsync<T>(Func<MeridianDeskDbContext, Task<T>> operation, Guid? taskMutationId = null, bool lockActiveTask = false)
     {
         var result = taskMutationId is null && lockActiveTask
-            ? await RunAsync(db => { if (!IsEditingUnlocked) throw new InvalidOperationException("Desbloqueie as edições do Dock com a senha do cofre."); return operation(db); }, lockActiveTask: true)
+            ? await RunAsync(async db =>
+            {
+                await EnforceEditingInactivityAsync(db);
+                if (!IsEditingUnlocked) throw new InvalidOperationException("Desbloqueie as edições do Dock com a senha do cofre.");
+                return await operation(db);
+            }, lockActiveTask: true)
             : await RunProtectedAsync(operation, taskMutationId);
         TasksChanged?.Invoke(this, EventArgs.Empty);
         return result;

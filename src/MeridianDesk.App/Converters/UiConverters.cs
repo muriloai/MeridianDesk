@@ -627,6 +627,95 @@ public sealed class PendingSyncVisibilityConverter : IValueConverter
     public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) => Binding.DoNothing;
 }
 
+public sealed class PendingRecordStatusVisibilityConverter : IMultiValueConverter
+{
+    public object Convert(object[] values, Type targetType, object parameter, CultureInfo culture)
+    {
+        if (values.Length >= 2 && values[0] is Guid idOnly)
+            return idOnly != Guid.Empty && values[1] is IReadOnlySet<Guid> setOnly && setOnly.Contains(idOnly)
+                ? Visibility.Visible : Visibility.Collapsed;
+        var syncState = values.Length > 0 && values[0] is SyncState state ? state : SyncState.Synced;
+        var recordId = values.Length > 1 && values[1] is Guid id ? id : Guid.Empty;
+        var pendingTransfers = values.Length > 2 ? values[2] as IReadOnlySet<Guid> : null;
+        if (recordId != Guid.Empty && pendingTransfers?.Contains(recordId) == true) return Visibility.Visible;
+        return syncState is SyncState.Pending or SyncState.NeedsAttention ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    public object[] ConvertBack(object value, Type[] targetTypes, object parameter, CultureInfo culture) => throw new NotSupportedException();
+}
+
+public sealed class PendingRecordStatusLabelConverter : IMultiValueConverter
+{
+    public object Convert(object[] values, Type targetType, object parameter, CultureInfo culture)
+    {
+        if (values.Length >= 2 && values[0] is Guid idOnly)
+            return idOnly != Guid.Empty && values[1] is IReadOnlySet<Guid> setOnly && setOnly.Contains(idOnly)
+                ? "Transferência pendente" : string.Empty;
+        var syncState = values.Length > 0 && values[0] is SyncState state ? state : SyncState.Synced;
+        var recordId = values.Length > 1 && values[1] is Guid id ? id : Guid.Empty;
+        var pendingTransfers = values.Length > 2 ? values[2] as IReadOnlySet<Guid> : null;
+        if (recordId != Guid.Empty && pendingTransfers?.Contains(recordId) == true) return "Transferência pendente";
+        return syncState switch
+        {
+            SyncState.Synced => "Sincronizado",
+            SyncState.NeedsAttention => "Conflito / Atenção",
+            _ => "Pendente de envio"
+        };
+    }
+
+    public object[] ConvertBack(object value, Type[] targetTypes, object parameter, CultureInfo culture) => throw new NotSupportedException();
+}
+
+public sealed class PendingRecordStatusBrushConverter : IMultiValueConverter
+{
+    private static readonly SolidColorBrush TransferBrush = BrushFactory.Frozen(180, 83, 9);
+    private static readonly SolidColorBrush SyncedBrush = BrushFactory.Frozen(5, 150, 105);
+    private static readonly SolidColorBrush PendingBrush = BrushFactory.Frozen(180, 83, 9);
+    private static readonly SolidColorBrush AttentionBrush = BrushFactory.Frozen(220, 38, 38);
+
+    public object Convert(object[] values, Type targetType, object parameter, CultureInfo culture)
+    {
+        if (values.Length >= 2 && values[0] is Guid) return TransferBrush;
+        var syncState = values.Length > 0 && values[0] is SyncState state ? state : SyncState.Synced;
+        var recordId = values.Length > 1 && values[1] is Guid id ? id : Guid.Empty;
+        var pendingTransfers = values.Length > 2 ? values[2] as IReadOnlySet<Guid> : null;
+        if (recordId != Guid.Empty && pendingTransfers?.Contains(recordId) == true) return TransferBrush;
+        return syncState switch
+        {
+            SyncState.Synced => SyncedBrush,
+            SyncState.NeedsAttention => AttentionBrush,
+            _ => PendingBrush
+        };
+    }
+
+    public object[] ConvertBack(object value, Type[] targetTypes, object parameter, CultureInfo culture) => throw new NotSupportedException();
+}
+
+public sealed class PendingRecordStatusBgBrushConverter : IMultiValueConverter
+{
+    private static readonly SolidColorBrush TransferBg = BrushFactory.Frozen(255, 251, 235);
+    private static readonly SolidColorBrush SyncedBg = BrushFactory.Frozen(236, 253, 245);
+    private static readonly SolidColorBrush PendingBg = BrushFactory.Frozen(255, 251, 235);
+    private static readonly SolidColorBrush AttentionBg = BrushFactory.Frozen(254, 242, 242);
+
+    public object Convert(object[] values, Type targetType, object parameter, CultureInfo culture)
+    {
+        if (values.Length >= 2 && values[0] is Guid) return TransferBg;
+        var syncState = values.Length > 0 && values[0] is SyncState state ? state : SyncState.Synced;
+        var recordId = values.Length > 1 && values[1] is Guid id ? id : Guid.Empty;
+        var pendingTransfers = values.Length > 2 ? values[2] as IReadOnlySet<Guid> : null;
+        if (recordId != Guid.Empty && pendingTransfers?.Contains(recordId) == true) return TransferBg;
+        return syncState switch
+        {
+            SyncState.Synced => SyncedBg,
+            SyncState.NeedsAttention => AttentionBg,
+            _ => PendingBg
+        };
+    }
+
+    public object[] ConvertBack(object value, Type[] targetTypes, object parameter, CultureInfo culture) => throw new NotSupportedException();
+}
+
 public sealed class ContactSyncStateBrushConverter : IValueConverter
 {
     private static readonly SolidColorBrush SyncedBrush = BrushFactory.Frozen(5, 150, 105);

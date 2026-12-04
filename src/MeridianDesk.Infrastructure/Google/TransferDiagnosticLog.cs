@@ -1,20 +1,43 @@
+using System.Text.RegularExpressions;
 using MeridianDesk.Core.Sync;
+using MeridianDesk.Core.Vault;
 
 namespace MeridianDesk.Infrastructure.Google;
 
 /// <summary>Writes minimal diagnostic metadata for unexpected transfer failures, never record payloads or tokens.</summary>
-public sealed class TransferDiagnosticLog
+public sealed partial class TransferDiagnosticLog
 {
     private readonly string _path;
 
-    public TransferDiagnosticLog(string? path = null) =>
-        _path = path ?? Path.Combine(FindProjectRoot() ?? AppContext.BaseDirectory, "meridian-contextos.log");
+    public TransferDiagnosticLog(string? path = null, string? baseDirectory = null, string? fallbackDirectory = null) =>
+        _path = ResolvePath(path, baseDirectory, fallbackDirectory);
 
     public string PathName => _path;
 
-    private static string? FindProjectRoot()
+    private static string ResolvePath(string? explicitPath, string? baseDirectory, string? fallbackDirectory)
     {
-        for (var directory = new DirectoryInfo(AppContext.BaseDirectory); directory is not null; directory = directory.Parent)
+        if (!string.IsNullOrWhiteSpace(explicitPath))
+            return Path.GetFullPath(explicitPath);
+
+        var effectiveBase = string.IsNullOrWhiteSpace(baseDirectory)
+            ? AppContext.BaseDirectory
+            : Path.GetFullPath(baseDirectory);
+
+        if (FindProjectRoot(effectiveBase) is string projectRoot && VaultPaths.CanWriteToDirectory(projectRoot))
+            return Path.Combine(projectRoot, "meridian-contextos.log");
+
+        if (VaultPaths.CanWriteToDirectory(effectiveBase))
+            return Path.Combine(effectiveBase, "meridian-contextos.log");
+
+        var appDataDir = string.IsNullOrWhiteSpace(fallbackDirectory)
+            ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MeridianDesk")
+            : Path.GetFullPath(fallbackDirectory);
+        return Path.Combine(appDataDir, "meridian-contextos.log");
+    }
+
+    private static string? FindProjectRoot(string startDirectory)
+    {
+        for (var directory = new DirectoryInfo(startDirectory); directory is not null; directory = directory.Parent)
         {
             if (Directory.Exists(Path.Combine(directory.FullName, ".git")) ||
                 File.Exists(Path.Combine(directory.FullName, "plano_contextos.md")))
@@ -28,13 +51,17 @@ public sealed class TransferDiagnosticLog
     {
         try
         {
+            var dir = Path.GetDirectoryName(_path);
+            if (!string.IsNullOrWhiteSpace(dir)) Directory.CreateDirectory(dir);
             var line = string.Join('|',
                 DateTimeOffset.UtcNow.ToString("O"),
                 operation.Id.ToString("N"),
-                stage.Replace('|', '_'),
+                operation.RecordKind.ToString(),
+                operation.State.ToString(),
+                SanitizeField(stage),
                 exception.GetType().FullName ?? exception.GetType().Name,
                 exception.HResult.ToString("X8"),
-                (exception.StackTrace ?? "stack-unavailable").Replace('\r', ' ').Replace('\n', ' '));
+                SanitizeStack(exception.StackTrace));
             await File.AppendAllTextAsync(_path, line + Environment.NewLine, cancellationToken);
         }
         catch
@@ -42,4 +69,19 @@ public sealed class TransferDiagnosticLog
             // Diagnostics are best-effort and cannot prevent a recoverable transfer from proceeding.
         }
     }
+
+    private static string SanitizeField(string? value) =>
+        string.IsNullOrWhiteSpace(value)
+            ? "unknown"
+            : value.Replace('|', '_').Replace('\r', ' ').Replace('\n', ' ').Trim();
+
+    private static string SanitizeStack(string? stackTrace)
+    {
+        if (string.IsNullOrWhiteSpace(stackTrace)) return "stack-unavailable";
+        var singleLine = stackTrace.Replace('|', '_').Replace('\r', ' ').Replace('\n', ' ');
+        return SensitiveTokenRegex().Replace(singleLine, "$1=[REDACTED]");
+    }
+
+    [GeneratedRegex(@"(access_token|refresh_token|authorization|bearer|token)\s*[:=]\s*[^\s&;]+", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex SensitiveTokenRegex();
 }

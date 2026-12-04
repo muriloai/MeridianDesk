@@ -107,7 +107,43 @@
                         </DockPanel>
                         <TextBlock Text="DESTINO DA NOVA TAREFA" Foreground="{StaticResource TextSecondary}" FontSize="10" FontWeight="Bold" />
                         <ComboBox x:Name="OwnerBox" DisplayMemberPath="Label" SelectedValuePath="OwnerAccountId"
-                                  IsTextSearchEnabled="True" ToolTip="Conta que será dona da tarefa" />
+                                  IsTextSearchEnabled="True" MaxDropDownHeight="220" ToolTip="Conta que será dona da tarefa">
+                            <ComboBox.ItemContainerStyle>
+                                <Style TargetType="ComboBoxItem">
+                                    <Setter Property="Background" Value="#172538" />
+                                    <Setter Property="Foreground" Value="White" />
+                                    <Setter Property="Padding" Value="8,6" />
+                                </Style>
+                            </ComboBox.ItemContainerStyle>
+                            <ComboBox.Template>
+                                <ControlTemplate TargetType="ComboBox">
+                                    <Grid>
+                                        <ToggleButton Focusable="False" IsChecked="{Binding IsDropDownOpen, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}">
+                                            <ToggleButton.Template>
+                                                <ControlTemplate TargetType="ToggleButton">
+                                                    <Border Background="#172538" BorderBrush="#40566D" BorderThickness="1" Padding="8,4">
+                                                        <DockPanel>
+                                                            <TextBlock DockPanel.Dock="Right" Text="⌄" Foreground="#AFC1D3" Margin="8,0,0,0" />
+                                                            <TextBlock Text="{Binding SelectedItem.Label, RelativeSource={RelativeSource AncestorType={x:Type ComboBox}}, TargetNullValue=Sem conta disponível, FallbackValue=Sem conta disponível}"
+                                                                       Foreground="White" TextTrimming="CharacterEllipsis" />
+                                                        </DockPanel>
+                                                    </Border>
+                                                </ControlTemplate>
+                                            </ToggleButton.Template>
+                                        </ToggleButton>
+                                        <Popup x:Name="PART_Popup" Placement="Bottom" IsOpen="{TemplateBinding IsDropDownOpen}"
+                                               AllowsTransparency="True" Focusable="False" PopupAnimation="Slide">
+                                            <Border Background="#172538" BorderBrush="#40566D" BorderThickness="1"
+                                                    Width="{Binding ActualWidth, ElementName=OwnerBox}" MaxHeight="220">
+                                                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                                                    <ItemsPresenter />
+                                                </ScrollViewer>
+                                            </Border>
+                                        </Popup>
+                                    </Grid>
+                                </ControlTemplate>
+                            </ComboBox.Template>
+                        </ComboBox>
 
                         <TextBlock Text="FIXAR TAREFA EXISTENTE" Foreground="{StaticResource TextSecondary}" FontSize="10" FontWeight="Bold" Margin="0,8,0,0" />
                         <DockPanel>

@@ -126,6 +126,10 @@
     <conv:OwnerAccountLabelConverter x:Key="OwnerAccountLabelConv" />
     <conv:IsNotNullToBoolConverter x:Key="IsNotNullBoolConv" />
     <conv:PendingSyncVisibilityConverter x:Key="PendingSyncVisibilityConv" />
+    <conv:PendingRecordStatusVisibilityConverter x:Key="PendingRecordStatusVisConv" />
+    <conv:PendingRecordStatusLabelConverter x:Key="PendingRecordStatusLabelConv" />
+    <conv:PendingRecordStatusBrushConverter x:Key="PendingRecordStatusBrushConv" />
+    <conv:PendingRecordStatusBgBrushConverter x:Key="PendingRecordStatusBgBrushConv" />
     <conv:PhoneDisplayConverter x:Key="PhoneDisplayConv" />
     <conv:SyncAuditStateBrushConverter x:Key="SyncAuditStateBrushConv" />
     <conv:SyncAuditStateBgBrushConverter x:Key="SyncAuditStateBgBrushConv" />

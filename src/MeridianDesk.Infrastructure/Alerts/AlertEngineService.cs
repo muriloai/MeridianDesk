@@ -4,7 +4,9 @@ using MeridianDesk.Core.Common;
 using MeridianDesk.Core.Contexts;
 using MeridianDesk.Core.Ports;
 using MeridianDesk.Core.Settings;
+using MeridianDesk.Core.Sync;
 using MeridianDesk.Infrastructure.Contexts;
+using MeridianDesk.Infrastructure.Google;
 using MeridianDesk.Infrastructure.Vault;
 using Microsoft.EntityFrameworkCore;
 
@@ -14,8 +16,12 @@ public sealed class AlertEngineService(
     IVaultSession vaultSession,
     TimeProvider timeProvider,
     INotificationChannel? notificationChannel = null,
-    IContextService? contexts = null)
+    IContextService? contexts = null,
+    GoogleAccountOperationCoordinator? accountCoordinator = null,
+    RecordMutationCoordinator? mutationCoordinator = null)
 {
+    private readonly GoogleAccountOperationCoordinator _accountCoordinator = accountCoordinator ?? new GoogleAccountOperationCoordinator();
+    private readonly RecordMutationCoordinator _mutationCoordinator = mutationCoordinator ?? new RecordMutationCoordinator();
     private OwnerContext Scope => contexts?.CurrentContext ?? OwnerContext.Local;
     public async Task<IReadOnlyList<AlertItem>> ReconcileAndDeliverAsync(
         bool deliverExternal = true,
@@ -321,6 +327,7 @@ public sealed class AlertEngineService(
 
     public async Task MutePersonBirthdaysAsync(Guid personId, bool mute, CancellationToken cancellationToken = default)
     {
+        await using var lease = await AcquirePersonMutationAsync(personId, cancellationToken);
         var now = timeProvider.GetUtcNow();
         using var db = vaultSession.CreateDbContext();
         var person = await db.People.InContext(Scope).FirstOrDefaultAsync(p => p.Id == personId, cancellationToken);
@@ -352,6 +359,61 @@ public sealed class AlertEngineService(
         }
 
         await db.SaveChangesAsync(cancellationToken);
+    }
+
+    private async Task<IAsyncDisposable> AcquirePersonMutationAsync(Guid personId, CancellationToken cancellationToken)
+    {
+        for (var attempt = 0; attempt < 4; attempt++)
+        {
+            HashSet<Guid> expectedAccounts;
+            using (var lookup = vaultSession.CreateDbContext())
+            {
+                var owner = await lookup.People.InContext(Scope).AsNoTracking()
+                    .Where(p => p.Id == personId).Select(p => (Guid?)p.OwnerAccountId).FirstOrDefaultAsync(cancellationToken);
+                var transferAccounts = await lookup.RecordTransferOperations.AsNoTracking()
+                    .Where(op => op.RecordKind == TransferRecordKind.Contact && op.RecordId == personId &&
+                                 op.State != TransferOperationState.Completed && op.State != TransferOperationState.Cancelled)
+                    .Select(op => new { op.SourceAccountId, op.DestinationAccountId })
+                    .ToListAsync(cancellationToken);
+                expectedAccounts = transferAccounts.SelectMany(op => new[] { op.SourceAccountId, op.DestinationAccountId })
+                    .Where(id => id.HasValue).Select(id => id!.Value).ToHashSet();
+                if (owner is Guid ownerId) expectedAccounts.Add(ownerId);
+            }
+            var accounts = await _accountCoordinator.AcquireAsync(expectedAccounts, cancellationToken);
+            try
+            {
+                var record = await _mutationCoordinator.AcquireAsync(TransferRecordKind.Contact, personId, cancellationToken);
+                using var verify = vaultSession.CreateDbContext();
+                var currentOwner = await verify.People.InContext(Scope).AsNoTracking()
+                    .Where(p => p.Id == personId).Select(p => (Guid?)p.OwnerAccountId).FirstOrDefaultAsync(cancellationToken);
+                var currentTransferAccounts = await verify.RecordTransferOperations.AsNoTracking()
+                    .Where(op => op.RecordKind == TransferRecordKind.Contact && op.RecordId == personId &&
+                                 op.State != TransferOperationState.Completed && op.State != TransferOperationState.Cancelled)
+                    .Select(op => new { op.SourceAccountId, op.DestinationAccountId })
+                    .ToListAsync(cancellationToken);
+                var currentAccounts = currentTransferAccounts.SelectMany(op => new[] { op.SourceAccountId, op.DestinationAccountId })
+                    .Where(id => id.HasValue).Select(id => id!.Value).ToHashSet();
+                if (currentOwner is Guid currentOwnerId) currentAccounts.Add(currentOwnerId);
+                if (currentAccounts.IsSubsetOf(expectedAccounts)) return new MutationLease(accounts, record);
+                await record.DisposeAsync();
+            }
+            catch
+            {
+                await accounts.DisposeAsync();
+                throw;
+            }
+            await accounts.DisposeAsync();
+        }
+        throw new InvalidOperationException("O dono do contato mudou durante a operação de alerta. Tente novamente.");
+    }
+
+    private sealed class MutationLease(IAsyncDisposable accounts, IAsyncDisposable record) : IAsyncDisposable
+    {
+        public async ValueTask DisposeAsync()
+        {
+            await record.DisposeAsync();
+            await accounts.DisposeAsync();
+        }
     }
 
     public async Task<int> PurgeOperationalHistoryAsync(CancellationToken cancellationToken = default)

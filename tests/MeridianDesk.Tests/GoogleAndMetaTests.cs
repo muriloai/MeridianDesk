@@ -60,7 +60,13 @@ internal sealed class FakeGoogleSyncPort : IGoogleSyncPort
     public bool SimulateUnauthorized { get; set; }
     public bool SimulateAmbiguousTimeoutOnUpsert { get; set; }
     public bool SimulateAmbiguousTimeoutOnTaskUpsert { get; set; }
+    public bool SimulateAmbiguousTimeoutOnContactUpsert { get; set; }
+    public bool SimulateAmbiguousTimeoutOnEventUpsert { get; set; }
+    public bool SimulateAmbiguousTimeoutOnTaskDelete { get; set; }
+    public bool SimulateAmbiguousTimeoutOnContactDelete { get; set; }
+    public bool PersistUpsertsInRemoteState { get; set; }
     public bool SimulateExpiredSyncTokenOnce { get; set; }
+    public Func<string, Task>? OnBeforeRemoteCallAsync { get; set; }
     public Dictionary<string, List<RemoteContactPayload>> ContactsByToken { get; } = new();
     public List<RemoteContactPayload> UpsertedContacts { get; } = [];
     public List<RemoteTaskPayload> UpsertedTasks { get; } = [];
@@ -72,52 +78,109 @@ internal sealed class FakeGoogleSyncPort : IGoogleSyncPort
     public int DeletedEventsCount { get; private set; }
     public List<string> FetchedContactTokens { get; } = [];
     public Dictionary<string, List<RemoteEventPayload>> EventsByCalendar { get; } = new(StringComparer.Ordinal);
+    private int _nextId;
+    private int _contactEtagSeq = 1;
+    private int _taskEtagSeq;
 
-    public Task<GoogleSyncPageResult<RemoteContactPayload>> FetchContactsAsync(string accessToken, string? syncToken, CancellationToken cancellationToken = default)
+    public async Task<GoogleSyncPageResult<RemoteContactPayload>> FetchContactsAsync(string accessToken, string? syncToken, CancellationToken cancellationToken = default)
     {
+        if (OnBeforeRemoteCallAsync is not null) await OnBeforeRemoteCallAsync("FetchContacts");
         FetchedContactTokens.Add(accessToken);
         if (SimulateUnauthorized) throw new HttpRequestException("Unauthorized", null, HttpStatusCode.Unauthorized);
         if (SimulateExpiredSyncTokenOnce && syncToken is not null)
         {
             SimulateExpiredSyncTokenOnce = false;
-            return Task.FromResult(new GoogleSyncPageResult<RemoteContactPayload>([], null, SyncTokenExpired: true));
+            return new GoogleSyncPageResult<RemoteContactPayload>([], null, SyncTokenExpired: true);
         }
 
         ContactsByToken.TryGetValue(accessToken, out var list);
-        return Task.FromResult(new GoogleSyncPageResult<RemoteContactPayload>(list ?? [], "sync-tok-2", false));
+        return new GoogleSyncPageResult<RemoteContactPayload>(list?.ToList() ?? [], "sync-tok-2", false);
     }
 
-    public Task<(string ExternalRecordId, string ETag)> UpsertContactAsync(string accessToken, string? existingResourceName, string? existingETag, RemoteContactPayload contact, CancellationToken cancellationToken = default)
+    public async Task<(string ExternalRecordId, string ETag)> UpsertContactAsync(string accessToken, string? existingResourceName, string? existingETag, RemoteContactPayload contact, CancellationToken cancellationToken = default)
     {
+        if (OnBeforeRemoteCallAsync is not null) await OnBeforeRemoteCallAsync("UpsertContact");
         if (SimulateUnauthorized) throw new HttpRequestException("Unauthorized", null, HttpStatusCode.Unauthorized);
         if (SimulateAmbiguousTimeoutOnUpsert) throw new TimeoutException("Network dropped after send.");
         UpsertedContacts.Add(contact);
-        return Task.FromResult((existingResourceName ?? "people/new-1", "etag-updated-2"));
+        var id = existingResourceName ?? $"people/new-{++_nextId}";
+        var etag = $"etag-updated-{++_contactEtagSeq}";
+        if (PersistUpsertsInRemoteState)
+        {
+            if (!ContactsByToken.TryGetValue(accessToken, out var list))
+            {
+                list = [];
+                ContactsByToken[accessToken] = list;
+            }
+            var stored = contact with { ExternalRecordId = id, ETag = etag };
+            var idx = list.FindIndex(c => c.ExternalRecordId == id);
+            if (idx >= 0) list[idx] = stored; else list.Add(stored);
+        }
+        if (SimulateAmbiguousTimeoutOnContactUpsert && existingResourceName is null)
+        {
+            SimulateAmbiguousTimeoutOnContactUpsert = false;
+            throw new TimeoutException("Simulated lost contact response after server commit.");
+        }
+        return (id, etag);
     }
 
-    public Task DeleteContactAsync(string accessToken, string resourceName, CancellationToken cancellationToken = default)
+    public async Task DeleteContactAsync(string accessToken, string resourceName, CancellationToken cancellationToken = default)
     {
+        if (OnBeforeRemoteCallAsync is not null) await OnBeforeRemoteCallAsync("DeleteContact");
         if (SimulateUnauthorized) throw new HttpRequestException("Unauthorized", null, HttpStatusCode.Unauthorized);
         DeletedContactsCount++;
         foreach (var contacts in ContactsByToken.Values)
             contacts.RemoveAll(contact => contact.ExternalRecordId == resourceName);
-        return Task.CompletedTask;
+        if (SimulateAmbiguousTimeoutOnContactDelete)
+        {
+            SimulateAmbiguousTimeoutOnContactDelete = false;
+            throw new TimeoutException("Simulated lost contact delete response.");
+        }
     }
 
     public Task<IReadOnlyList<RemoteCalendarInfo>> ListCalendarsAsync(string accessToken, CancellationToken cancellationToken = default)
         => Task.FromResult<IReadOnlyList<RemoteCalendarInfo>>([new RemoteCalendarInfo("primary", "Principal", "#2563EB", false)]);
 
-    public Task<GoogleSyncPageResult<RemoteEventPayload>> FetchEventsAsync(string accessToken, string externalCalendarId, string? syncToken, CancellationToken cancellationToken = default)
+    public async Task<GoogleSyncPageResult<RemoteEventPayload>> FetchEventsAsync(string accessToken, string externalCalendarId, string? syncToken, CancellationToken cancellationToken = default)
     {
+        if (OnBeforeRemoteCallAsync is not null) await OnBeforeRemoteCallAsync("FetchEvents");
         EventsByCalendar.TryGetValue(externalCalendarId, out var events);
-        return Task.FromResult(new GoogleSyncPageResult<RemoteEventPayload>(events ?? [], "cal-sync-1", false));
+        return new GoogleSyncPageResult<RemoteEventPayload>(events?.ToList() ?? [], "cal-sync-1", false);
     }
 
-    public Task<(string ExternalEventId, string ETag)> UpsertEventAsync(string accessToken, string externalCalendarId, string? existingEventId, RemoteEventPayload payload, CancellationToken cancellationToken = default)
+    public async Task<(string ExternalEventId, string ETag)> UpsertEventAsync(string accessToken, string externalCalendarId, string? existingEventId, RemoteEventPayload payload, CancellationToken cancellationToken = default)
     {
+        if (OnBeforeRemoteCallAsync is not null) await OnBeforeRemoteCallAsync("UpsertEvent");
         UpsertedEventsCount++;
-        return Task.FromResult((existingEventId ?? "ev-1", "ev-etag-1"));
+        var id = existingEventId ?? (string.IsNullOrWhiteSpace(payload.ExternalEventId) ? $"ev-{++_nextId}" : payload.ExternalEventId);
+        var etag = $"ev-etag-{++_nextId}";
+        if (PersistUpsertsInRemoteState)
+        {
+            if (!EventsByCalendar.TryGetValue(externalCalendarId, out var list))
+            {
+                list = [];
+                EventsByCalendar[externalCalendarId] = list;
+            }
+            var stored = payload with { ExternalEventId = id, ETag = etag };
+            var idx = list.FindIndex(e => e.ExternalEventId == id);
+            if (idx >= 0) list[idx] = stored; else list.Add(stored);
+        }
+        if (SimulateAmbiguousTimeoutOnEventUpsert)
+        {
+            SimulateAmbiguousTimeoutOnEventUpsert = false;
+            throw new TimeoutException("Simulated lost event response after server commit.");
+        }
+        return (id, etag);
     }
+
+    public Task<(string ExternalEventId, string ETag)> UpsertTransferEventAsync(
+        string accessToken,
+        string externalCalendarId,
+        string? existingEventId,
+        string idempotentEventId,
+        RemoteEventPayload payload,
+        CancellationToken cancellationToken = default) =>
+        UpsertEventAsync(accessToken, externalCalendarId, existingEventId ?? idempotentEventId, payload, cancellationToken);
 
     public Task DeleteEventAsync(string accessToken, string externalCalendarId, string externalEventId, CancellationToken cancellationToken = default)
     {
@@ -137,14 +200,19 @@ internal sealed class FakeGoogleSyncPort : IGoogleSyncPort
     public Task<IReadOnlyList<RemoteTaskListInfo>> ListTaskListsAsync(string accessToken, CancellationToken cancellationToken = default)
         => Task.FromResult<IReadOnlyList<RemoteTaskListInfo>>([new RemoteTaskListInfo("list-1", "Minhas Tarefas")]);
 
-    public Task<IReadOnlyList<RemoteTaskPayload>> FetchTasksAsync(string accessToken, string externalTaskListId, CancellationToken cancellationToken = default)
-        => Task.FromResult<IReadOnlyList<RemoteTaskPayload>>(Tasks.ToArray());
-
-    public Task<(string ExternalTaskId, string ETag)> UpsertTaskAsync(string accessToken, string externalTaskListId, string? existingTaskId, RemoteTaskPayload payload, CancellationToken cancellationToken = default)
+    public async Task<IReadOnlyList<RemoteTaskPayload>> FetchTasksAsync(string accessToken, string externalTaskListId, CancellationToken cancellationToken = default)
     {
+        if (OnBeforeRemoteCallAsync is not null) await OnBeforeRemoteCallAsync("FetchTasks");
+        return Tasks.ToArray();
+    }
+
+    public async Task<(string ExternalTaskId, string ETag)> UpsertTaskAsync(string accessToken, string externalTaskListId, string? existingTaskId, RemoteTaskPayload payload, CancellationToken cancellationToken = default)
+    {
+        if (OnBeforeRemoteCallAsync is not null) await OnBeforeRemoteCallAsync("UpsertTask");
         UpsertedTasks.Add(payload);
-        var id = existingTaskId ?? "task-1";
-        var remote = payload with { ExternalTaskId = id, ETag = "task-etag-1" };
+        var id = existingTaskId ?? $"task-{++_nextId}";
+        var etag = $"task-etag-{++_taskEtagSeq}";
+        var remote = payload with { ExternalTaskId = id, ETag = etag };
         var existing = Tasks.FindIndex(task => task.ExternalTaskId == id);
         if (existing >= 0) Tasks[existing] = remote; else Tasks.Add(remote);
         if (SimulateAmbiguousTimeoutOnTaskUpsert && existingTaskId is null)
@@ -152,14 +220,19 @@ internal sealed class FakeGoogleSyncPort : IGoogleSyncPort
             SimulateAmbiguousTimeoutOnTaskUpsert = false;
             throw new TimeoutException("Simulated lost task response after server commit.");
         }
-        return Task.FromResult((id, "task-etag-1"));
+        return (id, etag);
     }
 
-    public Task DeleteTaskAsync(string accessToken, string externalTaskListId, string externalTaskId, CancellationToken cancellationToken = default)
+    public async Task DeleteTaskAsync(string accessToken, string externalTaskListId, string externalTaskId, CancellationToken cancellationToken = default)
     {
+        if (OnBeforeRemoteCallAsync is not null) await OnBeforeRemoteCallAsync("DeleteTask");
         DeletedTasksCount++;
         Tasks.RemoveAll(task => task.ExternalTaskId == externalTaskId);
-        return Task.CompletedTask;
+        if (SimulateAmbiguousTimeoutOnTaskDelete)
+        {
+            SimulateAmbiguousTimeoutOnTaskDelete = false;
+            throw new TimeoutException("Simulated lost task delete response.");
+        }
     }
 }
 

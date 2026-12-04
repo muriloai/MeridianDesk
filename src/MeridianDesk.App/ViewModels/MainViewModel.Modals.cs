@@ -37,10 +37,21 @@ public partial class MainViewModel
         ModalTaskListSources.Clear();
         foreach (var source in TaskListSources.Where(source => source.ConnectedAccountId == ownerId))
             ModalTaskListSources.Add(source);
+        ModalNoteGroups.Clear();
+        foreach (var group in NoteGroups.Where(g => g.OwnerAccountId == ownerId))
+            ModalNoteGroups.Add(group);
+        ModalPurchaseAccounts.Clear();
+        foreach (var acc in PaymentAccounts.Where(a => a.OwnerAccountId == ownerId))
+            ModalPurchaseAccounts.Add(acc);
+
         ModalCalendarSource = ModalCalendarSources.FirstOrDefault(source => source.Id == selectedCalendarId)
             ?? ModalCalendarSources.FirstOrDefault(source => source.IsDefault || source.IsPrimary);
         ModalTaskListSource = ModalTaskListSources.FirstOrDefault(source => source.Id == selectedTaskListId)
             ?? ModalTaskListSources.FirstOrDefault(source => source.IsDefault);
+        if (ModalNoteGroup is not null && ModalNoteGroup.OwnerAccountId != ownerId)
+            ModalNoteGroup = ModalNoteGroups.FirstOrDefault(g => g.Id == SelectedNoteGroupFilterId);
+        if (ModalPurchaseAccount is null || ModalPurchaseAccount.OwnerAccountId != ownerId)
+            ModalPurchaseAccount = ModalPurchaseAccounts.FirstOrDefault();
     }
 
     [ObservableProperty] private ActiveModalKind _activeModal = ActiveModalKind.None;
@@ -78,7 +89,14 @@ public partial class MainViewModel
     partial void OnTransferProceedDespiteDuplicatesChanged(bool value) => OnPropertyChanged(nameof(CanSaveModal));
 
     [RelayCommand]
-    public async Task RequestTransferRecordAsync(object? item)
+    public Task RequestTransferRecordAsync(object? item)
+    {
+        if (_recordTransferService is null || item is not IOwnedRecord) return Task.CompletedTask;
+        if (TryGuardInlineUnsavedChanges(() => OpenTransferRecordModalCoreAsync(item))) return Task.CompletedTask;
+        return OpenTransferRecordModalCoreAsync(item);
+    }
+
+    private async Task OpenTransferRecordModalCoreAsync(object? item)
     {
         if (_recordTransferService is null || item is not IOwnedRecord owned) return;
         switch (item)
@@ -207,6 +225,10 @@ public partial class MainViewModel
     {
         if (ReferenceEquals(sender, this) && e.PropertyName?.StartsWith("Selected", StringComparison.Ordinal) == true)
             OnPropertyChanged(nameof(CanTransferSelectedRecord));
+        if (ReferenceEquals(sender, this) && e.PropertyName is nameof(ModalHasChanges) or nameof(ModalErrorMessage) or nameof(ModalTitle) or nameof(ModalPrimaryActionText) or nameof(ModalOwnerLabel) or nameof(CanSaveModal))
+            return;
+        if (ReferenceEquals(sender, this) && e.PropertyName?.EndsWith("PreviewText", StringComparison.Ordinal) == true)
+            return;
         if (!ReferenceEquals(sender, this) || e.PropertyName is null || e.PropertyName.StartsWith("Modal", StringComparison.Ordinal) ||
             e.PropertyName == nameof(SelectedCreationOwnerChoice) || e.PropertyName.StartsWith("SelectedTransfer", StringComparison.Ordinal))
             UpdateModalDirtyState();
@@ -246,7 +268,7 @@ public partial class MainViewModel
         var values = new SortedDictionary<string, object?>();
         foreach (var property in GetType().GetProperties(BindingFlags.Instance | BindingFlags.Public)
                      .Where(p => p.Name.StartsWith("Modal", StringComparison.Ordinal) &&
-                         p.Name is not ("ModalErrorMessage" or "ModalTitle" or "ModalPrimaryActionText" or "ModalOwnerLabel") &&
+                         p.Name is not ("ModalHasChanges" or "ModalErrorMessage" or "ModalTitle" or "ModalPrimaryActionText" or "ModalOwnerLabel") &&
                          !p.Name.EndsWith("PreviewText", StringComparison.Ordinal)))
         {
             var value = property.GetValue(this);
@@ -642,6 +664,10 @@ public partial class MainViewModel
         return true;
     }
 
+    [ObservableProperty] private string _confirmActionCopyText = string.Empty;
+    public bool CanCopyConfirmActionText => !string.IsNullOrWhiteSpace(ConfirmActionCopyText);
+    partial void OnConfirmActionCopyTextChanged(string value) => OnPropertyChanged(nameof(CanCopyConfirmActionText));
+
     [RelayCommand]
     public void OpenConfirmRemoveAlertModal(MeridianDesk.Core.Alerts.AlertItem? alert)
     {
@@ -659,13 +685,15 @@ public partial class MainViewModel
         IEnumerable<string> bulletPoints,
         string primaryActionText,
         bool isDanger,
-        Func<Task> onConfirm)
+        Func<Task> onConfirm,
+        string? copyDiffText = null)
     {
         _confirmActionCallback = onConfirm;
         ConfirmActionTitle = title;
         ConfirmActionSubtitle = subtitle;
         ConfirmActionIsDanger = isDanger;
         ConfirmActionIsInfoOnly = false;
+        ConfirmActionCopyText = copyDiffText ?? string.Empty;
         ConfirmActionBulletPoints.Clear();
         foreach (var b in bulletPoints)
         {
@@ -681,6 +709,7 @@ public partial class MainViewModel
         ConfirmActionSubtitle = subtitle;
         ConfirmActionIsDanger = false;
         ConfirmActionIsInfoOnly = true;
+        ConfirmActionCopyText = string.Empty;
         ConfirmActionBulletPoints.Clear();
         if (bulletPoints is not null)
         {
@@ -983,14 +1012,17 @@ public partial class MainViewModel
         {
             await LoadFinanceAsync();
         }
+        OpenModal(ActiveModalKind.PurchaseForm, "Registrar compra");
+        RefreshModalSourceChoices(IsAllOwnerContext ? SelectedCreationOwnerChoice?.AccountId : ActiveOwnerContext.AccountId);
         ModalPurchaseDesc = string.Empty;
         ModalPurchaseVendor = string.Empty;
         ModalPurchaseAmount = string.Empty;
-        ModalPurchaseAccount = PaymentAccounts.FirstOrDefault();
+        ModalPurchaseAccount = ModalPurchaseAccounts.FirstOrDefault();
         ModalPurchaseInstallments = "1";
         ModalPurchaseDate = DateOnly.FromDateTime(_timeProvider.GetLocalNow().DateTime).ToString("dd/MM/yyyy", CultureInfo.InvariantCulture);
         ModalPurchasePreviewText = string.Empty;
-        OpenModal(ActiveModalKind.PurchaseForm, "Registrar compra");
+        _modalDraftBaseline = CaptureModalDraft();
+        ModalHasChanges = false;
         RefreshModalPurchasePreview();
     }
 
@@ -1087,12 +1119,15 @@ public partial class MainViewModel
         {
             await LoadNotesAsync();
         }
+        OpenModal(ActiveModalKind.NoteForm, "Nova nota");
+        RefreshModalSourceChoices(IsAllOwnerContext ? SelectedCreationOwnerChoice?.AccountId : ActiveOwnerContext.AccountId);
         ModalNoteTitle = string.Empty;
         ModalNoteGroup = SelectedNoteGroupFilterId.HasValue
-            ? NoteGroups.FirstOrDefault(g => g.Id == SelectedNoteGroupFilterId.Value)
+            ? ModalNoteGroups.FirstOrDefault(g => g.Id == SelectedNoteGroupFilterId.Value)
             : null;
         ModalNoteBody = string.Empty;
-        OpenModal(ActiveModalKind.NoteForm, "Nova nota");
+        _modalDraftBaseline = CaptureModalDraft();
+        ModalHasChanges = false;
     }
 
     [RelayCommand]

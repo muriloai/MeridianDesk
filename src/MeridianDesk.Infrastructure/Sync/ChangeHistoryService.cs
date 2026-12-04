@@ -43,8 +43,7 @@ public sealed class ChangeHistoryService(IVaultSession vaultSession, TimeProvide
             ExpiresAtUtc = now.AddMonths(1)
         };
         db.ChangeHistoryEntries.Add(entry);
-        var expired = await db.ChangeHistoryEntries.Where(item => item.ExpiresAtUtc <= now).ToListAsync(cancellationToken);
-        if (expired.Count > 0) db.ChangeHistoryEntries.RemoveRange(expired);
+        await PruneExpiredCoreAsync(db, now, saveChanges: false, cancellationToken);
         await db.SaveChangesAsync(cancellationToken);
         return entry;
     }
@@ -59,14 +58,8 @@ public sealed class ChangeHistoryService(IVaultSession vaultSession, TimeProvide
     {
         using var db = vaultSession.CreateDbContext();
         var now = timeProvider.GetUtcNow();
-        var expired = await db.ChangeHistoryEntries.Where(entry => entry.ExpiresAtUtc <= now).ToListAsync(cancellationToken);
-        if (expired.Count > 0)
-        {
-            db.ChangeHistoryEntries.RemoveRange(expired);
-            await db.SaveChangesAsync(cancellationToken);
-        }
-        var query = db.ChangeHistoryEntries.AsNoTracking()
-            .Where(entry => entry.ExpiresAtUtc > now);
+        await PruneExpiredCoreAsync(db, now, saveChanges: true, cancellationToken);
+        IQueryable<ChangeHistoryEntry> query = db.ChangeHistoryEntries.AsNoTracking();
         query = context.Kind switch
         {
             OwnerContextKind.Local => query.Where(entry => entry.OwnerAccountId == null),
@@ -76,9 +69,15 @@ public sealed class ChangeHistoryService(IVaultSession vaultSession, TimeProvide
         };
         if (kind.HasValue) query = query.Where(entry => entry.RecordKind == kind.Value);
         if (recordId.HasValue) query = query.Where(entry => entry.RecordId == recordId.Value);
-        if (fromUtc.HasValue) query = query.Where(entry => entry.OccurredAtUtc >= fromUtc.Value);
-        if (toUtc.HasValue) query = query.Where(entry => entry.OccurredAtUtc <= toUtc.Value);
-        return await query.OrderByDescending(entry => entry.OccurredAtUtc).ToListAsync(cancellationToken);
+
+        var items = await query.ToListAsync(cancellationToken);
+        return items
+            .Where(entry =>
+                entry.ExpiresAtUtc > now &&
+                (!fromUtc.HasValue || entry.OccurredAtUtc >= fromUtc.Value) &&
+                (!toUtc.HasValue || entry.OccurredAtUtc <= toUtc.Value))
+            .OrderByDescending(entry => entry.OccurredAtUtc)
+            .ToList();
     }
 
     public async Task<int> PruneExpiredAsync(CancellationToken cancellationToken = default)
@@ -87,13 +86,21 @@ public sealed class ChangeHistoryService(IVaultSession vaultSession, TimeProvide
         return await PruneExpiredAsync(db, cancellationToken);
     }
 
-    public async Task<int> PruneExpiredAsync(MeridianDeskDbContext db, CancellationToken cancellationToken = default)
+    public Task<int> PruneExpiredAsync(MeridianDeskDbContext db, CancellationToken cancellationToken = default) =>
+        PruneExpiredCoreAsync(db, timeProvider.GetUtcNow(), saveChanges: true, cancellationToken);
+
+    private static async Task<int> PruneExpiredCoreAsync(
+        MeridianDeskDbContext db,
+        DateTimeOffset now,
+        bool saveChanges,
+        CancellationToken cancellationToken)
     {
-        var now = timeProvider.GetUtcNow();
-        var expired = await db.ChangeHistoryEntries.Where(entry => entry.ExpiresAtUtc <= now).ToListAsync(cancellationToken);
+        // SQLite EF Core cannot translate DateTimeOffset inequality comparisons; evaluate in memory.
+        var all = await db.ChangeHistoryEntries.ToListAsync(cancellationToken);
+        var expired = all.Where(entry => entry.ExpiresAtUtc <= now).ToList();
         if (expired.Count == 0) return 0;
         db.ChangeHistoryEntries.RemoveRange(expired);
-        await db.SaveChangesAsync(cancellationToken);
+        if (saveChanges) await db.SaveChangesAsync(cancellationToken);
         return expired.Count;
     }
 }

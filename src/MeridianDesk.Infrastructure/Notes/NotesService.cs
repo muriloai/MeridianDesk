@@ -24,6 +24,7 @@ public sealed class NotesService(
     {
         for (var attempt = 0; attempt < 4; attempt++)
         {
+            HashSet<Guid> expectedAccounts;
             Guid? expectedOwner;
             Guid? expectedSourceGroup;
             List<Guid> expectedIds;
@@ -35,6 +36,14 @@ public sealed class NotesService(
                     .FirstOrDefaultAsync(cancellationToken);
                 expectedOwner = note?.OwnerAccountId;
                 expectedSourceGroup = note?.GroupId;
+                var transferAccounts = await lookup.RecordTransferOperations.AsNoTracking()
+                    .Where(op => op.RecordKind == TransferRecordKind.Note && op.RecordId == noteId &&
+                                 op.State != TransferOperationState.Completed && op.State != TransferOperationState.Cancelled)
+                    .Select(op => new { op.SourceAccountId, op.DestinationAccountId })
+                    .ToListAsync(cancellationToken);
+                expectedAccounts = transferAccounts.SelectMany(op => new[] { op.SourceAccountId, op.DestinationAccountId })
+                    .Where(id => id.HasValue).Select(id => id!.Value).ToHashSet();
+                if (expectedOwner is Guid ownerId) expectedAccounts.Add(ownerId);
                 var groups = new[] { expectedSourceGroup, targetGroupId }.Where(id => id.HasValue)
                     .Select(id => id!.Value).Distinct().OrderBy(id => id).ToArray();
                 expectedIds = new List<Guid> { noteId };
@@ -46,7 +55,7 @@ public sealed class NotesService(
                 expectedIds = expectedIds.Distinct().OrderBy(id => id).ToList();
             }
 
-            var accounts = await _operationCoordinator.AcquireAsync(expectedOwner is Guid owner ? [owner] : [], cancellationToken);
+            var accounts = await _operationCoordinator.AcquireAsync(expectedAccounts, cancellationToken);
             try
             {
                 var records = await _mutationCoordinator.AcquireManyAsync(
@@ -56,6 +65,14 @@ public sealed class NotesService(
                     .Where(item => item.Id == noteId)
                     .Select(item => new { item.OwnerAccountId, item.GroupId })
                     .FirstOrDefaultAsync(cancellationToken);
+                var currentTransferAccounts = await verify.RecordTransferOperations.AsNoTracking()
+                    .Where(op => op.RecordKind == TransferRecordKind.Note && op.RecordId == noteId &&
+                                 op.State != TransferOperationState.Completed && op.State != TransferOperationState.Cancelled)
+                    .Select(op => new { op.SourceAccountId, op.DestinationAccountId })
+                    .ToListAsync(cancellationToken);
+                var currentAccounts = currentTransferAccounts.SelectMany(op => new[] { op.SourceAccountId, op.DestinationAccountId })
+                    .Where(id => id.HasValue).Select(id => id!.Value).ToHashSet();
+                if (note?.OwnerAccountId is Guid currentOwnerId) currentAccounts.Add(currentOwnerId);
                 var currentGroups = new[] { note?.GroupId, targetGroupId }.Where(id => id.HasValue)
                     .Select(id => id!.Value).Distinct().OrderBy(id => id).ToArray();
                 var currentIds = new List<Guid> { noteId };
@@ -65,7 +82,8 @@ public sealed class NotesService(
                         .Where(item => item.GroupId.HasValue && currentGroups.Contains(item.GroupId.Value))
                         .Select(item => item.Id).ToListAsync(cancellationToken));
                 currentIds = currentIds.Distinct().OrderBy(id => id).ToList();
-                if (expectedOwner == note?.OwnerAccountId && expectedSourceGroup == note?.GroupId && expectedIds.SequenceEqual(currentIds))
+                if (expectedOwner == note?.OwnerAccountId && expectedSourceGroup == note?.GroupId &&
+                    expectedIds.SequenceEqual(currentIds) && currentAccounts.IsSubsetOf(expectedAccounts))
                     return new MutationLease(accounts, records);
                 await records.DisposeAsync();
             }

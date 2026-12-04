@@ -79,18 +79,27 @@ public sealed class GoogleRecordTransferPort(
 
         var sourceToken = source is null ? null : await GetTokenAsync(source, cancellationToken);
         var destinationToken = destination is null ? null : await GetTokenAsync(destination, cancellationToken);
-        if (operation.RecordKind == TransferRecordKind.Contact)
+        if (operation.RecordKind == TransferRecordKind.Contact && destination is not null)
         {
             var person = JsonSerializer.Deserialize<Person>(destinationRecordJson, JsonOptions);
             if (person?.SocialProfiles.Count > 0)
                 return new(false, false, false, "Este contato tem perfis sociais que o adaptador Google não preserva; a transferência foi bloqueada antes de qualquer alteração.");
         }
-        if (operation.RecordKind == TransferRecordKind.Task)
+        if (operation.RecordKind == TransferRecordKind.Task && destination is not null)
         {
             var task = JsonSerializer.Deserialize<TodoTask>(destinationRecordJson, JsonOptions);
-            if (task is not null && (task.LocalReminderTime.HasValue || task.IsStarred ||
-                    task.Recurrence != TaskRecurrenceKind.None || !string.IsNullOrWhiteSpace(task.SubtasksJson)))
-                return new(false, false, false, "Esta tarefa contém lembrete local, destaque, recorrência ou subtarefas que o Google Tasks não preserva. A transferência foi bloqueada antes de qualquer alteração.");
+            if (task is not null)
+            {
+                var unsupportedFields = new List<string>();
+                if (task.LocalReminderTime.HasValue) unsupportedFields.Add("lembrete local");
+                if (task.IsStarred) unsupportedFields.Add("destaque (estrela)");
+                if (task.Recurrence != TaskRecurrenceKind.None) unsupportedFields.Add("recorrência");
+                if (!string.IsNullOrWhiteSpace(task.SubtasksJson)) unsupportedFields.Add("subtarefas");
+                if (unsupportedFields.Count > 0)
+                    return new(false, false, false,
+                        $"Transferência para o Google Tasks bloqueada: a tarefa possui campos exclusivos do Meridian ({string.Join(", ", unsupportedFields)}) que o Google Tasks não preserva. " +
+                        "Alternativas: remova esses campos antes de enviar para o Google, ou mantenha a tarefa no contexto Local / cancele a transferência.");
+            }
         }
         if (operation.RecordKind == TransferRecordKind.Event && operation.SourceAccountId is not null && operation.DestinationAccountId is not null)
         {

@@ -23,9 +23,21 @@ public sealed record GooglePrivateVaultSyncResult(int ImportedOrMerged, int Pend
 
 public sealed record GooglePrivateVaultConflictHead(string CommitId, string Label, DateTimeOffset CreatedAtUtc);
 public sealed record GooglePrivateVaultConflictAccount(Guid AccountId, string Email, string Summary);
-public sealed record GooglePrivateVaultStatus(Guid AccountId, bool BackupEnabled, bool RemoteArchiveExists,
-    DateTimeOffset? LastLocalDownloadAtUtc, DateTimeOffset? LastPublishedAtUtc, DateTimeOffset? LatestRemoteSnapshotAtUtc,
-    int PendingLocalRecords, int PendingDownloadRecords, int LocalRecordsWithBackupDisabled, string? Notice);
+public sealed record GooglePrivateVaultStatus(
+    Guid AccountId,
+    bool BackupEnabled,
+    bool RemoteArchiveExists,
+    DateTimeOffset? LastLocalDownloadAtUtc,
+    DateTimeOffset? LastPublishedAtUtc,
+    DateTimeOffset? LatestRemoteSnapshotAtUtc,
+    int PendingLocalRecords,
+    int PendingDownloadRecords,
+    int LocalRecordsWithBackupDisabled,
+    string? Notice,
+    DateTimeOffset? LastVerifiedAtUtc = null,
+    string? CurrentRevision = null,
+    string? LatestCommitId = null,
+    string StatusLabel = "");
 public sealed record GooglePrivateVaultConflictVariant(string HeadCommitId, string Label, bool Exists, bool IsLocal, string PreviewText);
 public sealed record GooglePrivateVaultRecordConflict(string Key, string RecordType, string RecordId, string DisplayName,
     bool DomainSyncEnabled, IReadOnlyList<GooglePrivateVaultConflictVariant> Variants);
@@ -339,12 +351,15 @@ public sealed class GooglePrivateVaultSyncService(
     public async Task<GooglePrivateVaultStatus> GetStatusAsync(
         MeridianDeskDbContext db, ConnectedAccount account, string accessToken, CancellationToken cancellationToken = default)
     {
+        var verifiedAt = timeProvider.GetUtcNow();
         var state = await db.PrivateVaultSyncStates.AsNoTracking().FirstOrDefaultAsync(item => item.ConnectedAccountId == account.Id, cancellationToken);
         if (!account.EnableMeridianDataBackup || !account.GrantedScopes.Contains("drive.appdata", StringComparison.OrdinalIgnoreCase))
         {
+            var statusLabel = account.EnableMeridianDataBackup ? "Sem permissão drive.appdata" : "Desativada";
             return new GooglePrivateVaultStatus(account.Id, false, state?.RemoteFileId is not null, state?.LastDownloadedAtUtc,
                 state?.LastUploadedAtUtc, null, 0, 0, 0,
-                account.EnableMeridianDataBackup ? "A conta precisa autorizar drive.appdata." : "Cópia privada desabilitada nesta conta.");
+                account.EnableMeridianDataBackup ? "A conta precisa autorizar drive.appdata." : "Cópia privada desabilitada nesta conta.",
+                verifiedAt, state?.RemoteRevision, null, statusLabel);
         }
         var archive = await ReadRemoteArchiveAsync(account, accessToken, cancellationToken, allowMultipleHeads: true);
         try
@@ -358,10 +373,21 @@ public sealed class GooglePrivateVaultSyncService(
             var localPending = CountDifferences(enabledLocal, FilterByDomains(baseline, enabled));
             var pendingDownload = CountDifferences(enabledRemote, enabledLocal);
             var disabledLocal = local.Keys.Count(key => GetPrivateDomain(key) is string domain && !enabled.Contains(domain));
+            var latestHead = archive.Heads.OrderByDescending(head => head.Commit.CreatedAtUtc).FirstOrDefault();
+            var revision = latestHead.File?.Revision ?? state?.RemoteRevision;
+            var commitId = latestHead.Commit?.CommitId;
+            var statusLabel = !string.IsNullOrWhiteSpace(state?.ConflictSummary) || archive.Heads.Count > 1
+                ? "Conflito pendente"
+                : archive.Commits.Count == 0 && localPending == 0 && pendingDownload == 0
+                    ? "Nunca enviada"
+                    : localPending > 0 || pendingDownload > 0
+                        ? "Alterações pendentes"
+                        : "Atualizada";
             return new GooglePrivateVaultStatus(account.Id, true, archive.Commits.Count > 0,
                 state?.LastDownloadedAtUtc, state?.LastUploadedAtUtc,
                 archive.Heads.Select(head => (DateTimeOffset?)head.Commit.CreatedAtUtc).Max(),
-                localPending, pendingDownload, disabledLocal, state?.ConflictSummary);
+                localPending, pendingDownload, disabledLocal, state?.ConflictSummary,
+                verifiedAt, revision, commitId, statusLabel);
         }
         finally { CryptographicOperations.ZeroMemory(archive.Key); }
     }

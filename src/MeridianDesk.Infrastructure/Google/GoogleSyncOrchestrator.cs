@@ -42,6 +42,7 @@ public sealed class GoogleSyncOrchestrator(
     TransferDiagnosticLog? diagnosticLog = null)
 {
     private static readonly JsonSerializerOptions TransferSnapshotJsonOptions = new(JsonSerializerDefaults.Web);
+    private readonly GoogleAccountOperationCoordinator _operationCoordinator = operationCoordinator ?? new GoogleAccountOperationCoordinator();
     private readonly RecordMutationCoordinator _recordMutationCoordinator = recordMutationCoordinator ?? new RecordMutationCoordinator();
     private readonly TransferDiagnosticLog _diagnosticLog = diagnosticLog ?? new TransferDiagnosticLog();
     private sealed record DeletionRecordDetails(Guid? OwnerAccountId, string ContainerExternalId, string ExternalRecordId,
@@ -61,7 +62,7 @@ public sealed class GoogleSyncOrchestrator(
         var details = await FindDeletionRecordAsync(lookup, kind, recordId, cancellationToken);
         if (details is null || !details.OwnerAccountId.HasValue || string.IsNullOrWhiteSpace(details.ExternalRecordId)) return null;
 
-        await using var accounts = await (operationCoordinator ?? new GoogleAccountOperationCoordinator())
+        await using var accounts = await _operationCoordinator
             .AcquireAsync([details.OwnerAccountId.Value], cancellationToken);
         await using var record = await _recordMutationCoordinator.AcquireAsync(kind, recordId, cancellationToken);
         using var db = vaultSession.CreateDbContext();
@@ -128,7 +129,7 @@ public sealed class GoogleSyncOrchestrator(
         using var lookup = vaultSession.CreateDbContext();
         var identity = await lookup.GoogleRecordDeletionOperations.AsNoTracking().FirstOrDefaultAsync(item => item.Id == operationId, cancellationToken);
         if (identity is null) return null;
-        await using var accounts = await (operationCoordinator ?? new GoogleAccountOperationCoordinator())
+        await using var accounts = await _operationCoordinator
             .AcquireAsync([identity.ConnectedAccountId], cancellationToken);
         await using var record = await _recordMutationCoordinator.AcquireAsync(identity.RecordKind, identity.RecordId, cancellationToken);
         using var db = vaultSession.CreateDbContext();
@@ -152,7 +153,7 @@ public sealed class GoogleSyncOrchestrator(
         using var lookup = vaultSession.CreateDbContext();
         var identity = await lookup.GoogleRecordDeletionOperations.AsNoTracking().FirstOrDefaultAsync(item => item.Id == operationId, cancellationToken);
         if (identity is null) return null;
-        await using var accounts = await (operationCoordinator ?? new GoogleAccountOperationCoordinator())
+        await using var accounts = await _operationCoordinator
             .AcquireAsync([identity.ConnectedAccountId], cancellationToken);
         await using var record = await _recordMutationCoordinator.AcquireAsync(identity.RecordKind, identity.RecordId, cancellationToken);
         using var db = vaultSession.CreateDbContext();
@@ -194,7 +195,7 @@ public sealed class GoogleSyncOrchestrator(
         using var lookup = vaultSession.CreateDbContext();
         var identity = await lookup.GoogleRecordDeletionOperations.AsNoTracking().FirstOrDefaultAsync(item => item.Id == operationId, cancellationToken);
         if (identity is null) return null;
-        await using var accounts = await (operationCoordinator ?? new GoogleAccountOperationCoordinator())
+        await using var accounts = await _operationCoordinator
             .AcquireAsync([identity.ConnectedAccountId], cancellationToken);
         await using var record = await _recordMutationCoordinator.AcquireAsync(identity.RecordKind, identity.RecordId, cancellationToken);
         using var db = vaultSession.CreateDbContext();
@@ -316,7 +317,7 @@ public sealed class GoogleSyncOrchestrator(
         var identity = await lookup.GoogleRecordDeletionOperations.AsNoTracking()
             .FirstOrDefaultAsync(item => item.Id == operationId, cancellationToken);
         if (identity is null) return;
-        await using var accounts = await (operationCoordinator ?? new GoogleAccountOperationCoordinator())
+        await using var accounts = await _operationCoordinator
             .AcquireAsync([identity.ConnectedAccountId], cancellationToken);
         await using var record = await _recordMutationCoordinator.AcquireAsync(identity.RecordKind, identity.RecordId, cancellationToken);
         using var db = vaultSession.CreateDbContext();
@@ -1031,7 +1032,7 @@ public sealed class GoogleSyncOrchestrator(
                 .ToListAsync(cancellationToken);
         }
 
-        await using var accountOperations = await (operationCoordinator ?? new GoogleAccountOperationCoordinator())
+        await using var accountOperations = await _operationCoordinator
             .AcquireAsync(accountIds, cancellationToken);
 
         if (!pullOnly)
@@ -1068,7 +1069,7 @@ public sealed class GoogleSyncOrchestrator(
 
     public async Task<AccountSyncReport> SyncSingleAccountAsync(Guid accountId, CancellationToken cancellationToken = default)
     {
-        await using var accountOperation = await (operationCoordinator ?? new GoogleAccountOperationCoordinator())
+        await using var accountOperation = await _operationCoordinator
             .AcquireAsync([accountId], cancellationToken);
         return await SyncSingleAccountInternalAsync(accountId, pullOnly: false, pushUnlinkedLocals: false, domainFilter: null, cancellationToken);
     }
@@ -1076,7 +1077,7 @@ public sealed class GoogleSyncOrchestrator(
     public async Task<GooglePrivateVaultConflictPreview> GetPrivateVaultConflictPreviewAsync(Guid accountId, CancellationToken cancellationToken = default)
     {
         if (privateVaultSync is null) throw new InvalidOperationException("A auditoria do cofre privado não está disponível.");
-        await using var accountOperation = await (operationCoordinator ?? new GoogleAccountOperationCoordinator())
+        await using var accountOperation = await _operationCoordinator
             .AcquireAsync([accountId], cancellationToken);
         using var db = vaultSession.CreateDbContext();
         var account = await db.ConnectedAccounts.FirstOrDefaultAsync(item => item.Id == accountId, cancellationToken)
@@ -1099,7 +1100,7 @@ public sealed class GoogleSyncOrchestrator(
     public async Task<GooglePrivateVaultStatus> GetPrivateVaultStatusAsync(Guid accountId, CancellationToken cancellationToken = default)
     {
         if (privateVaultSync is null) throw new InvalidOperationException("O estado do cofre privado não está disponível.");
-        await using var accountOperation = await (operationCoordinator ?? new GoogleAccountOperationCoordinator())
+        await using var accountOperation = await _operationCoordinator
             .AcquireAsync([accountId], cancellationToken);
         using var db = vaultSession.CreateDbContext();
         var account = await db.ConnectedAccounts.FirstOrDefaultAsync(item => item.Id == accountId, cancellationToken)
@@ -1110,11 +1111,29 @@ public sealed class GoogleSyncOrchestrator(
         return await privateVaultSync.GetStatusAsync(db, account, accessToken, cancellationToken);
     }
 
+    public async Task<GooglePrivateVaultSyncResult> SyncPrivateVaultNowAsync(Guid accountId, CancellationToken cancellationToken = default)
+    {
+        if (privateVaultSync is null) throw new InvalidOperationException("A sincronização da cópia privada não está disponível.");
+        await using var accountOperation = await _operationCoordinator.AcquireAsync([accountId], cancellationToken);
+        using var db = vaultSession.CreateDbContext();
+        var account = await db.ConnectedAccounts.FirstOrDefaultAsync(item => item.Id == accountId, cancellationToken)
+            ?? throw new InvalidOperationException("Conta Google não encontrada.");
+        if (!account.EnableMeridianDataBackup)
+            return new GooglePrivateVaultSyncResult(0, 0, [], "A cópia privada está desativada nesta conta.");
+        if (await db.RecordTransferOperations.AnyAsync(operation =>
+                (operation.SourceAccountId == accountId || operation.DestinationAccountId == accountId) &&
+                operation.State != TransferOperationState.Completed && operation.State != TransferOperationState.Cancelled,
+                cancellationToken))
+            return new GooglePrivateVaultSyncResult(0, 0, [], "Conclua ou cancele as transferências pendentes antes de atualizar a cópia privada.");
+        var accessToken = await EnsureValidAccessTokenAsync(account, cancellationToken);
+        return await privateVaultSync.SyncAsync(db, account, accessToken, allowUpload: true, cancellationToken);
+    }
+
     public async Task<int> ResolvePrivateVaultConflictsAsync(
         Guid accountId, IReadOnlyDictionary<string, string> selections, CancellationToken cancellationToken = default)
     {
         if (privateVaultSync is null) throw new InvalidOperationException("A resolução do cofre privado não está disponível.");
-        await using var accountOperation = await (operationCoordinator ?? new GoogleAccountOperationCoordinator())
+        await using var accountOperation = await _operationCoordinator
             .AcquireAsync([accountId], cancellationToken);
         using var db = vaultSession.CreateDbContext();
         var account = await db.ConnectedAccounts.FirstOrDefaultAsync(item => item.Id == accountId, cancellationToken)
@@ -1133,14 +1152,14 @@ public sealed class GoogleSyncOrchestrator(
         SyncAuditDomainKind domain,
         CancellationToken cancellationToken = default)
     {
-        await using var accountOperation = await (operationCoordinator ?? new GoogleAccountOperationCoordinator())
+        await using var accountOperation = await _operationCoordinator
             .AcquireAsync([accountId], cancellationToken);
         return await SyncSingleAccountInternalAsync(accountId, pullOnly: false, pushUnlinkedLocals: false, domainFilter: domain, cancellationToken);
     }
 
     public async Task<AccountSyncReport> CheckAccountCloudUpdatesOnlyAsync(Guid accountId, CancellationToken cancellationToken = default)
     {
-        await using var accountOperation = await (operationCoordinator ?? new GoogleAccountOperationCoordinator())
+        await using var accountOperation = await _operationCoordinator
             .AcquireAsync([accountId], cancellationToken);
         return await SyncSingleAccountInternalAsync(accountId, pullOnly: true, pushUnlinkedLocals: false, domainFilter: null, cancellationToken);
     }
@@ -1572,7 +1591,7 @@ public sealed class GoogleSyncOrchestrator(
         bool pullFromGoogle = true,
         CancellationToken cancellationToken = default)
     {
-        await using var accountOperation = await (operationCoordinator ?? new GoogleAccountOperationCoordinator())
+        await using var accountOperation = await _operationCoordinator
             .AcquireAsync([accountId], cancellationToken);
         var now = timeProvider.GetUtcNow();
         using var db = vaultSession.CreateDbContext();
@@ -1682,6 +1701,7 @@ public sealed class GoogleSyncOrchestrator(
                         continue;
                     }
 
+                    await using var recordMutation = await _recordMutationCoordinator.AcquireAsync(TransferRecordKind.Contact, person.Id, cancellationToken);
                     await PushSinglePersonAsync(db, account, accessToken, person, prov, now, cancellationToken);
                     pushed++;
                 }
@@ -2329,8 +2349,10 @@ public sealed class GoogleSyncOrchestrator(
         Guid accountId,
         CancellationToken cancellationToken = default)
     {
-        await using var accountOperation = await (operationCoordinator ?? new GoogleAccountOperationCoordinator())
+        await using var accountOperation = await _operationCoordinator
             .AcquireAsync([accountId], cancellationToken);
+        await using var recordMutation = await _recordMutationCoordinator
+            .AcquireAsync(ToTransferKind(domain), entityId, cancellationToken);
         var now = timeProvider.GetUtcNow();
         using var db = vaultSession.CreateDbContext();
 
@@ -2398,8 +2420,10 @@ public sealed class GoogleSyncOrchestrator(
         Guid accountId,
         CancellationToken cancellationToken = default)
     {
-        await using var accountOperation = await (operationCoordinator ?? new GoogleAccountOperationCoordinator())
+        await using var accountOperation = await _operationCoordinator
             .AcquireAsync([accountId], cancellationToken);
+        await using var recordMutation = await _recordMutationCoordinator
+            .AcquireAsync(ToTransferKind(domain), entityId, cancellationToken);
         var now = timeProvider.GetUtcNow();
         using var db = vaultSession.CreateDbContext();
 
@@ -2483,8 +2507,10 @@ public sealed class GoogleSyncOrchestrator(
         Guid accountId,
         CancellationToken cancellationToken = default)
     {
-        await using var accountOperation = await (operationCoordinator ?? new GoogleAccountOperationCoordinator())
+        await using var accountOperation = await _operationCoordinator
             .AcquireAsync([accountId], cancellationToken);
+        await using var recordMutation = await _recordMutationCoordinator
+            .AcquireAsync(ToTransferKind(domain), entityId, cancellationToken);
         var now = timeProvider.GetUtcNow();
         using var db = vaultSession.CreateDbContext();
 
@@ -2665,8 +2691,10 @@ public sealed class GoogleSyncOrchestrator(
         Guid accountId,
         CancellationToken cancellationToken = default)
     {
-        await using var accountOperation = await (operationCoordinator ?? new GoogleAccountOperationCoordinator())
+        await using var accountOperation = await _operationCoordinator
             .AcquireAsync([accountId], cancellationToken);
+        await using var recordMutation = await _recordMutationCoordinator
+            .AcquireAsync(ToTransferKind(domain), entityId, cancellationToken);
         var now = timeProvider.GetUtcNow();
         using var db = vaultSession.CreateDbContext();
 
@@ -2731,28 +2759,48 @@ public sealed class GoogleSyncOrchestrator(
         bool exclude,
         CancellationToken cancellationToken = default)
     {
-        Guid? ownerAccountId;
-        using (var lookupDb = vaultSession.CreateDbContext())
+        for (var attempt = 0; attempt < 4; attempt++)
         {
-            ownerAccountId = await lookupDb.People.AsNoTracking().Where(p => p.Id == personId)
-                .Select(p => p.OwnerAccountId).FirstOrDefaultAsync(cancellationToken);
+            HashSet<Guid> expectedAccounts;
+            using (var lookupDb = vaultSession.CreateDbContext())
+            {
+                var owner = await lookupDb.People.AsNoTracking().Where(p => p.Id == personId)
+                    .Select(p => p.OwnerAccountId).FirstOrDefaultAsync(cancellationToken);
+                var transferAccounts = await lookupDb.RecordTransferOperations.AsNoTracking()
+                    .Where(op => op.RecordKind == TransferRecordKind.Contact && op.RecordId == personId &&
+                                 op.State != TransferOperationState.Completed && op.State != TransferOperationState.Cancelled)
+                    .Select(op => new { op.SourceAccountId, op.DestinationAccountId })
+                    .ToListAsync(cancellationToken);
+                expectedAccounts = transferAccounts.SelectMany(op => new[] { op.SourceAccountId, op.DestinationAccountId })
+                    .Where(id => id.HasValue).Select(id => id!.Value).ToHashSet();
+                if (owner is Guid ownerId) expectedAccounts.Add(ownerId);
+            }
+            await using var accountOperation = await _operationCoordinator.AcquireAsync(expectedAccounts, cancellationToken);
+            await using var recordMutation = await _recordMutationCoordinator.AcquireAsync(TransferRecordKind.Contact, personId, cancellationToken);
+            using var db = vaultSession.CreateDbContext();
+            var currentTransferAccounts = await db.RecordTransferOperations.AsNoTracking()
+                .Where(op => op.RecordKind == TransferRecordKind.Contact && op.RecordId == personId &&
+                             op.State != TransferOperationState.Completed && op.State != TransferOperationState.Cancelled)
+                .Select(op => new { op.SourceAccountId, op.DestinationAccountId })
+                .ToListAsync(cancellationToken);
+            var currentAccounts = currentTransferAccounts.SelectMany(op => new[] { op.SourceAccountId, op.DestinationAccountId })
+                .Where(id => id.HasValue).Select(id => id!.Value).ToHashSet();
+            var person = await db.People.FirstOrDefaultAsync(p => p.Id == personId, cancellationToken);
+            if (person?.OwnerAccountId is Guid currentOwner) currentAccounts.Add(currentOwner);
+            if (!currentAccounts.IsSubsetOf(expectedAccounts)) continue;
+            if (person is null) return Result.Fail("Contato não encontrado.");
+            person.ExcludeFromGoogleSync = exclude;
+            await db.SaveChangesAsync(cancellationToken);
+            return Result.Ok();
         }
-        await using var accountOperation = ownerAccountId.HasValue
-            ? await (operationCoordinator ?? new GoogleAccountOperationCoordinator()).AcquireAsync([ownerAccountId.Value], cancellationToken)
-            : null;
-        using var db = vaultSession.CreateDbContext();
-        var person = await db.People.FirstOrDefaultAsync(p => p.Id == personId, cancellationToken);
-        if (person is null) return Result.Fail("Contato não encontrado.");
-        person.ExcludeFromGoogleSync = exclude;
-        await db.SaveChangesAsync(cancellationToken);
-        return Result.Ok();
+        return Result.Fail("O dono do contato mudou durante a atualização de sincronização. Tente novamente.");
     }
 
     public async Task<Result> PushSingleAuditEntryAsync(
         SyncAuditEntry entry,
         CancellationToken cancellationToken = default)
     {
-        await using var accountOperation = await (operationCoordinator ?? new GoogleAccountOperationCoordinator())
+        await using var accountOperation = await _operationCoordinator
             .AcquireAsync([entry.ConnectedAccountId], cancellationToken);
         if (entry.IsConflict)
         {
@@ -2771,22 +2819,29 @@ public sealed class GoogleSyncOrchestrator(
         }
 
         var now = timeProvider.GetUtcNow();
+
+        if (entry.State == SyncAuditItemState.PendingDelete)
+        {
+            using var deleteDb = vaultSession.CreateDbContext();
+            var deleteAccount = await deleteDb.ConnectedAccounts.FirstOrDefaultAsync(a => a.Id == entry.ConnectedAccountId, cancellationToken);
+            if (deleteAccount is null) return Result.Fail("Conta Google não encontrada.");
+            var deleteToken = await EnsureValidAccessTokenAsync(deleteAccount, cancellationToken);
+            var ob = await deleteDb.SyncOutboxItems.FirstOrDefaultAsync(o => o.Id == entry.EntityId, cancellationToken);
+            if (ob is not null && ob.Status == OutboxStatus.Pending)
+            {
+                await ProcessOutboxItemAsync(deleteDb, deleteAccount, deleteToken, ob, now, cancellationToken);
+                await deleteDb.SaveChangesAsync(cancellationToken);
+            }
+            return Result.Ok();
+        }
+
+        await using var recordMutation = await _recordMutationCoordinator
+            .AcquireAsync(ToTransferKind(entry.Domain), entry.EntityId, cancellationToken);
         using var db = vaultSession.CreateDbContext();
         var account = await db.ConnectedAccounts.FirstOrDefaultAsync(a => a.Id == entry.ConnectedAccountId, cancellationToken);
         if (account is null) return Result.Fail("Conta Google não encontrada.");
 
         var accessToken = await EnsureValidAccessTokenAsync(account, cancellationToken);
-
-        if (entry.State == SyncAuditItemState.PendingDelete)
-        {
-            var ob = await db.SyncOutboxItems.FirstOrDefaultAsync(o => o.Id == entry.EntityId, cancellationToken);
-            if (ob is not null && ob.Status == OutboxStatus.Pending)
-            {
-                await ProcessOutboxItemAsync(db, account, accessToken, ob, now, cancellationToken);
-                await db.SaveChangesAsync(cancellationToken);
-            }
-            return Result.Ok();
-        }
 
         switch (entry.Domain)
         {
@@ -2830,6 +2885,22 @@ public sealed class GoogleSyncOrchestrator(
     // =========================================================================
     // INTERNAL HELPERS
     // =========================================================================
+
+    private static TransferRecordKind ToTransferKind(SyncAuditDomainKind domain) => domain switch
+    {
+        SyncAuditDomainKind.Contact => TransferRecordKind.Contact,
+        SyncAuditDomainKind.Event => TransferRecordKind.Event,
+        SyncAuditDomainKind.Task => TransferRecordKind.Task,
+        _ => TransferRecordKind.Contact
+    };
+
+    private static TransferRecordKind ToTransferKind(OutboxOperationKind operationKind) => operationKind switch
+    {
+        OutboxOperationKind.UpsertContact => TransferRecordKind.Contact,
+        OutboxOperationKind.UpsertEvent or OutboxOperationKind.DeleteEvent => TransferRecordKind.Event,
+        OutboxOperationKind.UpsertTask or OutboxOperationKind.DeleteTask => TransferRecordKind.Task,
+        _ => TransferRecordKind.Contact
+    };
 
     private static bool HasScopeOrEmpty(string? grantedScopes, string keyword) =>
         string.IsNullOrWhiteSpace(grantedScopes) ||
@@ -2972,6 +3043,7 @@ public sealed class GoogleSyncOrchestrator(
 
             if (!shouldPush) continue;
 
+            await using var recordMutation = await _recordMutationCoordinator.AcquireAsync(TransferRecordKind.Contact, person.Id, cancellationToken);
             await PushSinglePersonAsync(db, account, accessToken, person, prov, now, cancellationToken);
             pushed++;
         }
@@ -3071,6 +3143,7 @@ public sealed class GoogleSyncOrchestrator(
         var pushed = 0;
         foreach (var ev in events)
         {
+            await using var recordMutation = await _recordMutationCoordinator.AcquireAsync(TransferRecordKind.Event, ev.Id, cancellationToken);
             ev.CalendarSourceId ??= writableCal.Id;
             await PushSingleEventAsync(db, account, accessToken, ev, now, cancellationToken);
             pushed++;
@@ -3147,6 +3220,7 @@ public sealed class GoogleSyncOrchestrator(
         var pushed = 0;
         foreach (var task in tasks)
         {
+            await using var recordMutation = await _recordMutationCoordinator.AcquireAsync(TransferRecordKind.Task, task.Id, cancellationToken);
             task.TaskListSourceId ??= defaultList.Id;
             await PushSingleTaskAsync(db, account, accessToken, task, now, cancellationToken);
             pushed++;
@@ -3231,6 +3305,8 @@ public sealed class GoogleSyncOrchestrator(
         DateTimeOffset now,
         CancellationToken cancellationToken)
     {
+        await using var recordMutation = await _recordMutationCoordinator
+            .AcquireAsync(ToTransferKind(item.OperationKind), item.EntityId, cancellationToken);
         switch (item.OperationKind)
         {
             case OutboxOperationKind.UpsertContact:

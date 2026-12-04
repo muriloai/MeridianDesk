@@ -9,6 +9,7 @@ using MeridianDesk.Core.Finance;
 using MeridianDesk.Core.Sync;
 using MeridianDesk.Infrastructure.Vault;
 using MeridianDesk.Infrastructure.Google;
+using MeridianDesk.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 
 namespace MeridianDesk.Infrastructure.Finance;
@@ -54,24 +55,79 @@ public sealed class FinanceService(
     private readonly RecordMutationCoordinator _mutationCoordinator = mutationCoordinator ?? new RecordMutationCoordinator();
     private OwnerContext Scope => contexts?.CurrentContext ?? OwnerContext.Local;
 
+    private static async Task<HashSet<Guid>> CollectTransferAccountIdsAsync(
+        MeridianDeskDbContext db, IReadOnlyCollection<Guid> recordIds, CancellationToken cancellationToken)
+    {
+        var ids = new HashSet<Guid>();
+        if (recordIds.Count == 0) return ids;
+        var active = await db.RecordTransferOperations.AsNoTracking()
+            .Where(op => op.RecordKind == TransferRecordKind.Finance && recordIds.Contains(op.RecordId) &&
+                         op.State != TransferOperationState.Completed && op.State != TransferOperationState.Cancelled)
+            .Select(op => new { op.SourceAccountId, op.DestinationAccountId })
+            .ToListAsync(cancellationToken);
+        foreach (var item in active)
+        {
+            if (item.SourceAccountId is Guid source) ids.Add(source);
+            if (item.DestinationAccountId is Guid dest) ids.Add(dest);
+        }
+        return ids;
+    }
+
     private async Task<IAsyncDisposable> AcquireFinanceRecordMutationAsync(Guid obligationId, CancellationToken cancellationToken)
     {
         for (var attempt = 0; attempt < 4; attempt++)
         {
-            Guid? expectedOwner;
+            HashSet<Guid> expectedAccounts;
             using (var lookup = vaultSession.CreateDbContext())
-                expectedOwner = await lookup.FinancialObligations.InContext(Scope).AsNoTracking()
+            {
+                var expectedOwner = await lookup.FinancialObligations.InContext(Scope).AsNoTracking()
                     .Where(item => item.Id == obligationId).Select(item => (Guid?)item.OwnerAccountId)
                     .FirstOrDefaultAsync(cancellationToken);
+                expectedAccounts = await CollectTransferAccountIdsAsync(lookup, [obligationId], cancellationToken);
+                if (expectedOwner is Guid owner) expectedAccounts.Add(owner);
+            }
 
-            var accounts = await _operationCoordinator.AcquireAsync(
-                expectedOwner is Guid owner ? [owner] : [], cancellationToken);
+            var accounts = await _operationCoordinator.AcquireAsync(expectedAccounts, cancellationToken);
             try
             {
                 var record = await _mutationCoordinator.AcquireAsync(TransferRecordKind.Finance, obligationId, cancellationToken);
                 using var verify = vaultSession.CreateDbContext();
                 var currentOwner = await verify.FinancialObligations.InContext(Scope).AsNoTracking()
                     .Where(item => item.Id == obligationId).Select(item => (Guid?)item.OwnerAccountId)
+                    .FirstOrDefaultAsync(cancellationToken);
+                var currentAccounts = await CollectTransferAccountIdsAsync(verify, [obligationId], cancellationToken);
+                if (currentOwner is Guid ownerId) currentAccounts.Add(ownerId);
+                if (currentAccounts.IsSubsetOf(expectedAccounts)) return new MutationLease(accounts, record);
+                await record.DisposeAsync();
+            }
+            catch
+            {
+                await accounts.DisposeAsync();
+                throw;
+            }
+            await accounts.DisposeAsync();
+        }
+        throw new InvalidOperationException("O dono do lançamento financeiro mudou durante a operação. Reabra o registro e tente novamente.");
+    }
+
+    private async Task<IAsyncDisposable> AcquireExpectedIncomeMutationAsync(Guid expectedIncomeId, CancellationToken cancellationToken)
+    {
+        for (var attempt = 0; attempt < 4; attempt++)
+        {
+            Guid? expectedOwner;
+            using (var lookup = vaultSession.CreateDbContext())
+                expectedOwner = await lookup.ExpectedIncomes.InContext(Scope).AsNoTracking()
+                    .Where(item => item.Id == expectedIncomeId).Select(item => (Guid?)item.OwnerAccountId)
+                    .FirstOrDefaultAsync(cancellationToken);
+
+            var accounts = await _operationCoordinator.AcquireAsync(
+                expectedOwner is Guid owner ? [owner] : [], cancellationToken);
+            try
+            {
+                var record = await _mutationCoordinator.AcquireAsync(TransferRecordKind.Finance, expectedIncomeId, cancellationToken);
+                using var verify = vaultSession.CreateDbContext();
+                var currentOwner = await verify.ExpectedIncomes.InContext(Scope).AsNoTracking()
+                    .Where(item => item.Id == expectedIncomeId).Select(item => (Guid?)item.OwnerAccountId)
                     .FirstOrDefaultAsync(cancellationToken);
                 if (expectedOwner == currentOwner) return new MutationLease(accounts, record);
                 await record.DisposeAsync();
@@ -83,7 +139,7 @@ public sealed class FinanceService(
             }
             await accounts.DisposeAsync();
         }
-        throw new InvalidOperationException("O dono do lançamento financeiro mudou durante a operação. Reabra o registro e tente novamente.");
+        throw new InvalidOperationException("O dono do recebimento mudou durante a operação. Reabra o registro e tente novamente.");
     }
 
     private async Task<IAsyncDisposable> AcquirePaymentAccountMutationAsync(Guid paymentAccountId, CancellationToken cancellationToken)
@@ -343,6 +399,7 @@ public sealed class FinanceService(
     {
         if (receivedAmountCents <= 0) return Result.Fail("O valor recebido deve ser positivo.");
 
+        await using var mutation = await AcquireExpectedIncomeMutationAsync(expectedIncomeId, cancellationToken);
         using var db = vaultSession.CreateDbContext();
         using var tx = await db.Database.BeginTransactionAsync(cancellationToken);
 

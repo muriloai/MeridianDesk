@@ -525,7 +525,6 @@ public partial class MainWindow : Window
         }
     }
 
-    private async void OnSaveNoteAuto(object sender, RoutedEventArgs e) => await _vm.SaveSelectedNoteAsync();
     private async void OnSaveSettingsClick(object sender, RoutedEventArgs e) => await _vm.SaveSettingsAsync(_vm.Settings);
     private void OnOpenDockClick(object sender, RoutedEventArgs e) => _openDock?.Invoke();
     private async void OnCreateBackupClick(object sender, RoutedEventArgs e) => await _vm.CreateBackupAsync();

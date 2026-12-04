@@ -1,7 +1,11 @@
+using System.Globalization;
+using System.Windows;
 using MeridianDesk.App.Converters;
 using MeridianDesk.App.ViewModels;
+using MeridianDesk.Core.Alerts;
 using MeridianDesk.Core.Finance;
 using MeridianDesk.Core.Contexts;
+using MeridianDesk.Core.Notes;
 using MeridianDesk.Core.People;
 using MeridianDesk.Core.Ports;
 using MeridianDesk.Core.Schedule;
@@ -16,6 +20,7 @@ using MeridianDesk.Infrastructure.Google;
 using MeridianDesk.Infrastructure.Notes;
 using MeridianDesk.Infrastructure.People;
 using MeridianDesk.Infrastructure.Subscriptions;
+using MeridianDesk.Infrastructure.Sync;
 using MeridianDesk.Infrastructure.Today;
 using MeridianDesk.Infrastructure.Vault;
 using Microsoft.EntityFrameworkCore;
@@ -1588,5 +1593,440 @@ public sealed class MainViewModelTests
             session.Dispose();
             if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
         }
+    }
+
+    private sealed class ContextVmHarness : IDisposable
+    {
+        public required MainViewModel Vm { get; init; }
+        public required VaultSessionService Session { get; init; }
+        public required ContextService ContextService { get; init; }
+        public required GoogleAccountLifecycleTests.MemoryAppDataDrive Drive { get; init; }
+        public required GooglePrivateVaultSyncService PrivateVault { get; init; }
+        public required GoogleRecordTransferService TransferService { get; init; }
+        public required FakeGoogleSyncPort SyncPort { get; init; }
+        public required FakeGoogleAuthPort AuthPort { get; init; }
+        public required FakeTimeProvider Time { get; init; }
+        public required string Root { get; init; }
+
+        public void Dispose()
+        {
+            Session.Dispose();
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            if (Directory.Exists(Root)) Directory.Delete(Root, recursive: true);
+        }
+    }
+
+    private static async Task<ContextVmHarness> CreateContextAwareVmAsync(DateTimeOffset nowUtc)
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"md_ctxvm_{Guid.NewGuid():N}");
+        var paths = VaultPaths.CreateDefault(Path.Combine(root, "data"), Path.Combine(root, "backups"));
+        var time = new FakeTimeProvider(nowUtc);
+        var session = new VaultSessionService(time, paths);
+        var createRes = await session.CreateVaultAsync("SenhaCtxVm123", Argon2Parameters.FastForTests);
+        Assert.IsTrue(createRes.IsSuccess, createRes.ErrorMessage);
+
+        var authPort = new FakeGoogleAuthPort();
+        var syncPort = new FakeGoogleSyncPort();
+        var drive = new GoogleAccountLifecycleTests.MemoryAppDataDrive(
+            token => token.Contains("acc-b", StringComparison.Ordinal) || token.Contains("work", StringComparison.Ordinal)
+                ? "account-b"
+                : "account-a");
+        var contextService = new ContextService(session);
+        var accountCoordinator = new GoogleAccountOperationCoordinator();
+        var mutationCoordinator = new RecordMutationCoordinator();
+        var tokenProvider = new GoogleAccountAccessTokenProvider(session, authPort, time);
+        var privateVault = new GooglePrivateVaultSyncService(drive, session, time);
+        var transferPort = new GoogleRecordTransferPort(session, syncPort, tokenProvider, privateVault);
+        var diagnosticLog = new TransferDiagnosticLog(Path.Combine(root, "diag.log"));
+        var transferService = new GoogleRecordTransferService(session, transferPort, time, accountCoordinator, diagnosticLog, mutationCoordinator);
+        var focusDock = new FocusDockService(session, time, mutationCoordinator, accountCoordinator);
+        var removalService = new GoogleAccountRemovalService(session, focusDock, privateVault, accountCoordinator);
+        var changeHistory = new ChangeHistoryService(session, time);
+        var alertEngine = new AlertEngineService(session, time, null, contextService, accountCoordinator, mutationCoordinator);
+        var today = new TodayQueryService(session, time, contextService);
+        var import = new ContactImportService(session, time, contextService, accountCoordinator, mutationCoordinator);
+        var finance = new FinanceService(session, time, contextService, accountCoordinator, mutationCoordinator);
+        var subs = new SubscriptionService(session, time, contextService, accountCoordinator, mutationCoordinator);
+        var notes = new NotesService(session, time, contextService, accountCoordinator, mutationCoordinator);
+        var google = new GoogleSyncOrchestrator(session, authPort, syncPort, time,
+            privateVaultSync: privateVault, operationCoordinator: accountCoordinator, recordMutationCoordinator: mutationCoordinator);
+
+        var vm = new MainViewModel(session, today, alertEngine, import, finance, subs, notes, google, time,
+            contextService: contextService, accountRemovalService: removalService, changeHistoryService: changeHistory,
+            recordTransferService: transferService, recordMutationCoordinator: mutationCoordinator, accountOperationCoordinator: accountCoordinator);
+        vm.HasConfirmedRecoverySaved = true;
+        await vm.ConfirmRecoveryKeySavedCommand.ExecuteAsync(null);
+        await vm.RefreshOwnerContextsAsync();
+
+        return new ContextVmHarness
+        {
+            Vm = vm,
+            Session = session,
+            ContextService = contextService,
+            Drive = drive,
+            PrivateVault = privateVault,
+            TransferService = transferService,
+            SyncPort = syncPort,
+            AuthPort = authPort,
+            Time = time,
+            Root = root
+        };
+    }
+
+    [TestMethod]
+    public async Task MultiAccountSources_DefaultIds_ModalScoping_And_CalendarFilters_Work()
+    {
+        using var harness = await CreateContextAwareVmAsync(new DateTimeOffset(2026, 12, 4, 12, 0, 0, TimeSpan.Zero));
+        var vm = harness.Vm;
+
+        var accPersonal = new ConnectedAccount
+        {
+            ExternalAccountId = "acc-a",
+            Email = "pessoal@example.test",
+            DisplayName = "Pessoal",
+            UserLabel = "Pessoal",
+            EncryptedAccessToken = "tok-acc-a",
+            TokenExpiresAtUtc = harness.Time.GetUtcNow().AddHours(1)
+        };
+        var accWork = new ConnectedAccount
+        {
+            ExternalAccountId = "acc-b",
+            Email = "trabalho@example.test",
+            DisplayName = "Trabalho",
+            UserLabel = "Trabalho",
+            EncryptedAccessToken = "tok-acc-b",
+            TokenExpiresAtUtc = harness.Time.GetUtcNow().AddHours(1)
+        };
+
+        var localNoteGroup = new NoteGroup { OwnerAccountId = null, Name = "Grupo Local" };
+        var personalNoteGroup = new NoteGroup { OwnerAccountId = accPersonal.Id, Name = "Grupo Pessoal" };
+        var workNoteGroup = new NoteGroup { OwnerAccountId = accWork.Id, Name = "Grupo Trabalho" };
+
+        var localPayAcc = new PaymentAccount { OwnerAccountId = null, Name = "Carteira Local", Kind = PaymentAccountKind.StandaloneAccount };
+        var workPayAcc = new PaymentAccount { OwnerAccountId = accWork.Id, Name = "Cartão Trabalho", Kind = PaymentAccountKind.CreditCard };
+
+        var personalCal = new CalendarSource { ConnectedAccountId = accPersonal.Id, ExternalCalendarId = "cal-personal", Name = "Agenda Pessoal", ColorHex = "#2563EB", IsDefault = true, IsPrimary = true };
+        var workCal = new CalendarSource { ConnectedAccountId = accWork.Id, ExternalCalendarId = "cal-work", Name = "Agenda Trabalho", ColorHex = "#16A34A", IsDefault = true, IsPrimary = true };
+
+        var personalTaskList = new TaskListSource { ConnectedAccountId = accPersonal.Id, ExternalTaskListId = "@default", Name = "Lista Pessoal", IsDefault = true };
+        var workTaskList = new TaskListSource { ConnectedAccountId = accWork.Id, ExternalTaskListId = "@default", Name = "Lista Trabalho", IsDefault = true };
+
+        await using (var db = harness.Session.CreateDbContext())
+        {
+            db.ConnectedAccounts.AddRange(accPersonal, accWork);
+            db.NoteGroups.AddRange(localNoteGroup, personalNoteGroup, workNoteGroup);
+            db.PaymentAccounts.AddRange(localPayAcc, workPayAcc);
+            db.CalendarSources.AddRange(personalCal, workCal);
+            db.TaskListSources.AddRange(personalTaskList, workTaskList);
+            await db.SaveChangesAsync();
+        }
+
+        await vm.RefreshOwnerContextsAsync();
+        await vm.SetOwnerContextAsync(vm.ContextChoices.Single(c => c.Context.Kind == OwnerContextKind.All));
+
+        // 1. Scoped Note & Purchase modal collections track SelectedCreationOwnerChoice
+        await vm.OpenNewNoteModalCommand.ExecuteAsync(null);
+        vm.SelectedCreationOwnerChoice = vm.AvailableOwnerChoices.Single(c => c.AccountId == accWork.Id);
+        Assert.HasCount(1, vm.ModalNoteGroups);
+        Assert.AreEqual(workNoteGroup.Id, vm.ModalNoteGroups[0].Id);
+        vm.RequestModalClose();
+
+        await vm.OpenNewPurchaseModalCommand.ExecuteAsync(null);
+        vm.SelectedCreationOwnerChoice = vm.AvailableOwnerChoices.Single(c => c.AccountId == accWork.Id);
+        Assert.HasCount(1, vm.ModalPurchaseAccounts);
+        Assert.AreEqual(workPayAcc.Id, vm.ModalPurchaseAccounts[0].Id);
+        vm.RequestModalClose();
+
+        // 2. AddEventAsync and AddQuickTaskAsync inherit owner's default CalendarSourceId / TaskListSourceId
+        vm.SelectedCreationOwnerChoice = vm.AvailableOwnerChoices.Single(c => c.AccountId == accPersonal.Id);
+        await vm.AddEventAsync("Dentista", new DateOnly(2026, 12, 4), new TimeOnly(9, 0), false);
+        vm.SelectedCreationOwnerChoice = vm.AvailableOwnerChoices.Single(c => c.AccountId == accWork.Id);
+        await vm.AddEventAsync("Reunião Trimestral", new DateOnly(2026, 12, 4), new TimeOnly(14, 0), false);
+        await vm.AddQuickTaskAsync("Enviar relatório", new DateOnly(2026, 12, 4));
+
+        await using (var verifyDb = harness.Session.CreateDbContext())
+        {
+            var evPersonal = await verifyDb.ScheduleEvents.SingleAsync(e => e.Title == "Dentista");
+            var evWork = await verifyDb.ScheduleEvents.SingleAsync(e => e.Title == "Reunião Trimestral");
+            var taskWork = await verifyDb.TodoTasks.SingleAsync(t => t.Title == "Enviar relatório");
+
+            Assert.AreEqual(personalCal.Id, evPersonal.CalendarSourceId);
+            Assert.AreEqual(workCal.Id, evWork.CalendarSourceId);
+            Assert.AreEqual(workTaskList.Id, taskWork.TaskListSourceId);
+            Assert.AreEqual("Lista Trabalho", taskWork.ListName);
+
+            verifyDb.Notes.Add(new NoteItem { OwnerAccountId = accPersonal.Id, GroupId = personalNoteGroup.Id, Title = "Nota Pessoal", Body = "Texto" });
+            await verifyDb.SaveChangesAsync();
+        }
+
+        // 3. Inline Note editor group selector only offers same-owner groups
+        await vm.NavigateAsync(AppSection.Notes);
+        vm.SelectedNote = vm.NotesList.Single(n => n.Title == "Nota Pessoal");
+        Assert.HasCount(1, vm.InlineNoteEditorGroups);
+        Assert.AreEqual(personalNoteGroup.Id, vm.InlineNoteEditorGroups[0].Id);
+
+        // 4. CalendarFilterChoices filters visible events and resets cleanly on section exit
+        await vm.NavigateAsync(AppSection.Schedule);
+        Assert.IsTrue(vm.ShowCalendarFilters);
+        Assert.IsGreaterThanOrEqualTo(2, vm.CalendarFilterChoices.Count);
+        Assert.HasCount(2, vm.SelectedDayEvents);
+
+        var personalCalChoice = vm.CalendarFilterChoices.Single(c => c.Id == personalCal.Id);
+        personalCalChoice.IsSelected = true;
+        await vm.LoadScheduleAsync();
+
+        Assert.HasCount(1, vm.SelectedDayEvents);
+        Assert.AreEqual("Dentista", vm.SelectedDayEvents[0].Title);
+
+        await vm.NavigateAsync(AppSection.Today);
+        Assert.IsEmpty(vm.CalendarFilterChoices);
+        Assert.IsFalse(vm.ShowCalendarFilters);
+    }
+
+    [TestMethod]
+    public async Task ZeroContextRecovery_OwnerFilterChips_AlertsDedup_And_PendingBadges_Work()
+    {
+        using var harness = await CreateContextAwareVmAsync(new DateTimeOffset(2026, 12, 4, 12, 0, 0, TimeSpan.Zero));
+        var vm = harness.Vm;
+
+        // 1. Disabling AllowLocalContext with no Google accounts enters Unavailable recovery state
+        vm.Settings.AllowLocalContext = false;
+        await vm.SaveSettingsAsync(vm.Settings);
+        Assert.IsTrue(vm.HasNoAvailableOwnerContext);
+        Assert.IsFalse(vm.CanNavigateWorkspace);
+        await vm.NavigateAsync(AppSection.People);
+        Assert.AreEqual(AppSection.Settings, vm.CurrentSection);
+
+        await vm.EnableLocalContextRecoveryCommand.ExecuteAsync(null);
+        Assert.IsFalse(vm.HasNoAvailableOwnerContext);
+        Assert.IsTrue(vm.CanNavigateWorkspace);
+        Assert.IsTrue(vm.Settings.AllowLocalContext);
+
+        // 2. OwnerFilterChoices chips, RemoveOwnerFilter, ClearOwnerFilters, and Alert dedup/filtering
+        var accA = new ConnectedAccount
+        {
+            ExternalAccountId = "acc-a",
+            Email = "alpha@example.test",
+            UserLabel = "Alpha",
+            EncryptedAccessToken = "tok-acc-a",
+            TokenExpiresAtUtc = harness.Time.GetUtcNow().AddHours(1)
+        };
+        var accB = new ConnectedAccount
+        {
+            ExternalAccountId = "acc-b",
+            Email = "beta@example.test",
+            UserLabel = "Beta",
+            EncryptedAccessToken = "tok-acc-b",
+            TokenExpiresAtUtc = harness.Time.GetUtcNow().AddHours(1)
+        };
+
+        var sharedCalA = new CalendarSource { ConnectedAccountId = accA.Id, ExternalCalendarId = "shared-family@group.calendar.google.com", Name = "Família (Alpha)", ColorHex = "#2563EB" };
+        var sharedCalB = new CalendarSource { ConnectedAccountId = accB.Id, ExternalCalendarId = "shared-family@group.calendar.google.com", Name = "Família (Beta)", ColorHex = "#16A34A" };
+
+        var localPerson = new Person { OwnerAccountId = null, FullName = "Pessoa Local" };
+        var personA = new Person { OwnerAccountId = accA.Id, FullName = "Pessoa Alpha" };
+        var personB = new Person { OwnerAccountId = accB.Id, FullName = "Pessoa Beta" };
+
+        var evLocal = new ScheduleEvent { OwnerAccountId = null, Title = "Lembrete Local", StartAtUtc = new DateTimeOffset(2026, 12, 4, 13, 0, 0, TimeSpan.Zero), EndAtUtc = new DateTimeOffset(2026, 12, 4, 14, 0, 0, TimeSpan.Zero) };
+        var evSharedA = new ScheduleEvent { OwnerAccountId = accA.Id, CalendarSourceId = sharedCalA.Id, Title = "Daily Time", StartAtUtc = new DateTimeOffset(2026, 12, 4, 15, 0, 0, TimeSpan.Zero), EndAtUtc = new DateTimeOffset(2026, 12, 4, 15, 30, 0, TimeSpan.Zero), ExternalEventId = "shared-evt-1", SyncState = SyncState.Synced };
+        var evSharedB = new ScheduleEvent { OwnerAccountId = accB.Id, CalendarSourceId = sharedCalB.Id, Title = "Daily Time", StartAtUtc = new DateTimeOffset(2026, 12, 4, 15, 0, 0, TimeSpan.Zero), EndAtUtc = new DateTimeOffset(2026, 12, 4, 15, 30, 0, TimeSpan.Zero), ExternalEventId = "shared-evt-1", SyncState = SyncState.Synced };
+
+        await using (var db = harness.Session.CreateDbContext())
+        {
+            db.ConnectedAccounts.AddRange(accA, accB);
+            db.CalendarSources.AddRange(sharedCalA, sharedCalB);
+            db.People.AddRange(localPerson, personA, personB);
+            db.ScheduleEvents.AddRange(evLocal, evSharedA, evSharedB);
+            await db.SaveChangesAsync();
+        }
+
+        await vm.RefreshOwnerContextsAsync();
+        await vm.SetOwnerContextAsync(vm.ContextChoices.Single(c => c.Context.Kind == OwnerContextKind.All));
+        await vm.NavigateAsync(AppSection.People);
+
+        await vm.LoadAlertsAsync();
+        var dailyAlerts = vm.ActiveAlerts.Where(a => a.Title == "Daily Time").ToList();
+        Assert.HasCount(1, dailyAlerts);
+
+        // Apply temporary owner filter for Alpha only
+        var alphaFilter = vm.OwnerFilterChoices.Single(o => o.AccountId == accA.Id);
+        alphaFilter.IsSelected = true;
+        await vm.LoadPeopleAsync();
+        await vm.LoadAlertsAsync();
+
+        Assert.IsTrue(vm.HasActiveOwnerFilters);
+        Assert.HasCount(1, vm.SelectedOwnerFilterChoices);
+        Assert.HasCount(1, vm.PeopleList);
+        Assert.AreEqual("Pessoa Alpha", vm.PeopleList[0].FullName);
+        Assert.IsFalse(vm.ActiveAlerts.Any(a => a.Title == "Lembrete Local"));
+
+        vm.RemoveOwnerFilter(alphaFilter);
+        await vm.LoadPeopleAsync();
+        Assert.IsFalse(vm.HasActiveOwnerFilters);
+        Assert.HasCount(3, vm.PeopleList);
+
+        vm.OwnerFilterChoices.Single(o => o.AccountId == accB.Id).IsSelected = true;
+        Assert.IsTrue(vm.HasActiveOwnerFilters);
+        vm.ClearOwnerFilters();
+        await vm.LoadPeopleAsync();
+        Assert.IsFalse(vm.HasActiveOwnerFilters);
+        Assert.HasCount(3, vm.PeopleList);
+
+        // 3. Google -> Local pending transfer populates PendingTransferRecordIds and shows pending badge even on Synced/Local state
+        var transferStart = await harness.TransferService.StartDeferredAsync(TransferRecordKind.Contact, personA.Id, null, null);
+        Assert.IsTrue(transferStart.Succeeded, transferStart.Message);
+        await vm.LoadPeopleAsync();
+        Assert.Contains(personA.Id, vm.PendingTransferRecordIds);
+        Assert.DoesNotContain(localPerson.Id, vm.PendingTransferRecordIds);
+
+        var statusVisConv = new PendingRecordStatusVisibilityConverter();
+        var statusLblConv = new PendingRecordStatusLabelConverter();
+
+        // Clean Local contact remains hidden/clean
+        Assert.AreEqual(Visibility.Collapsed, statusVisConv.Convert([SyncState.Synced, localPerson.Id, vm.PendingTransferRecordIds], typeof(Visibility), string.Empty, CultureInfo.InvariantCulture));
+        Assert.AreEqual("Sincronizado", statusLblConv.Convert([SyncState.Synced, localPerson.Id, vm.PendingTransferRecordIds], typeof(string), string.Empty, CultureInfo.InvariantCulture));
+
+        // Transferred Google -> Local contact shows "Transferência pendente"
+        Assert.AreEqual(Visibility.Visible, statusVisConv.Convert([SyncState.Synced, personA.Id, vm.PendingTransferRecordIds], typeof(Visibility), string.Empty, CultureInfo.InvariantCulture));
+        Assert.AreEqual("Transferência pendente", statusLblConv.Convert([SyncState.Synced, personA.Id, vm.PendingTransferRecordIds], typeof(string), string.Empty, CultureInfo.InvariantCulture));
+    }
+
+    [TestMethod]
+    public async Task AccountBackupConfirmModals_PrivateVaultStatus_InlineDirtyGuard_CancelDiffCopy_And_HistoryFilters_Work()
+    {
+        using var harness = await CreateContextAwareVmAsync(new DateTimeOffset(2026, 12, 4, 14, 0, 0, TimeSpan.Zero));
+        var vm = harness.Vm;
+
+        var account = new ConnectedAccount
+        {
+            ExternalAccountId = "acc-a",
+            Email = "main@example.test",
+            UserLabel = "Principal",
+            EncryptedAccessToken = harness.Session.ProtectSecret("tok-acc-a", VaultCrypto.GoogleAccountAccessTokenPurpose),
+            EncryptedRefreshToken = harness.Session.ProtectSecret("ref-acc-a", VaultCrypto.GoogleAccountRefreshTokenPurpose),
+            TokenExpiresAtUtc = harness.Time.GetUtcNow().AddHours(2),
+            GrantedScopes = "https://www.googleapis.com/auth/drive.appdata https://www.googleapis.com/auth/contacts https://www.googleapis.com/auth/calendar https://www.googleapis.com/auth/tasks",
+            EnableMeridianDataBackup = true,
+            EnableNotesBackup = true,
+            EnableFinanceBackup = true,
+            EnableSubscriptionsBackup = true
+        };
+        var taskOne = new TodoTask { OwnerAccountId = null, Title = "Tarefa Um", Notes = "Original", DueDate = new DateOnly(2026, 12, 5) };
+        var noteGroup = new NoteGroup { OwnerAccountId = null, Name = "Geral" };
+        var noteOne = new NoteItem { OwnerAccountId = null, GroupId = noteGroup.Id, Title = "Nota Um", Body = "Corpo original" };
+        var noteToTransfer = new NoteItem { OwnerAccountId = account.Id, Title = "Nota Migrada", Body = "Versão origem" };
+        var subBackedUp = new SubscriptionItem { OwnerAccountId = account.Id, ServiceName = "Assinatura Cofre", InformativeAmountCents = 4200, NextRenewalDate = new DateOnly(2027, 2, 1) };
+
+        await using (var db = harness.Session.CreateDbContext())
+        {
+            db.ConnectedAccounts.Add(account);
+            db.TodoTasks.Add(taskOne);
+            db.NoteGroups.Add(noteGroup);
+            db.Notes.AddRange(noteOne, noteToTransfer);
+            db.Subscriptions.Add(subBackedUp);
+            db.ChangeHistoryEntries.AddRange(
+                new ChangeHistoryEntry { OccurredAtUtc = new DateTimeOffset(2026, 12, 4, 13, 30, 0, TimeSpan.Zero), ExpiresAtUtc = new DateTimeOffset(2027, 1, 3, 14, 0, 0, TimeSpan.Zero), ChangeKind = ChangeHistoryKind.Created, RecordKind = TransferRecordKind.Note, OwnerAccountId = null, RecordId = noteOne.Id, ChangeOrigin = "Teste", SnapshotJson = "{\"Title\":\"Hoje\"}" },
+                new ChangeHistoryEntry { OccurredAtUtc = new DateTimeOffset(2026, 12, 1, 10, 0, 0, TimeSpan.Zero), ExpiresAtUtc = new DateTimeOffset(2027, 1, 3, 14, 0, 0, TimeSpan.Zero), ChangeKind = ChangeHistoryKind.Updated, RecordKind = TransferRecordKind.Task, OwnerAccountId = null, RecordId = taskOne.Id, ChangeOrigin = "Teste", SnapshotJson = "{\"Title\":\"Semana\"}" },
+                new ChangeHistoryEntry { OccurredAtUtc = new DateTimeOffset(2026, 11, 1, 10, 0, 0, TimeSpan.Zero), ExpiresAtUtc = new DateTimeOffset(2027, 1, 3, 14, 0, 0, TimeSpan.Zero), ChangeKind = ChangeHistoryKind.Transfer, RecordKind = TransferRecordKind.Contact, OwnerAccountId = account.Id, RecordId = Guid.NewGuid(), ChangeOrigin = "Teste", SnapshotJson = "{\"FullName\":\"Antigo\"}" });
+            await db.SaveChangesAsync();
+        }
+
+        await vm.RefreshOwnerContextsAsync();
+        await vm.SetOwnerContextAsync(vm.ContextChoices.Single(c => c.Context.Kind == OwnerContextKind.All));
+
+        // 1. Toggle account Meridian private backup & domain open Meridian confirmation modals instead of mutating silently
+        await vm.ToggleAccountMeridianBackupCommand.ExecuteAsync(account);
+        Assert.IsTrue(vm.IsModalOpen);
+        Assert.AreEqual(ActiveModalKind.ConfirmAction, vm.ActiveModal);
+        Assert.IsTrue(account.EnableMeridianDataBackup);
+        await vm.RequestModalPrimaryActionCommand.ExecuteAsync(null);
+        await using (var dbCheck = harness.Session.CreateDbContext())
+        {
+            var stored = await dbCheck.ConnectedAccounts.SingleAsync(a => a.Id == account.Id);
+            Assert.IsFalse(stored.EnableMeridianDataBackup);
+        }
+
+        // Re-enable Meridian backup then test private-domain modal toggle on Notes
+        await vm.ToggleAccountMeridianBackupCommand.ExecuteAsync(vm.ConnectedAccounts.Single(a => a.Id == account.Id));
+        await vm.RequestModalPrimaryActionCommand.ExecuteAsync(null);
+        await vm.ToggleAccountNotesBackupCommand.ExecuteAsync(vm.ConnectedAccounts.Single(a => a.Id == account.Id));
+        Assert.IsTrue(vm.IsModalOpen);
+        Assert.AreEqual(ActiveModalKind.ConfirmAction, vm.ActiveModal);
+        await vm.RequestModalPrimaryActionCommand.ExecuteAsync(null);
+        await using (var dbCheck2 = harness.Session.CreateDbContext())
+        {
+            var stored = await dbCheck2.ConnectedAccounts.SingleAsync(a => a.Id == account.Id);
+            Assert.IsFalse(stored.EnableNotesBackup);
+        }
+
+        // 2. Private vault status card properties & SyncPrivateVaultNowCommand
+        vm.SelectedPrivateVaultAccount = vm.ConnectedAccounts.Single(a => a.Id == account.Id);
+        await vm.LoadPrivateVaultConflictsCommand.ExecuteAsync(null);
+        Assert.IsFalse(string.IsNullOrWhiteSpace(vm.PrivateVaultStatusLabelText));
+        Assert.AreNotEqual("Não verificada nesta sessão", vm.PrivateVaultLastVerifiedText);
+        await vm.SyncPrivateVaultNowCommand.ExecuteAsync(null);
+        Assert.IsTrue(vm.PrivateVaultStatus is { RemoteArchiveExists: true });
+        Assert.Contains("(rev ", vm.PrivateVaultRevisionIdentityText, StringComparison.OrdinalIgnoreCase);
+
+        // 3. Inline Task & Note dirty tracking + discard confirmation modal
+        await vm.NavigateAsync(AppSection.Schedule);
+        vm.SelectedTask = vm.TasksList.Single(t => t.Id == taskOne.Id);
+        Assert.IsFalse(vm.CanSaveSelectedTask);
+        vm.SelectedTaskTitleDraft = "Tarefa Editada Não Salva";
+        Assert.IsTrue(vm.CanSaveSelectedTask);
+
+        // Navigating with unsaved inline edits triggers discard guard ConfirmAction modal
+        vm.NavigateCommand.Execute(AppSection.Notes);
+        Assert.IsTrue(vm.IsModalOpen);
+        Assert.AreEqual(ActiveModalKind.ConfirmAction, vm.ActiveModal);
+        vm.RequestModalClose(); // Cancel discard -> stays in Schedule with draft preserved
+        Assert.AreEqual(AppSection.Schedule, vm.CurrentSection);
+        Assert.AreEqual("Tarefa Editada Não Salva", vm.SelectedTaskTitleDraft);
+
+        await vm.SaveSelectedTaskCommand.ExecuteAsync(null);
+        Assert.IsFalse(vm.CanSaveSelectedTask);
+
+        await vm.NavigateAsync(AppSection.Notes);
+        vm.SelectedNote = vm.NotesList.Single(n => n.Id == noteOne.Id);
+        Assert.IsFalse(vm.CanSaveSelectedNote);
+        vm.SelectedNoteBodyDraft = "Corpo alterado inline";
+        Assert.IsTrue(vm.CanSaveSelectedNote);
+        await vm.SaveSelectedNoteCommand.ExecuteAsync(null);
+        Assert.IsFalse(vm.CanSaveSelectedNote);
+
+        // 4. RequestCancelTransferOperation exposes diff copy text when destination was edited
+        var deferredNote = await harness.TransferService.StartDeferredAsync(TransferRecordKind.Note, noteToTransfer.Id, null, noteGroup.Id);
+        Assert.IsTrue(deferredNote.Succeeded, deferredNote.Message);
+        await using (var editDb = harness.Session.CreateDbContext())
+        {
+            (await editDb.Notes.SingleAsync(n => n.Id == noteToTransfer.Id)).Body = "Versão editada no destino Local";
+            await editDb.SaveChangesAsync();
+        }
+
+        await vm.NavigateAsync(AppSection.SyncAudit);
+        await vm.ShowTransferOperationsTabCommand.ExecuteAsync(null);
+        var displayOp = vm.TransferOperationItems.Single(o => o.Operation.Id == deferredNote.OperationId!.Value);
+        await vm.RequestCancelTransferOperationCommand.ExecuteAsync(displayOp);
+        Assert.IsTrue(vm.IsModalOpen);
+        Assert.IsTrue(vm.CanCopyConfirmActionText);
+        Assert.Contains("=== Original ===", vm.ConfirmActionCopyText, StringComparison.Ordinal);
+        Assert.Contains("=== Atual (destino local) ===", vm.ConfirmActionCopyText, StringComparison.Ordinal);
+        vm.RequestModalClose();
+
+        // 5. ChangeHistory period + action filters
+        await vm.ShowChangeHistoryTabCommand.ExecuteAsync(null);
+        Assert.HasCount(3, vm.FilteredChangeHistoryItems);
+
+        vm.ChangeHistoryPeriodFilter = "Hoje";
+        Assert.HasCount(1, vm.FilteredChangeHistoryItems);
+        Assert.AreEqual(ChangeHistoryKind.Created, vm.FilteredChangeHistoryItems[0].Entry.ChangeKind);
+
+        vm.ChangeHistoryPeriodFilter = "Últimos 7 dias";
+        Assert.HasCount(2, vm.FilteredChangeHistoryItems);
+
+        vm.ChangeHistoryPeriodFilter = "Todos";
+        vm.ChangeHistoryActionFilter = "Transferido";
+        Assert.HasCount(1, vm.FilteredChangeHistoryItems);
+        Assert.AreEqual(ChangeHistoryKind.Transfer, vm.FilteredChangeHistoryItems[0].Entry.ChangeKind);
     }
 }

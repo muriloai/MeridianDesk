@@ -177,7 +177,8 @@ public partial class FocusDockWindow : Window
             DockLockButton.Content = _focus.IsEditingUnlocked ? "🔓" : "🔒";
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(EditingUnlocked)));
             DockLockButton.ToolTip = _focus.IsEditingUnlocked ? "Bloquear edições do Dock" : "Desbloquear edições com a senha do cofre";
-            CreateButton.IsEnabled = PinButton.IsEnabled = OwnerBox.IsEnabled = _focus.IsEditingUnlocked;
+            var hasOwners = snapshot.Owners.Count > 0;
+            CreateButton.IsEnabled = PinButton.IsEnabled = OwnerBox.IsEnabled = _focus.IsEditingUnlocked && hasOwners;
             AvailableBox.IsEnabled = _focus.IsEditingUnlocked;
             UndoButton.IsEnabled = _focus.IsEditingUnlocked;
             EditorPanel.IsEnabled = _focus.IsEditingUnlocked;
@@ -186,6 +187,7 @@ public partial class FocusDockWindow : Window
             UndoBanner.Visibility = snapshot.UndoTaskId is null ? Visibility.Collapsed : Visibility.Visible;
             UndoText.Text = $"Concluída: {snapshot.UndoTaskTitle}";
             if (snapshot.Error is not null) StatusText.Text = snapshot.Error;
+            else if (!hasOwners) StatusText.Text = "Nenhum contexto ativo. Reative Local ou conecte Google em Configurações.";
             if (_selectedTaskId is Guid selected)
             {
                 var item = snapshot.Queue.FirstOrDefault(t => t.Id == selected);

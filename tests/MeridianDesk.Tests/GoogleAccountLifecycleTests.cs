@@ -9,6 +9,7 @@ using MeridianDesk.Core.Ports;
 using MeridianDesk.Core.Schedule;
 using MeridianDesk.Core.Settings;
 using MeridianDesk.Core.Subscriptions;
+using MeridianDesk.Core.Sync;
 using MeridianDesk.Core.Vault;
 using MeridianDesk.Infrastructure.Focus;
 using MeridianDesk.Infrastructure.Contexts;
@@ -22,54 +23,86 @@ namespace MeridianDesk.Tests;
 [TestClass]
 public sealed class GoogleAccountLifecycleTests
 {
-    private sealed class MemoryAppDataDrive : IGooglePrivateVaultDrivePort
+    internal sealed class MemoryAppDataDrive(Func<string, string>? partitionSelector = null) : IGooglePrivateVaultDrivePort
     {
-        private readonly Dictionary<string, (GoogleAppDataFile Metadata, byte[] Content)> _files = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, Dictionary<string, (GoogleAppDataFile Metadata, byte[] Content)>> _filesByPartition = new(StringComparer.Ordinal);
         private int _nextId;
         public int OperationCount { get; private set; }
+        public int CommitUploadCount { get; private set; }
+        public bool ThrowTimeoutAfterNextDataUploadCommit { get; set; }
+
+        private Dictionary<string, (GoogleAppDataFile Metadata, byte[] Content)> Bucket(string accessToken)
+        {
+            var key = partitionSelector?.Invoke(accessToken) ?? "default";
+            if (!_filesByPartition.TryGetValue(key, out var bucket))
+            {
+                bucket = new Dictionary<string, (GoogleAppDataFile Metadata, byte[] Content)>(StringComparer.Ordinal);
+                _filesByPartition[key] = bucket;
+            }
+            return bucket;
+        }
 
         public Task<GoogleAppDataFile?> FindAsync(string accessToken, string name, CancellationToken cancellationToken = default)
         {
             OperationCount++;
-            return Task.FromResult(_files.TryGetValue(name, out var file) ? file.Metadata : null);
+            var files = Bucket(accessToken);
+            return Task.FromResult(files.TryGetValue(name, out var file) ? file.Metadata : null);
         }
 
         public Task<IReadOnlyList<GoogleAppDataFile>> FindAllAsync(string accessToken, string namePrefix, CancellationToken cancellationToken = default)
         {
             OperationCount++;
-            IReadOnlyList<GoogleAppDataFile> files = _files.Values.Select(item => item.Metadata)
+            var files = Bucket(accessToken);
+            IReadOnlyList<GoogleAppDataFile> result = files.Values.Select(item => item.Metadata)
                 .Where(file => file.Name.Contains(namePrefix, StringComparison.Ordinal)).ToList();
-            return Task.FromResult(files);
+            return Task.FromResult(result);
         }
 
         public Task<byte[]> DownloadAsync(string accessToken, string fileId, CancellationToken cancellationToken = default)
         {
             OperationCount++;
-            var file = _files.Values.Single(item => item.Metadata.Id == fileId);
+            var file = Bucket(accessToken).Values.Single(item => item.Metadata.Id == fileId);
             return Task.FromResult(file.Content.ToArray());
         }
 
         public Task<GoogleAppDataFile> UploadAsync(string accessToken, string name, string? existingFileId, byte[] content, CancellationToken cancellationToken = default)
         {
             OperationCount++;
+            var files = Bucket(accessToken);
             if (existingFileId is not null)
             {
-                var oldName = _files.Single(pair => pair.Value.Metadata.Id == existingFileId).Key;
-                _files.Remove(oldName);
+                var oldName = files.Single(pair => pair.Value.Metadata.Id == existingFileId).Key;
+                files.Remove(oldName);
             }
             var metadata = new GoogleAppDataFile(existingFileId ?? $"appdata-{++_nextId}", name,
                 Guid.NewGuid().ToString("N"), DateTimeOffset.UtcNow);
-            _files[name] = (metadata, content.ToArray());
+            files[name] = (metadata, content.ToArray());
+            if (name.StartsWith("meridian-private-vault-v2-", StringComparison.Ordinal) &&
+                !name.EndsWith(".key.json", StringComparison.Ordinal))
+            {
+                CommitUploadCount++;
+                if (ThrowTimeoutAfterNextDataUploadCommit)
+                {
+                    ThrowTimeoutAfterNextDataUploadCommit = false;
+                    throw new TimeoutException("Simulated lost HTTP response after private vault commit upload.");
+                }
+            }
             return Task.FromResult(metadata);
         }
 
-        public byte[] ReadFile(string name) => _files[name].Content.ToArray();
+        public IReadOnlyList<string> ListNames(string accessToken = "default") =>
+            (_filesByPartition.TryGetValue(partitionSelector?.Invoke(accessToken) ?? "default", out var bucket)
+                ? bucket.Keys.Order(StringComparer.Ordinal).ToList()
+                : []);
+
+        public byte[] ReadFile(string name, string accessToken = "default") => Bucket(accessToken)[name].Content.ToArray();
 
         public Task DeleteAsync(string accessToken, string fileId, CancellationToken cancellationToken = default)
         {
             OperationCount++;
-            var match = _files.FirstOrDefault(pair => pair.Value.Metadata.Id == fileId);
-            if (!string.IsNullOrEmpty(match.Key)) _files.Remove(match.Key);
+            var files = Bucket(accessToken);
+            var match = files.FirstOrDefault(pair => pair.Value.Metadata.Id == fileId);
+            if (!string.IsNullOrEmpty(match.Key)) files.Remove(match.Key);
             return Task.CompletedTask;
         }
     }
@@ -833,5 +866,275 @@ public sealed class GoogleAccountLifecycleTests
             Assert.Throws<CryptographicException>(() => GooglePrivateVaultCipher.DeserializeRecoveryMaterial("different-google-subject", recovery));
         }
         finally { CryptographicOperations.ZeroMemory(key); }
+    }
+
+    [TestMethod]
+    public async Task PrivateVault_LostUploadResponseRecoversIdempotentlyWithoutFalseConflict()
+    {
+        var sourceVault = await CreateVaultAsync("LostRespSource123");
+        var secondVault = await CreateVaultAsync("LostRespSecond456");
+        try
+        {
+            var sourceAccount = await AddAccountAsync(sourceVault.Session, "lost-resp-subject", "lostresp@example.test", status: AccountStatus.Active);
+            var group = new NoteGroup { Id = Guid.NewGuid(), OwnerAccountId = sourceAccount.Id, Name = "BackupSeguro" };
+            var note = new NoteItem
+            {
+                Id = Guid.NewGuid(),
+                OwnerAccountId = sourceAccount.Id,
+                GroupId = group.Id,
+                Title = "Nota com upload interrompido",
+                Body = "Conteúdo intacto após perda de resposta."
+            };
+            using (var db = sourceVault.Session.CreateDbContext())
+            {
+                db.NoteGroups.Add(group);
+                db.Notes.Add(note);
+                await db.SaveChangesAsync();
+            }
+
+            var drive = new MemoryAppDataDrive { ThrowTimeoutAfterNextDataUploadCommit = true };
+            var time = new FakeTimeProvider(new DateTimeOffset(2026, 11, 1, 10, 0, 0, TimeSpan.Zero));
+            var service = new GooglePrivateVaultSyncService(drive, sourceVault.Session, time);
+
+            using (var db = sourceVault.Session.CreateDbContext())
+            {
+                var tracked = await db.ConnectedAccounts.SingleAsync(item => item.Id == sourceAccount.Id);
+                await Assert.ThrowsAsync<TimeoutException>(() => service.SyncAsync(db, tracked, "tok-1", allowUpload: true));
+                var stateAfterLoss = await db.PrivateVaultSyncStates.SingleOrDefaultAsync(item => item.ConnectedAccountId == sourceAccount.Id);
+                Assert.IsNull(stateAfterLoss?.RemoteFileId, "Local sync state must not pretend completion after a lost upload response.");
+            }
+            var uploadsAfterFirstAttempt = drive.CommitUploadCount;
+            Assert.AreEqual(1, uploadsAfterFirstAttempt);
+
+            using (var db = sourceVault.Session.CreateDbContext())
+            {
+                var tracked = await db.ConnectedAccounts.SingleAsync(item => item.Id == sourceAccount.Id);
+                var retryResult = await service.SyncAsync(db, tracked, "tok-1", allowUpload: true);
+                Assert.IsEmpty(retryResult.Conflicts);
+                Assert.AreEqual(0, retryResult.PendingUpload);
+                Assert.AreEqual(uploadsAfterFirstAttempt, drive.CommitUploadCount,
+                    "Retry after a lost upload response must reconcile the already-committed deterministic snapshot without duplicate commit or false conflict.");
+            }
+
+            var targetAccount = await AddAccountAsync(secondVault.Session, "lost-resp-subject", "lostresp@example.test", status: AccountStatus.Active);
+            var secondSync = new GooglePrivateVaultSyncService(drive, secondVault.Session, time);
+            using (var targetDb = secondVault.Session.CreateDbContext())
+            {
+                var trackedTarget = await targetDb.ConnectedAccounts.SingleAsync(item => item.Id == targetAccount.Id);
+                var pullResult = await secondSync.SyncAsync(targetDb, trackedTarget, "tok-2", allowUpload: false);
+                Assert.IsEmpty(pullResult.Conflicts);
+                Assert.IsTrue(await targetDb.Notes.AnyAsync(item => item.Id == note.Id && item.Title == "Nota com upload interrompido"));
+            }
+        }
+        finally
+        {
+            Cleanup(sourceVault);
+            Cleanup(secondVault);
+        }
+    }
+
+    [TestMethod]
+    public async Task PrivateVault_ConcurrentMultiHeadResolutionRetryRemainsIdempotentAfterLostResponse()
+    {
+        var vault = await CreateVaultAsync("MultiHeadRetry123");
+        var key = GooglePrivateVaultCipher.CreateAccountKey();
+        try
+        {
+            var account = await AddAccountAsync(vault.Session, "concurrent-heads-subject", "heads@example.test", status: AccountStatus.Active);
+            var sharedId = Guid.NewGuid();
+            var drive = new MemoryAppDataDrive();
+            var branchARecords = new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                [$"subscription/{sharedId:D}"] = System.Text.Json.JsonSerializer.Serialize(new
+                {
+                    id = sharedId,
+                    serviceName = "Plano Dispositivo A",
+                    billingCycle = 1,
+                    customDays = (int?)null,
+                    informativeAmountCents = 4900L,
+                    startDate = "2026-10-01",
+                    nextRenewalDate = "2026-11-01",
+                    status = 0,
+                    notes = "Versão A",
+                    notifyDaysBefore = 3,
+                    notifyOffsetsCsv = (string?)null,
+                    ownerAccountId = (Guid?)null,
+                    updatedAtUtc = DateTimeOffset.UtcNow
+                })
+            };
+            var branchBRecords = new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                [$"subscription/{sharedId:D}"] = System.Text.Json.JsonSerializer.Serialize(new
+                {
+                    id = sharedId,
+                    serviceName = "Plano Dispositivo B",
+                    billingCycle = 1,
+                    customDays = (int?)null,
+                    informativeAmountCents = 7900L,
+                    startDate = "2026-10-01",
+                    nextRenewalDate = "2026-11-01",
+                    status = 0,
+                    notes = "Versão B",
+                    notifyDaysBefore = 3,
+                    notifyOffsetsCsv = (string?)null,
+                    ownerAccountId = (Guid?)null,
+                    updatedAtUtc = DateTimeOffset.UtcNow.AddMinutes(5)
+                })
+            };
+            await AddPrivateSnapshotAsync(drive, account.ExternalAccountId, key, "head-a", [], branchARecords);
+            await AddPrivateSnapshotAsync(drive, account.ExternalAccountId, key, "head-b", [], branchBRecords);
+
+            var time = new FakeTimeProvider(new DateTimeOffset(2026, 11, 2, 10, 0, 0, TimeSpan.Zero));
+            var service = new GooglePrivateVaultSyncService(drive, vault.Session, time);
+            using (var db = vault.Session.CreateDbContext())
+            {
+                var tracked = await db.ConnectedAccounts.SingleAsync(item => item.Id == account.Id);
+                var conflictSync = await service.SyncAsync(db, tracked, "tok", allowUpload: false);
+                Assert.IsGreaterThan(0, conflictSync.Conflicts.Count);
+
+                var preview = await service.GetMultiHeadConflictPreviewAsync(db, tracked, "tok");
+                var recordKey = $"subscription/{sharedId:D}";
+                var chosenHead = preview.Records.Single(item => item.Key == recordKey)
+                    .Variants.First(variant => !variant.IsLocal && variant.Exists).HeadCommitId;
+                var selections = preview.Records.ToDictionary(
+                    record => record.Key,
+                    record => record.Key == recordKey ? chosenHead : record.Variants.First(variant => variant.IsLocal).HeadCommitId,
+                    StringComparer.Ordinal);
+
+                drive.ThrowTimeoutAfterNextDataUploadCommit = true;
+                await Assert.ThrowsAsync<TimeoutException>(() => service.ResolveMultiHeadConflictsAsync(db, tracked, "tok", selections));
+                var commitsAfterLostResolution = drive.CommitUploadCount;
+
+                var retried = await service.ResolveMultiHeadConflictsAsync(db, tracked, "tok", selections);
+                Assert.AreEqual(0, commitsAfterLostResolution - drive.CommitUploadCount);
+                Assert.IsGreaterThanOrEqualTo(0, retried);
+                var state = await db.PrivateVaultSyncStates.SingleAsync(item => item.ConnectedAccountId == account.Id);
+                Assert.IsNull(state.ConflictSummary);
+                var finalSync = await service.SyncAsync(db, tracked, "tok", allowUpload: true);
+                Assert.IsEmpty(finalSync.Conflicts);
+            }
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(key);
+            Cleanup(vault);
+        }
+    }
+
+    [TestMethod]
+    public async Task PrivateVault_RetentionPrunes30DaySnapshotsSafelyAndSkipsDuringActiveTransfers()
+    {
+        var startTime = new DateTimeOffset(2026, 10, 1, 9, 0, 0, TimeSpan.Zero);
+        var time = new FakeTimeProvider(startTime);
+        var root = Path.Combine(Path.GetTempPath(), $"md_retention_{Guid.NewGuid():N}");
+        var paths = VaultPaths.CreateDefault(Path.Combine(root, "data"), Path.Combine(root, "backups"));
+        var sourceSession = new VaultSessionService(time, paths);
+        var secondVault = await CreateVaultAsync("RetentionTarget456");
+        try
+        {
+            var created = await sourceSession.CreateVaultAsync("RetentionSource123", Argon2Parameters.FastForTests);
+            Assert.IsTrue(created.IsSuccess, created.ErrorMessage);
+            var account = await AddAccountAsync(sourceSession, "retention-subject", "retention@example.test", status: AccountStatus.Active);
+            var group = new NoteGroup { Id = Guid.NewGuid(), OwnerAccountId = account.Id, Name = "Retenção" };
+            var note = new NoteItem { Id = Guid.NewGuid(), OwnerAccountId = account.Id, GroupId = group.Id, Title = "Versão 1", Body = "Inicial" };
+            using (var db = sourceSession.CreateDbContext())
+            {
+                db.NoteGroups.Add(group);
+                db.Notes.Add(note);
+                await db.SaveChangesAsync();
+            }
+
+            var drive = new MemoryAppDataDrive();
+            var sync = new GooglePrivateVaultSyncService(drive, sourceSession, time);
+            using (var db = sourceSession.CreateDbContext())
+            {
+                await sync.SyncAsync(db, await db.ConnectedAccounts.SingleAsync(a => a.Id == account.Id), "tok", allowUpload: true);
+            }
+
+            time.AdvanceDays(2);
+            using (var db = sourceSession.CreateDbContext())
+            {
+                var trackedNote = await db.Notes.SingleAsync(item => item.Id == note.Id);
+                trackedNote.Title = "Versão 2";
+                trackedNote.Body = "Atualizada antes dos 30 dias";
+                trackedNote.UpdatedAtUtc = time.GetUtcNow();
+                await db.SaveChangesAsync();
+                await sync.SyncAsync(db, await db.ConnectedAccounts.SingleAsync(a => a.Id == account.Id), "tok", allowUpload: true);
+            }
+
+            var namesBeforeExpiry = drive.ListNames();
+            var initialCommits = namesBeforeExpiry.Where(n =>
+                n.StartsWith("meridian-private-vault-v2-", StringComparison.Ordinal) &&
+                !n.EndsWith(".key.json", StringComparison.Ordinal)).ToList();
+            Assert.HasCount(2, initialCommits);
+            Assert.HasCount(2, namesBeforeExpiry.Where(n => n.EndsWith(".key.json", StringComparison.Ordinal)).ToList());
+
+            // Advance past 30 days while an active transfer exists -> pruning must be skipped.
+            time.AdvanceDays(31);
+            var transfer = new RecordTransferOperation
+            {
+                RecordKind = TransferRecordKind.Note,
+                RecordId = note.Id,
+                SourceAccountId = account.Id,
+                DestinationAccountId = null,
+                State = TransferOperationState.Deferred,
+                SnapshotJson = "{}",
+                CreatedAtUtc = time.GetUtcNow(),
+                UpdatedAtUtc = time.GetUtcNow()
+            };
+            using (var db = sourceSession.CreateDbContext())
+            {
+                db.RecordTransferOperations.Add(transfer);
+                await db.SaveChangesAsync();
+                await sync.SyncAsync(db, await db.ConnectedAccounts.SingleAsync(a => a.Id == account.Id), "tok", allowUpload: true);
+            }
+            var namesDuringTransfer = drive.ListNames();
+            foreach (var initialCommit in initialCommits)
+            {
+                Assert.IsTrue(namesDuringTransfer.Contains(initialCommit), "Snapshot expiration must skip while a transfer is active.");
+                Assert.IsTrue(namesDuringTransfer.Contains(initialCommit + ".key.json"));
+            }
+
+            // Finish transfer and sync again -> expired (>30 days) commits + .key.json must be pruned and compacted checkpoint preserved.
+            using (var db = sourceSession.CreateDbContext())
+            {
+                var trackedTransfer = await db.RecordTransferOperations.SingleAsync(t => t.Id == transfer.Id);
+                trackedTransfer.State = TransferOperationState.Completed;
+                trackedTransfer.CompletedAtUtc = time.GetUtcNow();
+                trackedTransfer.UpdatedAtUtc = time.GetUtcNow();
+                await db.SaveChangesAsync();
+                await sync.SyncAsync(db, await db.ConnectedAccounts.SingleAsync(a => a.Id == account.Id), "tok", allowUpload: true);
+            }
+            var namesAfterPruning = drive.ListNames();
+            var remainingCommits = namesAfterPruning.Where(n =>
+                n.StartsWith("meridian-private-vault-v2-", StringComparison.Ordinal) &&
+                !n.EndsWith(".key.json", StringComparison.Ordinal)).ToList();
+            var remainingKeys = namesAfterPruning.Where(n => n.EndsWith(".key.json", StringComparison.Ordinal)).ToList();
+            Assert.HasCount(1, remainingCommits);
+            Assert.HasCount(1, remainingKeys);
+            foreach (var expired in initialCommits)
+            {
+                Assert.DoesNotContain(expired, remainingCommits);
+                Assert.DoesNotContain(expired + ".key.json", remainingKeys);
+            }
+
+            // A fresh vault can still recover the latest data using the preserved compaction checkpoint and its recovery key.
+            var targetAccount = await AddAccountAsync(secondVault.Session, "retention-subject", "retention@example.test", status: AccountStatus.Active);
+            var targetSync = new GooglePrivateVaultSyncService(drive, secondVault.Session, time);
+            using (var targetDb = secondVault.Session.CreateDbContext())
+            {
+                var pull = await targetSync.SyncAsync(targetDb, await targetDb.ConnectedAccounts.SingleAsync(a => a.Id == targetAccount.Id), "tok-2", allowUpload: false);
+                Assert.IsEmpty(pull.Conflicts);
+                var recoveredNote = await targetDb.Notes.SingleAsync(n => n.Id == note.Id);
+                Assert.AreEqual("Versão 2", recoveredNote.Title);
+                Assert.AreEqual("Atualizada antes dos 30 dias", recoveredNote.Body);
+            }
+        }
+        finally
+        {
+            sourceSession.Dispose();
+            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+            Cleanup(secondVault);
+        }
     }
 }

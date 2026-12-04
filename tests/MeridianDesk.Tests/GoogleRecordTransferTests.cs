@@ -1,11 +1,23 @@
+using System.Text.Json;
+using MeridianDesk.Core.Alerts;
+using MeridianDesk.Core.Contexts;
 using MeridianDesk.Core.Focus;
 using MeridianDesk.Core.Finance;
+using MeridianDesk.Core.Notes;
+using MeridianDesk.Core.People;
 using MeridianDesk.Core.Ports;
 using MeridianDesk.Core.Schedule;
+using MeridianDesk.Core.Subscriptions;
 using MeridianDesk.Core.Sync;
 using MeridianDesk.Core.Vault;
+using MeridianDesk.Infrastructure.Alerts;
+using MeridianDesk.Infrastructure.Contexts;
+using MeridianDesk.Infrastructure.Finance;
+using MeridianDesk.Infrastructure.Focus;
 using MeridianDesk.Infrastructure.Google;
+using MeridianDesk.Infrastructure.Notes;
 using MeridianDesk.Infrastructure.Persistence;
+using MeridianDesk.Infrastructure.Subscriptions;
 using MeridianDesk.Infrastructure.Vault;
 using Microsoft.EntityFrameworkCore;
 
@@ -78,7 +90,8 @@ public sealed class GoogleRecordTransferTests
             var auth = new FakeGoogleAuthPort();
             var executor = new GoogleRecordTransferPort(session, sync,
                 new GoogleAccountAccessTokenProvider(session, auth, time), new PrivateTransferPort());
-            var service = new GoogleRecordTransferService(session, executor, time, new GoogleAccountOperationCoordinator());
+            var service = new GoogleRecordTransferService(session, executor, time, new GoogleAccountOperationCoordinator(),
+                new TransferDiagnosticLog(Path.Combine(root, "diag.log")));
 
             var result = await service.StartOnlineAsync(TransferRecordKind.Task, task.Id, owner.Id, list.Id);
 
@@ -231,7 +244,8 @@ public sealed class GoogleRecordTransferTests
             var sync = new FakeGoogleSyncPort();
             var executor = new GoogleRecordTransferPort(session, sync,
                 new GoogleAccountAccessTokenProvider(session, new FakeGoogleAuthPort(), time), new PrivateTransferPort());
-            var service = new GoogleRecordTransferService(session, executor, time, new GoogleAccountOperationCoordinator());
+            var service = new GoogleRecordTransferService(session, executor, time, new GoogleAccountOperationCoordinator(),
+                new TransferDiagnosticLog(Path.Combine(root, "diag.log")));
 
             var result = await service.StartOnlineAsync(TransferRecordKind.Event, ev.Id, destination.Id, destinationCalendar.Id);
 
@@ -804,6 +818,635 @@ public sealed class GoogleRecordTransferTests
     {
         var executor = new GoogleRecordTransferPort(session, sync,
             new GoogleAccountAccessTokenProvider(session, new FakeGoogleAuthPort(), time), new PrivateTransferPort());
-        return new GoogleRecordTransferService(session, executor, time, new GoogleAccountOperationCoordinator());
+        var diagDir = Path.GetDirectoryName(session.Paths.DataDirectory) ?? Path.GetTempPath();
+        return new GoogleRecordTransferService(session, executor, time, new GoogleAccountOperationCoordinator(),
+            new TransferDiagnosticLog(Path.Combine(diagDir, "diag.log")));
+    }
+
+    [TestMethod]
+    public async Task ContactTransfer_DestinationEditAndAmbiguousTimeoutRetry_CompletesWithoutDuplicates()
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"md_transfer_contact_{Guid.NewGuid():N}");
+        var paths = VaultPaths.CreateDefault(Path.Combine(root, "data"), Path.Combine(root, "backups"));
+        var time = new FakeTimeProvider(new DateTimeOffset(2026, 12, 4, 12, 0, 0, TimeSpan.Zero));
+        using var session = new VaultSessionService(time, paths);
+        var opened = await session.CreateVaultAsync("SenhaTransferContact", Argon2Parameters.FastForTests);
+        Assert.IsTrue(opened.IsSuccess, opened.ErrorMessage);
+        try
+        {
+            var source = CreateConnectedAccount("src-contact", "src-contact-tok", time);
+            source.EnableContactsSync = true;
+            var destination = CreateConnectedAccount("dest-contact", "dest-contact-tok", time);
+            destination.EnableContactsSync = true;
+            var person = new Person
+            {
+                OwnerAccountId = source.Id,
+                FullName = "Ana Original",
+                Notes = "Nota inicial"
+            };
+            person.Provenances.Add(new PersonProvenance
+            {
+                PersonId = person.Id,
+                SourceKind = ContactSourceKind.GooglePeople,
+                ExternalAccountId = source.ExternalAccountId,
+                ExternalRecordId = "people/src-1",
+                RemoteETag = "etag-src-1"
+            });
+            await using (var db = session.CreateDbContext())
+            {
+                db.ConnectedAccounts.AddRange(source, destination);
+                db.People.Add(person);
+                await db.SaveChangesAsync();
+            }
+
+            var sync = new FakeGoogleSyncPort { PersistUpsertsInRemoteState = true };
+            sync.ContactsByToken["src-contact-tok"] =
+            [
+                new RemoteContactPayload("people/src-1", "etag-src-1", "Ana Original", null, null, null, null, [], [], [], "Nota inicial")
+            ];
+            var service = CreateService(session, sync, time);
+
+            var deferred = await service.StartDeferredAsync(TransferRecordKind.Contact, person.Id, destination.Id, null);
+            Assert.IsTrue(deferred.Succeeded, deferred.Message);
+
+            await using (var editDb = session.CreateDbContext())
+            {
+                var tracked = await editDb.People.SingleAsync(p => p.Id == person.Id);
+                tracked.FullName = "Ana Editada no Destino";
+                tracked.Notes = "Nota editada durante transferência";
+                await editDb.SaveChangesAsync();
+            }
+
+            sync.SimulateAmbiguousTimeoutOnContactUpsert = true;
+            var ambiguousAttempt = await service.CompleteOnlineAsync(deferred.OperationId!.Value);
+            Assert.IsFalse(ambiguousAttempt.Succeeded);
+            Assert.HasCount(1, sync.ContactsByToken["dest-contact-tok"]);
+
+            var retry = await service.CompleteOnlineAsync(deferred.OperationId.Value, proceedDespitePossibleDuplicate: true);
+            Assert.IsTrue(retry.Succeeded, retry.Message);
+            Assert.HasCount(1, sync.ContactsByToken["dest-contact-tok"]);
+            Assert.AreEqual("Ana Editada no Destino", sync.ContactsByToken["dest-contact-tok"][0].FullName);
+            Assert.AreEqual(1, sync.DeletedContactsCount);
+
+            await using var verify = session.CreateDbContext();
+            var finalPerson = await verify.People.Include(p => p.Provenances).SingleAsync(p => p.Id == person.Id);
+            Assert.AreEqual(destination.Id, finalPerson.OwnerAccountId);
+            Assert.AreEqual("Ana Editada no Destino", finalPerson.FullName);
+            Assert.IsFalse(finalPerson.Provenances.Any(pr => pr.ExternalAccountId == source.ExternalAccountId));
+            Assert.IsTrue(finalPerson.Provenances.Any(pr => pr.ExternalAccountId == destination.ExternalAccountId));
+        }
+        finally
+        {
+            session.Dispose();
+            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [TestMethod]
+    public async Task EventTransfer_DestinationEditAndAmbiguousTimeoutRetry_UsesDeterministicIdWithoutDuplicate()
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"md_transfer_event_amb_{Guid.NewGuid():N}");
+        var paths = VaultPaths.CreateDefault(Path.Combine(root, "data"), Path.Combine(root, "backups"));
+        var time = new FakeTimeProvider(new DateTimeOffset(2026, 12, 4, 12, 0, 0, TimeSpan.Zero));
+        using var session = new VaultSessionService(time, paths);
+        var opened = await session.CreateVaultAsync("SenhaTransferEvent", Argon2Parameters.FastForTests);
+        Assert.IsTrue(opened.IsSuccess, opened.ErrorMessage);
+        try
+        {
+            var source = CreateConnectedAccount("src-ev", "src-ev-tok", time);
+            source.EnableCalendarSync = true;
+            var destination = CreateConnectedAccount("dest-ev", "dest-ev-tok", time);
+            destination.EnableCalendarSync = true;
+            var srcCal = new CalendarSource { ConnectedAccountId = source.Id, ExternalCalendarId = "cal-src", Name = "Origem" };
+            var destCal = new CalendarSource { ConnectedAccountId = destination.Id, ExternalCalendarId = "cal-dest", Name = "Destino" };
+            var ev = new ScheduleEvent
+            {
+                OwnerAccountId = source.Id,
+                CalendarSourceId = srcCal.Id,
+                ExternalEventId = "remote-ev-src",
+                RemoteETag = "etag-ev-src",
+                Title = "Reunião Original",
+                StartAtUtc = time.GetUtcNow().AddHours(2),
+                EndAtUtc = time.GetUtcNow().AddHours(3)
+            };
+            await using (var db = session.CreateDbContext())
+            {
+                db.ConnectedAccounts.AddRange(source, destination);
+                db.CalendarSources.AddRange(srcCal, destCal);
+                db.ScheduleEvents.Add(ev);
+                await db.SaveChangesAsync();
+            }
+
+            var sync = new FakeGoogleSyncPort { PersistUpsertsInRemoteState = true };
+            sync.EventsByCalendar["cal-src"] =
+            [
+                new RemoteEventPayload("remote-ev-src", null, "etag-ev-src", "Reunião Original", null, null,
+                    ev.StartAtUtc, ev.EndAtUtc, ev.TimeZoneId, false, null, null, false)
+            ];
+            var service = CreateService(session, sync, time);
+            var deferred = await service.StartDeferredAsync(TransferRecordKind.Event, ev.Id, destination.Id, destCal.Id);
+            Assert.IsTrue(deferred.Succeeded, deferred.Message);
+
+            await using (var editDb = session.CreateDbContext())
+            {
+                var tracked = await editDb.ScheduleEvents.SingleAsync(x => x.Id == ev.Id);
+                tracked.Title = "Reunião Editada no Destino";
+                tracked.Location = "Sala Azul";
+                await editDb.SaveChangesAsync();
+            }
+
+            sync.SimulateAmbiguousTimeoutOnEventUpsert = true;
+            var first = await service.CompleteOnlineAsync(deferred.OperationId!.Value);
+            Assert.IsFalse(first.Succeeded);
+            Assert.HasCount(1, sync.EventsByCalendar["cal-dest"]);
+
+            var retry = await service.CompleteOnlineAsync(deferred.OperationId.Value, proceedDespitePossibleDuplicate: true);
+            Assert.IsTrue(retry.Succeeded, retry.Message);
+            Assert.HasCount(1, sync.EventsByCalendar["cal-dest"]);
+            Assert.AreEqual("Reunião Editada no Destino", sync.EventsByCalendar["cal-dest"][0].Title);
+            Assert.HasCount(1, sync.ConditionallyDeletedEvents);
+
+            await using var verify = session.CreateDbContext();
+            var finalEv = await verify.ScheduleEvents.SingleAsync(x => x.Id == ev.Id);
+            Assert.AreEqual(destination.Id, finalEv.OwnerAccountId);
+            Assert.AreEqual(destCal.Id, finalEv.CalendarSourceId);
+            Assert.AreEqual("Reunião Editada no Destino", finalEv.Title);
+        }
+        finally
+        {
+            session.Dispose();
+            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [TestMethod]
+    public async Task TaskTransfer_DestinationEditAndAmbiguousOriginDeleteRetry_CompletesCleanly()
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"md_transfer_task_del_{Guid.NewGuid():N}");
+        var paths = VaultPaths.CreateDefault(Path.Combine(root, "data"), Path.Combine(root, "backups"));
+        var time = new FakeTimeProvider(new DateTimeOffset(2026, 12, 4, 12, 0, 0, TimeSpan.Zero));
+        using var session = new VaultSessionService(time, paths);
+        var opened = await session.CreateVaultAsync("SenhaTransferTaskDel", Argon2Parameters.FastForTests);
+        Assert.IsTrue(opened.IsSuccess, opened.ErrorMessage);
+        try
+        {
+            var source = CreateConnectedAccount("src-task", "src-task-tok", time);
+            source.EnableTasksSync = true;
+            var destination = CreateConnectedAccount("dest-task", "dest-task-tok", time);
+            destination.EnableTasksSync = true;
+            var srcList = new TaskListSource { ConnectedAccountId = source.Id, ExternalTaskListId = "list-src", Name = "Origem" };
+            var destList = new TaskListSource { ConnectedAccountId = destination.Id, ExternalTaskListId = "list-dest", Name = "Destino" };
+            var task = new TodoTask
+            {
+                OwnerAccountId = source.Id,
+                TaskListSourceId = srcList.Id,
+                ExternalTaskId = "remote-task-src",
+                RemoteETag = "etag-task-src",
+                Title = "Tarefa Original"
+            };
+            await using (var db = session.CreateDbContext())
+            {
+                db.ConnectedAccounts.AddRange(source, destination);
+                db.TaskListSources.AddRange(srcList, destList);
+                db.TodoTasks.Add(task);
+                await db.SaveChangesAsync();
+            }
+
+            var sync = new FakeGoogleSyncPort();
+            sync.Tasks.Add(new RemoteTaskPayload("remote-task-src", "etag-task-src", "Tarefa Original", null, null, false, null));
+            var service = CreateService(session, sync, time);
+            var deferred = await service.StartDeferredAsync(TransferRecordKind.Task, task.Id, destination.Id, destList.Id);
+            Assert.IsTrue(deferred.Succeeded, deferred.Message);
+
+            await using (var editDb = session.CreateDbContext())
+            {
+                var tracked = await editDb.TodoTasks.SingleAsync(x => x.Id == task.Id);
+                tracked.Title = "Tarefa Editada no Destino";
+                await editDb.SaveChangesAsync();
+            }
+
+            sync.SimulateAmbiguousTimeoutOnTaskDelete = true;
+            var first = await service.CompleteOnlineAsync(deferred.OperationId!.Value);
+            Assert.IsFalse(first.Succeeded);
+            Assert.AreEqual(1, sync.DeletedTasksCount);
+
+            var retry = await service.CompleteOnlineAsync(deferred.OperationId.Value);
+            Assert.IsTrue(retry.Succeeded, retry.Message);
+            Assert.AreEqual(1, sync.DeletedTasksCount);
+            Assert.HasCount(1, sync.Tasks);
+            Assert.AreEqual("Tarefa Editada no Destino", sync.Tasks[0].Title);
+        }
+        finally
+        {
+            session.Dispose();
+            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [TestMethod]
+    public async Task PrivateDomainTransfers_NoteSubscriptionFinance_WithRealPrivateVaultSyncService_ReplicateDestinationEditsAndRecoverFromLostResponse()
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"md_transfer_private_{Guid.NewGuid():N}");
+        var paths = VaultPaths.CreateDefault(Path.Combine(root, "data"), Path.Combine(root, "backups"));
+        var verifyRoot = Path.Combine(Path.GetTempPath(), $"md_transfer_private_verify_{Guid.NewGuid():N}");
+        var verifyPaths = VaultPaths.CreateDefault(Path.Combine(verifyRoot, "data"), Path.Combine(verifyRoot, "backups"));
+        var time = new FakeTimeProvider(new DateTimeOffset(2026, 12, 4, 12, 0, 0, TimeSpan.Zero));
+        using var session = new VaultSessionService(time, paths);
+        using var verifySession = new VaultSessionService(time, verifyPaths);
+        Assert.IsTrue((await session.CreateVaultAsync("SenhaPrivateMain", Argon2Parameters.FastForTests)).IsSuccess);
+        Assert.IsTrue((await verifySession.CreateVaultAsync("SenhaPrivateVerify", Argon2Parameters.FastForTests)).IsSuccess);
+        try
+        {
+            var source = new ConnectedAccount
+            {
+                ExternalAccountId = "priv-src-sub",
+                Email = "priv-src@example.test",
+                DisplayName = "PrivSource",
+                EncryptedAccessToken = "priv-src-tok",
+                TokenExpiresAtUtc = time.GetUtcNow().AddHours(1),
+                GrantedScopes = "https://www.googleapis.com/auth/drive.appdata",
+                EnableMeridianDataBackup = true,
+                EnableNotesBackup = true,
+                EnableSubscriptionsBackup = true,
+                EnableFinanceBackup = true
+            };
+            var destination = new ConnectedAccount
+            {
+                ExternalAccountId = "priv-dest-sub",
+                Email = "priv-dest@example.test",
+                DisplayName = "PrivDest",
+                EncryptedAccessToken = "priv-dest-tok",
+                TokenExpiresAtUtc = time.GetUtcNow().AddHours(1),
+                GrantedScopes = "https://www.googleapis.com/auth/drive.appdata",
+                EnableMeridianDataBackup = true,
+                EnableNotesBackup = true,
+                EnableSubscriptionsBackup = true,
+                EnableFinanceBackup = true
+            };
+            var srcGroup = new NoteGroup { OwnerAccountId = source.Id, Name = "Grupo Origem" };
+            var destGroup = new NoteGroup { OwnerAccountId = destination.Id, Name = "Grupo Destino" };
+            var note = new NoteItem { OwnerAccountId = source.Id, GroupId = srcGroup.Id, Title = "Nota Privada", Body = "Corpo inicial" };
+            var sub = new SubscriptionItem
+            {
+                OwnerAccountId = source.Id,
+                ServiceName = "Assinatura Inicial",
+                InformativeAmountCents = 2500,
+                NextRenewalDate = new DateOnly(2027, 1, 1)
+            };
+            var srcPayAcc = new PaymentAccount { OwnerAccountId = source.Id, Name = "Cartão Origem", Kind = PaymentAccountKind.CreditCard };
+            var destPayAcc = new PaymentAccount { OwnerAccountId = destination.Id, Name = "Cartão Destino", Kind = PaymentAccountKind.CreditCard };
+            var purchase = new Purchase
+            {
+                OwnerAccountId = source.Id,
+                PaymentAccountId = srcPayAcc.Id,
+                Description = "Compra Privada",
+                TotalAmountCents = 30000,
+                PurchaseDate = new DateOnly(2026, 12, 1),
+                CreatedAtUtc = time.GetUtcNow()
+            };
+            var obligation = new FinancialObligation
+            {
+                OwnerAccountId = source.Id,
+                PurchaseId = purchase.Id,
+                PaymentAccountId = srcPayAcc.Id,
+                StableKey = "priv-fin-1",
+                Description = "Parcela Privada",
+                DueDate = new DateOnly(2027, 1, 10),
+                InvoiceReferenceMonth = new DateOnly(2027, 1, 1),
+                AmountCents = 30000
+            };
+
+            await using (var db = session.CreateDbContext())
+            {
+                db.ConnectedAccounts.AddRange(source, destination);
+                db.NoteGroups.AddRange(srcGroup, destGroup);
+                db.Notes.Add(note);
+                db.Subscriptions.Add(sub);
+                db.PaymentAccounts.AddRange(srcPayAcc, destPayAcc);
+                db.Purchases.Add(purchase);
+                db.FinancialObligations.Add(obligation);
+                await db.SaveChangesAsync();
+            }
+
+            var drive = new GoogleAccountLifecycleTests.MemoryAppDataDrive(
+                token => token.StartsWith("priv-src", StringComparison.Ordinal) ? "source" : "destination");
+            var privateVault = new GooglePrivateVaultSyncService(drive, session, time);
+            await using (var db = session.CreateDbContext())
+            {
+                var trackedSource = await db.ConnectedAccounts.SingleAsync(a => a.Id == source.Id);
+                await privateVault.SyncAsync(db, trackedSource, "priv-src-tok", allowUpload: true);
+            }
+
+            var port = new GoogleRecordTransferPort(session, new FakeGoogleSyncPort(),
+                new GoogleAccountAccessTokenProvider(session, new FakeGoogleAuthPort(), time), privateVault);
+            var service = new GoogleRecordTransferService(session, port, time, new GoogleAccountOperationCoordinator(),
+                new TransferDiagnosticLog(Path.Combine(root, "diag.log")));
+
+            var noteDeferred = await service.StartDeferredAsync(TransferRecordKind.Note, note.Id, destination.Id, destGroup.Id);
+            var subDeferred = await service.StartDeferredAsync(TransferRecordKind.Subscription, sub.Id, destination.Id, null);
+            var finDeferred = await service.StartDeferredAsync(TransferRecordKind.Finance, obligation.Id, destination.Id, destPayAcc.Id);
+            Assert.IsTrue(noteDeferred.Succeeded, noteDeferred.Message);
+            Assert.IsTrue(subDeferred.Succeeded, subDeferred.Message);
+            Assert.IsTrue(finDeferred.Succeeded, finDeferred.Message);
+
+            await using (var editDb = session.CreateDbContext())
+            {
+                (await editDb.Notes.SingleAsync(x => x.Id == note.Id)).Body = "Corpo editado após pendente";
+                (await editDb.Subscriptions.SingleAsync(x => x.Id == sub.Id)).ServiceName = "Assinatura Editada";
+                (await editDb.FinancialObligations.SingleAsync(x => x.Id == obligation.Id)).Description = "Parcela Editada";
+                await editDb.SaveChangesAsync();
+            }
+
+            // Simulate lost response on Note archive commit upload -> idempotent retry completes cleanly.
+            drive.ThrowTimeoutAfterNextDataUploadCommit = true;
+            var noteLoss = await service.CompleteOnlineAsync(noteDeferred.OperationId!.Value);
+            Assert.IsFalse(noteLoss.Succeeded);
+            var noteRetry = await service.CompleteOnlineAsync(noteDeferred.OperationId.Value);
+            Assert.IsTrue(noteRetry.Succeeded, noteRetry.Message);
+
+            var subResult = await service.CompleteOnlineAsync(subDeferred.OperationId!.Value);
+            Assert.IsTrue(subResult.Succeeded, subResult.Message);
+            var finResult = await service.CompleteOnlineAsync(finDeferred.OperationId!.Value);
+            Assert.IsTrue(finResult.Succeeded, finResult.Message);
+
+            // Verify using a fresh vault reading only from MemoryAppDataDrive for destination & source.
+            var checkDest = CreateConnectedAccount("priv-dest-sub", "priv-dest-tok", time);
+            checkDest.GrantedScopes = "https://www.googleapis.com/auth/drive.appdata";
+            checkDest.EnableMeridianDataBackup = true;
+            checkDest.EnableNotesBackup = true;
+            checkDest.EnableSubscriptionsBackup = true;
+            checkDest.EnableFinanceBackup = true;
+            var checkSource = CreateConnectedAccount("priv-src-sub", "priv-src-tok", time);
+            checkSource.GrantedScopes = "https://www.googleapis.com/auth/drive.appdata";
+            checkSource.EnableMeridianDataBackup = true;
+            checkSource.EnableNotesBackup = true;
+            checkSource.EnableSubscriptionsBackup = true;
+            checkSource.EnableFinanceBackup = true;
+            await using (var vdb = verifySession.CreateDbContext())
+            {
+                vdb.ConnectedAccounts.AddRange(checkDest, checkSource);
+                await vdb.SaveChangesAsync();
+            }
+            var verifySync = new GooglePrivateVaultSyncService(drive, verifySession, time);
+            await using (var vdb = verifySession.CreateDbContext())
+            {
+                await verifySync.SyncAsync(vdb, await vdb.ConnectedAccounts.SingleAsync(a => a.Id == checkDest.Id), "priv-dest-tok", allowUpload: false);
+                await verifySync.SyncAsync(vdb, await vdb.ConnectedAccounts.SingleAsync(a => a.Id == checkSource.Id), "priv-src-tok", allowUpload: false);
+
+                var destNote = await vdb.Notes.SingleAsync(n => n.Id == note.Id);
+                Assert.AreEqual(checkDest.Id, destNote.OwnerAccountId);
+                Assert.AreEqual("Corpo editado após pendente", destNote.Body);
+
+                var destSub = await vdb.Subscriptions.SingleAsync(s => s.Id == sub.Id);
+                Assert.AreEqual(checkDest.Id, destSub.OwnerAccountId);
+                Assert.AreEqual("Assinatura Editada", destSub.ServiceName);
+
+                var destObligation = await vdb.FinancialObligations.SingleAsync(f => f.Id == obligation.Id);
+                Assert.AreEqual(checkDest.Id, destObligation.OwnerAccountId);
+                Assert.AreEqual("Parcela Editada", destObligation.Description);
+            }
+        }
+        finally
+        {
+            session.Dispose();
+            verifySession.Dispose();
+            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+            if (Directory.Exists(verifyRoot)) Directory.Delete(verifyRoot, recursive: true);
+        }
+    }
+
+    [TestMethod]
+    public async Task ConcurrentSyncAndEditors_WaitOnAccountAndRecordLeaseWithoutCorruptionOrDeadlock()
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"md_concurrency_{Guid.NewGuid():N}");
+        var paths = VaultPaths.CreateDefault(Path.Combine(root, "data"), Path.Combine(root, "backups"));
+        var time = new FakeTimeProvider(new DateTimeOffset(2026, 12, 4, 12, 0, 0, TimeSpan.Zero));
+        using var session = new VaultSessionService(time, paths);
+        Assert.IsTrue((await session.CreateVaultAsync("SenhaConc123", Argon2Parameters.FastForTests)).IsSuccess);
+        try
+        {
+            var account = CreateConnectedAccount("conc-acc", "conc-tok", time);
+            account.EnableContactsSync = true;
+            account.EnableTasksSync = true;
+            var taskList = new TaskListSource { ConnectedAccountId = account.Id, ExternalTaskListId = "list-1", Name = "Principal" };
+            var task = new TodoTask { OwnerAccountId = account.Id, TaskListSourceId = taskList.Id, Title = "Tarefa concorrente", SyncState = SyncState.Pending };
+            var person = new Person { OwnerAccountId = account.Id, FullName = "Pessoa Concorrente" };
+            var group = new NoteGroup { OwnerAccountId = account.Id, Name = "Notas Concorrentes" };
+            var note = new NoteItem { OwnerAccountId = account.Id, GroupId = group.Id, Title = "Nota Concorrente", Body = "Inicial" };
+            await using (var db = session.CreateDbContext())
+            {
+                db.ConnectedAccounts.Add(account);
+                db.TaskListSources.Add(taskList);
+                db.TodoTasks.Add(task);
+                db.People.Add(person);
+                db.NoteGroups.Add(group);
+                db.Notes.Add(note);
+                await db.SaveChangesAsync();
+            }
+
+            var enteredRemotePush = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var releaseRemotePush = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var syncPort = new FakeGoogleSyncPort
+            {
+                OnBeforeRemoteCallAsync = op =>
+                {
+                    if (op == "UpsertTask")
+                    {
+                        enteredRemotePush.TrySetResult();
+                        return releaseRemotePush.Task;
+                    }
+                    return Task.CompletedTask;
+                }
+            };
+            var contextService = new ContextService(session);
+            await contextService.InitializeAsync();
+            await contextService.SetCurrentAsync(OwnerContext.All);
+            var accountCoordinator = new GoogleAccountOperationCoordinator();
+            var mutationCoordinator = new RecordMutationCoordinator();
+            var orchestrator = new GoogleSyncOrchestrator(session, new FakeGoogleAuthPort(), syncPort, time,
+                operationCoordinator: accountCoordinator, recordMutationCoordinator: mutationCoordinator);
+            var notesService = new NotesService(session, time, contextService, accountCoordinator, mutationCoordinator);
+            var alertsService = new AlertEngineService(session, time, null, contextService, accountCoordinator, mutationCoordinator);
+            var dockService = new FocusDockService(session, time, mutationCoordinator, accountCoordinator);
+            try
+            {
+                await dockService.ActivateAsync();
+                Assert.IsTrue(await dockService.UnlockEditingAsync("SenhaConc123"));
+
+                var syncTask = orchestrator.SyncSingleAccountAsync(account.Id);
+                await enteredRemotePush.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+                // While sync holds accountCoordinator -> mutationCoordinator, editors for the same owner/record must wait.
+                var muteTask = alertsService.MutePersonBirthdaysAsync(person.Id, true);
+                var noteEditTask = notesService.UpdateNoteAsync(note.Id, note.Title, "Editado após lock");
+                var dockEditTask = dockService.PinAsync(task.Id);
+                await Task.Delay(80);
+                Assert.IsFalse(muteTask.IsCompleted, "AlertEngineService must wait while sync holds accountCoordinator.");
+                Assert.IsFalse(noteEditTask.IsCompleted, "NotesService must wait while sync holds accountCoordinator.");
+                Assert.IsFalse(dockEditTask.IsCompleted, "FocusDockService must wait while sync holds accountCoordinator.");
+
+                releaseRemotePush.TrySetResult();
+                await Task.WhenAll(syncTask, muteTask, noteEditTask, dockEditTask).WaitAsync(TimeSpan.FromSeconds(10));
+
+                await using (var verify = session.CreateDbContext())
+                {
+                    Assert.IsTrue((await verify.People.SingleAsync(p => p.Id == person.Id)).MuteBirthdays);
+                    Assert.AreEqual("Editado após lock", (await verify.Notes.SingleAsync(n => n.Id == note.Id)).Body);
+                }
+                Assert.IsTrue((await dockService.ReadAsync()).Queue.Any(q => q.Id == task.Id));
+                await dockService.CloseAsync();
+            }
+            finally
+            {
+                dockService.Dispose();
+            }
+        }
+        finally
+        {
+            session.Dispose();
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            if (Directory.Exists(root))
+            {
+                for (var i = 0; i < 10; i++)
+                {
+                    try { Directory.Delete(root, recursive: true); break; }
+                    catch (IOException) when (i < 9) { await Task.Delay(50); }
+                }
+            }
+        }
+    }
+
+    [TestMethod]
+    public async Task FocusDock_CheckpointsDoNotExtendInactivityLockAndNeverDeadlockWithRemovalOrSync()
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"md_dock_conc_{Guid.NewGuid():N}");
+        var paths = VaultPaths.CreateDefault(Path.Combine(root, "data"), Path.Combine(root, "backups"));
+        var time = new FakeTimeProvider(new DateTimeOffset(2026, 12, 4, 12, 0, 0, TimeSpan.Zero));
+        using var session = new VaultSessionService(time, paths);
+        Assert.IsTrue((await session.CreateVaultAsync("SenhaDockConc123", Argon2Parameters.FastForTests)).IsSuccess);
+        try
+        {
+            var account = CreateConnectedAccount("dock-acc", "dock-tok", time);
+            var task = new TodoTask { OwnerAccountId = account.Id, Title = "Tarefa em foco" };
+            await using (var db = session.CreateDbContext())
+            {
+                db.ConnectedAccounts.Add(account);
+                db.TodoTasks.Add(task);
+                await db.SaveChangesAsync();
+            }
+
+            var accountCoordinator = new GoogleAccountOperationCoordinator();
+            var mutationCoordinator = new RecordMutationCoordinator();
+            using var dock = new FocusDockService(session, time, mutationCoordinator, accountCoordinator);
+            await dock.ActivateAsync();
+            Assert.IsTrue(await dock.UnlockEditingAsync("SenhaDockConc123"));
+            await dock.PinAsync(task.Id);
+            await dock.StartAsync(task.Id);
+            // Re-unlock while running (StartAsync locks editing automatically)
+            Assert.IsTrue(await dock.UnlockEditingAsync("SenhaDockConc123"));
+
+            // Advance 3 minutes -> Checkpoint preserves progress and keeps unlocked
+            time.SetUtcNow(time.GetUtcNow().AddMinutes(3));
+            await dock.CheckpointAsync();
+            await dock.EditAsync(task.Id, "Tarefa em foco 1", null);
+            Assert.IsTrue(dock.IsEditingUnlocked);
+
+            // Advance 6 minutes (> IdleLockMinutes=5) calling CheckpointAsync:
+            // CheckpointAsync alone MUST NOT reset the inactivity timeout.
+            time.SetUtcNow(time.GetUtcNow().AddMinutes(6));
+            await dock.CheckpointAsync();
+            await Assert.ThrowsAsync<InvalidOperationException>(() => dock.EditAsync(task.Id, "Bloqueado", null));
+            Assert.IsFalse(dock.IsEditingUnlocked, "CheckpointAsync must preserve checkpoint without extending UI edit inactivity lock.");
+            await dock.PauseAsync();
+
+            var removal = new GoogleAccountRemovalService(session, dock, null, accountCoordinator);
+            var orchestrator = new GoogleSyncOrchestrator(session, new FakeGoogleAuthPort(), new FakeGoogleSyncPort(), time,
+                operationCoordinator: accountCoordinator, recordMutationCoordinator: mutationCoordinator);
+
+            // Stress concurrent operations across all 3 lock levels without deadlock.
+            await Task.WhenAll(
+                dock.CheckpointAsync(),
+                orchestrator.SyncAllAccountsAsync(),
+                removal.RemoveLocallyAsync(account.Id, discardPending: true))
+                .WaitAsync(TimeSpan.FromSeconds(10));
+        }
+        finally
+        {
+            session.Dispose();
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [TestMethod]
+    public async Task TransferDiagnosticLog_FallsBackOnReadOnlyBaseAndLogsSanitizedNonRemoteFailuresWithCorrelation()
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"md_diag_log_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(root);
+        try
+        {
+            var devRoot = Path.Combine(root, "dev-repo");
+            Directory.CreateDirectory(devRoot);
+            await File.WriteAllTextAsync(Path.Combine(devRoot, "plano_contextos.md"), "spec");
+            var devSubdir = Path.Combine(devRoot, "bin", "Debug");
+            Directory.CreateDirectory(devSubdir);
+            var devLog = new TransferDiagnosticLog(baseDirectory: devSubdir);
+            Assert.AreEqual(Path.Combine(devRoot, "meridian-contextos.log"), devLog.PathName);
+
+            // File blocking directory creation causes CanWriteToDirectory(readOnlyBase) == false, falling back cleanly.
+            var readOnlyFileAsBase = Path.Combine(root, "readonly-dist-marker.txt");
+            await File.WriteAllTextAsync(readOnlyFileAsBase, "blocked");
+            var fallbackDir = Path.Combine(root, "local-appdata-meridian");
+            var distLog = new TransferDiagnosticLog(baseDirectory: readOnlyFileAsBase, fallbackDirectory: fallbackDir);
+            Assert.AreEqual(Path.Combine(fallbackDir, "meridian-contextos.log"), distLog.PathName);
+
+            // Unexpected non-remote failure outside remote try/catch in CompleteOnlineAsync logs sanitized metadata & preserves journal.
+            var paths = VaultPaths.CreateDefault(Path.Combine(root, "data"), Path.Combine(root, "backups"));
+            var time = new FakeTimeProvider(new DateTimeOffset(2026, 12, 4, 12, 0, 0, TimeSpan.Zero));
+            using var session = new VaultSessionService(time, paths);
+            Assert.IsTrue((await session.CreateVaultAsync("SenhaDiag123", Argon2Parameters.FastForTests)).IsSuccess);
+
+            var secretTaskTitle = "TituloConfidencialDoUsuario";
+            var op = new RecordTransferOperation
+            {
+                RecordKind = TransferRecordKind.Task,
+                RecordId = Guid.NewGuid(), // Missing local record triggers unexpected InvalidOperationException before remote calls
+                State = TransferOperationState.ReadyToApply,
+                SnapshotJson = JsonSerializer.Serialize(new { Title = secretTaskTitle }),
+                CreatedAtUtc = time.GetUtcNow(),
+                UpdatedAtUtc = time.GetUtcNow()
+            };
+            await using (var db = session.CreateDbContext())
+            {
+                db.RecordTransferOperations.Add(op);
+                await db.SaveChangesAsync();
+            }
+
+            var port = new GoogleRecordTransferPort(session, new FakeGoogleSyncPort(),
+                new GoogleAccountAccessTokenProvider(session, new FakeGoogleAuthPort(), time), new PrivateTransferPort());
+            var service = new GoogleRecordTransferService(session, port, time, new GoogleAccountOperationCoordinator(), distLog);
+
+            var failed = await service.CompleteOnlineAsync(op.Id);
+            Assert.IsFalse(failed.Succeeded);
+            Assert.Contains(op.Id.ToString("N"), failed.Message);
+            Assert.Contains(distLog.PathName, failed.Message);
+            Assert.IsTrue(File.Exists(distLog.PathName));
+
+            var logText = await File.ReadAllTextAsync(distLog.PathName);
+            Assert.Contains(op.Id.ToString("N"), logText);
+            Assert.Contains(TransferRecordKind.Task.ToString(), logText);
+            Assert.DoesNotContain(secretTaskTitle, logText, "Diagnostic log must never leak record payloads.");
+
+            await using var verify = session.CreateDbContext();
+            var preserved = await verify.RecordTransferOperations.SingleAsync(x => x.Id == op.Id);
+            Assert.AreEqual(TransferOperationState.ReadyToApply, preserved.State);
+            Assert.AreEqual(failed.Message, preserved.LastError);
+        }
+        finally
+        {
+            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+        }
     }
 }

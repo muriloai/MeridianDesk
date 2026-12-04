@@ -25,12 +25,22 @@ public sealed class SubscriptionService(
     {
         for (var attempt = 0; attempt < 4; attempt++)
         {
-            Guid? expectedOwner;
+            HashSet<Guid> expectedAccounts;
             using (var lookup = vaultSession.CreateDbContext())
-                expectedOwner = await lookup.Subscriptions.InContext(Scope).AsNoTracking()
+            {
+                var expectedOwner = await lookup.Subscriptions.InContext(Scope).AsNoTracking()
                     .Where(item => item.Id == subscriptionId).Select(item => (Guid?)item.OwnerAccountId)
                     .FirstOrDefaultAsync(cancellationToken);
-            var accounts = await _operationCoordinator.AcquireAsync(expectedOwner is Guid owner ? [owner] : [], cancellationToken);
+                var transferAccounts = await lookup.RecordTransferOperations.AsNoTracking()
+                    .Where(op => op.RecordKind == TransferRecordKind.Subscription && op.RecordId == subscriptionId &&
+                                 op.State != TransferOperationState.Completed && op.State != TransferOperationState.Cancelled)
+                    .Select(op => new { op.SourceAccountId, op.DestinationAccountId })
+                    .ToListAsync(cancellationToken);
+                expectedAccounts = transferAccounts.SelectMany(op => new[] { op.SourceAccountId, op.DestinationAccountId })
+                    .Where(id => id.HasValue).Select(id => id!.Value).ToHashSet();
+                if (expectedOwner is Guid owner) expectedAccounts.Add(owner);
+            }
+            var accounts = await _operationCoordinator.AcquireAsync(expectedAccounts, cancellationToken);
             try
             {
                 var record = await _mutationCoordinator.AcquireAsync(TransferRecordKind.Subscription, subscriptionId, cancellationToken);
@@ -38,7 +48,15 @@ public sealed class SubscriptionService(
                 var currentOwner = await verify.Subscriptions.InContext(Scope).AsNoTracking()
                     .Where(item => item.Id == subscriptionId).Select(item => (Guid?)item.OwnerAccountId)
                     .FirstOrDefaultAsync(cancellationToken);
-                if (expectedOwner == currentOwner) return new MutationLease(accounts, record);
+                var currentTransferAccounts = await verify.RecordTransferOperations.AsNoTracking()
+                    .Where(op => op.RecordKind == TransferRecordKind.Subscription && op.RecordId == subscriptionId &&
+                                 op.State != TransferOperationState.Completed && op.State != TransferOperationState.Cancelled)
+                    .Select(op => new { op.SourceAccountId, op.DestinationAccountId })
+                    .ToListAsync(cancellationToken);
+                var currentAccounts = currentTransferAccounts.SelectMany(op => new[] { op.SourceAccountId, op.DestinationAccountId })
+                    .Where(id => id.HasValue).Select(id => id!.Value).ToHashSet();
+                if (currentOwner is Guid currentId) currentAccounts.Add(currentId);
+                if (currentAccounts.IsSubsetOf(expectedAccounts)) return new MutationLease(accounts, record);
                 await record.DisposeAsync();
             }
             catch
