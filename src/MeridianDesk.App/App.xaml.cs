@@ -5,6 +5,7 @@ using MeridianDesk.App.ViewModels;
 using MeridianDesk.Core.Ports;
 using MeridianDesk.Core.Vault;
 using MeridianDesk.Infrastructure.Alerts;
+using MeridianDesk.Infrastructure.Contexts;
 using MeridianDesk.Infrastructure.Finance;
 using MeridianDesk.Infrastructure.Focus;
 using MeridianDesk.Infrastructure.Google;
@@ -14,6 +15,7 @@ using MeridianDesk.Infrastructure.Persistence;
 using MeridianDesk.Infrastructure.Subscriptions;
 using MeridianDesk.Infrastructure.Today;
 using MeridianDesk.Infrastructure.Vault;
+using MeridianDesk.Infrastructure.Sync;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Hosting;
@@ -55,7 +57,10 @@ public partial class App : System.Windows.Application
             Environment.GetEnvironmentVariable("MERIDIAN_GOOGLE_CLIENT_ID") ?? "",
             Environment.GetEnvironmentVariable("MERIDIAN_GOOGLE_CLIENT_SECRET")));
         builder.Services.AddSingleton<IGoogleAuthPort, GoogleOAuthDesktopAdapter>();
-        builder.Services.AddSingleton<IGoogleSyncPort, GoogleRestSyncAdapter>();
+        builder.Services.AddSingleton<GoogleRestSyncAdapter>();
+        builder.Services.AddSingleton<IGoogleSyncPort>(sp => sp.GetRequiredService<GoogleRestSyncAdapter>());
+        builder.Services.AddSingleton<IGooglePrivateVaultDrivePort>(sp => sp.GetRequiredService<GoogleRestSyncAdapter>());
+        builder.Services.AddSingleton<IContextService, ContextService>();
 
         builder.Services.AddSingleton<AlertEngineService>();
         builder.Services.AddSingleton<TodayQueryService>();
@@ -64,6 +69,11 @@ public partial class App : System.Windows.Application
         builder.Services.AddSingleton<SubscriptionService>();
         builder.Services.AddSingleton<NotesService>();
         builder.Services.AddSingleton<FocusDockService>();
+        builder.Services.AddSingleton<IFocusOwnerRemovalGuard>(sp => sp.GetRequiredService<FocusDockService>());
+        builder.Services.AddSingleton<GoogleOAuthProfileService>();
+        builder.Services.AddSingleton<GooglePrivateVaultSyncService>();
+        builder.Services.AddSingleton<GoogleAccountRemovalService>();
+        builder.Services.AddSingleton<ChangeHistoryService>();
         builder.Services.AddSingleton<GoogleSyncOrchestrator>();
         builder.Services.AddSingleton<MainViewModel>();
         builder.Services.AddSingleton<VaultBackgroundWorker>();

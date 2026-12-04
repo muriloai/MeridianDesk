@@ -123,6 +123,7 @@
     <conv:NullToBoolConverter x:Key="IsNullBoolConv" />
     <conv:IdsEqualConverter x:Key="IdsEqualConv" />
     <conv:TaskMetaSummaryConverter x:Key="TaskMetaSummaryConv" />
+    <conv:OwnerAccountLabelConverter x:Key="OwnerAccountLabelConv" />
     <conv:IsNotNullToBoolConverter x:Key="IsNotNullBoolConv" />
     <conv:PhoneDisplayConverter x:Key="PhoneDisplayConv" />
     <conv:SyncAuditStateBrushConverter x:Key="SyncAuditStateBrushConv" />

@@ -3,6 +3,7 @@ using System.Text.Json;
 using CommunityToolkit.Mvvm.Input;
 using MeridianDesk.Core.Alerts;
 using MeridianDesk.Core.Common;
+using MeridianDesk.Core.Contexts;
 using MeridianDesk.Core.Finance;
 using MeridianDesk.Core.Focus;
 using MeridianDesk.Core.Notes;
@@ -58,7 +59,7 @@ public partial class MainViewModel
 
         var id = SelectedPerson.Id;
         using var db = _vaultSession.CreateDbContext();
-        var person = await db.People
+        var person = await InActiveContext(db.People)
             .Include(p => p.Provenances)
             .FirstOrDefaultAsync(p => p.Id == id);
         if (person is null) return;
@@ -110,10 +111,10 @@ public partial class MainViewModel
     public async Task DeletePersonAsync(Guid personId)
     {
         using var db = _vaultSession.CreateDbContext();
-        var person = await db.People.FirstOrDefaultAsync(p => p.Id == personId);
+        var person = await InActiveContext(db.People).FirstOrDefaultAsync(p => p.Id == personId);
         if (person is null) return;
 
-        var alerts = await db.AlertItems
+        var alerts = await InActiveContext(db.AlertItems)
             .Where(a => a.SourceKind == AlertSourceKind.Birthday && a.SourceEntityId == personId)
             .ToListAsync();
         if (alerts.Count > 0) db.AlertItems.RemoveRange(alerts);
@@ -156,7 +157,7 @@ public partial class MainViewModel
         var id = SelectedPerson.Id;
         var exclude = SelectedPerson.ExcludeFromGoogleSync;
         using var db = _vaultSession.CreateDbContext();
-        var person = await db.People.FirstOrDefaultAsync(p => p.Id == id);
+        var person = await InActiveContext(db.People).FirstOrDefaultAsync(p => p.Id == id);
         if (person is null) return;
 
         person.ExcludeFromGoogleSync = exclude;
@@ -270,8 +271,11 @@ public partial class MainViewModel
         var endUtc = isAllDay ? startUtc.AddDays(1) : startUtc.AddHours(1);
 
         using var db = _vaultSession.CreateDbContext();
+        var ownerId = await ResolveNewRecordOwnerAsync();
         db.ScheduleEvents.Add(new ScheduleEvent
         {
+            OwnerAccountId = ownerId,
+            SyncState = ownerId is null ? SyncState.Synced : SyncState.Pending,
             Title = title.Trim(),
             StartAtUtc = startUtc,
             EndAtUtc = endUtc,
@@ -290,7 +294,7 @@ public partial class MainViewModel
     public async Task ToggleTaskCompletedAsync(Guid taskId)
     {
         using var db = _vaultSession.CreateDbContext();
-        var task = await db.TodoTasks.FirstOrDefaultAsync(t => t.Id == taskId);
+        var task = await InActiveContext(db.TodoTasks).FirstOrDefaultAsync(t => t.Id == taskId);
         if (task is null) return;
 
         var now = _timeProvider.GetUtcNow();
@@ -332,7 +336,7 @@ public partial class MainViewModel
     public async Task ToggleTaskStarredAsync(Guid taskId)
     {
         using var db = _vaultSession.CreateDbContext();
-        var task = await db.TodoTasks.FirstOrDefaultAsync(t => t.Id == taskId);
+        var task = await InActiveContext(db.TodoTasks).FirstOrDefaultAsync(t => t.Id == taskId);
         if (task is null) return;
 
         task.IsStarred = !task.IsStarred;
@@ -373,7 +377,7 @@ public partial class MainViewModel
 
         var id = SelectedTask.Id;
         using var db = _vaultSession.CreateDbContext();
-        var task = await db.TodoTasks.FirstOrDefaultAsync(t => t.Id == id);
+        var task = await InActiveContext(db.TodoTasks).FirstOrDefaultAsync(t => t.Id == id);
         if (task is null) return;
 
         task.Title = SelectedTask.Title.Trim();
@@ -418,7 +422,7 @@ public partial class MainViewModel
     {
         var now = _timeProvider.GetUtcNow();
         using var db = _vaultSession.CreateDbContext();
-        var ev = await db.ScheduleEvents.FirstOrDefaultAsync(e => e.Id == eventId);
+        var ev = await InActiveContext(db.ScheduleEvents).FirstOrDefaultAsync(e => e.Id == eventId);
         if (ev is null) return;
 
         if (!string.IsNullOrWhiteSpace(ev.ExternalEventId) && ev.CalendarSourceId.HasValue)
@@ -440,7 +444,7 @@ public partial class MainViewModel
             }
         }
 
-        var alerts = await db.AlertItems
+        var alerts = await InActiveContext(db.AlertItems)
             .Where(a => a.SourceKind == AlertSourceKind.Event && a.SourceEntityId == eventId)
             .ToListAsync();
         if (alerts.Count > 0) db.AlertItems.RemoveRange(alerts);
@@ -475,7 +479,7 @@ public partial class MainViewModel
     {
         var now = _timeProvider.GetUtcNow();
         using var db = _vaultSession.CreateDbContext();
-        var task = await db.TodoTasks.FirstOrDefaultAsync(t => t.Id == taskId);
+        var task = await InActiveContext(db.TodoTasks).FirstOrDefaultAsync(t => t.Id == taskId);
         if (task is null) return;
 
         if (!string.IsNullOrWhiteSpace(task.ExternalTaskId) && task.TaskListSourceId.HasValue)
@@ -497,7 +501,7 @@ public partial class MainViewModel
             }
         }
 
-        var alerts = await db.AlertItems
+        var alerts = await InActiveContext(db.AlertItems)
             .Where(a => a.SourceKind == AlertSourceKind.Task && a.SourceEntityId == taskId)
             .ToListAsync();
         if (alerts.Count > 0) db.AlertItems.RemoveRange(alerts);
@@ -522,7 +526,13 @@ public partial class MainViewModel
         try
         {
             IsSyncingGoogle = true;
-            var preCheck = await _googleSync.BuildAuditOverviewAsync();
+            var currentOwner = ActiveOwnerContext;
+            if (currentOwner.Kind == OwnerContextKind.Local)
+            {
+                StatusMessage = "O contexto Local não envia dados para o Google.";
+                return;
+            }
+            var preCheck = await BuildActiveAuditOverviewAsync();
             if (!preCheck.HasConnectedAccounts)
             {
                 StatusMessage = "Nenhuma conta Google conectada.";
@@ -554,9 +564,11 @@ public partial class MainViewModel
                 return;
             }
 
-            var reports = await _googleSync.SyncAllAccountsAsync();
+            var reports = currentOwner.Kind == OwnerContextKind.Account && currentOwner.AccountId.HasValue
+                ? new[] { await _googleSync.SyncSingleAccountAsync(currentOwner.AccountId.Value) }
+                : await _googleSync.SyncAllAccountsAsync();
             await RefreshCurrentSectionAsync();
-            var postOverview = await _googleSync.BuildAuditOverviewAsync();
+            var postOverview = await BuildActiveAuditOverviewAsync();
             await RefreshSyncAuditIndicatorsAsync(postOverview);
 
             var totalConflicts = Math.Max(reports.Sum(r => r.ConflictsFlagged), postOverview.TotalConflicts);
@@ -651,6 +663,7 @@ public partial class MainViewModel
         if (string.IsNullOrWhiteSpace(name)) return;
         var acc = new PaymentAccount
         {
+            OwnerAccountId = await ResolveNewRecordOwnerAsync(),
             Name = name.Trim(),
             Kind = kind,
             DueDayOfMonth = Math.Clamp(dueDay, 1, 31),
@@ -693,6 +706,7 @@ public partial class MainViewModel
         using var db = _vaultSession.CreateDbContext();
         db.BalanceSnapshots.Add(new BalanceSnapshot
         {
+            OwnerAccountId = await ResolveNewRecordOwnerAsync(),
             AsOfDate = asOfDate,
             AmountCents = amountCents,
             CreatedAtUtc = _timeProvider.GetUtcNow()
@@ -708,6 +722,7 @@ public partial class MainViewModel
         using var db = _vaultSession.CreateDbContext();
         db.ExpectedIncomes.Add(new ExpectedIncome
         {
+            OwnerAccountId = await ResolveNewRecordOwnerAsync(),
             Description = description.Trim(),
             AmountCents = amountCents,
             ExpectedDate = expectedDate
@@ -721,7 +736,7 @@ public partial class MainViewModel
     public async Task SettleObligationFullAsync(Guid obligationId)
     {
         using var db = _vaultSession.CreateDbContext();
-        var ob = await db.FinancialObligations.AsNoTracking().FirstOrDefaultAsync(o => o.Id == obligationId);
+        var ob = await InActiveContext(db.FinancialObligations).AsNoTracking().FirstOrDefaultAsync(o => o.Id == obligationId);
         if (ob is null || ob.RemainingCents <= 0) return;
 
         var res = await _financeService.SettleObligationAsync(
@@ -750,7 +765,8 @@ public partial class MainViewModel
     {
         if (string.IsNullOrWhiteSpace(serviceName)) return;
         await _subscriptionService.CreateSubscriptionAsync(
-            serviceName, paidBy, isPaidBySelf, amountCents, nextRenewal, periodUnit, periodInterval);
+            serviceName, paidBy, isPaidBySelf, amountCents, nextRenewal, periodUnit, periodInterval,
+            ownerSelection: IsAllOwnerContext ? SelectedCreationOwnerChoice?.Selection : null);
         await LoadSubscriptionsAsync();
         StatusMessage = "Assinatura salva.";
     }
@@ -758,7 +774,7 @@ public partial class MainViewModel
     public async Task AddNoteGroupAsync(string name)
     {
         if (string.IsNullOrWhiteSpace(name)) return;
-        await _notesService.CreateGroupAsync(name);
+        await _notesService.CreateGroupAsync(name, ownerSelection: IsAllOwnerContext ? SelectedCreationOwnerChoice?.Selection : null);
         await LoadNotesAsync();
         StatusMessage = "Grupo criado.";
     }
@@ -766,7 +782,8 @@ public partial class MainViewModel
     public async Task AddNoteAsync(string title, string body, Guid? groupId)
     {
         if (string.IsNullOrWhiteSpace(title)) return;
-        var note = await _notesService.CreateNoteAsync(title, body, groupId);
+        var note = await _notesService.CreateNoteAsync(title, body, groupId,
+            ownerSelection: IsAllOwnerContext ? SelectedCreationOwnerChoice?.Selection : null);
         await LoadNotesAsync();
         SelectedNote = NotesList.FirstOrDefault(n => n.Id == note.Id);
         StatusMessage = "Nota criada.";
@@ -915,7 +932,7 @@ public partial class MainViewModel
         if (group is null) return;
 
         using var db = _vaultSession.CreateDbContext();
-        var noteCount = await db.Notes.CountAsync(n => n.GroupId == group.Id);
+        var noteCount = await InActiveContext(db.Notes).CountAsync(n => n.GroupId == group.Id && n.OwnerAccountId == group.OwnerAccountId);
         if (noteCount > 0)
         {
             OpenNoticeModal(
@@ -1207,7 +1224,9 @@ public partial class MainViewModel
                 enableContacts: ConnectGoogleScopeContacts,
                 enableCalendar: ConnectGoogleScopeCalendar,
                 enableTasks: ConnectGoogleScopeTasks,
-                pendingCredentials: pendingCredentials);
+                pendingCredentials: pendingCredentials,
+                enableMeridianDataBackup: ConnectGoogleEnableMeridianDataBackup,
+                oauthProfileId: pendingCredentials is null ? SelectedOAuthProfile?.Id : null);
 
             if (!res.IsSuccess)
             {
@@ -1249,28 +1268,13 @@ public partial class MainViewModel
     public async Task ToggleAccountContactsSyncAsync(ConnectedAccount? account)
     {
         if (account is null) return;
+        if (account.EnableContactsSync && !ConfirmDisableGoogleService(account.Email, "Contatos")) return;
         bool enabledAfter;
         using (var db = _vaultSession.CreateDbContext())
         {
-            var all = await db.ConnectedAccounts.ToListAsync();
-            var target = all.FirstOrDefault(a => a.Id == account.Id);
+            var target = await db.ConnectedAccounts.FirstOrDefaultAsync(a => a.Id == account.Id);
             if (target is null) return;
-
-            var currentlyPrimary = target.EnableContactsSync &&
-                (!Settings.GoogleContactsAccountId.HasValue || Settings.GoogleContactsAccountId == target.Id);
-            enabledAfter = !currentlyPrimary;
-
-            foreach (var other in all)
-            {
-                other.EnableContactsSync = enabledAfter && other.Id == target.Id;
-            }
-
-            var settingsRow = await db.Settings.FirstOrDefaultAsync();
-            if (settingsRow is not null)
-            {
-                settingsRow.GoogleContactsAccountId = enabledAfter ? target.Id : null;
-            }
-            Settings.GoogleContactsAccountId = enabledAfter ? target.Id : null;
+            enabledAfter = target.EnableContactsSync = !target.EnableContactsSync;
             await db.SaveChangesAsync();
         }
 
@@ -1289,6 +1293,7 @@ public partial class MainViewModel
     public async Task ToggleAccountCalendarSyncAsync(ConnectedAccount? account)
     {
         if (account is null) return;
+        if (account.EnableCalendarSync && !ConfirmDisableGoogleService(account.Email, "Agenda")) return;
         bool nextState;
         using (var db = _vaultSession.CreateDbContext())
         {
@@ -1314,6 +1319,7 @@ public partial class MainViewModel
     public async Task ToggleAccountTasksSyncAsync(ConnectedAccount? account)
     {
         if (account is null) return;
+        if (account.EnableTasksSync && !ConfirmDisableGoogleService(account.Email, "Tarefas")) return;
         bool nextState;
         using (var db = _vaultSession.CreateDbContext())
         {
@@ -1335,6 +1341,13 @@ public partial class MainViewModel
                 : $"Serviço Tarefas desativado para '{account.Email}'.";
     }
 
+    private static bool ConfirmDisableGoogleService(string email, string service) =>
+        System.Windows.MessageBox.Show(
+            $"Desativar a sincronização de {service} para {email}? Os dados locais ficam preservados, mas deixam de receber atualizações e de enviar alterações para esta conta até você reativar o serviço. Registros pendentes podem continuar somente neste cofre.",
+            $"Desativar {service}",
+            System.Windows.MessageBoxButton.YesNo,
+            System.Windows.MessageBoxImage.Warning) == System.Windows.MessageBoxResult.Yes;
+
     [RelayCommand]
     public async Task GoToPendingMetaReviewAsync()
     {
@@ -1346,7 +1359,7 @@ public partial class MainViewModel
     public async Task RefreshSyncAuditIndicatorsAsync(SyncAuditOverview? precomputed = null)
     {
         if (IsLocked || !_vaultSession.IsVaultOpened) return;
-        var overview = precomputed ?? await _googleSync.BuildAuditOverviewAsync();
+        var overview = precomputed ?? await BuildActiveAuditOverviewAsync();
         ApplyOverviewCounters(overview);
         if (CurrentSection == AppSection.SyncAudit)
         {
@@ -1357,10 +1370,17 @@ public partial class MainViewModel
     public async Task LoadSyncAuditAsync()
     {
         if (IsLocked || !_vaultSession.IsVaultOpened) return;
-        var overview = await _googleSync.BuildAuditOverviewAsync();
+        var overview = await BuildActiveAuditOverviewAsync();
         ApplyOverviewCounters(overview);
         PopulateSyncAuditCollections(overview);
     }
+
+    private Task<SyncAuditOverview> BuildActiveAuditOverviewAsync() => ActiveOwnerContext.Kind switch
+    {
+        OwnerContextKind.Local => Task.FromResult(new SyncAuditOverview(0, 0, 0, false, false, null, "Contexto Local: sincronização Google desativada.", [], [])),
+        OwnerContextKind.Account when ActiveOwnerContext.AccountId.HasValue => _googleSync.BuildAuditOverviewAsync(ActiveOwnerContext.AccountId.Value),
+        _ => _googleSync.BuildAuditOverviewAsync()
+    };
 
     private void ApplyOverviewCounters(SyncAuditOverview overview)
     {
@@ -1528,7 +1548,7 @@ public partial class MainViewModel
         try
         {
             IsSyncingGoogle = true;
-            var preCheck = await _googleSync.BuildAuditOverviewAsync();
+            var preCheck = await BuildActiveAuditOverviewAsync();
             if (!preCheck.HasConnectedAccounts)
             {
                 StatusMessage = "Nenhuma conta Google conectada.";
@@ -1546,9 +1566,17 @@ public partial class MainViewModel
                 return;
             }
 
-            var reports = await _googleSync.SyncDomainAsync(domain);
+            var currentOwner = ActiveOwnerContext;
+            if (currentOwner.Kind == OwnerContextKind.Local)
+            {
+                StatusMessage = "O contexto Local não envia dados para o Google.";
+                return;
+            }
+            var reports = currentOwner.Kind == OwnerContextKind.Account && currentOwner.AccountId.HasValue
+                ? new[] { await _googleSync.SyncDomainForAccountAsync(currentOwner.AccountId.Value, domain) }
+                : await _googleSync.SyncDomainAsync(domain);
             await RefreshCurrentSectionAsync();
-            var postOverview = await _googleSync.BuildAuditOverviewAsync();
+            var postOverview = await BuildActiveAuditOverviewAsync();
             await RefreshSyncAuditIndicatorsAsync(postOverview);
 
             var postDomainConflicts = postOverview.Entries.Count(e => e.Domain == domain && e.IsConflict);
@@ -1582,10 +1610,17 @@ public partial class MainViewModel
     public async Task CheckGoogleCloudUpdatesAsync()
     {
         if (IsSyncingGoogle) return;
+        if (ActiveOwnerContext.Kind == OwnerContextKind.Local)
+        {
+            StatusMessage = "O contexto Local não consulta nem sincroniza dados Google.";
+            return;
+        }
         try
         {
             IsSyncingGoogle = true;
-            var reports = await _googleSync.CheckCloudUpdatesOnlyAsync();
+            var reports = ActiveOwnerContext.Kind == OwnerContextKind.Account && ActiveOwnerContext.AccountId.HasValue
+                ? new[] { await _googleSync.CheckAccountCloudUpdatesOnlyAsync(ActiveOwnerContext.AccountId.Value) }
+                : await _googleSync.CheckCloudUpdatesOnlyAsync();
             await LoadSyncAuditAsync();
 
             if (reports.Count == 0)
@@ -1763,21 +1798,58 @@ public partial class MainViewModel
 
     public async Task DisconnectGoogleAccountAsync(Guid accountId)
     {
-        using var db = _vaultSession.CreateDbContext();
-        var acc = await db.ConnectedAccounts.FirstOrDefaultAsync(a => a.Id == accountId);
-        if (acc is not null)
+        if (_accountRemovalService is null)
         {
-            db.ConnectedAccounts.Remove(acc);
-            await db.SaveChangesAsync();
+            StatusMessage = "A remoção segura da conta não está disponível nesta sessão.";
+            return;
         }
-
-        if (Settings.GoogleContactsAccountId == accountId)
+        var report = await _accountRemovalService.PreviewAsync(accountId);
+        if (report is null) return;
+        var impact = new List<string>
         {
-            Settings.GoogleContactsAccountId = null;
-            await SaveSettingsAsync(Settings);
-        }
+            $"Remove do cofre local os dados pertencentes a {report.Email}: {report.OwnedContacts} contatos, {report.OwnedEvents} eventos, {report.OwnedTasks} tarefas e {report.MeridianOnlyRecords} registros Meridian.",
+            "Nenhum dado será apagado ou alterado na conta Google."
+        };
+        if (report.PendingCount > 0)
+            impact.Insert(0, $"Há {report.PendingCount} alterações locais pendentes que serão descartadas.");
+        var choice = System.Windows.MessageBox.Show(string.Join(Environment.NewLine + Environment.NewLine, impact) + Environment.NewLine + Environment.NewLine + (report.PendingCount > 0 ? "Deseja remover a conta e descartar essas pendências?" : "Deseja continuar?"), "Remover conta Google", System.Windows.MessageBoxButton.YesNo, System.Windows.MessageBoxImage.Warning);
+        if (choice != System.Windows.MessageBoxResult.Yes) return;
+        var result = await _accountRemovalService.RemoveLocallyAsync(accountId, discardPending: report.PendingCount > 0);
+        if (!result.Removed) { StatusMessage = result.Message ?? "A conta não foi removida."; return; }
         await LoadSettingsAsync();
-        StatusMessage = "Conta Google desconectada.";
+        await RefreshOwnerContextsAsync();
+        StatusMessage = result.Message ?? "Conta e dados locais removidos.";
+    }
+
+    [RelayCommand]
+    public async Task RenameGoogleAccountAsync(ConnectedAccount? account)
+    {
+        if (account is null) return;
+        using var db = _vaultSession.CreateDbContext();
+        var current = await db.ConnectedAccounts.FirstOrDefaultAsync(a => a.Id == account.Id);
+        if (current is null) return;
+        current.UserLabel = string.IsNullOrWhiteSpace(account.UserLabel) ? null : account.UserLabel.Trim();
+        await db.SaveChangesAsync();
+        await RefreshOwnerContextsAsync();
+        StatusMessage = "Nome de exibição da conta atualizado.";
+    }
+
+    [RelayCommand]
+    public async Task ToggleAccountMeridianBackupAsync(ConnectedAccount? account)
+    {
+        if (account is null) return;
+        var next = !account.EnableMeridianDataBackup;
+        var message = next
+            ? $"Ativar cópia criptografada dos dados Meridian pertencentes a {account.Email} na nuvem?"
+            : $"Desativar o backup deixará os registros Meridian desta conta somente neste cofre. A cópia remota existente não será apagada. Continuar?";
+        if (System.Windows.MessageBox.Show(message, "Backup Meridian na nuvem", System.Windows.MessageBoxButton.YesNo, next ? System.Windows.MessageBoxImage.Question : System.Windows.MessageBoxImage.Warning) != System.Windows.MessageBoxResult.Yes) return;
+        using var db = _vaultSession.CreateDbContext();
+        var current = await db.ConnectedAccounts.FirstOrDefaultAsync(a => a.Id == account.Id);
+        if (current is null) return;
+        current.EnableMeridianDataBackup = next;
+        await db.SaveChangesAsync();
+        await LoadSettingsAsync();
+        StatusMessage = next ? "Backup Meridian habilitado; envie os dados na próxima sincronização." : "Backup Meridian desabilitado.";
     }
 
     [RelayCommand]
@@ -1827,13 +1899,13 @@ public partial class MainViewModel
 
         var accIdStr = Settings.GoogleContactsAccountId.Value.ToString();
         using var db = _vaultSession.CreateDbContext();
-        var people = await db.People
+        var people = ApplyTemporaryOwnerFilter(await InActiveContext(db.People)
             .Include(p => p.Phones)
             .Include(p => p.Emails)
             .Include(p => p.Provenances)
             .AsNoTracking()
             .OrderBy(p => p.FullName)
-            .ToListAsync();
+            .ToListAsync());
 
         GoogleContactSyncItems.Clear();
         var synced = 0;

@@ -15,7 +15,8 @@ public sealed record TodayBirthdayCard(
     string RelativeBadge,
     bool IsToday,
     bool IsYesterday,
-    Guid? ActiveAlertId);
+    Guid? ActiveAlertId,
+    Guid? OwnerAccountId = null);
 
 public sealed record TodayAttentionItem(
     Guid SourceEntityId,
@@ -26,7 +27,8 @@ public sealed record TodayAttentionItem(
     DateOnly Date,
     bool IsToday,
     bool IsOverdue,
-    Guid? ActiveAlertId);
+    Guid? ActiveAlertId,
+    Guid? OwnerAccountId = null);
 
 public sealed record TodayDashboardSnapshot(
     DateOnly Today,
@@ -130,7 +132,8 @@ public sealed class TodayQueryService(IVaultSession vaultSession, TimeProvider t
                     badge,
                     date == today,
                     date == yesterday,
-                    alertId == Guid.Empty ? null : alertId));
+                    alertId == Guid.Empty ? null : alertId,
+                    person.OwnerAccountId));
             }
         }
 
@@ -158,7 +161,8 @@ public sealed class TodayQueryService(IVaultSession vaultSession, TimeProvider t
 
             attentionItems.Add(new TodayAttentionItem(
                 ev.Id, ev.CalendarSourceId, AlertSourceKind.Event, ev.Title, sub, evDate, evDate == today, false,
-                alertId == Guid.Empty ? null : alertId));
+                alertId == Guid.Empty ? null : alertId,
+                ev.OwnerAccountId));
         }
 
         var tasks = await db.TodoTasks.InContext(Scope).AsNoTracking().Where(t => !t.IsCompleted && t.DueDate != null).ToListAsync(cancellationToken);
@@ -173,7 +177,7 @@ public sealed class TodayQueryService(IVaultSession vaultSession, TimeProvider t
             attentionItems.Add(new TodayAttentionItem(
                 t.Id, t.TaskListSourceId, AlertSourceKind.Task, t.Title,
                 (d < today ? $"Atrasada ({d:dd/MM})" : $"Prazo {d:dd/MM}") + timePart + listPart,
-                d, d <= today, d < today, alertId == Guid.Empty ? null : alertId));
+                d, d <= today, d < today, alertId == Guid.Empty ? null : alertId, t.OwnerAccountId));
         }
 
         var obligations = await db.FinancialObligations.InContext(Scope).AsNoTracking().Where(o => !o.IsCancelled).ToListAsync(cancellationToken);
@@ -185,7 +189,7 @@ public sealed class TodayQueryService(IVaultSession vaultSession, TimeProvider t
             attentionItems.Add(new TodayAttentionItem(
                 ob.Id, ob.PaymentAccountId, AlertSourceKind.FinanceObligation, ob.Description,
                 $"{DomainPrimitives.FormatBrl(ob.RemainingCents)} · {ob.DueDate:dd/MM}",
-                ob.DueDate, ob.DueDate <= today, ob.DueDate < today, alertId == Guid.Empty ? null : alertId));
+                ob.DueDate, ob.DueDate <= today, ob.DueDate < today, alertId == Guid.Empty ? null : alertId, ob.OwnerAccountId));
         }
 
         var subs = await db.Subscriptions.InContext(Scope).AsNoTracking().Where(s => s.IsActive).ToListAsync(cancellationToken);
@@ -197,7 +201,7 @@ public sealed class TodayQueryService(IVaultSession vaultSession, TimeProvider t
             attentionItems.Add(new TodayAttentionItem(
                 s.Id, null, AlertSourceKind.Subscription, $"Renovação: {s.ServiceName}",
                 $"{DomainPrimitives.FormatBrl(s.InformativeAmountCents)} ({s.PaidBy})",
-                s.NextRenewalDate, s.NextRenewalDate == today, false, alertId == Guid.Empty ? null : alertId));
+                s.NextRenewalDate, s.NextRenewalDate == today, false, alertId == Guid.Empty ? null : alertId, s.OwnerAccountId));
         }
 
         var todayList = attentionItems

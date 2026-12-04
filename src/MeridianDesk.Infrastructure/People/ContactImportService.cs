@@ -1,7 +1,9 @@
 using System.Text.Json;
+using MeridianDesk.Core.Contexts;
 using MeridianDesk.Core.People;
 using MeridianDesk.Core.Schedule;
 using MeridianDesk.Infrastructure.Persistence;
+using MeridianDesk.Infrastructure.Contexts;
 using MeridianDesk.Infrastructure.Vault;
 using Microsoft.EntityFrameworkCore;
 
@@ -31,8 +33,9 @@ public sealed record ImportPreviewSummary(
     int PossibleDuplicateCount,
     IReadOnlyList<ImportCandidateEvaluation> Evaluations);
 
-public sealed class ContactImportService(IVaultSession vaultSession, TimeProvider timeProvider)
+public sealed class ContactImportService(IVaultSession vaultSession, TimeProvider timeProvider, IContextService? contexts = null)
 {
+    private OwnerContext Scope => contexts?.CurrentContext ?? OwnerContext.Local;
     public async Task<ImportPreviewSummary> EvaluateImportAsync(
         string formatName,
         IReadOnlyList<string> recognizedFields,
@@ -41,14 +44,14 @@ public sealed class ContactImportService(IVaultSession vaultSession, TimeProvide
         CancellationToken cancellationToken = default)
     {
         using var db = vaultSession.CreateDbContext();
-        var people = await db.People
+        var people = await db.People.InContext(Scope)
             .Include(p => p.Phones)
             .Include(p => p.Emails)
             .Include(p => p.Provenances)
             .AsNoTracking()
             .ToListAsync(cancellationToken);
 
-        var decisions = await db.ImportDecisions
+        var decisions = await db.ImportDecisions.InContext(Scope)
             .AsNoTracking()
             .ToListAsync(cancellationToken);
 
@@ -153,11 +156,13 @@ public sealed class ContactImportService(IVaultSession vaultSession, TimeProvide
         using var db = vaultSession.CreateDbContext();
         using var tx = await db.Database.BeginTransactionAsync(cancellationToken);
 
-        var person = BuildNewPerson(candidate, now);
+        var ownerId = await ResolveImportOwnerAsync(db, candidate, cancellationToken);
+        var person = BuildNewPerson(candidate, now, ownerId);
         db.People.Add(person);
 
         db.ImportDecisions.Add(new ImportDecision
         {
+            OwnerAccountId = ownerId,
             SourceKind = candidate.SourceKind,
             ExternalAccountId = candidate.ExternalAccountId,
             ExternalKey = candidate.ExternalRecordId,
@@ -181,7 +186,7 @@ public sealed class ContactImportService(IVaultSession vaultSession, TimeProvide
         using var db = vaultSession.CreateDbContext();
         using var tx = await db.Database.BeginTransactionAsync(cancellationToken);
 
-        var person = await db.People
+        var person = await db.People.InContext(Scope)
             .Include(p => p.Phones)
             .Include(p => p.Emails)
             .Include(p => p.Addresses)
@@ -190,9 +195,13 @@ public sealed class ContactImportService(IVaultSession vaultSession, TimeProvide
             .FirstOrDefaultAsync(p => p.Id == localPersonId, cancellationToken)
             ?? throw new InvalidOperationException("Contato local não encontrado.");
 
+        var candidateOwnerId = await ResolveImportOwnerAsync(db, candidate, cancellationToken);
+        if (candidateOwnerId != person.OwnerAccountId)
+            throw new InvalidOperationException("O contato de origem e o contato selecionado pertencem a donos diferentes. A importação não pode mesclar dados entre contas.");
+
         ContactMergeRules.ApplyMerge(person, candidate, mergeRequest, now);
 
-        var existingDecision = await db.ImportDecisions.FirstOrDefaultAsync(d =>
+        var existingDecision = await db.ImportDecisions.InContext(Scope).FirstOrDefaultAsync(d =>
             d.SourceKind == candidate.SourceKind &&
             d.ExternalAccountId == candidate.ExternalAccountId &&
             d.ExternalKey == candidate.ExternalRecordId, cancellationToken);
@@ -201,6 +210,7 @@ public sealed class ContactImportService(IVaultSession vaultSession, TimeProvide
         {
             db.ImportDecisions.Add(new ImportDecision
             {
+                OwnerAccountId = person.OwnerAccountId,
                 SourceKind = candidate.SourceKind,
                 ExternalAccountId = candidate.ExternalAccountId,
                 ExternalKey = candidate.ExternalRecordId,
@@ -248,11 +258,13 @@ public sealed class ContactImportService(IVaultSession vaultSession, TimeProvide
         using var db = vaultSession.CreateDbContext();
         using var tx = await db.Database.BeginTransactionAsync(cancellationToken);
 
-        var person = BuildNewPerson(candidate, now);
+        var ownerId = await ResolveImportOwnerAsync(db, candidate, cancellationToken);
+        var person = BuildNewPerson(candidate, now, ownerId);
         db.People.Add(person);
 
         db.ImportDecisions.Add(new ImportDecision
         {
+            OwnerAccountId = ownerId,
             SourceKind = candidate.SourceKind,
             ExternalAccountId = candidate.ExternalAccountId,
             ExternalKey = candidate.ExternalRecordId,
@@ -265,10 +277,39 @@ public sealed class ContactImportService(IVaultSession vaultSession, TimeProvide
         await tx.CommitAsync(cancellationToken);
     }
 
-    private static Person BuildNewPerson(ImportedContactCandidate c, DateTimeOffset now)
+    private async Task<Guid?> ResolveImportOwnerAsync(MeridianDeskDbContext db, ImportedContactCandidate candidate, CancellationToken cancellationToken)
+    {
+        if (contexts?.CurrentContext.Kind == OwnerContextKind.Unavailable)
+            throw new InvalidOperationException("Não há contexto disponível para importar este contato.");
+
+        if (candidate.SourceKind == ContactSourceKind.GooglePeople)
+        {
+            if (Guid.TryParse(candidate.ExternalAccountId, out var localAccountId) &&
+                await db.ConnectedAccounts.AnyAsync(a => a.Id == localAccountId, cancellationToken))
+                return ValidateImportOwnerInContext(localAccountId);
+            var owner = await db.ConnectedAccounts.AsNoTracking()
+                .Where(a => a.ExternalAccountId == candidate.ExternalAccountId)
+                .Select(a => (Guid?)a.Id).FirstOrDefaultAsync(cancellationToken);
+            if (owner is not null) return ValidateImportOwnerInContext(owner.Value);
+        }
+        return contexts is null ? null : await contexts.GetCreationOwnerAsync(cancellationToken: cancellationToken);
+    }
+
+    private Guid ValidateImportOwnerInContext(Guid sourceOwnerId)
+    {
+        var scope = contexts!.CurrentContext;
+        if (scope.Kind == OwnerContextKind.Account && scope.AccountId != sourceOwnerId)
+            throw new InvalidOperationException("O contato pertence a outra conta Google. Troque para o contexto correto ou use Todos.");
+        if (scope.Kind == OwnerContextKind.Local)
+            throw new InvalidOperationException("O contato pertence a uma conta Google. Troque para o contexto da conta ou use Todos.");
+        return sourceOwnerId;
+    }
+
+    private static Person BuildNewPerson(ImportedContactCandidate c, DateTimeOffset now, Guid? ownerId)
     {
         var person = new Person
         {
+            OwnerAccountId = ownerId,
             FullName = string.IsNullOrWhiteSpace(c.FullName) ? "Sem nome" : c.FullName.Trim(),
             Nickname = string.IsNullOrWhiteSpace(c.Nickname) ? null : c.Nickname.Trim(),
             BirthdayMonth = c.BirthdayMonth,

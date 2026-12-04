@@ -34,6 +34,7 @@ public partial class FocusDockWindow : Window
 
     public event EventHandler? CloseRequested;
     public event EventHandler? HideRequested;
+    public event PropertyChangedEventHandler? PropertyChanged;
     public bool IsDockHidden => _hidden;
     public bool HasUnsavedDrafts => _drafts.Count > 0;
     public bool EditingUnlocked => _focus.IsEditingUnlocked;
@@ -48,6 +49,7 @@ public partial class FocusDockWindow : Window
     {
         InitializeComponent();
         _focus = focus;
+        _focus.Changed += OnFocusChanged;
         _allDesktops = allDesktops;
         EditTitleBox.TextChanged += OnEditorTextChanged;
         EditNotesBox.TextChanged += OnEditorTextChanged;
@@ -107,11 +109,18 @@ public partial class FocusDockWindow : Window
 
     private void OnClosed(object? sender, EventArgs e)
     {
+        _focus.Changed -= OnFocusChanged;
         _pollTimer.Stop();
         _clockTimer.Stop();
         _collapseTimer.Stop();
         SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
     }
+
+    private void OnFocusChanged(object? sender, EventArgs e) => Dispatcher.BeginInvoke(new Action(async () =>
+    {
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(EditingUnlocked)));
+        await RefreshAsync();
+    }));
 
     protected override void OnClosing(CancelEventArgs e)
     {
@@ -166,6 +175,7 @@ public partial class FocusDockWindow : Window
             PlayPauseButton.Content = snapshot.IsRunning ? "Pausar" : "Iniciar";
             PlayPauseButton.IsEnabled = snapshot.Queue.Count > 0;
             DockLockButton.Content = _focus.IsEditingUnlocked ? "🔓" : "🔒";
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(EditingUnlocked)));
             DockLockButton.ToolTip = _focus.IsEditingUnlocked ? "Bloquear edições do Dock" : "Desbloquear edições com a senha do cofre";
             CreateButton.IsEnabled = PinButton.IsEnabled = OwnerBox.IsEnabled = _focus.IsEditingUnlocked;
             AvailableBox.IsEnabled = _focus.IsEditingUnlocked;

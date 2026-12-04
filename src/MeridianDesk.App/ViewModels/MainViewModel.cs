@@ -5,6 +5,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using MeridianDesk.Core.Alerts;
 using MeridianDesk.Core.Common;
+using MeridianDesk.Core.Contexts;
 using MeridianDesk.Core.Finance;
 using MeridianDesk.Core.Notes;
 using MeridianDesk.Core.People;
@@ -14,6 +15,8 @@ using MeridianDesk.Core.Subscriptions;
 using MeridianDesk.Core.Sync;
 using MeridianDesk.Core.Vault;
 using MeridianDesk.Infrastructure.Alerts;
+using MeridianDesk.Infrastructure.Contexts;
+using MeridianDesk.Infrastructure.Sync;
 using MeridianDesk.Infrastructure.Finance;
 using MeridianDesk.Infrastructure.Google;
 using MeridianDesk.Infrastructure.Import;
@@ -58,6 +61,10 @@ public partial class MainViewModel : ObservableObject
     private readonly NotesService _notesService;
     private readonly GoogleSyncOrchestrator _googleSync;
     private readonly TimeProvider _timeProvider;
+    private readonly IContextService? _contextService;
+    private readonly GoogleOAuthProfileService? _oauthProfileService;
+    private readonly GoogleAccountRemovalService? _accountRemovalService;
+    private readonly ChangeHistoryService? _changeHistoryService;
 
     public MainViewModel(
         IVaultSession vaultSession,
@@ -68,7 +75,11 @@ public partial class MainViewModel : ObservableObject
         SubscriptionService subscriptionService,
         NotesService notesService,
         GoogleSyncOrchestrator googleSync,
-        TimeProvider timeProvider)
+        TimeProvider timeProvider,
+        IContextService? contextService = null,
+        GoogleOAuthProfileService? oauthProfileService = null,
+        GoogleAccountRemovalService? accountRemovalService = null,
+        ChangeHistoryService? changeHistoryService = null)
     {
         _vaultSession = vaultSession;
         _todayService = todayService;
@@ -79,6 +90,10 @@ public partial class MainViewModel : ObservableObject
         _notesService = notesService;
         _googleSync = googleSync;
         _timeProvider = timeProvider;
+        _contextService = contextService;
+        _oauthProfileService = oauthProfileService;
+        _accountRemovalService = accountRemovalService;
+        _changeHistoryService = changeHistoryService;
 
         VaultExists = _vaultSession.Paths.VaultExists();
         IsLocked = _vaultSession.IsUiLocked || !_vaultSession.IsVaultOpened;
@@ -271,10 +286,177 @@ public partial class MainViewModel : ObservableObject
     [ObservableProperty] private bool _connectGoogleScopeContacts = true;
     [ObservableProperty] private bool _connectGoogleScopeCalendar = true;
     [ObservableProperty] private bool _connectGoogleScopeTasks = true;
+    [ObservableProperty] private bool _connectGoogleEnableMeridianDataBackup = true;
     public ObservableCollection<AlertItem> ActiveAlerts { get; } = [];
     public ObservableCollection<AlertHistoryEntry> AlertHistory { get; } = [];
     public ObservableCollection<AlertHistoryDisplayItem> AlertHistoryDisplay { get; } = [];
     public ObservableCollection<ConnectedAccount> ConnectedAccounts { get; } = [];
+    public ObservableCollection<OwnerChoice> ContextChoices { get; } = [];
+    public ObservableCollection<OwnerChoice> AvailableOwnerChoices { get; } = [];
+    public ObservableCollection<OwnerFilterChoice> OwnerFilterChoices { get; } = [];
+    [ObservableProperty] private OwnerChoice? _selectedContextChoice;
+    [ObservableProperty] private OwnerChoice? _selectedDefaultOwnerChoice;
+    [ObservableProperty] private OwnerChoice? _selectedCreationOwnerChoice;
+    [ObservableProperty] private bool _hasNoAvailableOwnerContext;
+    [ObservableProperty] private string _ownerContextLabel = "Local";
+    [ObservableProperty] private bool _showModalOwnerSelector;
+    [ObservableProperty] private bool _showModalOwnerBadge;
+    [ObservableProperty] private string _modalOwnerLabel = string.Empty;
+    public bool IsAllOwnerContext => _contextService?.CurrentContext.Kind == OwnerContextKind.All;
+    public bool ShowOwnerFilters => IsAllOwnerContext && OwnerFilterChoices.Count > 1;
+    public bool CanCreateRecords => !HasNoAvailableOwnerContext && !IsLocked;
+    private bool _isRefreshingOwnerChoices;
+    private bool _persistedAllowLocalContext = true;
+
+    partial void OnSelectedContextChoiceChanged(OwnerChoice? value)
+    {
+        if (!_isRefreshingOwnerChoices && value is not null) _ = SetOwnerContextAsync(value);
+    }
+
+    partial void OnHasNoAvailableOwnerContextChanged(bool value) => OnPropertyChanged(nameof(CanCreateRecords));
+
+    public async Task RefreshOwnerContextsAsync(CancellationToken cancellationToken = default)
+    {
+        if (_contextService is null)
+        {
+            _isRefreshingOwnerChoices = true;
+            ContextChoices.Clear();
+            ContextChoices.Add(new OwnerChoice(OwnerContext.Local, "Local"));
+            AvailableOwnerChoices.Clear();
+            AvailableOwnerChoices.Add(new OwnerChoice(OwnerContext.Local, "Local"));
+            SelectedContextChoice = AvailableOwnerChoices[0];
+            HasNoAvailableOwnerContext = false;
+            OwnerContextLabel = "Local";
+            _isRefreshingOwnerChoices = false;
+            return;
+        }
+
+        await _contextService.InitializeAsync(cancellationToken);
+        var available = await _contextService.GetAvailableContextsAsync(cancellationToken);
+        using var db = _vaultSession.CreateDbContext();
+        var contextSettings = await db.Settings.AsNoTracking().FirstOrDefaultAsync(cancellationToken);
+        if (contextSettings is not null)
+        {
+            Settings.AllowLocalContext = contextSettings.AllowLocalContext;
+            Settings.DefaultOwnerAccountId = contextSettings.DefaultOwnerAccountId;
+            _persistedAllowLocalContext = contextSettings.AllowLocalContext;
+        }
+        var accounts = await db.ConnectedAccounts.AsNoTracking().OrderBy(a => a.Email).ToListAsync(cancellationToken);
+        ConnectedAccounts.Clear();
+        foreach (var account in accounts)
+        {
+            account.EncryptedAccessToken = null;
+            account.EncryptedRefreshToken = null;
+            ConnectedAccounts.Add(account);
+        }
+        _isRefreshingOwnerChoices = true;
+        ContextChoices.Clear();
+        if (available.Any(c => c.Kind == OwnerContextKind.Local))
+            ContextChoices.Add(new OwnerChoice(OwnerContext.Local, "Local"));
+        foreach (var account in accounts)
+            ContextChoices.Add(new OwnerChoice(OwnerContext.ForAccount(account.Id), GetAccountOwnerLabel(account)));
+        if (available.Any(c => c.Kind == OwnerContextKind.All))
+            ContextChoices.Add(new OwnerChoice(available.First(c => c.Kind == OwnerContextKind.All), "Todos"));
+
+        HasNoAvailableOwnerContext = _contextService.CurrentContext.Kind == OwnerContextKind.Unavailable;
+        var current = _contextService.CurrentContext;
+        SelectedContextChoice = ContextChoices.FirstOrDefault(c => c.Context.Kind == current.Kind && c.Context.AccountId == current.AccountId)
+            ?? (current.Kind == OwnerContextKind.All ? ContextChoices.LastOrDefault(c => c.IsAll) : null);
+        OwnerContextLabel = SelectedContextChoice?.Label ?? "Nenhuma conta disponível";
+
+        AvailableOwnerChoices.Clear();
+        if (Settings.AllowLocalContext) AvailableOwnerChoices.Add(new OwnerChoice(OwnerContext.Local, "Local"));
+        foreach (var account in accounts)
+            AvailableOwnerChoices.Add(new OwnerChoice(OwnerContext.ForAccount(account.Id), GetAccountOwnerLabel(account)));
+        SelectedDefaultOwnerChoice = AvailableOwnerChoices.FirstOrDefault(c => c.AccountId == Settings.DefaultOwnerAccountId && !c.IsAll);
+        SelectedCreationOwnerChoice = AvailableOwnerChoices.FirstOrDefault(c => c.AccountId == Settings.DefaultOwnerAccountId && !c.IsAll);
+        if (SelectedCreationOwnerChoice is null && Settings.AllowLocalContext)
+            SelectedCreationOwnerChoice = AvailableOwnerChoices.FirstOrDefault(c => c.Context.Kind == OwnerContextKind.Local);
+
+        RebuildOwnerFilterChoices(accounts, available);
+        OnPropertyChanged(nameof(IsAllOwnerContext));
+        OnPropertyChanged(nameof(ShowOwnerFilters));
+        OnPropertyChanged(nameof(CanCreateRecords));
+        _isRefreshingOwnerChoices = false;
+    }
+
+    private static string GetAccountOwnerLabel(ConnectedAccount account) =>
+        string.IsNullOrWhiteSpace(account.UserLabel) ? account.Email : account.UserLabel.Trim();
+
+    public string OwnerLabelFor(Guid? ownerId) => ownerId is null
+        ? "Local"
+        : ConnectedAccounts.FirstOrDefault(account => account.Id == ownerId) is { } account
+            ? GetAccountOwnerLabel(account)
+            : ownerId.Value.ToString("D");
+
+    private void RebuildOwnerFilterChoices(IReadOnlyList<ConnectedAccount> accounts, IReadOnlyList<OwnerContext> available)
+    {
+        foreach (var choice in OwnerFilterChoices) choice.PropertyChanged -= OnOwnerFilterChanged;
+        OwnerFilterChoices.Clear();
+        if (available.Any(c => c.Kind == OwnerContextKind.Local))
+        {
+            var local = new OwnerFilterChoice(null, "Local");
+            local.PropertyChanged += OnOwnerFilterChanged;
+            OwnerFilterChoices.Add(local);
+        }
+        foreach (var account in accounts)
+        {
+            var choice = new OwnerFilterChoice(account.Id, GetAccountOwnerLabel(account));
+            choice.PropertyChanged += OnOwnerFilterChanged;
+            OwnerFilterChoices.Add(choice);
+        }
+    }
+
+    private void OnOwnerFilterChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(OwnerFilterChoice.IsSelected)) _ = RefreshCurrentSectionAsync();
+    }
+
+    public async Task SetOwnerContextAsync(OwnerChoice choice)
+    {
+        if (_contextService is null || IsLocked) return;
+        try
+        {
+            await _contextService.SetCurrentAsync(choice.Context);
+            HasNoAvailableOwnerContext = false;
+            OwnerContextLabel = choice.Label;
+            ResetOwnerFilters();
+            await RefreshCurrentSectionAsync();
+            OnPropertyChanged(nameof(IsAllOwnerContext));
+            OnPropertyChanged(nameof(ShowOwnerFilters));
+        }
+        catch (Exception ex) { StatusMessage = ex.Message; }
+    }
+
+    private void ResetOwnerFilters()
+    {
+        foreach (var filter in OwnerFilterChoices) filter.IsSelected = false;
+    }
+
+    private OwnerContext ActiveOwnerContext => _contextService?.CurrentContext ?? OwnerContext.Local;
+
+    private IEnumerable<T> ApplyTemporaryOwnerFilter<T>(IEnumerable<T> records) where T : IOwnedRecord
+    {
+        return ApplyTemporaryOwnerFilter(records, item => item.OwnerAccountId);
+    }
+
+    private IEnumerable<T> ApplyTemporaryOwnerFilter<T>(IEnumerable<T> records, Func<T, Guid?> getOwner)
+    {
+        var selected = OwnerFilterChoices.Where(x => x.IsSelected).Select(x => x.AccountId).ToHashSet();
+        if (ActiveOwnerContext.Kind != OwnerContextKind.All || selected.Count == 0) return records;
+        return records.Where(record => selected.Contains(getOwner(record)));
+    }
+
+    private IQueryable<T> InActiveContext<T>(IQueryable<T> query) where T : IOwnedRecord => query.InContext(ActiveOwnerContext);
+
+    private void ResetCreationOwnerToDefault()
+    {
+        SelectedCreationOwnerChoice = AvailableOwnerChoices.FirstOrDefault(c => c.AccountId == Settings.DefaultOwnerAccountId && !c.IsAll)
+            ?? AvailableOwnerChoices.FirstOrDefault(c => c.Context.Kind == OwnerContextKind.Local);
+    }
+
+    private async Task<Guid?> ResolveNewRecordOwnerAsync(CancellationToken cancellationToken = default) =>
+        _contextService is null ? null : await _contextService.GetCreationOwnerAsync(SelectedCreationOwnerChoice?.Selection, cancellationToken);
     public ObservableCollection<Person> MutedPeople { get; } = [];
     [ObservableProperty] private VaultSettings _settings = new();
 
@@ -304,6 +486,7 @@ public partial class MainViewModel : ObservableObject
         }
 
         VaultExists = true;
+        await RefreshOwnerContextsAsync();
         PendingRecoveryKey = res.Value ?? string.Empty;
         HasConfirmedRecoverySaved = false;
         AwaitingRecoveryConfirmation = true;
@@ -325,6 +508,7 @@ public partial class MainViewModel : ObservableObject
         AwaitingRecoveryConfirmation = false;
         IsLocked = false;
         RecoveryKeyBanner = null;
+        await RefreshOwnerContextsAsync();
         StatusMessage = "Bem-vindo!";
         await RefreshCurrentSectionAsync();
     }
@@ -340,6 +524,7 @@ public partial class MainViewModel : ObservableObject
 
         IsLocked = false;
         StatusMessage = "Bem-vindo de volta!";
+        await RefreshOwnerContextsAsync();
         await RefreshCurrentSectionAsync();
         return Result.Ok();
     }
@@ -355,6 +540,7 @@ public partial class MainViewModel : ObservableObject
 
         IsLocked = false;
         StatusMessage = "Senha redefinida com a chave de recuperação.";
+        await RefreshOwnerContextsAsync();
         await RefreshCurrentSectionAsync();
         return Result.Ok();
     }
@@ -408,6 +594,7 @@ public partial class MainViewModel : ObservableObject
         FilteredSyncAuditEntries.Clear();
         ActiveAlertsCount = 0;
         ActiveAlertsBadge = string.Empty;
+        HasNoAvailableOwnerContext = false;
         SyncAuditReadyCount = 0;
         SyncAuditConflictCount = 0;
         SyncAuditSyncedCount = 0;
@@ -683,6 +870,11 @@ public partial class MainViewModel : ObservableObject
     [RelayCommand]
     public async Task NavigateAsync(AppSection section)
     {
+        if (HasNoAvailableOwnerContext && section is not (AppSection.Settings or AppSection.About))
+        {
+            section = AppSection.Settings;
+            StatusMessage = "Ative Local ou conecte uma conta Google nas Configurações para usar o Meridian Desk.";
+        }
         if (CurrentSection == AppSection.Settings && section != AppSection.Settings && HasPendingGoogleOAuthDraft)
         {
             OpenConfirmActionModal(
@@ -707,6 +899,7 @@ public partial class MainViewModel : ObservableObject
 
     private async Task NavigateCoreAsync(AppSection section)
     {
+        ResetOwnerFilters();
         SelectedPerson = null;
         SelectedNote = null;
         SelectedTask = null;
@@ -721,6 +914,17 @@ public partial class MainViewModel : ObservableObject
     public async Task RefreshCurrentSectionAsync()
     {
         if (IsLocked || !_vaultSession.IsVaultOpened) return;
+
+        if (_contextService is not null)
+        {
+            await _contextService.InitializeAsync();
+            if (_contextService.CurrentContext.Kind == OwnerContextKind.Unavailable)
+            {
+                HasNoAvailableOwnerContext = true;
+                if (CurrentSection is not (AppSection.Settings or AppSection.About)) CurrentSection = AppSection.Settings;
+            }
+            else HasNoAvailableOwnerContext = false;
+        }
 
         switch (CurrentSection)
         {
@@ -839,22 +1043,23 @@ public partial class MainViewModel : ObservableObject
             _ => "Esta semana"
         };
 
+        var focusedItems = ApplyTemporaryOwnerFilter(snap.FocusedDayItems, i => i.OwnerAccountId).ToList();
         TodayItems.Clear();
-        foreach (var i in snap.FocusedDayItems) TodayItems.Add(i);
+        foreach (var i in focusedItems) TodayItems.Add(i);
 
         TodayBirthdays.Clear();
-        foreach (var b in snap.FocusedDayBirthdays) TodayBirthdays.Add(b);
+        foreach (var b in ApplyTemporaryOwnerFilter(snap.FocusedDayBirthdays, b => b.OwnerAccountId)) TodayBirthdays.Add(b);
 
         WeekItems.Clear();
-        foreach (var i in snap.WeekItems) WeekItems.Add(i);
+        foreach (var i in ApplyTemporaryOwnerFilter(snap.WeekItems, i => i.OwnerAccountId)) WeekItems.Add(i);
 
         TodayPeriodItems.Clear();
-        foreach (var i in snap.PeriodItems) TodayPeriodItems.Add(i);
+        foreach (var i in ApplyTemporaryOwnerFilter(snap.PeriodItems, i => i.OwnerAccountId)) TodayPeriodItems.Add(i);
 
         TodayPeriodBirthdays.Clear();
-        foreach (var b in snap.Birthdays) TodayPeriodBirthdays.Add(b);
+        foreach (var b in ApplyTemporaryOwnerFilter(snap.Birthdays, b => b.OwnerAccountId)) TodayPeriodBirthdays.Add(b);
 
-        TodayAttentionSummary = BuildAttentionSummary(snap.FocusedDayItems);
+        TodayAttentionSummary = BuildAttentionSummary(focusedItems);
     }
 
     private static string FormatFocusedDayPill(DateOnly focused, DateOnly today)
@@ -891,7 +1096,7 @@ public partial class MainViewModel : ObservableObject
     public async Task LoadPeopleAsync()
     {
         using var db = _vaultSession.CreateDbContext();
-        _allPeopleCache = await db.People
+        _allPeopleCache = await InActiveContext(db.People)
             .Include(p => p.Phones)
             .Include(p => p.Emails)
             .Include(p => p.Addresses)
@@ -921,6 +1126,7 @@ public partial class MainViewModel : ObservableObject
             _ => filtered
         };
 
+        filtered = ApplyTemporaryOwnerFilter(filtered);
         var list = filtered
             .OrderBy(p => PhoneNormalizer.NormalizeNameForComparison(p.FullName))
             .ThenBy(p => p.FullName)
@@ -986,8 +1192,10 @@ public partial class MainViewModel : ObservableObject
         if (string.IsNullOrWhiteSpace(fullName)) return;
         var now = _timeProvider.GetUtcNow();
         using var db = _vaultSession.CreateDbContext();
+        var ownerId = await ResolveNewRecordOwnerAsync();
         var person = new Person
         {
+            OwnerAccountId = ownerId,
             FullName = fullName.Trim(),
             BirthdayDay = bdayDay,
             BirthdayMonth = bdayMonth,
@@ -1015,14 +1223,14 @@ public partial class MainViewModel : ObservableObject
     {
         if (IsLocked || !_vaultSession.IsVaultOpened) return;
         using var db = _vaultSession.CreateDbContext();
-        var evs = (await db.ScheduleEvents.AsNoTracking().Where(e => !e.IsCancelled).ToListAsync())
+        var evs = ApplyTemporaryOwnerFilter(await InActiveContext(db.ScheduleEvents).AsNoTracking().Where(e => !e.IsCancelled).ToListAsync())
             .OrderBy(e => e.StartAtUtc).ToList();
-        var tks = await db.TodoTasks.AsNoTracking()
+        var tks = ApplyTemporaryOwnerFilter(await InActiveContext(db.TodoTasks).AsNoTracking()
             .OrderBy(t => t.IsCompleted)
             .ThenByDescending(t => t.IsStarred)
             .ThenBy(t => t.DueDate == null)
             .ThenBy(t => t.DueDate)
-            .ToListAsync();
+            .ToListAsync());
 
         if (IsLocked || !_vaultSession.IsVaultOpened) return;
 
@@ -1159,8 +1367,11 @@ public partial class MainViewModel : ObservableObject
     {
         if (string.IsNullOrWhiteSpace(title)) return;
         using var db = _vaultSession.CreateDbContext();
+        var ownerId = await ResolveNewRecordOwnerAsync();
         db.TodoTasks.Add(new TodoTask
         {
+            OwnerAccountId = ownerId,
+            SyncState = ownerId is null ? SyncState.Synced : SyncState.Pending,
             Title = title.Trim(),
             DueDate = dueDate,
             UpdatedAtUtc = _timeProvider.GetUtcNow()
@@ -1174,7 +1385,7 @@ public partial class MainViewModel : ObservableObject
     {
         using (var db = _vaultSession.CreateDbContext())
         {
-            var accs = await db.PaymentAccounts.AsNoTracking().OrderBy(a => a.Name).ToListAsync();
+            var accs = ApplyTemporaryOwnerFilter(await InActiveContext(db.PaymentAccounts).AsNoTracking().OrderBy(a => a.Name).ToListAsync());
             PaymentAccounts.Clear();
             foreach (var a in accs) PaymentAccounts.Add(a);
         }
@@ -1250,12 +1461,12 @@ public partial class MainViewModel : ObservableObject
     public async Task LoadSubscriptionsAsync()
     {
         using var db = _vaultSession.CreateDbContext();
-        var list = await db.Subscriptions
+        var list = ApplyTemporaryOwnerFilter(await InActiveContext(db.Subscriptions)
             .Include(s => s.History)
             .AsNoTracking()
             .OrderByDescending(s => s.IsPaidBySelf)
             .ThenBy(s => s.NextRenewalDate)
-            .ToListAsync();
+            .ToListAsync());
 
         SubscriptionsList.Clear();
         foreach (var s in list) SubscriptionsList.Add(s);
@@ -1282,7 +1493,7 @@ public partial class MainViewModel : ObservableObject
     {
         using (var db = _vaultSession.CreateDbContext())
         {
-            var groups = await db.NoteGroups.AsNoTracking().OrderBy(g => g.SortOrder).ToListAsync();
+            var groups = ApplyTemporaryOwnerFilter(await InActiveContext(db.NoteGroups).AsNoTracking().OrderBy(g => g.SortOrder).ToListAsync());
             MeridianDesk.App.Converters.NoteGroupTitleConverter.RegisterGroups(groups);
             NoteGroups.Clear();
             foreach (var g in groups) NoteGroups.Add(g);
@@ -1333,7 +1544,7 @@ public partial class MainViewModel : ObservableObject
 
         using var db = _vaultSession.CreateDbContext();
         var today = DateOnly.FromDateTime(_timeProvider.GetLocalNow().DateTime);
-        var alertsById = (await db.AlertItems.AsNoTracking().ToListAsync())
+        var alertsById = (await InActiveContext(db.AlertItems).AsNoTracking().ToListAsync())
             .ToDictionary(a => a.Id);
 
         var history = (await db.AlertHistoryEntries.AsNoTracking().ToListAsync())
@@ -1413,6 +1624,7 @@ public partial class MainViewModel : ObservableObject
     {
         using var db = _vaultSession.CreateDbContext();
         var loadedSettings = await db.Settings.AsNoTracking().FirstOrDefaultAsync() ?? new VaultSettings();
+        _persistedAllowLocalContext = loadedSettings.AllowLocalContext;
         HasSavedGoogleOAuthCredentials = !string.IsNullOrWhiteSpace(loadedSettings.EncryptedGoogleOAuthClientId);
         // Nunca expor nem manter textos cifrados de credenciais OAuth no objeto Settings da UI
         loadedSettings.EncryptedGoogleOAuthClientId = null;
@@ -1429,12 +1641,29 @@ public partial class MainViewModel : ObservableObject
             ConnectedAccounts.Add(a);
         }
 
-        var muted = await db.People.AsNoTracking().Where(p => p.MuteBirthdays).OrderBy(p => p.FullName).ToListAsync();
+        var muted = ApplyTemporaryOwnerFilter(await InActiveContext(db.People).AsNoTracking().Where(p => p.MuteBirthdays).OrderBy(p => p.FullName).ToListAsync());
         MutedPeople.Clear();
         foreach (var p in muted) MutedPeople.Add(p);
 
         RefreshGoogleOAuthStatus();
+        await RefreshOwnerContextsAsync();
+        await RefreshOAuthProfilesAsync();
         await RefreshGoogleContactsAvailabilityAsync(db);
+    }
+
+    public ObservableCollection<GoogleOAuthProfileSummary> OAuthProfileChoices { get; } = [];
+    [ObservableProperty] private GoogleOAuthProfileSummary? _selectedOAuthProfile;
+    [ObservableProperty] private string _newOAuthProfileName = "Meu Google";
+    [ObservableProperty] private string _accountLabelDraft = string.Empty;
+
+    private async Task RefreshOAuthProfilesAsync()
+    {
+        OAuthProfileChoices.Clear();
+        if (_oauthProfileService is null) return;
+        foreach (var profile in await _oauthProfileService.ListAsync()) OAuthProfileChoices.Add(profile);
+        SelectedOAuthProfile ??= OAuthProfileChoices.FirstOrDefault();
+        HasSavedGoogleOAuthCredentials = OAuthProfileChoices.Count > 0 || HasSavedGoogleOAuthCredentials;
+        RefreshGoogleOAuthStatus();
     }
 
     private void RefreshGoogleOAuthStatus()
@@ -1462,6 +1691,23 @@ public partial class MainViewModel : ObservableObject
 
     public async Task SaveSettingsAsync(VaultSettings updated)
     {
+        if (_contextService is not null)
+        {
+            try
+            {
+                if (updated.AllowLocalContext != _persistedAllowLocalContext)
+                    await _contextService.SetLocalEnabledAsync(updated.AllowLocalContext);
+                if (SelectedDefaultOwnerChoice is not null)
+                    await _contextService.SetDefaultOwnerAsync(SelectedDefaultOwnerChoice.AccountId);
+                else if (updated.AllowLocalContext)
+                    await _contextService.SetDefaultOwnerAsync(null);
+            }
+            catch (Exception ex)
+            {
+                StatusMessage = ex.Message;
+                return;
+            }
+        }
         using var db = _vaultSession.CreateDbContext();
         var existing = await db.Settings.FirstOrDefaultAsync();
         if (existing is null)
@@ -1491,9 +1737,14 @@ public partial class MainViewModel : ObservableObject
             existing.TodayHorizonDays = updated.TodayHorizonDays;
             existing.BackupDirectory = updated.BackupDirectory;
             existing.GoogleContactsAccountId = updated.GoogleContactsAccountId;
+            existing.AllowLocalContext = updated.AllowLocalContext;
+            existing.DefaultOwnerAccountId = SelectedDefaultOwnerChoice is not null
+                ? SelectedDefaultOwnerChoice.AccountId
+                : updated.DefaultOwnerAccountId;
             HasSavedGoogleOAuthCredentials = !string.IsNullOrWhiteSpace(existing.EncryptedGoogleOAuthClientId);
         }
         await db.SaveChangesAsync();
+        _persistedAllowLocalContext = updated.AllowLocalContext;
         updated.EncryptedGoogleOAuthClientId = null;
         updated.EncryptedGoogleOAuthClientSecret = null;
         Settings = updated;
@@ -1501,7 +1752,46 @@ public partial class MainViewModel : ObservableObject
         SelectedTodayHorizonDays = updated.TodayHorizonDays switch { 15 => 15, 30 => 30, _ => 7 };
         RefreshGoogleOAuthStatus();
         await RefreshGoogleContactsAvailabilityAsync(db);
+        await RefreshOwnerContextsAsync();
         StatusMessage = "Configurações salvas.";
+    }
+
+    [RelayCommand]
+    public async Task SetDefaultOwnerAsync(OwnerChoice? choice)
+    {
+        if (choice is null || _contextService is null) return;
+        SelectedDefaultOwnerChoice = choice;
+        try
+        {
+            await _contextService.SetDefaultOwnerAsync(choice.AccountId);
+            Settings.DefaultOwnerAccountId = choice.AccountId;
+            SelectedCreationOwnerChoice = choice;
+            StatusMessage = $"Destino padrão atualizado: {choice.Label}.";
+        }
+        catch (Exception ex) { StatusMessage = ex.Message; }
+    }
+
+    [RelayCommand]
+    public async Task ToggleLocalContextAsync()
+    {
+        var enabling = !Settings.AllowLocalContext;
+        if (!enabling)
+        {
+            OpenConfirmActionModal(
+                "Ocultar contexto Local?",
+                "Os registros Locais ficarão ocultos enquanto Local estiver desativado e voltarão a aparecer se você reativá-lo.",
+                ["Nenhum registro será apagado.", "Se Local for o destino padrão, escolha uma conta Google antes de cadastrar no contexto Todos."],
+                "Desativar Local",
+                isDanger: true,
+                async () =>
+                {
+                    Settings.AllowLocalContext = false;
+                    await SaveSettingsAsync(Settings);
+                });
+            return;
+        }
+        Settings.AllowLocalContext = true;
+        await SaveSettingsAsync(Settings);
     }
 
     [RelayCommand]

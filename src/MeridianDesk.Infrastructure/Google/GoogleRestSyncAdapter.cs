@@ -7,8 +7,117 @@ using MeridianDesk.Core.Ports;
 
 namespace MeridianDesk.Infrastructure.Google;
 
-public sealed class GoogleRestSyncAdapter(HttpClient httpClient) : IGoogleSyncPort
+public sealed class GoogleRestSyncAdapter(HttpClient httpClient) : IGoogleSyncPort, IGooglePrivateVaultDrivePort
 {
+    public async Task<GoogleAppDataFile?> FindAsync(string accessToken, string name, CancellationToken cancellationToken = default)
+    {
+        var escapedName = name.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("'", "\\'", StringComparison.Ordinal);
+        var query = Uri.EscapeDataString($"name = '{escapedName}' and trashed = false");
+        using var req = CreateRequest(HttpMethod.Get,
+            $"https://www.googleapis.com/drive/v3/files?spaces=appDataFolder&q={query}&pageSize=10&orderBy=modifiedTime%20desc&fields=files(id,name,modifiedTime,headRevisionId)", accessToken);
+        using var res = await httpClient.SendAsync(req, cancellationToken);
+        res.EnsureSuccessStatusCode();
+        using var doc = JsonDocument.Parse(await res.Content.ReadAsStringAsync(cancellationToken));
+        if (!doc.RootElement.TryGetProperty("files", out var files) || files.ValueKind != JsonValueKind.Array || files.GetArrayLength() == 0)
+        {
+            return null;
+        }
+        return ParseAppDataFile(files[0]);
+    }
+
+    public async Task<IReadOnlyList<GoogleAppDataFile>> FindAllAsync(string accessToken, string namePrefix, CancellationToken cancellationToken = default)
+    {
+        var escapedPrefix = namePrefix.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("'", "\\'", StringComparison.Ordinal);
+        var query = Uri.EscapeDataString($"name contains '{escapedPrefix}' and trashed = false");
+        var files = new List<GoogleAppDataFile>();
+        string? pageToken = null;
+        do
+        {
+            var tokenQuery = string.IsNullOrWhiteSpace(pageToken) ? string.Empty : $"&pageToken={Uri.EscapeDataString(pageToken)}";
+            using var req = CreateRequest(HttpMethod.Get,
+                $"https://www.googleapis.com/drive/v3/files?spaces=appDataFolder&q={query}&pageSize=1000&orderBy=modifiedTime%20desc&fields=nextPageToken,files(id,name,modifiedTime,headRevisionId){tokenQuery}", accessToken);
+            using var res = await httpClient.SendAsync(req, cancellationToken);
+            res.EnsureSuccessStatusCode();
+            using var doc = JsonDocument.Parse(await res.Content.ReadAsStringAsync(cancellationToken));
+            if (doc.RootElement.TryGetProperty("files", out var page) && page.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var item in page.EnumerateArray()) files.Add(ParseAppDataFile(item));
+            }
+            pageToken = doc.RootElement.TryGetProperty("nextPageToken", out var next) ? next.GetString() : null;
+        } while (!string.IsNullOrWhiteSpace(pageToken));
+        return files;
+    }
+
+    public async Task<byte[]> DownloadAsync(string accessToken, string fileId, CancellationToken cancellationToken = default)
+    {
+        using var req = CreateRequest(HttpMethod.Get,
+            $"https://www.googleapis.com/drive/v3/files/{Uri.EscapeDataString(fileId)}?alt=media", accessToken);
+        using var res = await httpClient.SendAsync(req, cancellationToken);
+        res.EnsureSuccessStatusCode();
+        return await res.Content.ReadAsByteArrayAsync(cancellationToken);
+    }
+
+    public async Task<GoogleAppDataFile> UploadAsync(
+        string accessToken,
+        string name,
+        string? existingFileId,
+        byte[] content,
+        CancellationToken cancellationToken = default)
+    {
+        HttpRequestMessage request;
+        if (!string.IsNullOrWhiteSpace(existingFileId))
+        {
+            request = new HttpRequestMessage(HttpMethod.Patch,
+                $"https://www.googleapis.com/upload/drive/v3/files/{Uri.EscapeDataString(existingFileId)}?uploadType=media&fields=id,name,modifiedTime,headRevisionId")
+            {
+                Content = new ByteArrayContent(content)
+            };
+        }
+        else
+        {
+            var boundary = "meridian_" + Guid.NewGuid().ToString("N");
+            var multipart = new MultipartContent("related", boundary);
+            multipart.Add(new StringContent(JsonSerializer.Serialize(new { name, parents = new[] { "appDataFolder" } }), Encoding.UTF8, "application/json"));
+            multipart.Add(new ByteArrayContent(content));
+            request = new HttpRequestMessage(HttpMethod.Post,
+                "https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,modifiedTime,headRevisionId")
+            {
+                Content = multipart
+            };
+        }
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
+        using (request)
+        using (var res = await httpClient.SendAsync(request, cancellationToken))
+        {
+            res.EnsureSuccessStatusCode();
+            using var doc = JsonDocument.Parse(await res.Content.ReadAsStringAsync(cancellationToken));
+            return ParseAppDataFile(doc.RootElement);
+        }
+    }
+
+    public async Task DeleteAsync(string accessToken, string fileId, CancellationToken cancellationToken = default)
+    {
+        using var req = CreateRequest(HttpMethod.Delete,
+            $"https://www.googleapis.com/drive/v3/files/{Uri.EscapeDataString(fileId)}", accessToken);
+        using var res = await httpClient.SendAsync(req, cancellationToken);
+        res.EnsureSuccessStatusCode();
+    }
+
+    private static GoogleAppDataFile ParseAppDataFile(JsonElement element)
+    {
+        var id = element.TryGetProperty("id", out var idValue) ? idValue.GetString() ?? "" : "";
+        var name = element.TryGetProperty("name", out var nameValue) ? nameValue.GetString() ?? "" : "";
+        var revision = element.TryGetProperty("headRevisionId", out var revisionValue) ? revisionValue.GetString() : null;
+        DateTimeOffset? modified = null;
+        if (element.TryGetProperty("modifiedTime", out var modifiedValue) && modifiedValue.ValueKind == JsonValueKind.String &&
+            DateTimeOffset.TryParse(modifiedValue.GetString(), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var parsed))
+        {
+            modified = parsed;
+        }
+        if (string.IsNullOrWhiteSpace(id)) throw new InvalidOperationException("Google Drive retornou um arquivo appData sem identificador.");
+        return new GoogleAppDataFile(id, name, revision, modified);
+    }
+
     public async Task<GoogleSyncPageResult<RemoteContactPayload>> FetchContactsAsync(
         string accessToken,
         string? syncToken,
@@ -20,7 +129,7 @@ public sealed class GoogleRestSyncAdapter(HttpClient httpClient) : IGoogleSyncPo
 
         do
         {
-            var url = "https://people.googleapis.com/v1/people/me/connections?personFields=names,nicknames,birthdays,phoneNumbers,emailAddresses,addresses,biographies&pageSize=200";
+            var url = "https://people.googleapis.com/v1/people/me/connections?personFields=names,nicknames,birthdays,phoneNumbers,emailAddresses,addresses,biographies,clientData,organizations,urls,relations,userDefined,externalIds,memberships,genders,events,imClients,photos,skills,locales,locations,occupations&pageSize=200";
             if (!string.IsNullOrWhiteSpace(syncToken))
             {
                 url += $"&syncToken={Uri.EscapeDataString(syncToken)}";
@@ -116,10 +225,25 @@ public sealed class GoogleRestSyncAdapter(HttpClient httpClient) : IGoogleSyncPo
                         ? bios[0].TryGetProperty("value", out var bv) ? bv.GetString() : null
                         : null;
 
+                    var unsupportedFields = new[] { "organizations", "urls", "relations", "userDefined", "externalIds", "memberships", "genders", "events", "imClients", "photos", "skills", "locales", "locations", "occupations" };
+                    var hasUnmodeledFields = unsupportedFields.Any(field => c.TryGetProperty(field, out var values) &&
+                        values.ValueKind == JsonValueKind.Array && values.GetArrayLength() > 0);
+                    var clientData = new List<(string Key, string Value)>();
+                    if (c.TryGetProperty("clientData", out var clientDataArray) && clientDataArray.ValueKind == JsonValueKind.Array)
+                    {
+                        foreach (var entry in clientDataArray.EnumerateArray())
+                        {
+                            var key = entry.TryGetProperty("key", out var k) ? k.GetString() : null;
+                            var value = entry.TryGetProperty("value", out var v) ? v.GetString() : null;
+                            if (!string.IsNullOrWhiteSpace(key) && value is not null) clientData.Add((key, value));
+                        }
+                    }
+
                     items.Add(new RemoteContactPayload(
                         resourceName, etag, fullName, nickname,
                         bMonth, bDay, bYear,
-                        phones, emails, addresses, notes));
+                        phones, emails, addresses, notes, hasUnmodeledFields,
+                        clientData.Select(x => x.Key).ToArray(), clientData));
                 }
             }
 
@@ -154,7 +278,8 @@ public sealed class GoogleRestSyncAdapter(HttpClient httpClient) : IGoogleSyncPo
                     : new { givenName, familyName }
             },
             ["phoneNumbers"] = contact.Phones.Select(p => new { value = p.Number, type = MapLocalPhoneTypeToGoogle(p.Label) }).ToArray(),
-            ["emailAddresses"] = contact.Emails.Select(e => new { value = e.Email, type = e.Label }).ToArray()
+            ["emailAddresses"] = contact.Emails.Select(e => new { value = e.Email, type = e.Label }).ToArray(),
+            ["clientData"] = (contact.ClientData ?? []).Select(entry => new { key = entry.Key, value = entry.Value }).ToArray()
         };
 
         if (!string.IsNullOrWhiteSpace(existingETag))
@@ -189,8 +314,8 @@ public sealed class GoogleRestSyncAdapter(HttpClient httpClient) : IGoogleSyncPo
         var json = JsonSerializer.Serialize(payloadDict);
         var isUpdate = !string.IsNullOrWhiteSpace(existingResourceName);
         var url = isUpdate
-            ? $"https://people.googleapis.com/v1/{existingResourceName}:updateContact?updatePersonFields=names,nicknames,birthdays,phoneNumbers,emailAddresses,addresses,biographies&personFields=names,nicknames,birthdays,phoneNumbers,emailAddresses,addresses,biographies"
-            : "https://people.googleapis.com/v1/people:createContact?personFields=names,nicknames,birthdays,phoneNumbers,emailAddresses,addresses,biographies";
+            ? $"https://people.googleapis.com/v1/{existingResourceName}:updateContact?updatePersonFields=names,nicknames,birthdays,phoneNumbers,emailAddresses,addresses,biographies,clientData&personFields=names,nicknames,birthdays,phoneNumbers,emailAddresses,addresses,biographies,clientData"
+            : "https://people.googleapis.com/v1/people:createContact?personFields=names,nicknames,birthdays,phoneNumbers,emailAddresses,addresses,biographies,clientData";
 
         using var req = CreateRequest(isUpdate ? HttpMethod.Patch : HttpMethod.Post, url, accessToken, json);
         using var res = await httpClient.SendAsync(req, cancellationToken);
@@ -277,6 +402,9 @@ public sealed class GoogleRestSyncAdapter(HttpClient httpClient) : IGoogleSyncPo
                 var desc = item.TryGetProperty("description", out var ds) ? ds.GetString() : null;
                 var loc = item.TryGetProperty("location", out var lc) ? lc.GetString() : null;
                 var recId = item.TryGetProperty("recurringEventId", out var rc) ? rc.GetString() : null;
+                var hasAttendees = item.TryGetProperty("attendees", out var attendees) && attendees.ValueKind == JsonValueKind.Array && attendees.GetArrayLength() > 0;
+                var hasRecurrence = item.TryGetProperty("recurrence", out var recurrence) && recurrence.ValueKind == JsonValueKind.Array && recurrence.GetArrayLength() > 0;
+                var hasAttachments = item.TryGetProperty("attachments", out var attachments) && attachments.ValueKind == JsonValueKind.Array && attachments.GetArrayLength() > 0;
 
                 var startEl = item.GetProperty("start");
                 var endEl = item.GetProperty("end");
@@ -309,7 +437,7 @@ public sealed class GoogleRestSyncAdapter(HttpClient httpClient) : IGoogleSyncPo
 
                 list.Add(new RemoteEventPayload(
                     id, recId, etag, title, desc, loc, startUtc, endUtc, tz, isAllDay, allDayStart, allDayEnd,
-                    string.Equals(status, "cancelled", StringComparison.OrdinalIgnoreCase)));
+                    string.Equals(status, "cancelled", StringComparison.OrdinalIgnoreCase), hasAttendees, hasRecurrence, hasAttachments));
             }
         }
 
@@ -323,6 +451,24 @@ public sealed class GoogleRestSyncAdapter(HttpClient httpClient) : IGoogleSyncPo
         string? existingEventId,
         RemoteEventPayload payload,
         CancellationToken cancellationToken = default)
+        => await UpsertEventCoreAsync(accessToken, externalCalendarId, existingEventId, null, payload, cancellationToken);
+
+    public async Task<(string ExternalEventId, string ETag)> UpsertTransferEventAsync(
+        string accessToken,
+        string externalCalendarId,
+        string? existingEventId,
+        string idempotentEventId,
+        RemoteEventPayload payload,
+        CancellationToken cancellationToken = default)
+        => await UpsertEventCoreAsync(accessToken, externalCalendarId, existingEventId, idempotentEventId, payload, cancellationToken);
+
+    private async Task<(string ExternalEventId, string ETag)> UpsertEventCoreAsync(
+        string accessToken,
+        string externalCalendarId,
+        string? existingEventId,
+        string? idempotentEventId,
+        RemoteEventPayload payload,
+        CancellationToken cancellationToken)
     {
         var calEscaped = Uri.EscapeDataString(externalCalendarId);
         var isUpdate = !string.IsNullOrWhiteSpace(existingEventId);
@@ -338,14 +484,16 @@ public sealed class GoogleRestSyncAdapter(HttpClient httpClient) : IGoogleSyncPo
             ? new { date = payload.AllDayEndDate.Value.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) }
             : new { dateTime = payload.EndAtUtc.ToString("o", CultureInfo.InvariantCulture), timeZone = payload.TimeZoneId };
 
-        var json = JsonSerializer.Serialize(new
+        var requestData = new Dictionary<string, object?>
         {
-            summary = payload.Title,
-            description = payload.Description,
-            location = payload.Location,
-            start = startObj,
-            end = endObj
-        });
+            ["summary"] = payload.Title,
+            ["description"] = payload.Description,
+            ["location"] = payload.Location,
+            ["start"] = startObj,
+            ["end"] = endObj
+        };
+        if (!isUpdate && !string.IsNullOrWhiteSpace(idempotentEventId)) requestData["id"] = idempotentEventId;
+        var json = JsonSerializer.Serialize(requestData);
 
         using var req = CreateRequest(isUpdate ? HttpMethod.Patch : HttpMethod.Post, url, accessToken, json);
         using var res = await httpClient.SendAsync(req, cancellationToken);

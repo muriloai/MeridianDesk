@@ -3,10 +3,12 @@ using System.Net;
 using System.Net.Http;
 using System.Text;
 using MeridianDesk.Core.People;
+using MeridianDesk.Core.Contexts;
 using MeridianDesk.Core.Ports;
 using MeridianDesk.Core.Schedule;
 using MeridianDesk.Core.Vault;
 using MeridianDesk.Infrastructure.Google;
+using MeridianDesk.Infrastructure.Contexts;
 using MeridianDesk.Infrastructure.Import;
 using MeridianDesk.Infrastructure.People;
 using MeridianDesk.Infrastructure.Vault;
@@ -56,9 +58,11 @@ internal sealed class FakeGoogleSyncPort : IGoogleSyncPort
     public Dictionary<string, List<RemoteContactPayload>> ContactsByToken { get; } = new();
     public List<RemoteContactPayload> UpsertedContacts { get; } = [];
     public List<RemoteTaskPayload> UpsertedTasks { get; } = [];
+    public List<string> FetchedContactTokens { get; } = [];
 
     public Task<GoogleSyncPageResult<RemoteContactPayload>> FetchContactsAsync(string accessToken, string? syncToken, CancellationToken cancellationToken = default)
     {
+        FetchedContactTokens.Add(accessToken);
         if (SimulateUnauthorized) throw new HttpRequestException("Unauthorized", null, HttpStatusCode.Unauthorized);
         if (SimulateExpiredSyncTokenOnce && syncToken is not null)
         {
@@ -180,16 +184,34 @@ public sealed class GoogleAndMetaTests
 
             // Connect 20 accounts
             ConnectedAccount? acc1 = null;
+            ConnectedAccount? acc2 = null;
             for (var i = 1; i <= 20; i++)
             {
                 var conn = await orchestrator.ConnectAccountAsync(["contacts", "calendar", "tasks"]);
                 Assert.IsTrue(conn.IsSuccess, conn.ErrorMessage);
                 if (i == 1) acc1 = conn.Value;
+                if (i == 2) acc2 = conn.Value;
             }
 
             // 21st account must be rejected
             var acc21 = await orchestrator.ConnectAccountAsync(["contacts"]);
             Assert.IsFalse(acc21.IsSuccess);
+
+            // A single-account sync must never upload records owned by another connected account.
+            Guid account2OnlyPersonId;
+            await using (var db = session.CreateDbContext())
+            {
+                var person = new Person
+                {
+                    OwnerAccountId = acc2!.Id,
+                    FullName = "Somente conta dois",
+                    CreatedAtUtc = time.GetUtcNow(),
+                    UpdatedAtUtc = time.GetUtcNow()
+                };
+                db.People.Add(person);
+                await db.SaveChangesAsync();
+                account2OnlyPersonId = person.Id;
+            }
 
             // Reference flow: Merge contact -> save fields & provenance -> push to Google -> verify synced
             Guid localId;
@@ -197,6 +219,7 @@ public sealed class GoogleAndMetaTests
             {
                 var p = new Person
                 {
+                    OwnerAccountId = acc1!.Id,
                     FullName = "Rafael Costa",
                     Notes = "Nota local",
                     CreatedAtUtc = time.GetUtcNow(),
@@ -208,10 +231,12 @@ public sealed class GoogleAndMetaTests
                 localId = p.Id;
             }
 
-            var importer = new ContactImportService(session, time);
+            var accountContexts = new ContextService(session);
+            await accountContexts.SetCurrentAsync(OwnerContext.ForAccount(acc1!.Id));
+            var importer = new ContactImportService(session, time, accountContexts);
             var googleCandidate = new ImportedContactCandidate(
                 ContactSourceKind.GooglePeople,
-                acc1!.Id.ToString(),
+                acc1.Id.ToString(),
                 "people/c-rafael",
                 "etag-1",
                 "Rafael Costa",
@@ -235,10 +260,49 @@ public sealed class GoogleAndMetaTests
                     AppendImportedNotes: false,
                     QueuePushToGoogle: true));
 
+            // A contact from account 1 cannot be merged into an account 2 record, even in Todos.
+            Guid account2PersonId;
+            await using (var db = session.CreateDbContext())
+            {
+                var otherAccountPerson = new Person
+                {
+                    OwnerAccountId = acc2!.Id,
+                    FullName = "Privado",
+                    CreatedAtUtc = time.GetUtcNow(),
+                    UpdatedAtUtc = time.GetUtcNow()
+                };
+                db.People.Add(otherAccountPerson);
+                await db.SaveChangesAsync();
+                account2PersonId = otherAccountPerson.Id;
+            }
+            await accountContexts.SetCurrentAsync(OwnerContext.All);
+            await Assert.ThrowsAsync<InvalidOperationException>(() => importer.MergeIntoExistingAsync(
+                account2PersonId,
+                googleCandidate with { FullName = "Tentativa de mistura" },
+                new ContactMergeRequest(
+                    FieldMergeChoice.UseImported,
+                    FieldMergeChoice.KeepLocal,
+                    FieldMergeChoice.KeepLocal,
+                    new HashSet<string>(), new HashSet<string>(), new HashSet<string>(), new HashSet<string>(),
+                    AppendImportedNotes: false,
+                    QueuePushToGoogle: true)));
+            await using (var verifyOwnerDb = session.CreateDbContext())
+            {
+                Assert.AreEqual("Privado", (await verifyOwnerDb.People.SingleAsync(p => p.Id == account2PersonId)).FullName);
+                Assert.IsFalse(await verifyOwnerDb.SyncOutboxItems.AnyAsync(o => o.EntityId == account2PersonId));
+            }
+
             var report1 = await orchestrator.SyncSingleAccountAsync(acc1.Id);
             Assert.AreEqual(AccountStatus.Active, report1.Status);
             Assert.AreEqual(1, report1.OutboxProcessed);
             Assert.HasCount(1, sync.UpsertedContacts);
+            Assert.AreEqual("Rafael Costa", sync.UpsertedContacts.Single().FullName);
+
+            var report2 = await orchestrator.SyncSingleAccountAsync(acc2!.Id);
+            Assert.AreEqual(1, report2.OutboxProcessed);
+            Assert.HasCount(2, sync.UpsertedContacts);
+            Assert.AreEqual("Somente conta dois", sync.UpsertedContacts.Last().FullName);
+            Assert.IsTrue(account2OnlyPersonId != localId);
 
             await using (var verifyDb = session.CreateDbContext())
             {

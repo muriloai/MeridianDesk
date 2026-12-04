@@ -3,6 +3,7 @@ using MeridianDesk.Core.Alerts;
 using MeridianDesk.Core.Finance;
 using MeridianDesk.Core.Schedule;
 using MeridianDesk.Core.Sync;
+using MeridianDesk.Core.Contexts;
 
 namespace MeridianDesk.App.ViewModels;
 
@@ -16,6 +17,21 @@ public sealed record SubscriptionBillingOption(
     bool IsCustom = false);
 
 public sealed record RecurrenceUnitOption(RecurrenceUnit Unit, string Label);
+
+public sealed record OwnerChoice(OwnerContext Context, string Label)
+{
+    public Guid? AccountId => Context.Kind == OwnerContextKind.Account ? Context.AccountId : null;
+    public bool IsAll => Context.Kind == OwnerContextKind.All;
+    public OwnerSelection Selection => AccountId is Guid id ? OwnerSelection.ForAccount(id) : OwnerSelection.Local;
+}
+
+public sealed partial class OwnerFilterChoice : ObservableObject
+{
+    public OwnerFilterChoice(Guid? accountId, string label) { AccountId = accountId; Label = label; }
+    public Guid? AccountId { get; }
+    public string Label { get; }
+    [ObservableProperty] private bool _isSelected;
+}
 
 public sealed partial class PersonEmailDraft : ObservableObject
 {

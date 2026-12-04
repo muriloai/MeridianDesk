@@ -9,13 +9,17 @@ namespace MeridianDesk.Infrastructure.Notes;
 public sealed class NotesService(IVaultSession vaultSession, TimeProvider timeProvider, IContextService? contexts = null)
 {
     private OwnerContext Scope => contexts?.CurrentContext ?? OwnerContext.Local;
-    public async Task<NoteGroup> CreateGroupAsync(string name, CancellationToken cancellationToken = default)
+    public async Task<NoteGroup> CreateGroupAsync(
+        string name,
+        CancellationToken cancellationToken = default,
+        OwnerSelection? ownerSelection = null)
     {
         using var db = vaultSession.CreateDbContext();
         var maxOrder = await db.NoteGroups.InContext(Scope).Select(g => (int?)g.SortOrder).MaxAsync(cancellationToken) ?? -1;
+        var ownerId = contexts is null ? null : await contexts.GetCreationOwnerAsync(ownerSelection, cancellationToken);
         var group = new NoteGroup
         {
-            OwnerAccountId = Scope.Kind == OwnerContextKind.All ? await (contexts?.GetCreationOwnerAsync(cancellationToken: cancellationToken) ?? Task.FromResult<Guid?>(null)) : Scope.AccountId,
+            OwnerAccountId = ownerId,
             Name = name.Trim(),
             SortOrder = maxOrder + 1
         };
@@ -24,11 +28,22 @@ public sealed class NotesService(IVaultSession vaultSession, TimeProvider timePr
         return group;
     }
 
-    public async Task<NoteItem> CreateNoteAsync(string title, string body, Guid? groupId = null, CancellationToken cancellationToken = default)
+    public async Task<NoteItem> CreateNoteAsync(
+        string title,
+        string body,
+        Guid? groupId = null,
+        CancellationToken cancellationToken = default,
+        OwnerSelection? ownerSelection = null)
     {
         var now = timeProvider.GetUtcNow();
         using var db = vaultSession.CreateDbContext();
-        var ownerId = Scope.Kind == OwnerContextKind.All ? await (contexts?.GetCreationOwnerAsync(cancellationToken: cancellationToken) ?? Task.FromResult<Guid?>(null)) : Scope.AccountId;
+        var ownerId = contexts is null ? null : await contexts.GetCreationOwnerAsync(ownerSelection, cancellationToken);
+        if (groupId is not null)
+        {
+            var group = await db.NoteGroups.InContext(Scope).FirstOrDefaultAsync(g => g.Id == groupId, cancellationToken);
+            if (group is null || group.OwnerAccountId != ownerId)
+                throw new InvalidOperationException("O grupo selecionado pertence a outro dono ou não está disponível neste contexto.");
+        }
         var maxOrder = await db.Notes.InContext(Scope)
             .Where(n => n.GroupId == groupId)
             .Select(n => (int?)n.SortOrder)
@@ -72,6 +87,13 @@ public sealed class NotesService(IVaultSession vaultSession, TimeProvider timePr
 
         var note = await db.Notes.InContext(Scope).FirstOrDefaultAsync(n => n.Id == noteId, cancellationToken);
         if (note is null) return;
+
+        if (targetGroupId is not null)
+        {
+            var targetGroup = await db.NoteGroups.InContext(Scope).FirstOrDefaultAsync(g => g.Id == targetGroupId, cancellationToken);
+            if (targetGroup is null || targetGroup.OwnerAccountId != note.OwnerAccountId)
+                throw new InvalidOperationException("Não é possível mover a nota para um grupo de outro dono.");
+        }
 
         var siblings = (await db.Notes.InContext(Scope)
             .Where(n => n.GroupId == targetGroupId && n.Id != noteId)
@@ -141,7 +163,8 @@ public sealed class NotesService(IVaultSession vaultSession, TimeProvider timePr
             return Core.Common.Result.Fail("Grupo não encontrado.");
         }
 
-        var noteCount = await db.Notes.CountAsync(n => n.GroupId == groupId, cancellationToken);
+        var noteCount = await db.Notes.InContext(Scope)
+            .CountAsync(n => n.GroupId == groupId && n.OwnerAccountId == group.OwnerAccountId, cancellationToken);
         if (noteCount > 0)
         {
             return Core.Common.Result.Fail(

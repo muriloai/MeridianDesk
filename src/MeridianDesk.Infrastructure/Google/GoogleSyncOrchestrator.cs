@@ -21,13 +21,20 @@ public sealed record AccountSyncReport(
     int ConflictsFlagged,
     AccountStatus Status,
     string? ErrorMessage,
-    bool BlockedByConflicts = false);
+    bool BlockedByConflicts = false,
+    int PrivateVaultConflicts = 0,
+    int PrivateVaultPendingUpload = 0,
+    string? PrivateVaultNotice = null,
+    int PendingTransfers = 0);
 
 public sealed class GoogleSyncOrchestrator(
     IVaultSession vaultSession,
     IGoogleAuthPort authPort,
     IGoogleSyncPort syncPort,
-    TimeProvider timeProvider)
+    TimeProvider timeProvider,
+    GooglePrivateVaultSyncService? privateVaultSync = null,
+    GoogleAccountAccessTokenProvider? accessTokenProvider = null,
+    GoogleAccountOperationCoordinator? operationCoordinator = null)
 {
     public async Task<Result<ConnectedAccount>> ConnectAccountAsync(
         IReadOnlyList<string> scopes,
@@ -36,6 +43,8 @@ public sealed class GoogleSyncOrchestrator(
         bool? enableCalendar = null,
         bool? enableTasks = null,
         GoogleOAuthClientCredentials? pendingCredentials = null,
+        bool enableMeridianDataBackup = true,
+        Guid? oauthProfileId = null,
         CancellationToken cancellationToken = default)
     {
         using var dbCheck = vaultSession.CreateDbContext();
@@ -48,9 +57,31 @@ public sealed class GoogleSyncOrchestrator(
                 $"Limite de {ConnectedAccount.MaxGoogleAccountsPerVault} contas Google por cofre atingido.");
         }
 
-        var tokenResult = pendingCredentials is not null
-            ? await authPort.AuthorizeInteractiveAsync(scopes, pendingCredentials, cancellationToken)
-            : await authPort.AuthorizeInteractiveAsync(scopes, cancellationToken);
+        GoogleOAuthClientCredentials? selectedCredentials = pendingCredentials;
+        if (oauthProfileId.HasValue)
+        {
+            if (pendingCredentials is not null)
+            {
+                return Result<ConnectedAccount>.Fail("Escolha um perfil OAuth salvo ou forneça novas credenciais, não ambos.");
+            }
+            var profile = await dbCheck.GoogleOAuthProfiles.AsNoTracking()
+                .FirstOrDefaultAsync(p => p.Id == oauthProfileId.Value, cancellationToken);
+            if (profile is null) return Result<ConnectedAccount>.Fail("Perfil OAuth não encontrado.");
+            var profileClientId = vaultSession.UnprotectSecret(profile.EncryptedClientId, VaultCrypto.GoogleOAuthClientIdPurpose);
+            var profileClientSecret = vaultSession.UnprotectSecret(profile.EncryptedClientSecret, VaultCrypto.GoogleOAuthClientSecretPurpose);
+            if (string.IsNullOrWhiteSpace(profileClientId)) return Result<ConnectedAccount>.Fail("Credenciais do perfil OAuth não puderam ser lidas.");
+            selectedCredentials = new GoogleOAuthClientCredentials(profileClientId, profileClientSecret);
+        }
+
+        var requestedScopes = scopes.ToList();
+        const string appDataScope = "https://www.googleapis.com/auth/drive.appdata";
+        if (enableMeridianDataBackup && !requestedScopes.Contains(appDataScope, StringComparer.OrdinalIgnoreCase))
+        {
+            requestedScopes.Add(appDataScope);
+        }
+        var tokenResult = selectedCredentials is not null
+            ? await authPort.AuthorizeInteractiveAsync(requestedScopes, selectedCredentials, cancellationToken)
+            : await authPort.AuthorizeInteractiveAsync(requestedScopes, cancellationToken);
 
         var hasContactsScope = scopes.Any(s => s.Contains("contacts", StringComparison.OrdinalIgnoreCase));
         var hasCalendarScope = scopes.Any(s => s.Contains("calendar", StringComparison.OrdinalIgnoreCase));
@@ -60,9 +91,9 @@ public sealed class GoogleSyncOrchestrator(
         var wantCalendar = enableCalendar ?? hasCalendarScope;
         var wantTasks = enableTasks ?? hasTasksScope;
 
-        var oauthProfileId = await ResolveOrCreateOAuthProfileAsync(
+        var resolvedOAuthProfileId = await ResolveOrCreateOAuthProfileAsync(
             dbCheck,
-            pendingCredentials,
+            selectedCredentials,
             cancellationToken);
 
         var encryptedAccess = string.IsNullOrWhiteSpace(tokenResult.AccessToken)
@@ -87,10 +118,11 @@ public sealed class GoogleSyncOrchestrator(
             }
             existing.TokenExpiresAtUtc = tokenResult.ExpiresAtUtc;
             existing.GrantedScopes = tokenResult.GrantedScopes;
-            existing.OAuthProfileId = oauthProfileId ?? existing.OAuthProfileId;
+            existing.OAuthProfileId = resolvedOAuthProfileId ?? existing.OAuthProfileId;
             existing.EnableContactsSync = enableContacts ?? (existing.EnableContactsSync && hasContactsScope) || wantContacts;
             existing.EnableCalendarSync = enableCalendar ?? (existing.EnableCalendarSync && hasCalendarScope) || wantCalendar;
             existing.EnableTasksSync = enableTasks ?? (existing.EnableTasksSync && hasTasksScope) || wantTasks;
+            existing.EnableMeridianDataBackup = enableMeridianDataBackup;
             existing.Status = AccountStatus.Active;
             existing.LastError = null;
             await SyncPrimaryContactsAccountSettingAsync(dbCheck, existing, cancellationToken);
@@ -109,10 +141,11 @@ public sealed class GoogleSyncOrchestrator(
             EncryptedRefreshToken = encryptedRefresh,
             TokenExpiresAtUtc = tokenResult.ExpiresAtUtc,
             GrantedScopes = tokenResult.GrantedScopes,
-            OAuthProfileId = oauthProfileId,
+            OAuthProfileId = resolvedOAuthProfileId,
             EnableContactsSync = wantContacts,
             EnableCalendarSync = wantCalendar,
             EnableTasksSync = wantTasks,
+            EnableMeridianDataBackup = enableMeridianDataBackup,
             Status = AccountStatus.Active,
             LastSyncOutcome = SyncOutcomeKind.Never,
             LastSyncSummary = "Conectada · aguardando sincronização manual"
@@ -170,6 +203,10 @@ public sealed class GoogleSyncOrchestrator(
     public async Task RemoveOAuthCredentialsAsync(CancellationToken cancellationToken = default)
     {
         using var db = vaultSession.CreateDbContext();
+        if (await db.ConnectedAccounts.AnyAsync(a => a.Provider == AccountProviderKind.Google, cancellationToken))
+        {
+            throw new InvalidOperationException("Há contas Google conectadas. Remova cada conta pelo fluxo de remoção local para revisar pendências e limpar os dados com segurança.");
+        }
         var settings = await db.Settings.FirstOrDefaultAsync(cancellationToken);
         if (settings is not null)
         {
@@ -177,26 +214,7 @@ public sealed class GoogleSyncOrchestrator(
             settings.EncryptedGoogleOAuthClientSecret = null;
             settings.GoogleContactsAccountId = null;
         }
-
-        var accounts = await db.ConnectedAccounts
-            .Where(a => a.Provider == AccountProviderKind.Google)
-            .ToListAsync(cancellationToken);
-
-        if (accounts.Count > 0)
-        {
-            var accountIds = accounts.Select(a => a.Id).ToHashSet();
-            var pendingOutbox = await db.SyncOutboxItems
-                .Where(o => accountIds.Contains(o.ConnectedAccountId))
-                .ToListAsync(cancellationToken);
-
-            if (pendingOutbox.Count > 0)
-            {
-                db.SyncOutboxItems.RemoveRange(pendingOutbox);
-            }
-
-            db.ConnectedAccounts.RemoveRange(accounts);
-        }
-
+        db.GoogleOAuthProfiles.RemoveRange(await db.GoogleOAuthProfiles.ToListAsync(cancellationToken));
         await db.SaveChangesAsync(cancellationToken);
     }
 
@@ -245,6 +263,9 @@ public sealed class GoogleSyncOrchestrator(
                 .ToListAsync(cancellationToken);
         }
 
+        await using var accountOperations = await (operationCoordinator ?? new GoogleAccountOperationCoordinator())
+            .AcquireAsync(accountIds, cancellationToken);
+
         if (!pullOnly)
         {
             // Bring every enabled account current before the first outbound operation. A failed
@@ -277,8 +298,29 @@ public sealed class GoogleSyncOrchestrator(
         return reports;
     }
 
-    public Task<AccountSyncReport> SyncSingleAccountAsync(Guid accountId, CancellationToken cancellationToken = default) =>
-        SyncSingleAccountInternalAsync(accountId, pullOnly: false, pushUnlinkedLocals: false, domainFilter: null, cancellationToken);
+    public async Task<AccountSyncReport> SyncSingleAccountAsync(Guid accountId, CancellationToken cancellationToken = default)
+    {
+        await using var accountOperation = await (operationCoordinator ?? new GoogleAccountOperationCoordinator())
+            .AcquireAsync([accountId], cancellationToken);
+        return await SyncSingleAccountInternalAsync(accountId, pullOnly: false, pushUnlinkedLocals: false, domainFilter: null, cancellationToken);
+    }
+
+    public async Task<AccountSyncReport> SyncDomainForAccountAsync(
+        Guid accountId,
+        SyncAuditDomainKind domain,
+        CancellationToken cancellationToken = default)
+    {
+        await using var accountOperation = await (operationCoordinator ?? new GoogleAccountOperationCoordinator())
+            .AcquireAsync([accountId], cancellationToken);
+        return await SyncSingleAccountInternalAsync(accountId, pullOnly: false, pushUnlinkedLocals: false, domainFilter: domain, cancellationToken);
+    }
+
+    public async Task<AccountSyncReport> CheckAccountCloudUpdatesOnlyAsync(Guid accountId, CancellationToken cancellationToken = default)
+    {
+        await using var accountOperation = await (operationCoordinator ?? new GoogleAccountOperationCoordinator())
+            .AcquireAsync([accountId], cancellationToken);
+        return await SyncSingleAccountInternalAsync(accountId, pullOnly: true, pushUnlinkedLocals: false, domainFilter: null, cancellationToken);
+    }
 
     private async Task<AccountSyncReport> SyncSingleAccountInternalAsync(
         Guid accountId,
@@ -300,6 +342,7 @@ public sealed class GoogleSyncOrchestrator(
         var eventsCount = 0;
         var tasksCount = 0;
         var newlyFlaggedConflicts = 0;
+        GooglePrivateVaultSyncResult? privateVaultResult = null;
 
         try
         {
@@ -319,6 +362,11 @@ public sealed class GoogleSyncOrchestrator(
                 account.EnableTasksSync &&
                 HasScopeOrEmpty(account.GrantedScopes, "tasks");
 
+            var activeTransferOperations = await db.RecordTransferOperations
+                .Where(operation => (operation.SourceAccountId == account.Id || operation.DestinationAccountId == account.Id) &&
+                                    operation.State != TransferOperationState.Completed && operation.State != TransferOperationState.Cancelled)
+                .ToListAsync(cancellationToken);
+
             // 1. PULL FIRST (detect remote changes & 3-way conflicts BEFORE pushing anything)
             if (isContactsEnabledForAccount)
             {
@@ -331,6 +379,13 @@ public sealed class GoogleSyncOrchestrator(
 
                 foreach (var remote in peopleRes.Items)
                 {
+                    var transferResult = await HandleTransferredContactPullAsync(db, account, activeTransferOperations, remote, now, cancellationToken);
+                    if (transferResult.Handled)
+                    {
+                        if (transferResult.Conflict) newlyFlaggedConflicts++;
+                        contactsCount++;
+                        continue;
+                    }
                     var conflict = await ReconcileRemoteContactAsync(db, account, remote, now, cancellationToken);
                     if (conflict) newlyFlaggedConflicts++;
                     contactsCount++;
@@ -375,6 +430,13 @@ public sealed class GoogleSyncOrchestrator(
 
                     foreach (var re in evPage.Items)
                     {
+                        var transferResult = await HandleTransferredEventPullAsync(db, account, cal, activeTransferOperations, re, now, cancellationToken);
+                        if (transferResult.Handled)
+                        {
+                            if (transferResult.Conflict) newlyFlaggedConflicts++;
+                            eventsCount++;
+                            continue;
+                        }
                         var conflict = await ReconcileRemoteEventAsync(db, cal, re, now, cancellationToken);
                         if (conflict) newlyFlaggedConflicts++;
                         eventsCount++;
@@ -411,6 +473,13 @@ public sealed class GoogleSyncOrchestrator(
                     var remoteTasks = await syncPort.FetchTasksAsync(accessToken, list.ExternalTaskListId, cancellationToken);
                     foreach (var rt in remoteTasks)
                     {
+                        var transferResult = await HandleTransferredTaskPullAsync(db, account, list, activeTransferOperations, rt, now, cancellationToken);
+                        if (transferResult.Handled)
+                        {
+                            if (transferResult.Conflict) newlyFlaggedConflicts++;
+                            tasksCount++;
+                            continue;
+                        }
                         var conflict = await ReconcileRemoteTaskAsync(db, list, rt, now, cancellationToken);
                         if (conflict) newlyFlaggedConflicts++;
                         tasksCount++;
@@ -419,6 +488,12 @@ public sealed class GoogleSyncOrchestrator(
             }
 
             await db.SaveChangesAsync(cancellationToken);
+
+            if (privateVaultSync is not null)
+            {
+                privateVaultResult = await privateVaultSync.SyncAsync(db, account, accessToken, allowUpload: false, cancellationToken);
+                newlyFlaggedConflicts += privateVaultResult.Conflicts.Count;
+            }
 
             // 2. GATE: Block push if ANY unresolved conflict exists on this account's enabled services
             var totalAccountConflicts = await CountAccountOpenConflictsAsync(
@@ -437,7 +512,26 @@ public sealed class GoogleSyncOrchestrator(
 
                 return new AccountSyncReport(
                     account.Id, account.Email, 0, contactsCount, eventsCount, tasksCount, effectiveConflicts,
-                    AccountStatus.Active, null, BlockedByConflicts: true);
+                    AccountStatus.Active, null, BlockedByConflicts: true,
+                    PrivateVaultConflicts: privateVaultResult?.Conflicts.Count ?? 0,
+                    PrivateVaultPendingUpload: privateVaultResult?.PendingUpload ?? 0,
+                    PrivateVaultNotice: privateVaultResult?.Notice);
+            }
+
+            var pendingTransfers = activeTransferOperations.Count;
+            if (pendingTransfers > 0)
+            {
+                account.Status = AccountStatus.Active;
+                account.LastSyncAtUtc = now;
+                account.LastSyncOutcome = SyncOutcomeKind.BlockedByConflict;
+                account.LastError = null;
+                account.LastSyncSummary = $"Entrada concluída; saída bloqueada por {pendingTransfers} transferência(s) de dono pendente(s). Resolva a transferência na Auditoria.";
+                await db.SaveChangesAsync(cancellationToken);
+                return new AccountSyncReport(account.Id, account.Email, 0, contactsCount, eventsCount, tasksCount, 0,
+                    AccountStatus.Active, null, BlockedByConflicts: true,
+                    PrivateVaultPendingUpload: privateVaultResult?.PendingUpload ?? 0,
+                    PrivateVaultNotice: privateVaultResult?.Notice,
+                    PendingTransfers: pendingTransfers);
             }
 
             if (pullOnly)
@@ -452,7 +546,27 @@ public sealed class GoogleSyncOrchestrator(
 
                 return new AccountSyncReport(
                     account.Id, account.Email, 0, contactsCount, eventsCount, tasksCount, 0,
-                    AccountStatus.Active, null);
+                    AccountStatus.Active, null,
+                    PrivateVaultPendingUpload: privateVaultResult?.PendingUpload ?? 0,
+                    PrivateVaultNotice: privateVaultResult?.Notice);
+            }
+
+            if (privateVaultSync is not null)
+            {
+                privateVaultResult = await privateVaultSync.SyncAsync(db, account, accessToken, allowUpload: true, cancellationToken);
+                if (privateVaultResult.HasConflicts)
+                {
+                    account.LastSyncAtUtc = now;
+                    account.LastSyncOutcome = SyncOutcomeKind.BlockedByConflict;
+                    account.LastSyncSummary = $"Sincronização bloqueada: {privateVaultResult.Conflicts.Count} conflito(s) no cofre Meridian privado.";
+                    await db.SaveChangesAsync(cancellationToken);
+                    return new AccountSyncReport(
+                        account.Id, account.Email, 0, contactsCount, eventsCount, tasksCount, privateVaultResult.Conflicts.Count,
+                        AccountStatus.Active, null, BlockedByConflicts: true,
+                        PrivateVaultConflicts: privateVaultResult.Conflicts.Count,
+                        PrivateVaultPendingUpload: privateVaultResult.PendingUpload,
+                        PrivateVaultNotice: privateVaultResult.Notice);
+                }
             }
 
             // 3. PUSH PENDING OUTBOX ITEMS
@@ -516,7 +630,9 @@ public sealed class GoogleSyncOrchestrator(
 
             return new AccountSyncReport(
                 account.Id, account.Email, outboxCount, contactsCount, eventsCount, tasksCount, 0,
-                AccountStatus.Active, null);
+                AccountStatus.Active, null,
+                PrivateVaultPendingUpload: privateVaultResult?.PendingUpload ?? 0,
+                PrivateVaultNotice: privateVaultResult?.Notice);
         }
         catch (HttpRequestException ex) when (ex.StatusCode == HttpStatusCode.Unauthorized)
         {
@@ -559,6 +675,8 @@ public sealed class GoogleSyncOrchestrator(
         bool pullFromGoogle = true,
         CancellationToken cancellationToken = default)
     {
+        await using var accountOperation = await (operationCoordinator ?? new GoogleAccountOperationCoordinator())
+            .AcquireAsync([accountId], cancellationToken);
         var now = timeProvider.GetUtcNow();
         using var db = vaultSession.CreateDbContext();
         var account = await db.ConnectedAccounts.FirstOrDefaultAsync(a => a.Id == accountId, cancellationToken);
@@ -699,13 +817,19 @@ public sealed class GoogleSyncOrchestrator(
     // AUDITORIA 3-WAY (BASE vs LOCAL vs NUVEM) & RESOLUÇÃO DE CONFLITOS
     // =========================================================================
 
-    public async Task<SyncAuditOverview> BuildAuditOverviewAsync(CancellationToken cancellationToken = default)
+    public Task<SyncAuditOverview> BuildAuditOverviewAsync(CancellationToken cancellationToken = default) =>
+        BuildAuditOverviewCoreAsync(null, cancellationToken);
+
+    public Task<SyncAuditOverview> BuildAuditOverviewAsync(Guid accountId, CancellationToken cancellationToken = default) =>
+        BuildAuditOverviewCoreAsync(accountId, cancellationToken);
+
+    private async Task<SyncAuditOverview> BuildAuditOverviewCoreAsync(Guid? accountId, CancellationToken cancellationToken)
     {
         using var db = vaultSession.CreateDbContext();
-        var settings = await db.Settings.AsNoTracking().FirstOrDefaultAsync(cancellationToken);
         var accounts = await db.ConnectedAccounts
             .AsNoTracking()
             .Where(a => a.Provider == AccountProviderKind.Google)
+            .Where(a => !accountId.HasValue || a.Id == accountId.Value)
             .OrderBy(a => a.Email)
             .ToListAsync(cancellationToken);
 
@@ -853,8 +977,6 @@ public sealed class GoogleSyncOrchestrator(
                 .Where(c => calAccountIds.Contains(c.ConnectedAccountId))
                 .ToListAsync(cancellationToken);
             var calById = calendars.ToDictionary(c => c.Id);
-            var defaultCalAccount = calendarAccounts[0];
-
             var events = (await db.ScheduleEvents.AsNoTracking()
                 .Where(e => !e.IsCancelled && e.OwnerAccountId.HasValue && calAccountIds.Contains(e.OwnerAccountId.Value))
                 .ToListAsync(cancellationToken))
@@ -1233,6 +1355,8 @@ public sealed class GoogleSyncOrchestrator(
         Guid accountId,
         CancellationToken cancellationToken = default)
     {
+        await using var accountOperation = await (operationCoordinator ?? new GoogleAccountOperationCoordinator())
+            .AcquireAsync([accountId], cancellationToken);
         var now = timeProvider.GetUtcNow();
         using var db = vaultSession.CreateDbContext();
 
@@ -1300,6 +1424,8 @@ public sealed class GoogleSyncOrchestrator(
         Guid accountId,
         CancellationToken cancellationToken = default)
     {
+        await using var accountOperation = await (operationCoordinator ?? new GoogleAccountOperationCoordinator())
+            .AcquireAsync([accountId], cancellationToken);
         var now = timeProvider.GetUtcNow();
         using var db = vaultSession.CreateDbContext();
 
@@ -1383,6 +1509,8 @@ public sealed class GoogleSyncOrchestrator(
         Guid accountId,
         CancellationToken cancellationToken = default)
     {
+        await using var accountOperation = await (operationCoordinator ?? new GoogleAccountOperationCoordinator())
+            .AcquireAsync([accountId], cancellationToken);
         var now = timeProvider.GetUtcNow();
         using var db = vaultSession.CreateDbContext();
 
@@ -1563,6 +1691,8 @@ public sealed class GoogleSyncOrchestrator(
         Guid accountId,
         CancellationToken cancellationToken = default)
     {
+        await using var accountOperation = await (operationCoordinator ?? new GoogleAccountOperationCoordinator())
+            .AcquireAsync([accountId], cancellationToken);
         var now = timeProvider.GetUtcNow();
         using var db = vaultSession.CreateDbContext();
 
@@ -1627,6 +1757,15 @@ public sealed class GoogleSyncOrchestrator(
         bool exclude,
         CancellationToken cancellationToken = default)
     {
+        Guid? ownerAccountId;
+        using (var lookupDb = vaultSession.CreateDbContext())
+        {
+            ownerAccountId = await lookupDb.People.AsNoTracking().Where(p => p.Id == personId)
+                .Select(p => p.OwnerAccountId).FirstOrDefaultAsync(cancellationToken);
+        }
+        await using var accountOperation = ownerAccountId.HasValue
+            ? await (operationCoordinator ?? new GoogleAccountOperationCoordinator()).AcquireAsync([ownerAccountId.Value], cancellationToken)
+            : null;
         using var db = vaultSession.CreateDbContext();
         var person = await db.People.FirstOrDefaultAsync(p => p.Id == personId, cancellationToken);
         if (person is null) return Result.Fail("Contato não encontrado.");
@@ -1639,6 +1778,8 @@ public sealed class GoogleSyncOrchestrator(
         SyncAuditEntry entry,
         CancellationToken cancellationToken = default)
     {
+        await using var accountOperation = await (operationCoordinator ?? new GoogleAccountOperationCoordinator())
+            .AcquireAsync([entry.ConnectedAccountId], cancellationToken);
         if (entry.IsConflict)
         {
             return Result.Fail("Este registro possui conflito pendente. Resolva o conflito antes de enviar.");
@@ -1830,7 +1971,9 @@ public sealed class GoogleSyncOrchestrator(
             var prov = person.Provenances.FirstOrDefault(
                 p => p.SourceKind == ContactSourceKind.GooglePeople && p.ExternalAccountId == accIdStr);
 
-            var shouldPush = prov is not null && prov.SyncState == SyncState.Pending;
+            var shouldPush = prov is not null
+                ? prov.SyncState == SyncState.Pending
+                : person.OwnerAccountId == account.Id;
 
             if (!shouldPush) continue;
 
@@ -1850,6 +1993,8 @@ public sealed class GoogleSyncOrchestrator(
         DateTimeOffset now,
         CancellationToken cancellationToken)
     {
+        if (person.OwnerAccountId != account.Id)
+            throw new InvalidOperationException("O contato não pertence à conta Google de destino; envio bloqueado para evitar promover dados Local ou cruzar contas.");
         var accIdStr = account.Id.ToString();
         var payload = new RemoteContactPayload(
             prov?.ExternalRecordId ?? "",
@@ -1939,6 +2084,8 @@ public sealed class GoogleSyncOrchestrator(
         DateTimeOffset now,
         CancellationToken cancellationToken)
     {
+        if (ev.OwnerAccountId != account.Id)
+            throw new InvalidOperationException("O compromisso não pertence à conta Google de destino; envio bloqueado.");
         CalendarSource? cal = null;
         if (ev.CalendarSourceId.HasValue)
         {
@@ -1949,6 +2096,8 @@ public sealed class GoogleSyncOrchestrator(
         {
             throw new InvalidOperationException("Nenhuma agenda Google com permissão de escrita encontrada para esta conta.");
         }
+        if (cal.ConnectedAccountId != account.Id)
+            throw new InvalidOperationException("A agenda selecionada pertence a outra conta Google; envio bloqueado.");
 
         ev.CalendarSourceId = cal.Id;
         var (extId, etag) = await syncPort.UpsertEventAsync(
@@ -2011,6 +2160,8 @@ public sealed class GoogleSyncOrchestrator(
         DateTimeOffset now,
         CancellationToken cancellationToken)
     {
+        if (task.OwnerAccountId != account.Id)
+            throw new InvalidOperationException("A tarefa não pertence à conta Google de destino; envio bloqueado.");
         TaskListSource? list = null;
         if (task.TaskListSourceId.HasValue)
         {
@@ -2021,6 +2172,8 @@ public sealed class GoogleSyncOrchestrator(
         {
             throw new InvalidOperationException("Nenhuma lista do Google Tasks encontrada para esta conta.");
         }
+        if (list.ConnectedAccountId != account.Id)
+            throw new InvalidOperationException("A lista selecionada pertence a outra conta Google; envio bloqueado.");
 
         task.TaskListSourceId = list.Id;
         var (extId, etag) = await syncPort.UpsertTaskAsync(
@@ -2064,55 +2217,8 @@ public sealed class GoogleSyncOrchestrator(
 
     private async Task<string> EnsureValidAccessTokenAsync(ConnectedAccount account, CancellationToken cancellationToken)
     {
-        if (!string.IsNullOrWhiteSpace(account.EncryptedAccessToken) &&
-            account.TokenExpiresAtUtc.HasValue &&
-            account.TokenExpiresAtUtc.Value > timeProvider.GetUtcNow().AddMinutes(2))
-        {
-            var decryptedAccess = account.EncryptedAccessToken.StartsWith(VaultCrypto.SecretCipherPrefix, StringComparison.Ordinal)
-                ? vaultSession.UnprotectSecret(account.EncryptedAccessToken, VaultCrypto.GoogleAccountAccessTokenPurpose)
-                : account.EncryptedAccessToken;
-
-            if (!string.IsNullOrWhiteSpace(decryptedAccess))
-            {
-                return decryptedAccess;
-            }
-        }
-
-        var decryptedRefresh = !string.IsNullOrWhiteSpace(account.EncryptedRefreshToken)
-            ? (account.EncryptedRefreshToken.StartsWith(VaultCrypto.SecretCipherPrefix, StringComparison.Ordinal)
-                ? vaultSession.UnprotectSecret(account.EncryptedRefreshToken, VaultCrypto.GoogleAccountRefreshTokenPurpose)
-                : account.EncryptedRefreshToken)
-            : null;
-
-        if (string.IsNullOrWhiteSpace(decryptedRefresh))
-        {
-            throw new HttpRequestException("Refresh token ausente.", null, HttpStatusCode.Unauthorized);
-        }
-
-        GoogleOAuthClientCredentials? credentials = null;
-        if (account.OAuthProfileId.HasValue)
-        {
-            using var db = vaultSession.CreateDbContext();
-            var profile = await db.GoogleOAuthProfiles.AsNoTracking()
-                .FirstOrDefaultAsync(p => p.Id == account.OAuthProfileId.Value, cancellationToken);
-            if (profile is null)
-            {
-                throw new InvalidOperationException("O perfil OAuth vinculado a esta conta não existe mais. Reconecte a conta com o perfil correto.");
-            }
-
-            var clientId = vaultSession.UnprotectSecret(profile.EncryptedClientId, VaultCrypto.GoogleOAuthClientIdPurpose);
-            var clientSecret = vaultSession.UnprotectSecret(profile.EncryptedClientSecret, VaultCrypto.GoogleOAuthClientSecretPurpose);
-            if (string.IsNullOrWhiteSpace(clientId))
-            {
-                throw new InvalidOperationException("O perfil OAuth desta conta não pôde ser decifrado. Verifique o cofre local.");
-            }
-            credentials = new GoogleOAuthClientCredentials(clientId, clientSecret);
-        }
-
-        var refreshed = await authPort.RefreshTokenAsync(decryptedRefresh, credentials, cancellationToken);
-        account.EncryptedAccessToken = vaultSession.ProtectSecret(refreshed.AccessToken, VaultCrypto.GoogleAccountAccessTokenPurpose);
-        account.TokenExpiresAtUtc = refreshed.ExpiresAtUtc;
-        return refreshed.AccessToken;
+        var provider = accessTokenProvider ?? new GoogleAccountAccessTokenProvider(vaultSession, authPort, timeProvider);
+        return await provider.GetValidAccessTokenAsync(account, cancellationToken);
     }
 
     private async Task ProcessOutboxItemAsync(
@@ -2312,6 +2418,72 @@ public sealed class GoogleSyncOrchestrator(
         }
 
         return false;
+    }
+
+    private static async Task<(bool Handled, bool Conflict)> HandleTransferredContactPullAsync(
+        Persistence.MeridianDeskDbContext db, ConnectedAccount account,
+        IReadOnlyList<RecordTransferOperation> operations, RemoteContactPayload remote,
+        DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        var candidates = operations.Where(o => o.RecordKind == TransferRecordKind.Contact && o.SourceAccountId == account.Id && IsActiveTransfer(o.State)).ToList();
+        if (candidates.Count == 0) return (false, false);
+        var provenance = await db.PersonProvenances.FirstOrDefaultAsync(p => p.SourceKind == ContactSourceKind.GooglePeople &&
+            p.ExternalAccountId == account.Id.ToString() && p.ExternalRecordId == remote.ExternalRecordId, cancellationToken);
+        var operation = provenance is null ? null : candidates.FirstOrDefault(o => o.RecordId == provenance.PersonId);
+        if (operation is null) return (false, false);
+        return await FlagTransferSourceChangeAsync(db, operation, provenance!.RemoteETag ?? operation.SourceRemoteVersion, remote.ETag,
+            JsonSerializer.Serialize(remote), now, cancellationToken);
+    }
+
+    private static async Task<(bool Handled, bool Conflict)> HandleTransferredEventPullAsync(
+        Persistence.MeridianDeskDbContext db, ConnectedAccount account, CalendarSource calendar,
+        IReadOnlyList<RecordTransferOperation> operations, RemoteEventPayload remote,
+        DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        var candidates = operations.Where(o => o.RecordKind == TransferRecordKind.Event && o.SourceAccountId == account.Id && IsActiveTransfer(o.State)).Select(o => o.RecordId).ToArray();
+        var eventId = await db.ScheduleEvents.Where(e => candidates.Contains(e.Id) && e.CalendarSourceId == calendar.Id && e.ExternalEventId == remote.ExternalEventId)
+            .Select(e => new { e.Id, e.RemoteETag }).FirstOrDefaultAsync(cancellationToken);
+        var operation = eventId is null ? null : operations.FirstOrDefault(o => o.RecordId == eventId.Id && o.RecordKind == TransferRecordKind.Event && o.SourceAccountId == account.Id && IsActiveTransfer(o.State));
+        if (operation is null) return (false, false);
+        return await FlagTransferSourceChangeAsync(db, operation, eventId!.RemoteETag ?? operation.SourceRemoteVersion, remote.ETag,
+            JsonSerializer.Serialize(remote), now, cancellationToken);
+    }
+
+    private static async Task<(bool Handled, bool Conflict)> HandleTransferredTaskPullAsync(
+        Persistence.MeridianDeskDbContext db, ConnectedAccount account, TaskListSource list,
+        IReadOnlyList<RecordTransferOperation> operations, RemoteTaskPayload remote,
+        DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        var candidates = operations.Where(o => o.RecordKind == TransferRecordKind.Task && o.SourceAccountId == account.Id && IsActiveTransfer(o.State)).Select(o => o.RecordId).ToArray();
+        var taskId = await db.TodoTasks.Where(t => candidates.Contains(t.Id) && t.TaskListSourceId == list.Id && t.ExternalTaskId == remote.ExternalTaskId)
+            .Select(t => new { t.Id, t.RemoteETag }).FirstOrDefaultAsync(cancellationToken);
+        var operation = taskId is null ? null : operations.FirstOrDefault(o => o.RecordId == taskId.Id && o.RecordKind == TransferRecordKind.Task && o.SourceAccountId == account.Id && IsActiveTransfer(o.State));
+        if (operation is null) return (false, false);
+        return await FlagTransferSourceChangeAsync(db, operation, taskId!.RemoteETag ?? operation.SourceRemoteVersion, remote.ETag,
+            JsonSerializer.Serialize(remote), now, cancellationToken);
+    }
+
+    private static bool IsActiveTransfer(TransferOperationState state) =>
+        state is TransferOperationState.Deferred or TransferOperationState.Validating or TransferOperationState.ReadyToApply or TransferOperationState.DestinationApplied or TransferOperationState.Conflict;
+
+    private static async Task<(bool Handled, bool Conflict)> FlagTransferSourceChangeAsync(
+        Persistence.MeridianDeskDbContext db, RecordTransferOperation operation, string? baselineVersion, string remoteVersion,
+        string remoteSnapshotJson, DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        var expectedVersion = operation.SourceRemoteVersion ?? baselineVersion;
+        var changed = !string.IsNullOrWhiteSpace(expectedVersion) &&
+            !string.Equals(expectedVersion, remoteVersion, StringComparison.Ordinal);
+        if (changed)
+        {
+            operation.State = TransferOperationState.Conflict;
+            operation.RemoteSourceSnapshotJson = remoteSnapshotJson;
+            operation.LastError = "A origem Google mudou durante a transferência. O pull foi retido; audite a origem antes de continuar.";
+            operation.UpdatedAtUtc = now;
+            await db.SaveChangesAsync(cancellationToken);
+        }
+        // While transfer owns the source identity, never reconcile the same remote item into
+        // the local draft. A changed ETag remains available in the journal for audit.
+        return (true, changed);
     }
 
     private static async Task<bool> ReconcileRemoteEventAsync(

@@ -1,8 +1,13 @@
 using MeridianDesk.Core.Common;
 using MeridianDesk.Core.Finance;
+using MeridianDesk.Core.Contexts;
+using MeridianDesk.Core.Notes;
+using MeridianDesk.Core.Schedule;
+using MeridianDesk.Core.Subscriptions;
 using MeridianDesk.Core.Vault;
 using MeridianDesk.Infrastructure.Finance;
 using MeridianDesk.Infrastructure.Notes;
+using MeridianDesk.Infrastructure.Contexts;
 using MeridianDesk.Infrastructure.Subscriptions;
 using MeridianDesk.Infrastructure.Vault;
 using Microsoft.EntityFrameworkCore;
@@ -21,6 +26,74 @@ public sealed class FinanceSubscriptionsNotesTests
         var res = await session.CreateVaultAsync("SenhaFin1", Argon2Parameters.FastForTests);
         Assert.IsTrue(res.IsSuccess, res.ErrorMessage);
         return (session, paths, time);
+    }
+
+    [TestMethod]
+    public async Task Notes_AllContextRejectsCrossOwnerGroupsAndCountsGroupNotesByOwner()
+    {
+        var (session, paths, time) = await CreateVaultAsync(new DateTimeOffset(2026, 11, 1, 12, 0, 0, TimeSpan.Zero));
+        try
+        {
+            var ownerA = Guid.NewGuid();
+            var ownerB = Guid.NewGuid();
+            var groupA = new NoteGroup { OwnerAccountId = ownerA, Name = "A" };
+            var groupB = new NoteGroup { OwnerAccountId = ownerB, Name = "B" };
+            var noteA = new NoteItem { OwnerAccountId = ownerA, GroupId = groupA.Id, Title = "A", CreatedAtUtc = time.GetUtcNow(), UpdatedAtUtc = time.GetUtcNow() };
+            // Deliberately seed a corrupt cross-owner association to verify group deletion counts only its owner.
+            var foreignNote = new NoteItem { OwnerAccountId = ownerB, GroupId = groupA.Id, Title = "B", CreatedAtUtc = time.GetUtcNow(), UpdatedAtUtc = time.GetUtcNow() };
+            await using (var db = session.CreateDbContext())
+            {
+                db.ConnectedAccounts.AddRange(
+                    new ConnectedAccount { Id = ownerA, ExternalAccountId = "owner-a", Email = "a@example.com" },
+                    new ConnectedAccount { Id = ownerB, ExternalAccountId = "owner-b", Email = "b@example.com" });
+                db.NoteGroups.AddRange(groupA, groupB);
+                db.Notes.AddRange(noteA, foreignNote);
+                await db.SaveChangesAsync();
+            }
+
+            var contexts = new ContextService(session);
+            await contexts.SetCurrentAsync(OwnerContext.All);
+            var service = new NotesService(session, time, contexts);
+
+            await Assert.ThrowsAsync<InvalidOperationException>(() => service.CreateNoteAsync("Tentativa", "cross owner", groupB.Id));
+            await Assert.ThrowsAsync<InvalidOperationException>(() => service.MoveAndReorderNoteAsync(noteA.Id, groupB.Id, 0));
+
+            Assert.IsTrue((await service.DeleteNoteAsync(noteA.Id)).IsSuccess);
+            var delete = await service.DeleteGroupAsync(groupA.Id);
+            Assert.IsTrue(delete.IsSuccess, delete.ErrorMessage);
+            await using (var db = session.CreateDbContext())
+            {
+                Assert.IsFalse(await db.NoteGroups.AnyAsync(g => g.Id == groupA.Id));
+                Assert.IsTrue(await db.Notes.AnyAsync(n => n.Id == foreignNote.Id));
+            }
+        }
+        finally
+        {
+            Cleanup(session, paths);
+        }
+    }
+
+    [TestMethod]
+    public async Task Notes_UnavailableContextCannotCreateLocalRecordsWhenLocalIsDisabled()
+    {
+        var (session, paths, time) = await CreateVaultAsync(new DateTimeOffset(2026, 11, 1, 12, 0, 0, TimeSpan.Zero));
+        try
+        {
+            var contexts = new ContextService(session);
+            await contexts.SetLocalEnabledAsync(false);
+            Assert.AreEqual(OwnerContextKind.Unavailable, contexts.CurrentContext.Kind);
+            var service = new NotesService(session, time, contexts);
+
+            await Assert.ThrowsAsync<InvalidOperationException>(() => service.CreateGroupAsync("Não deve criar"));
+            await Assert.ThrowsAsync<InvalidOperationException>(() => service.CreateNoteAsync("Não deve criar", "corpo"));
+            await using var db = session.CreateDbContext();
+            Assert.AreEqual(0, await db.NoteGroups.CountAsync());
+            Assert.AreEqual(0, await db.Notes.CountAsync());
+        }
+        finally
+        {
+            Cleanup(session, paths);
+        }
     }
 
     private static void Cleanup(VaultSessionService session, VaultPaths paths)
@@ -174,29 +247,21 @@ public sealed class FinanceSubscriptionsNotesTests
         var (session, paths, time) = await CreateVaultAsync(new DateTimeOffset(2026, 11, 1, 12, 0, 0, TimeSpan.Zero));
         try
         {
-            Guid accountId;
-            await using (var db = session.CreateDbContext())
-            {
-                var acc = new PaymentAccount { Name = "Cartao", Kind = PaymentAccountKind.CreditCard, DueDayOfMonth = 10 };
-                db.PaymentAccounts.Add(acc);
-                await db.SaveChangesAsync();
-                accountId = acc.Id;
-            }
+            var subs = new SubscriptionService(session, time);
 
-            var fin = new FinanceService(session, time);
-            var subs = new SubscriptionService(session, fin, time);
-
-            // Paid by third party -> cannot link to personal finance projection
+            // A subscription is a reminder only and stays independent from financial projections.
             var thirdPartySub = await subs.CreateSubscriptionAsync(
                 "Streaming Familia", "Irmao", isPaidBySelf: false, 4590, new DateOnly(2026, 11, 20), RecurrenceUnit.Months, 1);
-            var linkFail = await subs.LinkOrCreateFinanceRecurrenceAsync(thirdPartySub.Id, accountId);
-            Assert.IsFalse(linkFail.IsSuccess);
 
-            // Paid by self -> links and creates financial recurrence
+            // A self-paid subscription is still not linked to finance automatically.
             var selfSub = await subs.CreateSubscriptionAsync(
                 "Nuvem", "Eu", isPaidBySelf: true, 2990, new DateOnly(2026, 11, 20), RecurrenceUnit.Months, 1, initialNote: "Plano 200GB");
-            var linkOk = await subs.LinkOrCreateFinanceRecurrenceAsync(selfSub.Id, accountId);
-            Assert.IsTrue(linkOk.IsSuccess, linkOk.ErrorMessage);
+            using (var db = session.CreateDbContext())
+            {
+                Assert.AreEqual(0, await db.Purchases.CountAsync());
+                Assert.AreEqual(0, await db.FinancialObligations.CountAsync());
+                Assert.IsFalse(typeof(SubscriptionItem).GetProperties().Any(p => p.Name == "LinkedPurchaseId"));
+            }
 
             // Notes: create groups, create notes, move and reorder
             var notes = new NotesService(session, time);

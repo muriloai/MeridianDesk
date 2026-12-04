@@ -11,7 +11,7 @@ public sealed record SchemaMigrationStep(int TargetVersion, string Description, 
 
 public static class VaultSchemaMigrator
 {
-    public const int CurrentSchemaVersion = 1;
+    public const int CurrentSchemaVersion = 2;
 
     private static readonly IReadOnlyList<SchemaMigrationStep> Steps = [];
 
@@ -34,6 +34,12 @@ public static class VaultSchemaMigrator
         if (metadata.SchemaVersion == targetVersion)
         {
             return Result<VaultMetadata>.Ok(metadata);
+        }
+
+        if (metadata.SchemaVersion < targetVersion && customSteps is null && Steps.Count == 0)
+        {
+            return Result<VaultMetadata>.Fail(
+                $"O cofre usa o esquema v{metadata.SchemaVersion}, incompatível com esta versão (v{targetVersion}). Crie um novo cofre ou use a versão do aplicativo que o criou.");
         }
 
         var dbSize = new FileInfo(paths.DatabasePath).Length;

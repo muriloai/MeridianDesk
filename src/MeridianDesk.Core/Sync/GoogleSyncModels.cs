@@ -16,14 +16,24 @@ public sealed class PrivateVaultSyncState
 {
     public Guid ConnectedAccountId { get; set; }
     public string? RemoteFileId { get; set; }
+    public string? KeyFileId { get; set; }
+    public Guid? KeyId { get; set; }
+    public Guid? LocalDeviceId { get; set; }
     public string? RemoteRevision { get; set; }
+    /// <summary>Account encryption key protected by the local vault key.</summary>
+    public string? EncryptedAccountKey { get; set; }
+    /// <summary>Last fully acknowledged record map, used for three-way reconciliation.</summary>
+    public string? LastKnownSnapshotJson { get; set; }
+    public string? LastKnownCommitIdsJson { get; set; }
+    public string? RemoteConflictSnapshotJson { get; set; }
+    public string? ConflictSummary { get; set; }
     public DateTimeOffset? LastDownloadedAtUtc { get; set; }
     public DateTimeOffset? LastUploadedAtUtc { get; set; }
     public string? LastError { get; set; }
 }
 
 public enum TransferRecordKind { Contact = 0, Event = 1, Task = 2, Finance = 3, Subscription = 4, Note = 5 }
-public enum TransferOperationState { Deferred = 0, Validating = 1, ReadyToApply = 2, Conflict = 3, Completed = 4, Cancelled = 5, Failed = 6 }
+public enum TransferOperationState { Deferred = 0, Validating = 1, ReadyToApply = 2, DestinationApplied = 3, Conflict = 4, Completed = 5, Cancelled = 6, Failed = 7 }
 
 /// <summary>
 /// Durable owner-change journal. SnapshotJson is the exact local state to restore on cancellation;
@@ -36,11 +46,20 @@ public sealed class RecordTransferOperation
     public Guid RecordId { get; set; }
     public Guid? SourceAccountId { get; set; }
     public Guid? DestinationAccountId { get; set; }
+    public Guid? DestinationContainerId { get; set; }
     public TransferOperationState State { get; set; } = TransferOperationState.Deferred;
     public Guid IdempotencyKey { get; set; } = Guid.NewGuid();
     public string SnapshotJson { get; set; } = "{}";
+    public string? DestinationSnapshotJson { get; set; }
     public string? SourceRemoteVersion { get; set; }
+    public string? RemoteSourceSnapshotJson { get; set; }
+    public string? DestinationRemoteRecordId { get; set; }
     public string? DestinationRemoteVersion { get; set; }
+    /// <summary>Timestamp persisted before the first destination mutation attempt.</summary>
+    public DateTimeOffset? DestinationApplyAttemptedAtUtc { get; set; }
+    public int DestinationApplyAttemptCount { get; set; }
+    /// <summary>Remote candidate IDs observed before the first create, used only to exclude pre-existing matches on retry.</summary>
+    public string? DestinationCandidatesBeforeApplyJson { get; set; }
     public string? LastError { get; set; }
     public DateTimeOffset CreatedAtUtc { get; set; }
     public DateTimeOffset UpdatedAtUtc { get; set; }

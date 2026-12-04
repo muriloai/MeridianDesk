@@ -257,6 +257,12 @@
 
                     <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                         <StackPanel>
+                            <Border Style="{StaticResource SubGroupCardStyle}" Padding="8" Margin="0,0,0,12">
+                                <StackPanel>
+                                    <TextBlock Text="CONTEXTO ATIVO" FontSize="9" FontWeight="SemiBold" Foreground="{DynamicResource SidebarMutedTextBrush}" Margin="2,0,0,4" />
+                                    <ComboBox ItemsSource="{Binding ContextChoices}" SelectedItem="{Binding SelectedContextChoice}" DisplayMemberPath="Label" ToolTip="Conta cujos dados serão exibidos" />
+                                </StackPanel>
+                            </Border>
                             <TextBlock Text="ESPAÇO PESSOAL" Style="{StaticResource NavCategoryHeaderStyle}" />
                             <Button Content="Hoje"
                                     Style="{StaticResource NavButtonStyle}"
@@ -384,6 +390,16 @@
                         </Button>
 
                         <WrapPanel VerticalAlignment="Center">
+                            <StackPanel Margin="0,0,12,0" VerticalAlignment="Center">
+                                <TextBlock Text="CONTEXTO" FontSize="9" FontWeight="SemiBold" Foreground="{DynamicResource TextMutedBrush}" Margin="2,0,0,2" />
+                                <ComboBox Width="170" ItemsSource="{Binding ContextChoices}" SelectedItem="{Binding SelectedContextChoice}" DisplayMemberPath="Label" ToolTip="Conta cujos registros são exibidos" />
+                            </StackPanel>
+                            <ItemsControl ItemsSource="{Binding OwnerFilterChoices}" Visibility="{Binding ShowOwnerFilters, Converter={StaticResource BoolToVis}}" VerticalAlignment="Center" Margin="0,0,12,0">
+                                <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                                <ItemsControl.ItemTemplate><DataTemplate>
+                                    <CheckBox Content="{Binding Label}" IsChecked="{Binding IsSelected}" Margin="0,0,8,0" ToolTip="Filtrar temporariamente esta visualização por conta" />
+                                </DataTemplate></ItemsControl.ItemTemplate>
+                            </ItemsControl>
                             <Button Content="+ Contato" Style="{StaticResource QuickActionButtonStyle}" MinHeight="34" Click="OnQuickNewPersonNavClick" />
                             <Button Content="+ Tarefa" Style="{StaticResource QuickActionButtonStyle}" MinHeight="34" Click="OnQuickNewTaskNavClick" />
                             <Button Content="+ Compra" Style="{StaticResource QuickActionButtonStyle}" MinHeight="34" Click="OnQuickNewPurchaseNavClick" />
@@ -3516,6 +3532,10 @@
                                     <Border Style="{StaticResource CardBorderStyle}">
                                         <StackPanel>
                                             <TextBlock Text="Comportamento e privacidade" Style="{StaticResource CardTitleStyle}" />
+                                            <CheckBox Content="Permitir a conta Local neste cofre" IsChecked="{Binding Settings.AllowLocalContext}" />
+                                            <TextBlock Text="Desativar oculta os dados locais sem apagá-los. Reativar permite acessá-los novamente." FontSize="11" Foreground="{DynamicResource DangerBrush}" TextWrapping="Wrap" Margin="0,0,0,8" />
+                                            <TextBlock Text="Conta padrão para novos registros" Style="{StaticResource FormLabelStyle}" />
+                                            <ComboBox ItemsSource="{Binding AvailableOwnerChoices}" SelectedItem="{Binding SelectedDefaultOwnerChoice}" DisplayMemberPath="Label" Margin="0,0,0,10" />
                                             <CheckBox Content="Minimizar para a bandeja ao fechar a janela" IsChecked="{Binding Settings.MinimizeToTrayOnClose}" />
                                             <CheckBox Content="Mostrar o dock em todas as áreas de trabalho" IsChecked="{Binding Settings.ShowDockOnAllVirtualDesktops}" />
                                             <Button Content="Abrir dock" Style="{StaticResource PrimaryButtonStyle}" Click="OnOpenDockClick" HorizontalAlignment="Left" Margin="0,6,0,8" />
@@ -3615,9 +3635,13 @@
                                                         <CheckBox Content="Contatos" IsChecked="{Binding ConnectGoogleScopeContacts}" Margin="0,0,16,2" />
                                                         <CheckBox Content="Agenda" IsChecked="{Binding ConnectGoogleScopeCalendar}" Margin="0,0,16,2" />
                                                         <CheckBox Content="Tarefas" IsChecked="{Binding ConnectGoogleScopeTasks}" Margin="0,0,0,2" />
+                                                        <CheckBox Content="Backup Meridian criptografado nesta conta" IsChecked="{Binding ConnectGoogleEnableMeridianDataBackup}" Margin="0,0,0,2" />
                                                     </WrapPanel>
                                                 </StackPanel>
                                             </Border>
+
+                                            <TextBlock Text="Perfil OAuth para novas conexões" Style="{StaticResource FormLabelStyle}" />
+                                            <ComboBox ItemsSource="{Binding OAuthProfileChoices}" SelectedItem="{Binding SelectedOAuthProfile}" DisplayMemberPath="Name" Margin="0,0,0,8" />
 
                                             <!-- Sanfona recolhida por padrão com configuração segura OAuth -->
                                             <Border Style="{StaticResource SubGroupCardStyle}" Padding="10,8" Margin="0,0,0,10">
@@ -3787,6 +3811,12 @@
                                                                            TextWrapping="Wrap"
                                                                            Margin="0,0,0,8" />
 
+                                                                <DockPanel Margin="0,0,0,8">
+                                                                    <Button DockPanel.Dock="Right" Content="Salvar nome" Style="{StaticResource SecondaryButtonStyle}" Padding="8,3" MinHeight="26" FontSize="10.5"
+                                                                            Command="{Binding DataContext.RenameGoogleAccountCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="{Binding}" />
+                                                                    <TextBox Text="{Binding UserLabel, UpdateSourceTrigger=PropertyChanged}" conv:InputAssist.Placeholder="Nome curto opcional (ex.: Pessoal)" />
+                                                                </DockPanel>
+
                                                                 <WrapPanel VerticalAlignment="Center">
                                                                     <TextBlock Text="Serviços ativos:" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,8,0" />
                                                                     <Button Style="{StaticResource SegmentedTabButtonStyle}"
@@ -3813,6 +3843,9 @@
                                                                             CommandParameter="{Binding}"
                                                                             Content="Tarefas" />
                                                                 </WrapPanel>
+                                                                <Button Content="Backup dos dados Meridian: ativar / desativar" Style="{StaticResource SecondaryButtonStyle}" HorizontalAlignment="Left" Margin="0,8,0,0" FontSize="10.5"
+                                                                        Command="{Binding DataContext.ToggleAccountMeridianBackupCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="{Binding}" />
+                                                                <TextBlock Text="{Binding EnableMeridianDataBackup, StringFormat=Backup Meridian habilitado: {0}}" FontSize="10.5" Foreground="{DynamicResource TextMutedBrush}" Margin="0,4,0,0" />
                                                             </StackPanel>
                                                         </Border>
                                                     </DataTemplate>
@@ -4130,9 +4163,11 @@
                                     <Path Data="{StaticResource GeomClose}" Width="24" Height="24" Stroke="{DynamicResource TextPrimaryBrush}" StrokeThickness="2.2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
                                 </Viewbox>
                             </Button>
-                            <TextBlock Style="{StaticResource SectionTitleStyle}" Text="{Binding ModalTitle}"
-                                       FontFamily="{StaticResource AppFontFamily}"
-                                       VerticalAlignment="Center" />
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Style="{StaticResource SectionTitleStyle}" Text="{Binding ModalTitle}" FontFamily="{StaticResource AppFontFamily}" />
+                                <TextBlock Text="{Binding ModalOwnerLabel, StringFormat=Proprietário: {0}}" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" Visibility="{Binding ShowModalOwnerBadge, Converter={StaticResource BoolToVis}}" />
+                                <ComboBox ItemsSource="{Binding AvailableOwnerChoices}" SelectedItem="{Binding SelectedCreationOwnerChoice}" DisplayMemberPath="Label" Width="240" HorizontalAlignment="Left" Margin="0,6,0,0" Visibility="{Binding ShowModalOwnerSelector, Converter={StaticResource BoolToVis}}" />
+                            </StackPanel>
                         </DockPanel>
                     </Border>
 

@@ -1,6 +1,7 @@
 using MeridianDesk.App.Converters;
 using MeridianDesk.App.ViewModels;
 using MeridianDesk.Core.Finance;
+using MeridianDesk.Core.Contexts;
 using MeridianDesk.Core.People;
 using MeridianDesk.Core.Ports;
 using MeridianDesk.Core.Schedule;
@@ -8,6 +9,7 @@ using MeridianDesk.Core.Subscriptions;
 using MeridianDesk.Core.Sync;
 using MeridianDesk.Core.Vault;
 using MeridianDesk.Infrastructure.Alerts;
+using MeridianDesk.Infrastructure.Contexts;
 using MeridianDesk.Infrastructure.Finance;
 using MeridianDesk.Infrastructure.Google;
 using MeridianDesk.Infrastructure.Notes;
@@ -35,7 +37,7 @@ public sealed class MainViewModelTests
         var today = new TodayQueryService(session, time);
         var import = new ContactImportService(session, time);
         var finance = new FinanceService(session, time);
-        var subs = new SubscriptionService(session, finance, time);
+        var subs = new SubscriptionService(session, time);
         var notes = new NotesService(session, time);
         var google = new GoogleSyncOrchestrator(session, authPort ?? new FakeGoogleAuthPort(), new FakeGoogleSyncPort(), time);
 
@@ -91,6 +93,59 @@ public sealed class MainViewModelTests
         }
         finally
         {
+            session.Dispose();
+            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [TestMethod]
+    public async Task SyncGoogleNow_UsesSelectedOwnerAndDoesNotSyncLocalContext()
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"md_vm_scope_{Guid.NewGuid():N}");
+        var paths = VaultPaths.CreateDefault(Path.Combine(root, "data"), Path.Combine(root, "backups"));
+        var time = new FakeTimeProvider(new DateTimeOffset(2026, 12, 1, 12, 0, 0, TimeSpan.Zero));
+        var session = new VaultSessionService(time, paths);
+        try
+        {
+            var created = await session.CreateVaultAsync("SenhaScope123", Argon2Parameters.FastForTests);
+            Assert.IsTrue(created.IsSuccess, created.ErrorMessage);
+            var auth = new FakeGoogleAuthPort();
+            var syncPort = new FakeGoogleSyncPort();
+            var orchestrator = new GoogleSyncOrchestrator(session, auth, syncPort, time);
+            var contexts = new ContextService(session);
+            var alertEngine = new AlertEngineService(session, time);
+            var today = new TodayQueryService(session, time);
+            var import = new ContactImportService(session, time, contexts);
+            var finance = new FinanceService(session, time, contexts);
+            var subs = new SubscriptionService(session, time, contexts);
+            var notes = new NotesService(session, time, contexts);
+            var vm = new MainViewModel(session, today, alertEngine, import, finance, subs, notes, orchestrator, time, contexts);
+            Assert.IsTrue((await vm.UnlockVaultAsync("SenhaScope123")).IsSuccess);
+
+            var accountA = (await orchestrator.ConnectAccountAsync(["contacts", "calendar", "tasks"])).Value!;
+            var accountB = (await orchestrator.ConnectAccountAsync(["contacts", "calendar", "tasks"])).Value!;
+            var tokenA = session.UnprotectSecret(accountA.EncryptedAccessToken, MeridianDesk.Core.Vault.VaultCrypto.GoogleAccountAccessTokenPurpose)!;
+            var tokenB = session.UnprotectSecret(accountB.EncryptedAccessToken, MeridianDesk.Core.Vault.VaultCrypto.GoogleAccountAccessTokenPurpose)!;
+
+            await contexts.SetCurrentAsync(OwnerContext.ForAccount(accountA.Id));
+            await vm.RefreshOwnerContextsAsync();
+            await vm.SyncGoogleNowAsync();
+            CollectionAssert.AreEqual(new[] { tokenA }, syncPort.FetchedContactTokens);
+
+            syncPort.FetchedContactTokens.Clear();
+            await contexts.SetCurrentAsync(OwnerContext.Local);
+            await vm.RefreshOwnerContextsAsync();
+            await vm.SyncGoogleNowAsync();
+            Assert.AreEqual(0, syncPort.FetchedContactTokens.Count);
+
+            await contexts.SetCurrentAsync(OwnerContext.All);
+            await vm.RefreshOwnerContextsAsync();
+            await vm.SyncGoogleNowAsync();
+            CollectionAssert.AreEquivalent(new[] { tokenA, tokenB }, syncPort.FetchedContactTokens);
+        }
+        finally
+        {
+            session.CloseVault();
             session.Dispose();
             if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
         }
@@ -606,7 +661,7 @@ public sealed class MainViewModelTests
         var today = new TodayQueryService(session, time);
         var import = new ContactImportService(session, time);
         var finance = new FinanceService(session, time);
-        var subs = new SubscriptionService(session, finance, time);
+        var subs = new SubscriptionService(session, time);
         var notes = new NotesService(session, time);
         var fakeAuth = new FakeGoogleAuthPort();
         var fakeSync = new FakeGoogleSyncPort();
@@ -836,7 +891,7 @@ public sealed class MainViewModelTests
         var today = new TodayQueryService(session, time);
         var import = new ContactImportService(session, time);
         var finance = new FinanceService(session, time);
-        var subs = new SubscriptionService(session, finance, time);
+        var subs = new SubscriptionService(session, time);
         var notes = new NotesService(session, time);
         var fakeAuth = new FakeGoogleAuthPort();
         var fakeSync = new FakeGoogleSyncPort();
@@ -1165,7 +1220,7 @@ public sealed class MainViewModelTests
         var today = new TodayQueryService(session, time);
         var import = new ContactImportService(session, time);
         var finance = new FinanceService(session, time);
-        var subs = new SubscriptionService(session, finance, time);
+        var subs = new SubscriptionService(session, time);
         var notes = new NotesService(session, time);
         var fakeAuth = new FakeGoogleAuthPort();
         var fakeSync = new FakeGoogleSyncPort();

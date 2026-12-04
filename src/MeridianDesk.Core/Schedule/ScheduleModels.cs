@@ -29,6 +29,7 @@ public sealed class ConnectedAccount
     public string ExternalAccountId { get; set; } = string.Empty;
     public string Email { get; set; } = string.Empty;
     public string DisplayName { get; set; } = string.Empty;
+    public string? UserLabel { get; set; }
     public string ColorHex { get; set; } = "#2563EB";
     public string? EncryptedAccessToken { get; set; }
     public string? EncryptedRefreshToken { get; set; }
@@ -79,7 +80,7 @@ public sealed class ScheduleEvent : MeridianDesk.Core.Contexts.IOwnedRecord
     public DateOnly? AllDayStartDate { get; set; }
     public DateOnly? AllDayEndDate { get; set; }
     public bool IsCancelled { get; set; }
-    public MeridianDesk.Core.People.SyncState SyncState { get; set; } = MeridianDesk.Core.People.SyncState.Synced;
+    public MeridianDesk.Core.People.SyncState SyncState { get; set; } = MeridianDesk.Core.People.SyncState.Pending;
     public string? ConflictSummary { get; set; }
     public string? BaseSnapshotJson { get; set; }
     public string? RemoteConflictSnapshotJson { get; set; }
@@ -125,7 +126,7 @@ public sealed class TodoTask : MeridianDesk.Core.Contexts.IOwnedRecord
     public string? SubtasksJson { get; set; }
     public bool IsCompleted { get; set; }
     public DateTimeOffset? CompletedAtUtc { get; set; }
-    public MeridianDesk.Core.People.SyncState SyncState { get; set; } = MeridianDesk.Core.People.SyncState.Synced;
+    public MeridianDesk.Core.People.SyncState SyncState { get; set; } = MeridianDesk.Core.People.SyncState.Pending;
     public string? ConflictSummary { get; set; }
     public string? BaseSnapshotJson { get; set; }
     public string? RemoteConflictSnapshotJson { get; set; }

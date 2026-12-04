@@ -1,4 +1,5 @@
 using MeridianDesk.Core.People;
+using MeridianDesk.Core.Contexts;
 
 namespace MeridianDesk.Core.Focus;
 
@@ -23,10 +24,14 @@ public sealed class FocusTimeEntry
 }
 
 /// <summary>A single focus interval. Stable segment IDs make private Google backup sync idempotent.</summary>
-public sealed class FocusTimeSegment
+public sealed class FocusTimeSegment : IOwnedRecord
 {
     public Guid Id { get; set; } = Guid.NewGuid();
     public Guid? TaskId { get; set; }
+    /// <summary>Portable reference to a native Google Task; local TaskId can differ between vault installations.</summary>
+    public string? TaskSourceAccountExternalId { get; set; }
+    public string? TaskListExternalId { get; set; }
+    public string? TaskExternalId { get; set; }
     public Guid? OwnerAccountId { get; set; }
     public string TaskTitle { get; set; } = string.Empty;
     public DateTimeOffset StartedAtUtc { get; set; }

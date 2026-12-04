@@ -18,6 +18,7 @@ public sealed class ContextService(IVaultSession vaultSession) : IContextService
             {
                 boundVaultPath = vaultSession.Paths.DatabasePath;
                 current = OwnerContext.Unavailable;
+                CurrentContextChanged?.Invoke(this, EventArgs.Empty);
             }
             return current;
         }
@@ -45,6 +46,7 @@ public sealed class ContextService(IVaultSession vaultSession) : IContextService
 
     public async Task<IReadOnlyList<OwnerContext>> GetAvailableContextsAsync(CancellationToken cancellationToken = default)
     {
+        _ = CurrentContext;
         using var db = vaultSession.CreateDbContext();
         var settings = await db.Settings.AsNoTracking().FirstOrDefaultAsync(cancellationToken);
         var contexts = new List<OwnerContext>();
@@ -133,10 +135,15 @@ public sealed class ContextService(IVaultSession vaultSession) : IContextService
             var accountContexts = available.Where(x => x.Kind == OwnerContextKind.Account).ToArray();
             var defaultOwner = settings.DefaultOwnerAccountId;
             current = accountContexts.FirstOrDefault(x => x.AccountId == defaultOwner)
+                ?? available.FirstOrDefault(x => x.Kind == OwnerContextKind.Local)
                 ?? (accountContexts.Length == 1 ? accountContexts[0] : OwnerContext.Unavailable);
             CurrentContextChanged?.Invoke(this, EventArgs.Empty);
         }
     }
 
-    public bool IsOwnerVisible(Guid? ownerId) => current.Includes(ownerId);
+    public bool IsOwnerVisible(Guid? ownerId)
+    {
+        _ = CurrentContext;
+        return current.Includes(ownerId);
+    }
 }

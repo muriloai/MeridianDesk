@@ -3,6 +3,7 @@ using System.Globalization;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using MeridianDesk.Core.Common;
+using MeridianDesk.Core.Contexts;
 using MeridianDesk.Core.Finance;
 using MeridianDesk.Core.Notes;
 using MeridianDesk.Core.People;
@@ -20,6 +21,9 @@ public partial class MainViewModel
     [ObservableProperty] private string _personSaveConfirmMessage = string.Empty;
     [ObservableProperty] private string _modalTitle = string.Empty;
     [ObservableProperty] private string _modalErrorMessage = string.Empty;
+    [ObservableProperty] private bool _showModalOwnerSelector;
+    [ObservableProperty] private bool _showModalOwnerBadge;
+    [ObservableProperty] private string _modalOwnerLabel = string.Empty;
     [ObservableProperty] private string _modalPrimaryActionText = "Salvar";
 
     // --- Modal: Confirmação de remoção de alerta ---
@@ -257,6 +261,17 @@ public partial class MainViewModel
         ActiveModal = kind;
         ModalTitle = title;
         ModalPrimaryActionText = primaryActionText;
+        var editing = kind switch
+        {
+            ActiveModalKind.PersonForm => _modalPersonEditId.HasValue,
+            ActiveModalKind.TaskForm => _modalTaskEditId.HasValue,
+            ActiveModalKind.EventForm => _modalEventEditId.HasValue,
+            ActiveModalKind.SubscriptionForm => _modalSubEditId.HasValue,
+            _ => false
+        };
+        ShowModalOwnerSelector = !editing && IsAllOwnerContext;
+        ShowModalOwnerBadge = editing && IsAllOwnerContext;
+        if (!editing) ResetCreationOwnerToDefault();
         IsModalOpen = true;
     }
 
@@ -415,6 +430,7 @@ public partial class MainViewModel
     {
         if (person is null) return;
         _modalPersonEditId = person.Id;
+        ModalOwnerLabel = OwnerLabelFor(person.OwnerAccountId);
         IsModalPersonEdit = true;
         ModalPersonFullName = person.FullName;
         ModalPersonNickname = person.Nickname ?? string.Empty;
@@ -569,6 +585,7 @@ public partial class MainViewModel
     {
         if (task is null) return;
         _modalTaskEditId = task.Id;
+        ModalOwnerLabel = OwnerLabelFor(task.OwnerAccountId);
         ModalTaskTitle = task.Title;
         ModalTaskListName = string.IsNullOrWhiteSpace(task.ListName) ? "Minhas tarefas" : task.ListName;
         ModalTaskDueDate = task.DueDate?.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture) ?? string.Empty;
@@ -641,6 +658,7 @@ public partial class MainViewModel
     {
         if (ev is null) return;
         _modalEventEditId = ev.Id;
+        ModalOwnerLabel = OwnerLabelFor(ev.OwnerAccountId);
         ModalEventTitle = ev.Title;
         if (ev.IsAllDay && ev.AllDayStartDate.HasValue)
         {
@@ -730,6 +748,7 @@ public partial class MainViewModel
     {
         if (sub is null) return;
         _modalSubEditId = sub.Id;
+        ModalOwnerLabel = OwnerLabelFor(sub.OwnerAccountId);
         ModalSubService = sub.ServiceName;
         ModalSubAmount = (sub.InformativeAmountCents / 100m).ToString("N2", DomainPrimitives.PtBrCulture);
         ModalSubIsPaidBySelf = sub.IsPaidBySelf;
@@ -860,7 +879,7 @@ public partial class MainViewModel
         var isEdit = _modalPersonEditId.HasValue;
         if (isEdit)
         {
-            person = await db.People
+            person = await InActiveContext(db.People)
                 .Include(p => p.Phones)
                 .Include(p => p.Emails)
                 .Include(p => p.Addresses)
@@ -872,7 +891,7 @@ public partial class MainViewModel
         }
         else
         {
-            person = new Person { CreatedAtUtc = now };
+            person = new Person { CreatedAtUtc = now, OwnerAccountId = await ResolveNewRecordOwnerAsync() };
             db.People.Add(person);
         }
 
@@ -1016,13 +1035,14 @@ public partial class MainViewModel
         TodoTask task;
         if (_modalTaskEditId.HasValue)
         {
-            task = await db.TodoTasks.FirstOrDefaultAsync(t => t.Id == _modalTaskEditId.Value)
+            task = await InActiveContext(db.TodoTasks).FirstOrDefaultAsync(t => t.Id == _modalTaskEditId.Value)
                 ?? new TodoTask();
             if (task.Id == Guid.Empty) db.TodoTasks.Add(task);
         }
         else
         {
-            task = new TodoTask();
+            var ownerId = await ResolveNewRecordOwnerAsync();
+            task = new TodoTask { OwnerAccountId = ownerId, SyncState = ownerId is null ? SyncState.Synced : SyncState.Pending };
             db.TodoTasks.Add(task);
         }
 
@@ -1083,12 +1103,13 @@ public partial class MainViewModel
         ScheduleEvent ev;
         if (_modalEventEditId.HasValue)
         {
-            ev = await db.ScheduleEvents.FirstOrDefaultAsync(e => e.Id == _modalEventEditId.Value) ?? new ScheduleEvent();
+            ev = await InActiveContext(db.ScheduleEvents).FirstOrDefaultAsync(e => e.Id == _modalEventEditId.Value) ?? new ScheduleEvent();
             if (ev.Id == Guid.Empty) db.ScheduleEvents.Add(ev);
         }
         else
         {
-            ev = new ScheduleEvent();
+            var ownerId = await ResolveNewRecordOwnerAsync();
+            ev = new ScheduleEvent { OwnerAccountId = ownerId, SyncState = ownerId is null ? SyncState.Synced : SyncState.Pending };
             db.ScheduleEvents.Add(ev);
         }
 
@@ -1243,7 +1264,7 @@ public partial class MainViewModel
         if (_modalSubEditId.HasValue)
         {
             using var db = _vaultSession.CreateDbContext();
-            var sub = await db.Subscriptions.FirstOrDefaultAsync(s => s.Id == _modalSubEditId.Value);
+            var sub = await InActiveContext(db.Subscriptions).FirstOrDefaultAsync(s => s.Id == _modalSubEditId.Value);
             if (sub is not null)
             {
                 sub.ServiceName = ModalSubService.Trim();
@@ -1261,7 +1282,10 @@ public partial class MainViewModel
         }
         else
         {
-            await AddSubscriptionAsync(ModalSubService, payer, ModalSubIsPaidBySelf, cents, nextDate, periodUnit, periodInterval);
+            await _subscriptionService.CreateSubscriptionAsync(
+                ModalSubService, payer, ModalSubIsPaidBySelf, cents, nextDate, periodUnit, periodInterval,
+                ownerSelection: IsAllOwnerContext ? SelectedCreationOwnerChoice?.Selection : null);
+            await LoadSubscriptionsAsync();
         }
 
         await RefreshDashboardIndicatorsAsync();

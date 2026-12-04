@@ -14,8 +14,24 @@ using MeridianDesk.Core.Schedule;
 using MeridianDesk.Core.Subscriptions;
 using MeridianDesk.Core.Sync;
 using MeridianDesk.Infrastructure.Today;
-
 namespace MeridianDesk.App.Converters;
+
+public sealed class OwnerAccountLabelConverter : IMultiValueConverter
+{
+    public object Convert(object[] values, Type targetType, object parameter, CultureInfo culture)
+    {
+        var ownerId = values.Length > 0 && values[0] is Guid id ? id : (Guid?)null;
+        if (ownerId is null) return "Local";
+        if (values.Length > 1 && values[1] is IEnumerable<ConnectedAccount> accounts)
+        {
+            var account = accounts.FirstOrDefault(item => item.Id == ownerId.Value);
+            if (account is not null) return string.IsNullOrWhiteSpace(account.UserLabel) ? account.Email : account.UserLabel;
+        }
+        return ownerId.Value.ToString("D");
+    }
+
+    public object[] ConvertBack(object value, Type[] targetTypes, object parameter, CultureInfo culture) => throw new NotSupportedException();
+}
 
 public static class InputAssist
 {
