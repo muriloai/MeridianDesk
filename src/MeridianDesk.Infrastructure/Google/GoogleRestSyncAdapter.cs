@@ -159,15 +159,16 @@ public sealed class GoogleRestSyncAdapter(HttpClient httpClient) : IGoogleSyncPo
             {
                 foreach (var c in conns.EnumerateArray())
                 {
-                    if (c.TryGetProperty("metadata", out var meta) &&
-                        meta.TryGetProperty("deleted", out var del) &&
-                        del.ValueKind == JsonValueKind.True)
-                    {
-                        continue;
-                    }
-
                     var resourceName = c.TryGetProperty("resourceName", out var rn) ? rn.GetString() ?? "" : "";
                     var etag = c.TryGetProperty("etag", out var et) ? et.GetString() ?? "" : "";
+                    var isDeleted = c.TryGetProperty("metadata", out var meta) &&
+                        meta.TryGetProperty("deleted", out var del) && del.ValueKind == JsonValueKind.True;
+                    if (isDeleted)
+                    {
+                        items.Add(new RemoteContactPayload(resourceName, etag, string.Empty, null, null, null, null,
+                            [], [], [], null, IsDeleted: true));
+                        continue;
+                    }
                     var fullName = c.TryGetProperty("names", out var names) && names.GetArrayLength() > 0
                         ? names[0].TryGetProperty("displayName", out var dn) ? dn.GetString() ?? "" : ""
                         : "";
@@ -326,6 +327,16 @@ public sealed class GoogleRestSyncAdapter(HttpClient httpClient) : IGoogleSyncPo
         return (rn, etag);
     }
 
+    public async Task DeleteContactAsync(string accessToken, string resourceName, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(resourceName) || !resourceName.StartsWith("people/", StringComparison.Ordinal))
+            throw new InvalidOperationException("A origem do contato não possui um resourceName Google válido.");
+        using var req = CreateRequest(HttpMethod.Delete,
+            $"https://people.googleapis.com/v1/people/{Uri.EscapeDataString(resourceName["people/".Length..])}:deleteContact", accessToken);
+        using var res = await httpClient.SendAsync(req, cancellationToken);
+        if (res.StatusCode != HttpStatusCode.NotFound && res.StatusCode != HttpStatusCode.Gone) res.EnsureSuccessStatusCode();
+    }
+
     private static string MapGooglePhoneTypeToLocal(string? googleType) =>
         googleType?.Trim().ToLowerInvariant() switch
         {
@@ -359,9 +370,11 @@ public sealed class GoogleRestSyncAdapter(HttpClient httpClient) : IGoogleSyncPo
                 var id = item.GetProperty("id").GetString() ?? "";
                 var summary = item.TryGetProperty("summary", out var s) ? s.GetString() ?? id : id;
                 var color = item.TryGetProperty("backgroundColor", out var bg) ? bg.GetString() ?? "#2563EB" : "#2563EB";
-                var role = item.TryGetProperty("accessRole", out var ar) ? ar.GetString() ?? "reader" : "reader";
-                var readOnly = role is "reader" or "freeBusyReader";
-                list.Add(new RemoteCalendarInfo(id, summary, color, readOnly));
+                var role = item.TryGetProperty("accessRole", out var ar) ? ar.GetString() ?? "unknown" : "unknown";
+                var writable = role is "owner" or "writer" or "writerWithoutPrivateAccess";
+                var dataOwner = item.TryGetProperty("dataOwner", out var owner) ? owner.GetString() : null;
+                var primary = item.TryGetProperty("primary", out var primaryValue) && primaryValue.ValueKind == JsonValueKind.True;
+                list.Add(new RemoteCalendarInfo(id, summary, color, !writable, role, dataOwner, primary));
             }
         }
         return list;
@@ -374,74 +387,81 @@ public sealed class GoogleRestSyncAdapter(HttpClient httpClient) : IGoogleSyncPo
         CancellationToken cancellationToken = default)
     {
         var calEscaped = Uri.EscapeDataString(externalCalendarId);
-        var url = $"https://www.googleapis.com/calendar/v3/calendars/{calEscaped}/events?singleEvents=false";
-        if (!string.IsNullOrWhiteSpace(syncToken))
-        {
-            url += $"&syncToken={Uri.EscapeDataString(syncToken)}";
-        }
-
-        using var req = CreateRequest(HttpMethod.Get, url, accessToken);
-        using var res = await httpClient.SendAsync(req, cancellationToken);
-        if (res.StatusCode == HttpStatusCode.Gone)
-        {
-            return new GoogleSyncPageResult<RemoteEventPayload>([], null, true);
-        }
-
-        res.EnsureSuccessStatusCode();
-        using var doc = JsonDocument.Parse(await res.Content.ReadAsStringAsync(cancellationToken));
         var list = new List<RemoteEventPayload>();
-
-        if (doc.RootElement.TryGetProperty("items", out var items))
+        string? pageToken = null;
+        string? nextSync = null;
+        do
         {
-            foreach (var item in items.EnumerateArray())
+            var url = $"https://www.googleapis.com/calendar/v3/calendars/{calEscaped}/events?singleEvents=false&maxResults=2500";
+            if (!string.IsNullOrWhiteSpace(syncToken)) url += $"&syncToken={Uri.EscapeDataString(syncToken)}";
+            if (!string.IsNullOrWhiteSpace(pageToken)) url += $"&pageToken={Uri.EscapeDataString(pageToken)}";
+            using var req = CreateRequest(HttpMethod.Get, url, accessToken);
+            using var res = await httpClient.SendAsync(req, cancellationToken);
+            if (res.StatusCode == HttpStatusCode.Gone)
+                return new GoogleSyncPageResult<RemoteEventPayload>([], null, true);
+            res.EnsureSuccessStatusCode();
+            using var doc = JsonDocument.Parse(await res.Content.ReadAsStringAsync(cancellationToken));
+
+            if (doc.RootElement.TryGetProperty("items", out var items))
             {
-                var id = item.GetProperty("id").GetString() ?? "";
-                var etag = item.TryGetProperty("etag", out var et) ? et.GetString() ?? "" : "";
-                var status = item.TryGetProperty("status", out var st) ? st.GetString() : "confirmed";
-                var title = item.TryGetProperty("summary", out var sm) ? sm.GetString() ?? "(Sem título)" : "(Sem título)";
-                var desc = item.TryGetProperty("description", out var ds) ? ds.GetString() : null;
-                var loc = item.TryGetProperty("location", out var lc) ? lc.GetString() : null;
-                var recId = item.TryGetProperty("recurringEventId", out var rc) ? rc.GetString() : null;
-                var hasAttendees = item.TryGetProperty("attendees", out var attendees) && attendees.ValueKind == JsonValueKind.Array && attendees.GetArrayLength() > 0;
-                var hasRecurrence = item.TryGetProperty("recurrence", out var recurrence) && recurrence.ValueKind == JsonValueKind.Array && recurrence.GetArrayLength() > 0;
-                var hasAttachments = item.TryGetProperty("attachments", out var attachments) && attachments.ValueKind == JsonValueKind.Array && attachments.GetArrayLength() > 0;
-
-                var startEl = item.GetProperty("start");
-                var endEl = item.GetProperty("end");
-                var isAllDay = startEl.TryGetProperty("date", out var sd);
-
-                DateTimeOffset startUtc = DateTimeOffset.UtcNow;
-                DateTimeOffset endUtc = startUtc.AddHours(1);
-                DateOnly? allDayStart = null;
-                DateOnly? allDayEnd = null;
-                var tz = TimeZoneInfo.Local.Id;
-
-                if (isAllDay && DateOnly.TryParse(sd.GetString(), CultureInfo.InvariantCulture, DateTimeStyles.None, out var d1))
+                foreach (var item in items.EnumerateArray())
                 {
-                    allDayStart = d1;
-                    if (endEl.TryGetProperty("date", out var ed) && DateOnly.TryParse(ed.GetString(), CultureInfo.InvariantCulture, DateTimeStyles.None, out var d2))
+                    var id = item.GetProperty("id").GetString() ?? "";
+                    var etag = item.TryGetProperty("etag", out var et) ? et.GetString() ?? "" : "";
+                    var status = item.TryGetProperty("status", out var st) ? st.GetString() : "confirmed";
+                    var title = item.TryGetProperty("summary", out var sm) ? sm.GetString() ?? "(Sem título)" : "(Sem título)";
+                    var desc = item.TryGetProperty("description", out var ds) ? ds.GetString() : null;
+                    var loc = item.TryGetProperty("location", out var lc) ? lc.GetString() : null;
+                    var recId = item.TryGetProperty("recurringEventId", out var rc) ? rc.GetString() : null;
+                    var hasAttendees = item.TryGetProperty("attendees", out var attendees) && attendees.ValueKind == JsonValueKind.Array && attendees.GetArrayLength() > 0;
+                    var hasRecurrence = item.TryGetProperty("recurrence", out var recurrence) && recurrence.ValueKind == JsonValueKind.Array && recurrence.GetArrayLength() > 0;
+                    var hasAttachments = item.TryGetProperty("attachments", out var attachments) && attachments.ValueKind == JsonValueKind.Array && attachments.GetArrayLength() > 0;
+
+                    if (string.Equals(status, "cancelled", StringComparison.OrdinalIgnoreCase))
                     {
-                        allDayEnd = d2;
+                        list.Add(new RemoteEventPayload(id, recId, etag, title, desc, loc, DateTimeOffset.MinValue,
+                            DateTimeOffset.MinValue, "UTC", false, null, null, true, hasAttendees, hasRecurrence, hasAttachments));
+                        continue;
                     }
-                    startUtc = new DateTimeOffset(d1.ToDateTime(TimeOnly.MinValue), TimeSpan.Zero);
-                    endUtc = new DateTimeOffset((allDayEnd ?? d1.AddDays(1)).ToDateTime(TimeOnly.MinValue), TimeSpan.Zero);
-                }
-                else if (startEl.TryGetProperty("dateTime", out var sdt) && DateTimeOffset.TryParse(sdt.GetString(), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var parsedStart))
-                {
-                    startUtc = parsedStart.ToUniversalTime();
-                    endUtc = endEl.TryGetProperty("dateTime", out var edt) && DateTimeOffset.TryParse(edt.GetString(), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var parsedEnd)
-                        ? parsedEnd.ToUniversalTime()
-                        : startUtc.AddHours(1);
-                    if (startEl.TryGetProperty("timeZone", out var tzEl)) tz = tzEl.GetString() ?? tz;
-                }
 
-                list.Add(new RemoteEventPayload(
-                    id, recId, etag, title, desc, loc, startUtc, endUtc, tz, isAllDay, allDayStart, allDayEnd,
-                    string.Equals(status, "cancelled", StringComparison.OrdinalIgnoreCase), hasAttendees, hasRecurrence, hasAttachments));
+                    var startEl = item.GetProperty("start");
+                    var endEl = item.GetProperty("end");
+                    var isAllDay = startEl.TryGetProperty("date", out var sd);
+
+                    DateTimeOffset startUtc = DateTimeOffset.UtcNow;
+                    DateTimeOffset endUtc = startUtc.AddHours(1);
+                    DateOnly? allDayStart = null;
+                    DateOnly? allDayEnd = null;
+                    var tz = TimeZoneInfo.Local.Id;
+
+                    if (isAllDay && DateOnly.TryParse(sd.GetString(), CultureInfo.InvariantCulture, DateTimeStyles.None, out var d1))
+                    {
+                        allDayStart = d1;
+                        if (endEl.TryGetProperty("date", out var ed) && DateOnly.TryParse(ed.GetString(), CultureInfo.InvariantCulture, DateTimeStyles.None, out var d2))
+                        {
+                            allDayEnd = d2;
+                        }
+                        startUtc = new DateTimeOffset(d1.ToDateTime(TimeOnly.MinValue), TimeSpan.Zero);
+                        endUtc = new DateTimeOffset((allDayEnd ?? d1.AddDays(1)).ToDateTime(TimeOnly.MinValue), TimeSpan.Zero);
+                    }
+                    else if (startEl.TryGetProperty("dateTime", out var sdt) && DateTimeOffset.TryParse(sdt.GetString(), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var parsedStart))
+                    {
+                        startUtc = parsedStart.ToUniversalTime();
+                        endUtc = endEl.TryGetProperty("dateTime", out var edt) && DateTimeOffset.TryParse(edt.GetString(), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var parsedEnd)
+                            ? parsedEnd.ToUniversalTime()
+                            : startUtc.AddHours(1);
+                        if (startEl.TryGetProperty("timeZone", out var tzEl)) tz = tzEl.GetString() ?? tz;
+                    }
+
+                    list.Add(new RemoteEventPayload(id, recId, etag, title, desc, loc, startUtc, endUtc, tz,
+                        isAllDay, allDayStart, allDayEnd, false, hasAttendees, hasRecurrence, hasAttachments));
+                }
             }
-        }
 
-        var nextSync = doc.RootElement.TryGetProperty("nextSyncToken", out var nst) ? nst.GetString() : null;
+            pageToken = doc.RootElement.TryGetProperty("nextPageToken", out var npt) ? npt.GetString() : null;
+            if (doc.RootElement.TryGetProperty("nextSyncToken", out var nst)) nextSync = nst.GetString();
+        } while (!string.IsNullOrWhiteSpace(pageToken));
+
         return new GoogleSyncPageResult<RemoteEventPayload>(list, nextSync, false);
     }
 
@@ -519,6 +539,17 @@ public sealed class GoogleRestSyncAdapter(HttpClient httpClient) : IGoogleSyncPo
         }
     }
 
+    public async Task DeleteEventIfMatchAsync(string accessToken, string externalCalendarId, string externalEventId, string expectedETag,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(expectedETag)) throw new InvalidOperationException("ETag da origem ausente; exclusão condicional não é possível.");
+        var url = $"https://www.googleapis.com/calendar/v3/calendars/{Uri.EscapeDataString(externalCalendarId)}/events/{Uri.EscapeDataString(externalEventId)}";
+        using var req = CreateRequest(HttpMethod.Delete, url, accessToken);
+        req.Headers.TryAddWithoutValidation("If-Match", expectedETag);
+        using var res = await httpClient.SendAsync(req, cancellationToken);
+        if (res.StatusCode != HttpStatusCode.NotFound && res.StatusCode != HttpStatusCode.Gone) res.EnsureSuccessStatusCode();
+    }
+
     public async Task<IReadOnlyList<RemoteTaskListInfo>> ListTaskListsAsync(string accessToken, CancellationToken cancellationToken = default)
     {
         using var req = CreateRequest(HttpMethod.Get, "https://tasks.googleapis.com/tasks/v1/users/@me/lists", accessToken);
@@ -543,29 +574,35 @@ public sealed class GoogleRestSyncAdapter(HttpClient httpClient) : IGoogleSyncPo
         string externalTaskListId,
         CancellationToken cancellationToken = default)
     {
-        var url = $"https://tasks.googleapis.com/tasks/v1/lists/{Uri.EscapeDataString(externalTaskListId)}/tasks?showCompleted=true&showHidden=true";
-        using var req = CreateRequest(HttpMethod.Get, url, accessToken);
-        using var res = await httpClient.SendAsync(req, cancellationToken);
-        res.EnsureSuccessStatusCode();
-        using var doc = JsonDocument.Parse(await res.Content.ReadAsStringAsync(cancellationToken));
         var list = new List<RemoteTaskPayload>();
-        if (doc.RootElement.TryGetProperty("items", out var items))
+        string? pageToken = null;
+        do
         {
-            foreach (var item in items.EnumerateArray())
+            var url = $"https://tasks.googleapis.com/tasks/v1/lists/{Uri.EscapeDataString(externalTaskListId)}/tasks?showCompleted=true&showHidden=true&maxResults=100";
+            if (!string.IsNullOrWhiteSpace(pageToken)) url += $"&pageToken={Uri.EscapeDataString(pageToken)}";
+            using var req = CreateRequest(HttpMethod.Get, url, accessToken);
+            using var res = await httpClient.SendAsync(req, cancellationToken);
+            res.EnsureSuccessStatusCode();
+            using var doc = JsonDocument.Parse(await res.Content.ReadAsStringAsync(cancellationToken));
+            if (doc.RootElement.TryGetProperty("items", out var items))
             {
-                var id = item.GetProperty("id").GetString() ?? "";
-                var etag = item.TryGetProperty("etag", out var et) ? et.GetString() ?? "" : "";
-                var title = item.TryGetProperty("title", out var t) ? t.GetString() ?? "(Sem título)" : "(Sem título)";
-                var notes = item.TryGetProperty("notes", out var n) ? n.GetString() : null;
-                var status = item.TryGetProperty("status", out var s) ? s.GetString() : "needsAction";
-                DateOnly? due = null;
-                if (item.TryGetProperty("due", out var d) && DateTimeOffset.TryParse(d.GetString(), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var parsedDue))
+                foreach (var item in items.EnumerateArray())
                 {
-                    due = DateOnly.FromDateTime(parsedDue.UtcDateTime);
+                    var id = item.GetProperty("id").GetString() ?? "";
+                    var etag = item.TryGetProperty("etag", out var et) ? et.GetString() ?? "" : "";
+                    var title = item.TryGetProperty("title", out var t) ? t.GetString() ?? "(Sem título)" : "(Sem título)";
+                    var notes = item.TryGetProperty("notes", out var n) ? n.GetString() : null;
+                    var status = item.TryGetProperty("status", out var s) ? s.GetString() : "needsAction";
+                    DateOnly? due = null;
+                    if (item.TryGetProperty("due", out var d) && DateTimeOffset.TryParse(d.GetString(), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var parsedDue))
+                    {
+                        due = DateOnly.FromDateTime(parsedDue.UtcDateTime);
+                    }
+                    list.Add(new RemoteTaskPayload(id, etag, title, notes, due, status == "completed", null));
                 }
-                list.Add(new RemoteTaskPayload(id, etag, title, notes, due, status == "completed", null));
             }
-        }
+            pageToken = doc.RootElement.TryGetProperty("nextPageToken", out var next) ? next.GetString() : null;
+        } while (!string.IsNullOrWhiteSpace(pageToken));
         return list;
     }
 

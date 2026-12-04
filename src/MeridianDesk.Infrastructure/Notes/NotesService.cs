@@ -1,14 +1,128 @@
 using MeridianDesk.Core.Notes;
 using MeridianDesk.Core.Contexts;
+using MeridianDesk.Core.Sync;
 using MeridianDesk.Infrastructure.Contexts;
+using MeridianDesk.Infrastructure.Google;
 using MeridianDesk.Infrastructure.Vault;
 using Microsoft.EntityFrameworkCore;
 
 namespace MeridianDesk.Infrastructure.Notes;
 
-public sealed class NotesService(IVaultSession vaultSession, TimeProvider timeProvider, IContextService? contexts = null)
+public sealed class NotesService(
+    IVaultSession vaultSession,
+    TimeProvider timeProvider,
+    IContextService? contexts = null,
+    GoogleAccountOperationCoordinator? operationCoordinator = null,
+    RecordMutationCoordinator? mutationCoordinator = null)
 {
+    private readonly GoogleAccountOperationCoordinator _operationCoordinator = operationCoordinator ?? new GoogleAccountOperationCoordinator();
+    private readonly RecordMutationCoordinator _mutationCoordinator = mutationCoordinator ?? new RecordMutationCoordinator();
     private OwnerContext Scope => contexts?.CurrentContext ?? OwnerContext.Local;
+
+    private async Task<IAsyncDisposable> AcquireNoteMutationAsync(
+        Guid noteId, Guid? targetGroupId, bool includeSiblings, CancellationToken cancellationToken)
+    {
+        for (var attempt = 0; attempt < 4; attempt++)
+        {
+            Guid? expectedOwner;
+            Guid? expectedSourceGroup;
+            List<Guid> expectedIds;
+            using (var lookup = vaultSession.CreateDbContext())
+            {
+                var note = await lookup.Notes.InContext(Scope).AsNoTracking()
+                    .Where(item => item.Id == noteId)
+                    .Select(item => new { item.OwnerAccountId, item.GroupId })
+                    .FirstOrDefaultAsync(cancellationToken);
+                expectedOwner = note?.OwnerAccountId;
+                expectedSourceGroup = note?.GroupId;
+                var groups = new[] { expectedSourceGroup, targetGroupId }.Where(id => id.HasValue)
+                    .Select(id => id!.Value).Distinct().OrderBy(id => id).ToArray();
+                expectedIds = new List<Guid> { noteId };
+                expectedIds.AddRange(groups);
+                if (includeSiblings && groups.Length > 0)
+                    expectedIds.AddRange(await lookup.Notes.InContext(Scope).AsNoTracking()
+                        .Where(item => item.GroupId.HasValue && groups.Contains(item.GroupId.Value))
+                        .Select(item => item.Id).ToListAsync(cancellationToken));
+                expectedIds = expectedIds.Distinct().OrderBy(id => id).ToList();
+            }
+
+            var accounts = await _operationCoordinator.AcquireAsync(expectedOwner is Guid owner ? [owner] : [], cancellationToken);
+            try
+            {
+                var records = await _mutationCoordinator.AcquireManyAsync(
+                    expectedIds.Select(id => (TransferRecordKind.Note, id)), cancellationToken);
+                using var verify = vaultSession.CreateDbContext();
+                var note = await verify.Notes.InContext(Scope).AsNoTracking()
+                    .Where(item => item.Id == noteId)
+                    .Select(item => new { item.OwnerAccountId, item.GroupId })
+                    .FirstOrDefaultAsync(cancellationToken);
+                var currentGroups = new[] { note?.GroupId, targetGroupId }.Where(id => id.HasValue)
+                    .Select(id => id!.Value).Distinct().OrderBy(id => id).ToArray();
+                var currentIds = new List<Guid> { noteId };
+                currentIds.AddRange(currentGroups);
+                if (includeSiblings && currentGroups.Length > 0)
+                    currentIds.AddRange(await verify.Notes.InContext(Scope).AsNoTracking()
+                        .Where(item => item.GroupId.HasValue && currentGroups.Contains(item.GroupId.Value))
+                        .Select(item => item.Id).ToListAsync(cancellationToken));
+                currentIds = currentIds.Distinct().OrderBy(id => id).ToList();
+                if (expectedOwner == note?.OwnerAccountId && expectedSourceGroup == note?.GroupId && expectedIds.SequenceEqual(currentIds))
+                    return new MutationLease(accounts, records);
+                await records.DisposeAsync();
+            }
+            catch
+            {
+                await accounts.DisposeAsync();
+                throw;
+            }
+            await accounts.DisposeAsync();
+        }
+        throw new InvalidOperationException("A nota ou o grupo mudou durante a operação. Reabra o registro e tente novamente.");
+    }
+
+    private async Task<IAsyncDisposable> AcquireNoteGroupMutationAsync(Guid groupId, CancellationToken cancellationToken)
+    {
+        for (var attempt = 0; attempt < 4; attempt++)
+        {
+            Guid? owner;
+            List<Guid> noteIds;
+            using (var lookup = vaultSession.CreateDbContext())
+            {
+                owner = await lookup.NoteGroups.InContext(Scope).AsNoTracking().Where(item => item.Id == groupId)
+                    .Select(item => (Guid?)item.OwnerAccountId).FirstOrDefaultAsync(cancellationToken);
+                noteIds = await lookup.Notes.InContext(Scope).AsNoTracking().Where(item => item.GroupId == groupId)
+                    .Select(item => item.Id).OrderBy(id => id).ToListAsync(cancellationToken);
+            }
+            var accounts = await _operationCoordinator.AcquireAsync(owner is Guid id ? [id] : [], cancellationToken);
+            try
+            {
+                var ids = noteIds.Append(groupId).Distinct().OrderBy(id => id).ToList();
+                var records = await _mutationCoordinator.AcquireManyAsync(ids.Select(id => (TransferRecordKind.Note, id)), cancellationToken);
+                using var verify = vaultSession.CreateDbContext();
+                var currentOwner = await verify.NoteGroups.InContext(Scope).AsNoTracking().Where(item => item.Id == groupId)
+                    .Select(item => (Guid?)item.OwnerAccountId).FirstOrDefaultAsync(cancellationToken);
+                var currentNoteIds = await verify.Notes.InContext(Scope).AsNoTracking().Where(item => item.GroupId == groupId)
+                    .Select(item => item.Id).OrderBy(id => id).ToListAsync(cancellationToken);
+                if (owner == currentOwner && noteIds.SequenceEqual(currentNoteIds)) return new MutationLease(accounts, records);
+                await records.DisposeAsync();
+            }
+            catch
+            {
+                await accounts.DisposeAsync();
+                throw;
+            }
+            await accounts.DisposeAsync();
+        }
+        throw new InvalidOperationException("O grupo de notas mudou durante a operação. Reabra a área e tente novamente.");
+    }
+
+    private sealed class MutationLease(IAsyncDisposable accounts, IAsyncDisposable records) : IAsyncDisposable
+    {
+        public async ValueTask DisposeAsync()
+        {
+            await records.DisposeAsync();
+            await accounts.DisposeAsync();
+        }
+    }
     public async Task<NoteGroup> CreateGroupAsync(
         string name,
         CancellationToken cancellationToken = default,
@@ -66,6 +180,7 @@ public sealed class NotesService(IVaultSession vaultSession, TimeProvider timePr
 
     public async Task UpdateNoteAsync(Guid noteId, string title, string body, CancellationToken cancellationToken = default)
     {
+        await using var mutation = await AcquireNoteMutationAsync(noteId, null, false, cancellationToken);
         using var db = vaultSession.CreateDbContext();
         var note = await db.Notes.InContext(Scope).FirstOrDefaultAsync(n => n.Id == noteId, cancellationToken);
         if (note is null) return;
@@ -82,6 +197,7 @@ public sealed class NotesService(IVaultSession vaultSession, TimeProvider timePr
         int targetIndex,
         CancellationToken cancellationToken = default)
     {
+        await using var mutation = await AcquireNoteMutationAsync(noteId, targetGroupId, true, cancellationToken);
         using var db = vaultSession.CreateDbContext();
         using var tx = await db.Database.BeginTransactionAsync(cancellationToken);
 
@@ -142,6 +258,7 @@ public sealed class NotesService(IVaultSession vaultSession, TimeProvider timePr
 
     public async Task<Core.Common.Result> DeleteNoteAsync(Guid noteId, CancellationToken cancellationToken = default)
     {
+        await using var mutation = await AcquireNoteMutationAsync(noteId, null, false, cancellationToken);
         using var db = vaultSession.CreateDbContext();
         var note = await db.Notes.InContext(Scope).FirstOrDefaultAsync(n => n.Id == noteId, cancellationToken);
         if (note is null)
@@ -156,6 +273,7 @@ public sealed class NotesService(IVaultSession vaultSession, TimeProvider timePr
 
     public async Task<Core.Common.Result> DeleteGroupAsync(Guid groupId, CancellationToken cancellationToken = default)
     {
+        await using var mutation = await AcquireNoteGroupMutationAsync(groupId, cancellationToken);
         using var db = vaultSession.CreateDbContext();
         var group = await db.NoteGroups.InContext(Scope).FirstOrDefaultAsync(g => g.Id == groupId, cancellationToken);
         if (group is null)

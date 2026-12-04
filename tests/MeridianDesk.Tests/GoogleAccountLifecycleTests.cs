@@ -1,7 +1,9 @@
 using System.Security.Cryptography;
 using System.Text;
 using MeridianDesk.Core.Contexts;
+using MeridianDesk.Core.Finance;
 using MeridianDesk.Core.Focus;
+using MeridianDesk.Core.Notes;
 using MeridianDesk.Core.People;
 using MeridianDesk.Core.Ports;
 using MeridianDesk.Core.Schedule;
@@ -30,6 +32,14 @@ public sealed class GoogleAccountLifecycleTests
             return Task.FromResult(_files.TryGetValue(name, out var file) ? file.Metadata : null);
         }
 
+        public Task<IReadOnlyList<GoogleAppDataFile>> FindAllAsync(string accessToken, string namePrefix, CancellationToken cancellationToken = default)
+        {
+            OperationCount++;
+            IReadOnlyList<GoogleAppDataFile> files = _files.Values.Select(item => item.Metadata)
+                .Where(file => file.Name.Contains(namePrefix, StringComparison.Ordinal)).ToList();
+            return Task.FromResult(files);
+        }
+
         public Task<byte[]> DownloadAsync(string accessToken, string fileId, CancellationToken cancellationToken = default)
         {
             OperationCount++;
@@ -52,6 +62,14 @@ public sealed class GoogleAccountLifecycleTests
         }
 
         public byte[] ReadFile(string name) => _files[name].Content.ToArray();
+
+        public Task DeleteAsync(string accessToken, string fileId, CancellationToken cancellationToken = default)
+        {
+            OperationCount++;
+            var match = _files.FirstOrDefault(pair => pair.Value.Metadata.Id == fileId);
+            if (!string.IsNullOrEmpty(match.Key)) _files.Remove(match.Key);
+            return Task.CompletedTask;
+        }
     }
 
     private sealed class RejectingRemovalGuard : IFocusOwnerRemovalGuard
@@ -110,6 +128,38 @@ public sealed class GoogleAccountLifecycleTests
         NextRenewalDate = new DateOnly(2027, 1, 10),
         UpdatedAtUtc = DateTimeOffset.UtcNow
     };
+
+    private static async Task AddPrivateSnapshotAsync(
+        MemoryAppDataDrive drive, string externalAccountId, byte[] key, string commitId, string[] parentCommitIds,
+        Dictionary<string, string> records)
+    {
+        var createdAt = DateTimeOffset.UtcNow;
+        var payload = Encoding.UTF8.GetBytes(System.Text.Json.JsonSerializer.Serialize(new
+        {
+            version = 2,
+            googleAccountId = externalAccountId,
+            commitId,
+            parentCommitIds,
+            operationId = commitId,
+            createdAtUtc = createdAt,
+            records,
+            insertedKeys = Array.Empty<string>(),
+            compactedCommitIds = Array.Empty<string>()
+        }));
+        var encrypted = GooglePrivateVaultCipher.Encrypt(externalAccountId, key, payload);
+        var recovery = Encoding.UTF8.GetBytes(GooglePrivateVaultCipher.SerializeRecoveryMaterial(externalAccountId, key));
+        try
+        {
+            await drive.UploadAsync("token", $"meridian-private-vault-v2-{commitId}", null, encrypted);
+            await drive.UploadAsync("token", $"meridian-private-vault-v2-{commitId}.key.json", null, recovery);
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(payload);
+            CryptographicOperations.ZeroMemory(encrypted);
+            CryptographicOperations.ZeroMemory(recovery);
+        }
+    }
 
     private static FocusDockService CreateFocus(IVaultSession session)
     {
@@ -413,6 +463,294 @@ public sealed class GoogleAccountLifecycleTests
             Assert.AreEqual(other.Id, protectedRecord.OwnerAccountId);
             Assert.AreEqual("Protected other owner", protectedRecord.ServiceName);
             Assert.AreEqual(9999, protectedRecord.InformativeAmountCents);
+        }
+        finally
+        {
+            Cleanup(sourceVault);
+            Cleanup(targetVault);
+        }
+    }
+
+    [TestMethod]
+    public async Task FocusArchiveRebindsGoogleTaskReferenceToTheReceivingVaultTaskId()
+    {
+        var sourceVault = await CreateVaultAsync("SourceVault123");
+        var targetVault = await CreateVaultAsync("TargetVault456");
+        try
+        {
+            var externalListId = "google-list-abc";
+            var externalTaskId = "google-task-def";
+            var segmentId = Guid.NewGuid();
+            var sourceAccount = await AddAccountAsync(sourceVault.Session, "focus-subject", "focus@example.test", status: AccountStatus.Active);
+            using (var db = sourceVault.Session.CreateDbContext())
+            {
+                var list = new TaskListSource { Id = Guid.NewGuid(), ConnectedAccountId = sourceAccount.Id, ExternalTaskListId = externalListId, Name = "Tasks" };
+                db.TaskListSources.Add(list);
+                var task = new TodoTask { Id = Guid.NewGuid(), OwnerAccountId = sourceAccount.Id, TaskListSourceId = list.Id, ExternalTaskId = externalTaskId, Title = "Portable task" };
+                db.TodoTasks.Add(task);
+                db.FocusTimeSegments.Add(new FocusTimeSegment
+                {
+                    Id = segmentId, OwnerAccountId = sourceAccount.Id, TaskId = task.Id,
+                    TaskSourceAccountExternalId = sourceAccount.ExternalAccountId, TaskListExternalId = externalListId,
+                    TaskExternalId = externalTaskId, TaskTitle = task.Title, ElapsedTicks = TimeSpan.FromMinutes(5).Ticks,
+                    StartedAtUtc = DateTimeOffset.UtcNow.AddMinutes(-5), EndedAtUtc = DateTimeOffset.UtcNow,
+                    UpdatedAtUtc = DateTimeOffset.UtcNow, SyncState = SyncState.Synced
+                });
+                await db.SaveChangesAsync();
+            }
+            var drive = new MemoryAppDataDrive();
+            var sourceSync = new GooglePrivateVaultSyncService(drive, sourceVault.Session, TimeProvider.System);
+            using (var db = sourceVault.Session.CreateDbContext())
+                await sourceSync.SyncAsync(db, await db.ConnectedAccounts.SingleAsync(item => item.Id == sourceAccount.Id), "source-token", allowUpload: true);
+
+            var targetAccount = await AddAccountAsync(targetVault.Session, "focus-subject", "focus@example.test", status: AccountStatus.Active);
+            var targetTaskId = Guid.NewGuid();
+            using (var db = targetVault.Session.CreateDbContext())
+            {
+                var list = new TaskListSource { Id = Guid.NewGuid(), ConnectedAccountId = targetAccount.Id, ExternalTaskListId = externalListId, Name = "Tasks" };
+                db.TaskListSources.Add(list);
+                db.TodoTasks.Add(new TodoTask { Id = targetTaskId, OwnerAccountId = targetAccount.Id, TaskListSourceId = list.Id, ExternalTaskId = externalTaskId, Title = "Portable task" });
+                await db.SaveChangesAsync();
+            }
+            var targetSync = new GooglePrivateVaultSyncService(drive, targetVault.Session, TimeProvider.System);
+            using (var db = targetVault.Session.CreateDbContext())
+                await targetSync.SyncAsync(db, await db.ConnectedAccounts.SingleAsync(item => item.Id == targetAccount.Id), "target-token", allowUpload: false);
+
+            using var imported = targetVault.Session.CreateDbContext();
+            var restored = await imported.FocusTimeSegments.SingleAsync(segment => segment.Id == segmentId);
+            Assert.AreEqual(targetTaskId, restored.TaskId, "The archive must resolve the Google task identity to the receiving vault's local task ID.");
+        }
+        finally
+        {
+            Cleanup(sourceVault);
+            Cleanup(targetVault);
+        }
+    }
+
+    [TestMethod]
+    public async Task PrivateArchiveRejectsConcurrentSnapshotHeadsWithoutImportingEitherBranch()
+    {
+        var vault = await CreateVaultAsync("LifecycleA123");
+        var key = GooglePrivateVaultCipher.CreateAccountKey();
+        try
+        {
+            var account = await AddAccountAsync(vault.Session, "branch-subject", "branch@example.test", status: AccountStatus.Active);
+            var drive = new MemoryAppDataDrive();
+            var recovery = Encoding.UTF8.GetBytes(GooglePrivateVaultCipher.SerializeRecoveryMaterial(account.ExternalAccountId, key));
+            await drive.UploadAsync("token", "meridian-private-vault-key-v1.json", null, recovery);
+            CryptographicOperations.ZeroMemory(recovery);
+            var now = DateTimeOffset.UtcNow;
+            var recordId = Guid.NewGuid();
+            foreach (var commitId in new[] { "branch-a", "branch-b" })
+            {
+                var payload = Encoding.UTF8.GetBytes(System.Text.Json.JsonSerializer.Serialize(new
+                {
+                    version = 2,
+                    googleAccountId = account.ExternalAccountId,
+                    commitId,
+                    parentCommitIds = Array.Empty<string>(),
+                    operationId = commitId,
+                    createdAtUtc = now,
+                    records = new Dictionary<string, string>
+                    {
+                        [$"subscription/{recordId:D}"] = System.Text.Json.JsonSerializer.Serialize(new
+                        {
+                            id = recordId,
+                            serviceName = commitId,
+                            paidBy = "Eu",
+                            isPaidBySelf = true,
+                            informativeAmountCents = 1200,
+                            nextRenewalDate = "2027-01-02",
+                            periodUnit = 1,
+                            periodInterval = 1,
+                            leadDays = 7,
+                            isActive = true,
+                            updatedAtUtc = now
+                        })
+                    },
+                    insertedKeys = Array.Empty<string>(),
+                    compactedCommitIds = Array.Empty<string>()
+                }));
+                var encrypted = GooglePrivateVaultCipher.Encrypt(account.ExternalAccountId, key, payload);
+                await drive.UploadAsync("token", $"meridian-private-vault-v2-{commitId}", null, encrypted);
+                var snapshotKey = Encoding.UTF8.GetBytes(GooglePrivateVaultCipher.SerializeRecoveryMaterial(account.ExternalAccountId, key));
+                await drive.UploadAsync("token", $"meridian-private-vault-v2-{commitId}.key.json", null, snapshotKey);
+                CryptographicOperations.ZeroMemory(payload);
+                CryptographicOperations.ZeroMemory(encrypted);
+                CryptographicOperations.ZeroMemory(snapshotKey);
+            }
+
+            var service = new GooglePrivateVaultSyncService(drive, vault.Session, TimeProvider.System);
+            using var db = vault.Session.CreateDbContext();
+            var result = await service.SyncAsync(db, await db.ConnectedAccounts.SingleAsync(item => item.Id == account.Id), "token", allowUpload: true);
+            Assert.IsTrue(result.HasConflicts);
+            Assert.IsTrue(result.Conflicts.Contains($"subscription/{recordId:D}"));
+            Assert.IsFalse(await db.Subscriptions.AnyAsync(item => item.OwnerAccountId == account.Id));
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(key);
+            Cleanup(vault);
+        }
+    }
+
+    [TestMethod]
+    public async Task RepeatingOldHeadChoicesAfterNewDivergenceDoesNotReplayOldCommitOrDropLocalRecords()
+    {
+        var vault = await CreateVaultAsync("LifecycleA123");
+        var key = GooglePrivateVaultCipher.CreateAccountKey();
+        try
+        {
+            var account = await AddAccountAsync(vault.Session, "retry-subject", "retry@example.test", status: AccountStatus.Active);
+            var drive = new MemoryAppDataDrive();
+            var recovery = Encoding.UTF8.GetBytes(GooglePrivateVaultCipher.SerializeRecoveryMaterial(account.ExternalAccountId, key));
+            await drive.UploadAsync("token", "meridian-private-vault-key-v1.json", null, recovery);
+            CryptographicOperations.ZeroMemory(recovery);
+            var originalId = Guid.NewGuid();
+            var originalHeads = new[] { "original-a", "original-b" };
+            foreach (var headId in originalHeads)
+            {
+                var originalRecord = System.Text.Json.JsonSerializer.Serialize(new
+                {
+                    id = originalId,
+                    serviceName = headId,
+                    paidBy = "Eu",
+                    isPaidBySelf = true,
+                    informativeAmountCents = 1200,
+                    nextRenewalDate = "2027-01-02",
+                    periodUnit = 1,
+                    periodInterval = 1,
+                    leadDays = 7,
+                    isActive = true,
+                    updatedAtUtc = DateTimeOffset.UtcNow
+                });
+                await AddPrivateSnapshotAsync(drive, account.ExternalAccountId, key, headId, [],
+                    new Dictionary<string, string> { [$"subscription/{originalId:D}"] = originalRecord });
+            }
+
+            var service = new GooglePrivateVaultSyncService(drive, vault.Session, TimeProvider.System);
+            string originalRecordKey = $"subscription/{originalId:D}";
+            string firstChoiceHead;
+            using (var db = vault.Session.CreateDbContext())
+            {
+                var tracked = await db.ConnectedAccounts.SingleAsync(item => item.Id == account.Id);
+                var preview = await service.GetMultiHeadConflictPreviewAsync(db, tracked, "token");
+                var oldConflict = preview.Records.Single(record => record.Key == originalRecordKey);
+                firstChoiceHead = oldConflict.Variants.First(variant => !variant.IsLocal).HeadCommitId;
+                await service.ResolveMultiHeadConflictsAsync(db, tracked, "token",
+                    new Dictionary<string, string> { [originalRecordKey] = firstChoiceHead });
+                db.Subscriptions.Add(AddSubscription(account.Id, "Unrelated local record"));
+                await db.SaveChangesAsync();
+            }
+
+            var laterId = Guid.NewGuid();
+            var lateBranchRecords = new Dictionary<string, string>
+            {
+                [originalRecordKey] = System.Text.Json.JsonSerializer.Serialize(new
+                {
+                    id = originalId,
+                    serviceName = firstChoiceHead,
+                    paidBy = "Eu",
+                    isPaidBySelf = true,
+                    informativeAmountCents = 1200,
+                    nextRenewalDate = "2027-01-02",
+                    periodUnit = 1,
+                    periodInterval = 1,
+                    leadDays = 7,
+                    isActive = true,
+                    updatedAtUtc = DateTimeOffset.UtcNow
+                }),
+                [$"subscription/{laterId:D}"] = System.Text.Json.JsonSerializer.Serialize(new
+                {
+                    id = laterId,
+                    serviceName = "Later remote record",
+                    paidBy = "Eu",
+                    isPaidBySelf = true,
+                    informativeAmountCents = 2400,
+                    nextRenewalDate = "2027-02-02",
+                    periodUnit = 1,
+                    periodInterval = 1,
+                    leadDays = 7,
+                    isActive = true,
+                    updatedAtUtc = DateTimeOffset.UtcNow
+                })
+            };
+            await AddPrivateSnapshotAsync(drive, account.ExternalAccountId, key, "late-branch", [firstChoiceHead], lateBranchRecords);
+
+            using (var db = vault.Session.CreateDbContext())
+            {
+                var tracked = await db.ConnectedAccounts.SingleAsync(item => item.Id == account.Id);
+                await Assert.ThrowsAsync<InvalidOperationException>(() => service.ResolveMultiHeadConflictsAsync(db, tracked, "token",
+                    new Dictionary<string, string> { [originalRecordKey] = firstChoiceHead }));
+                Assert.IsTrue(await db.Subscriptions.AnyAsync(item => item.OwnerAccountId == account.Id && item.ServiceName == "Unrelated local record"),
+                    "A stale resolution retry must not replace unrelated local edits.");
+
+                var preview = await service.GetMultiHeadConflictPreviewAsync(db, tracked, "token");
+                var laterRecord = preview.Records.Single(record => record.Key == $"subscription/{laterId:D}");
+                var laterHead = laterRecord.Variants.First(variant => !variant.IsLocal).HeadCommitId;
+                await service.ResolveMultiHeadConflictsAsync(db, tracked, "token",
+                    new Dictionary<string, string> { [laterRecord.Key] = laterHead });
+                Assert.IsTrue(await db.Subscriptions.AnyAsync(item => item.OwnerAccountId == account.Id && item.ServiceName == "Unrelated local record"));
+                Assert.IsTrue(await db.Subscriptions.AnyAsync(item => item.OwnerAccountId == account.Id && item.ServiceName == "Later remote record"));
+            }
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(key);
+            Cleanup(vault);
+        }
+    }
+
+    [TestMethod]
+    public async Task DisabledPrivateDomainsStayRemoteAndImportAfterReenable()
+    {
+        var sourceVault = await CreateVaultAsync("SourceVault123");
+        var targetVault = await CreateVaultAsync("TargetVault456");
+        try
+        {
+            var source = await AddAccountAsync(sourceVault.Session, "domain-subject", "domain@example.test", status: AccountStatus.Active);
+            using (var db = sourceVault.Session.CreateDbContext())
+            {
+                var group = new NoteGroup { Id = Guid.NewGuid(), OwnerAccountId = source.Id, Name = "Projects" };
+                db.NoteGroups.Add(group);
+                db.Notes.Add(new NoteItem { Id = Guid.NewGuid(), OwnerAccountId = source.Id, GroupId = group.Id, Title = "Private note", Body = "Keep on the archive" });
+                db.FocusTimeSegments.Add(new FocusTimeSegment
+                {
+                    Id = Guid.NewGuid(), OwnerAccountId = source.Id, TaskTitle = "Focus segment",
+                    StartedAtUtc = DateTimeOffset.UtcNow.AddMinutes(-3), EndedAtUtc = DateTimeOffset.UtcNow,
+                    ElapsedTicks = TimeSpan.FromMinutes(3).Ticks, UpdatedAtUtc = DateTimeOffset.UtcNow
+                });
+                db.PaymentAccounts.Add(new PaymentAccount { Id = Guid.NewGuid(), OwnerAccountId = source.Id, Name = "Personal card" });
+                db.Subscriptions.Add(AddSubscription(source.Id, "Video service"));
+                await db.SaveChangesAsync();
+            }
+            var drive = new MemoryAppDataDrive();
+            var sourceSync = new GooglePrivateVaultSyncService(drive, sourceVault.Session, TimeProvider.System);
+            using (var db = sourceVault.Session.CreateDbContext())
+                await sourceSync.SyncAsync(db, await db.ConnectedAccounts.SingleAsync(item => item.Id == source.Id), "source", allowUpload: true);
+
+            var target = await AddAccountAsync(targetVault.Session, "domain-subject", "domain@example.test", status: AccountStatus.Active);
+            using (var db = targetVault.Session.CreateDbContext())
+            {
+                var targetAccount = await db.ConnectedAccounts.SingleAsync(item => item.Id == target.Id);
+                targetAccount.EnableNotesBackup = false;
+                targetAccount.EnableFocusTimeBackup = false;
+                await db.SaveChangesAsync();
+                var targetSync = new GooglePrivateVaultSyncService(drive, targetVault.Session, TimeProvider.System);
+                await targetSync.SyncAsync(db, targetAccount, "target", allowUpload: true);
+                Assert.IsTrue(await db.PaymentAccounts.AnyAsync(item => item.OwnerAccountId == target.Id));
+                Assert.IsTrue(await db.Subscriptions.AnyAsync(item => item.OwnerAccountId == target.Id));
+                Assert.IsFalse(await db.NoteGroups.AnyAsync(item => item.OwnerAccountId == target.Id));
+                Assert.IsFalse(await db.FocusTimeSegments.AnyAsync(item => item.OwnerAccountId == target.Id));
+
+                targetAccount.EnableNotesBackup = true;
+                targetAccount.EnableFocusTimeBackup = true;
+                await db.SaveChangesAsync();
+                await targetSync.SyncAsync(db, targetAccount, "target", allowUpload: false);
+                Assert.IsTrue(await db.NoteGroups.AnyAsync(item => item.OwnerAccountId == target.Id && item.Name == "Projects"));
+                Assert.IsTrue(await db.Notes.AnyAsync(item => item.OwnerAccountId == target.Id && item.Title == "Private note"));
+                Assert.IsTrue(await db.FocusTimeSegments.AnyAsync(item => item.OwnerAccountId == target.Id && item.TaskTitle == "Focus segment"));
+            }
         }
         finally
         {

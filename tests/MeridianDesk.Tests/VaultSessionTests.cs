@@ -241,8 +241,8 @@ public sealed class VaultSessionTests
                         ALTER TABLE Settings ADD COLUMN GoogleOAuthClientId TEXT NULL;
                         ALTER TABLE Settings ADD COLUMN GoogleOAuthClientSecret TEXT NULL;
                         UPDATE Settings SET GoogleOAuthClientId = 'legacy-id.apps.googleusercontent.com', GoogleOAuthClientSecret = 'GOCSPX-legacy-secret';
-                        INSERT INTO ConnectedAccounts (Id, Provider, ExternalAccountId, Email, DisplayName, ColorHex, EncryptedAccessToken, EncryptedRefreshToken, GrantedScopes, EnableContactsSync, EnableCalendarSync, EnableTasksSync, EnableMeridianDataBackup, Status, LastSyncOutcome)
-                        VALUES ('11111111-1111-1111-1111-111111111111', 0, 'sub-leg', 'leg@gmail.com', 'Leg', '#2563EB', 'plain-access-1', 'plain-refresh-1', 'openid', 1, 1, 1, 1, 0, 0);
+                        INSERT INTO ConnectedAccounts (Id, Provider, ExternalAccountId, Email, DisplayName, ColorHex, EncryptedAccessToken, EncryptedRefreshToken, GrantedScopes, EnableContactsSync, EnableCalendarSync, EnableTasksSync, EnableMeridianDataBackup, EnableFinanceBackup, EnableSubscriptionsBackup, EnableNotesBackup, EnableFocusTimeBackup, Status, LastSyncOutcome)
+                        VALUES ('11111111-1111-1111-1111-111111111111', 0, 'sub-leg', 'leg@gmail.com', 'Leg', '#2563EB', 'plain-access-1', 'plain-refresh-1', 'openid', 1, 1, 1, 1, 1, 1, 1, 1, 0, 0);
                         """;
                     cmd.ExecuteNonQuery();
                 }

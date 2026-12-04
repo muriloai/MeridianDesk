@@ -11,7 +11,7 @@ public sealed record SchemaMigrationStep(int TargetVersion, string Description, 
 
 public static class VaultSchemaMigrator
 {
-    public const int CurrentSchemaVersion = 2;
+    public const int CurrentSchemaVersion = 3;
 
     private static readonly IReadOnlyList<SchemaMigrationStep> Steps = [];
 

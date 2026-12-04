@@ -52,6 +52,7 @@ public sealed class MeridianDeskDbContext(
     public DbSet<GoogleOAuthProfile> GoogleOAuthProfiles => Set<GoogleOAuthProfile>();
     public DbSet<PrivateVaultSyncState> PrivateVaultSyncStates => Set<PrivateVaultSyncState>();
     public DbSet<RecordTransferOperation> RecordTransferOperations => Set<RecordTransferOperation>();
+    public DbSet<GoogleRecordDeletionOperation> GoogleRecordDeletionOperations => Set<GoogleRecordDeletionOperation>();
     public DbSet<ChangeHistoryEntry> ChangeHistoryEntries => Set<ChangeHistoryEntry>();
 
     public DbSet<AlertItem> AlertItems => Set<AlertItem>();
@@ -92,6 +93,7 @@ public sealed class MeridianDeskDbContext(
         modelBuilder.Entity<Person>(e =>
         {
             e.HasKey(x => x.Id);
+            e.Ignore(x => x.SyncState);
             e.Property(x => x.FullName).HasMaxLength(256).IsRequired();
             e.HasMany(x => x.Phones).WithOne().HasForeignKey(x => x.PersonId).OnDelete(DeleteBehavior.Cascade);
             e.HasMany(x => x.Emails).WithOne().HasForeignKey(x => x.PersonId).OnDelete(DeleteBehavior.Cascade);
@@ -158,6 +160,13 @@ public sealed class MeridianDeskDbContext(
             e.HasKey(x => x.Id);
             e.HasIndex(x => x.ExpiresAtUtc);
             e.HasIndex(x => new { x.OwnerAccountId, x.RecordKind, x.RecordId, x.OccurredAtUtc });
+        });
+
+        modelBuilder.Entity<GoogleRecordDeletionOperation>(e =>
+        {
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => new { x.ConnectedAccountId, x.State, x.UpdatedAtUtc });
+            e.HasIndex(x => new { x.RecordKind, x.RecordId, x.State });
         });
 
         modelBuilder.Entity<CalendarSource>(e =>

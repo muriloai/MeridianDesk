@@ -26,9 +26,10 @@ public sealed record GoogleAccountRemovalReport(
     int FocusTimeSegments,
     int PendingFocusTimeSegments,
     int PendingTransfers,
-    int PendingOutboxItems)
+    int PendingOutboxItems,
+    int PendingRecordDeletions)
 {
-    public int PendingCount => PendingContacts + PendingEvents + PendingTasks + PendingFocusTimeSegments + PendingPrivateRecords + PendingTransfers + PendingOutboxItems;
+    public int PendingCount => PendingContacts + PendingEvents + PendingTasks + PendingFocusTimeSegments + PendingPrivateRecords + PendingTransfers + PendingOutboxItems + PendingRecordDeletions;
 }
 
 public sealed record GoogleAccountRemovalResult(bool Removed, bool NeedsDiscardConfirmation, GoogleAccountRemovalReport? Report, string? Message);
@@ -144,6 +145,8 @@ public sealed class GoogleAccountRemovalService(
         db.SyncOutboxItems.RemoveRange(await db.SyncOutboxItems.Where(x => x.ConnectedAccountId == accountId).ToListAsync(cancellationToken));
         db.RecordTransferOperations.RemoveRange(await db.RecordTransferOperations
             .Where(x => x.SourceAccountId == accountId || x.DestinationAccountId == accountId).ToListAsync(cancellationToken));
+        db.GoogleRecordDeletionOperations.RemoveRange(await db.GoogleRecordDeletionOperations
+            .Where(x => x.ConnectedAccountId == accountId).ToListAsync(cancellationToken));
         db.ChangeHistoryEntries.RemoveRange(await db.ChangeHistoryEntries.Where(x => x.OwnerAccountId == accountId).ToListAsync(cancellationToken));
         db.PrivateVaultSyncStates.RemoveRange(await db.PrivateVaultSyncStates.Where(x => x.ConnectedAccountId == accountId).ToListAsync(cancellationToken));
 
@@ -190,6 +193,8 @@ public sealed class GoogleAccountRemovalService(
         var pendingTransfers = await db.RecordTransferOperations.CountAsync(o => (o.SourceAccountId == accountId || o.DestinationAccountId == accountId) &&
             o.State != TransferOperationState.Completed && o.State != TransferOperationState.Cancelled, cancellationToken);
         var pendingOutbox = await db.SyncOutboxItems.CountAsync(o => o.ConnectedAccountId == accountId && o.Status != MeridianDesk.Core.Schedule.OutboxStatus.Completed, cancellationToken);
+        var pendingRecordDeletions = await db.GoogleRecordDeletionOperations.CountAsync(o => o.ConnectedAccountId == accountId &&
+            o.State != GoogleRecordDeletionState.Completed && o.State != GoogleRecordDeletionState.Cancelled, cancellationToken);
         var meridianOnly =
             await db.PaymentAccounts.CountAsync(x => x.OwnerAccountId == accountId, cancellationToken) +
             await db.Purchases.CountAsync(x => x.OwnerAccountId == accountId, cancellationToken) +
@@ -223,6 +228,7 @@ public sealed class GoogleAccountRemovalService(
             focusSegments.Count,
             pendingFocusSegments,
             pendingTransfers,
-            pendingOutbox);
+            pendingOutbox,
+            pendingRecordDeletions);
     }
 }

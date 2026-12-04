@@ -164,6 +164,45 @@ public sealed class FinanceSubscriptionsNotesTests
     }
 
     [TestMethod]
+    public async Task MonthlyProjection_AllContextUsesEachOwnersOwnBalanceSnapshotAndSettlements()
+    {
+        var (session, paths, time) = await CreateVaultAsync(new DateTimeOffset(2026, 11, 1, 12, 0, 0, TimeSpan.Zero));
+        try
+        {
+            var ownerA = Guid.NewGuid();
+            var ownerB = Guid.NewGuid();
+            await using (var db = session.CreateDbContext())
+            {
+                db.ConnectedAccounts.AddRange(
+                    new ConnectedAccount { Id = ownerA, ExternalAccountId = "a", Email = "a@example.com" },
+                    new ConnectedAccount { Id = ownerB, ExternalAccountId = "b", Email = "b@example.com" });
+                db.BalanceSnapshots.AddRange(
+                    new BalanceSnapshot { OwnerAccountId = ownerA, AsOfDate = new DateOnly(2026, 11, 1), AmountCents = 10_000 },
+                    new BalanceSnapshot { OwnerAccountId = ownerB, AsOfDate = new DateOnly(2026, 11, 10), AmountCents = 20_000 });
+                db.SettlementEntries.AddRange(
+                    new SettlementEntry { OwnerAccountId = ownerA, Kind = SettlementKind.ObligationPayment, SettledDate = new DateOnly(2026, 11, 2), AmountCents = 3_000 },
+                    new SettlementEntry { OwnerAccountId = ownerB, Kind = SettlementKind.ObligationPayment, SettledDate = new DateOnly(2026, 11, 5), AmountCents = 9_000 },
+                    new SettlementEntry { OwnerAccountId = ownerB, Kind = SettlementKind.IncomeReceipt, SettledDate = new DateOnly(2026, 11, 11), AmountCents = 5_000 });
+                await db.SaveChangesAsync();
+            }
+
+            var contexts = new ContextService(session);
+            await contexts.SetCurrentAsync(OwnerContext.All);
+            var finance = new FinanceService(session, time, contexts);
+            Assert.AreEqual(32_000, (await finance.BuildMonthlyProjectionAsync(2026, 11)).AvailableBalanceCents);
+
+            await contexts.SetCurrentAsync(OwnerContext.ForAccount(ownerA));
+            Assert.AreEqual(7_000, (await finance.BuildMonthlyProjectionAsync(2026, 11)).AvailableBalanceCents);
+            await contexts.SetCurrentAsync(OwnerContext.ForAccount(ownerB));
+            Assert.AreEqual(25_000, (await finance.BuildMonthlyProjectionAsync(2026, 11)).AvailableBalanceCents);
+        }
+        finally
+        {
+            Cleanup(session, paths);
+        }
+    }
+
+    [TestMethod]
     public async Task SevenInstallmentsPlusCash_CollectorGrouping_February_PartialBatchSettlement_AndExport()
     {
         var (session, paths, time) = await CreateVaultAsync(new DateTimeOffset(2026, 12, 5, 12, 0, 0, TimeSpan.Zero));

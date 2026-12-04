@@ -1,5 +1,6 @@
 using MeridianDesk.Core.Alerts;
 using MeridianDesk.Core.People;
+using MeridianDesk.Core.Subscriptions;
 using MeridianDesk.Core.Vault;
 using MeridianDesk.Infrastructure.Alerts;
 using MeridianDesk.Infrastructure.People;
@@ -39,6 +40,47 @@ public sealed class PeopleAndAlertsTests
         {
             Directory.Delete(root, recursive: true);
         }
+    }
+
+    [TestMethod]
+    public async Task SubscriptionReminderOffsetsCreateDistinctDeduplicatedOccurrences()
+    {
+        var (session, paths, time) = await CreateOpenedVaultAsync(new DateTimeOffset(2026, 6, 1, 12, 0, 0, TimeSpan.Zero));
+        try
+        {
+            Guid subscriptionId;
+            using (var db = session.CreateDbContext())
+            {
+                var subscription = new SubscriptionItem
+                {
+                    ServiceName = "Serviço recorrente",
+                    NextRenewalDate = new DateOnly(2026, 7, 1),
+                    ReminderOffsetsDaysJson = "[30,7,0]",
+                    LeadDays = 30,
+                    UpdatedAtUtc = time.GetUtcNow()
+                };
+                db.Subscriptions.Add(subscription);
+                await db.SaveChangesAsync();
+                subscriptionId = subscription.Id;
+            }
+
+            var engine = new AlertEngineService(session, time);
+            foreach (var (date, offset) in new[]
+            {
+                (new DateTimeOffset(2026, 6, 1, 12, 0, 0, TimeSpan.Zero), 30),
+                (new DateTimeOffset(2026, 6, 24, 12, 0, 0, TimeSpan.Zero), 7),
+                (new DateTimeOffset(2026, 7, 1, 12, 0, 0, TimeSpan.Zero), 0)
+            })
+            {
+                time.SetUtcNow(date);
+                var active = await engine.ReconcileAndDeliverAsync(deliverExternal: false);
+                var occurrence = active.Single(alert => alert.SourceEntityId == subscriptionId);
+                StringAssert.EndsWith(occurrence.StableKey, $":{offset}");
+                var repeated = await engine.ReconcileAndDeliverAsync(deliverExternal: false);
+                Assert.AreEqual(1, repeated.Count(alert => alert.SourceEntityId == subscriptionId));
+            }
+        }
+        finally { Cleanup(session, paths); }
     }
 
     [TestMethod]

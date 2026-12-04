@@ -21,6 +21,17 @@ public sealed record GooglePrivateVaultSyncResult(int ImportedOrMerged, int Pend
     public bool HasConflicts => Conflicts.Count > 0;
 }
 
+public sealed record GooglePrivateVaultConflictHead(string CommitId, string Label, DateTimeOffset CreatedAtUtc);
+public sealed record GooglePrivateVaultConflictAccount(Guid AccountId, string Email, string Summary);
+public sealed record GooglePrivateVaultStatus(Guid AccountId, bool BackupEnabled, bool RemoteArchiveExists,
+    DateTimeOffset? LastLocalDownloadAtUtc, DateTimeOffset? LastPublishedAtUtc, DateTimeOffset? LatestRemoteSnapshotAtUtc,
+    int PendingLocalRecords, int PendingDownloadRecords, int LocalRecordsWithBackupDisabled, string? Notice);
+public sealed record GooglePrivateVaultConflictVariant(string HeadCommitId, string Label, bool Exists, bool IsLocal, string PreviewText);
+public sealed record GooglePrivateVaultRecordConflict(string Key, string RecordType, string RecordId, string DisplayName,
+    bool DomainSyncEnabled, IReadOnlyList<GooglePrivateVaultConflictVariant> Variants);
+public sealed record GooglePrivateVaultConflictPreview(IReadOnlyList<GooglePrivateVaultConflictHead> Heads,
+    IReadOnlyList<GooglePrivateVaultRecordConflict> Records, bool CanResolve, string? Notice);
+
 /// <summary>
 /// Synchronizes Meridian-only records as one encrypted, account-owned archive in Drive appDataFolder.
 /// Native Contacts, Calendar and Tasks are deliberately excluded.
@@ -28,9 +39,11 @@ public sealed record GooglePrivateVaultSyncResult(int ImportedOrMerged, int Pend
 public sealed class GooglePrivateVaultSyncService(
     IGooglePrivateVaultDrivePort drivePort,
     IVaultSession vaultSession,
-    TimeProvider timeProvider)
+    TimeProvider timeProvider) : IGooglePrivateVaultTransferPort
 {
-    private const string DataFileName = "meridian-private-vault-v1.bin";
+    public const string LocalVariantId = "local";
+    private const string DataFileName = "meridian-private-vault-v2-";
+    private const string UnsupportedLegacyDataFileName = "meridian-private-vault-v1.bin";
     private const string KeyFileName = "meridian-private-vault-key-v1.json";
     private const string KeyPurpose = "meridian-desk:google-private-vault-account-key:v1";
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
@@ -59,31 +72,34 @@ public sealed class GooglePrivateVaultSyncService(
         }
 
         var keyFile = await drivePort.FindAsync(accessToken, KeyFileName, cancellationToken);
-        var dataFile = await drivePort.FindAsync(accessToken, DataFileName, cancellationToken);
-        if (dataFile is null && !string.IsNullOrWhiteSpace(state.LastKnownSnapshotJson))
+        if (await drivePort.FindAsync(accessToken, UnsupportedLegacyDataFileName, cancellationToken) is not null)
         {
-            var previous = DeserializeRecordMap(state.LastKnownSnapshotJson);
-            var missingArchiveKeys = previous.Keys.ToList();
-            if (missingArchiveKeys.Count > 0)
-            {
-                state.RemoteConflictSnapshotJson = JsonSerializer.Serialize(new Dictionary<string, string>(), JsonOptions);
-                state.ConflictSummary = "A cópia privada anterior não foi encontrada no Google. Os registros locais foram preservados para revisão.";
-                state.LastError = state.ConflictSummary;
-                await db.SaveChangesAsync(cancellationToken);
-                return new GooglePrivateVaultSyncResult(0, 0, missingArchiveKeys, state.ConflictSummary);
-            }
+            const string legacyMessage = "Foi encontrada uma cópia privada de uma versão anterior, não compatível com este cofre. Ela foi preservada; exporte os dados antes de iniciar uma nova cópia.";
+            state.LastError = legacyMessage;
+            await db.SaveChangesAsync(cancellationToken);
+            return new GooglePrivateVaultSyncResult(0, 0, ["unsupported-legacy-archive"], legacyMessage);
         }
+        var commitFiles = await drivePort.FindAllAsync(accessToken, DataFileName, cancellationToken);
         var key = TryUnprotectLocalKey(state.EncryptedAccountKey);
         try
         {
         if (key is null && keyFile is not null)
         {
-            key = GooglePrivateVaultCipher.DeserializeRecoveryMaterial(account.ExternalAccountId,
-                await drivePort.DownloadAsync(accessToken, keyFile.Id, cancellationToken));
+            key = await DownloadRecoveryKeyAsync(accessToken, keyFile.Id, account.ExternalAccountId, cancellationToken);
             state.EncryptedAccountKey = vaultSession.ProtectSecret(Convert.ToBase64String(key), KeyPurpose);
         }
 
-        if (key is null && dataFile is not null)
+        if (key is null)
+        {
+            var snapshotKeyFile = commitFiles.FirstOrDefault(file => file.Name.EndsWith(".key.json", StringComparison.Ordinal));
+            if (snapshotKeyFile is not null)
+            {
+                key = await DownloadRecoveryKeyAsync(accessToken, snapshotKeyFile.Id, account.ExternalAccountId, cancellationToken);
+                state.EncryptedAccountKey = vaultSession.ProtectSecret(Convert.ToBase64String(key), KeyPurpose);
+            }
+        }
+
+        if (key is null && commitFiles.Count > 0)
         {
             throw new CryptographicException("O arquivo privado existe, mas sua chave de recuperação não foi encontrada. Os dados locais foram preservados.");
         }
@@ -116,28 +132,91 @@ public sealed class GooglePrivateVaultSyncService(
             state.KeyFileId = keyFile.Id;
         }
 
-        Dictionary<string, string> remoteRecords = new(StringComparer.Ordinal);
-        if (dataFile is not null)
+        var commits = new List<(GoogleAppDataFile File, PrivateVaultCommit Commit)>();
+        foreach (var file in commitFiles.Where(file => !file.Name.EndsWith(".key.json", StringComparison.Ordinal)))
         {
-            var encrypted = await drivePort.DownloadAsync(accessToken, dataFile.Id, cancellationToken);
+            var snapshotKey = commitFiles.FirstOrDefault(candidate => candidate.Name == file.Name + ".key.json");
+            if (snapshotKey is not null)
+            {
+                var recoveredKey = await DownloadRecoveryKeyAsync(accessToken, snapshotKey.Id, account.ExternalAccountId, cancellationToken);
+                var matches = CryptographicOperations.FixedTimeEquals(key, recoveredKey);
+                CryptographicOperations.ZeroMemory(recoveredKey);
+                if (!matches)
+                {
+                    const string keyConflict = "Foram encontrados snapshots privados criados com chaves diferentes. Os registros locais foram preservados para auditoria.";
+                    state.ConflictSummary = keyConflict;
+                    state.LastError = keyConflict;
+                    await db.SaveChangesAsync(cancellationToken);
+                    return new GooglePrivateVaultSyncResult(0, 0, ["multiple-private-vault-keys"], keyConflict);
+                }
+            }
+            var encrypted = await drivePort.DownloadAsync(accessToken, file.Id, cancellationToken);
             var plaintext = GooglePrivateVaultCipher.Decrypt(account.ExternalAccountId, key, encrypted);
             try
             {
-                var package = JsonSerializer.Deserialize<PrivateVaultPackage>(plaintext, JsonOptions)
-                    ?? throw new InvalidDataException("O arquivo privado do Meridian não tem conteúdo reconhecível.");
-                if (package.Version != 1 || !string.Equals(package.GoogleAccountId, account.ExternalAccountId, StringComparison.Ordinal))
-                    throw new InvalidDataException("O arquivo privado do Meridian pertence a outra conta ou versão.");
-                remoteRecords = package.Records;
+                var commit = JsonSerializer.Deserialize<PrivateVaultCommit>(plaintext, JsonOptions)
+                    ?? throw new InvalidDataException("Snapshot privado Meridian inválido.");
+                if (commit.Version != 2 || commit.CommitId.Length == 0 ||
+                    !string.Equals(commit.GoogleAccountId, account.ExternalAccountId, StringComparison.Ordinal))
+                    throw new InvalidDataException("Snapshot privado pertence a outra conta ou versão.");
+                commits.Add((file, commit));
             }
-            finally
+            finally { CryptographicOperations.ZeroMemory(plaintext); }
+        }
+        var compactedIds = commits.SelectMany(item => item.Commit.CompactedCommitIds ?? []).ToHashSet(StringComparer.Ordinal);
+        var activeCommits = commits.Where(item => !compactedIds.Contains(item.Commit.CommitId)).ToList();
+        var knownCommitIds = activeCommits.Select(item => item.Commit.CommitId).Concat(compactedIds).ToHashSet(StringComparer.Ordinal);
+        var orphanedParent = activeCommits.Any(item => item.Commit.ParentCommitIds.Any(parent => !knownCommitIds.Contains(parent)));
+        var duplicateCommitConflict = activeCommits.GroupBy(item => item.Commit.CommitId, StringComparer.Ordinal)
+            .Any(group => group.Select(item => JsonSerializer.Serialize(item.Commit.Records, JsonOptions)).Distinct(StringComparer.Ordinal).Skip(1).Any());
+        if (orphanedParent || duplicateCommitConflict)
+        {
+            state.ConflictSummary = "O histórico da cópia privada está incompleto ou inconsistente. Os dados locais foram preservados.";
+            state.LastError = state.ConflictSummary;
+            await db.SaveChangesAsync(cancellationToken);
+            return new GooglePrivateVaultSyncResult(0, 0, ["invalid-private-snapshot-history"], state.ConflictSummary);
+        }
+        var parentIds = activeCommits.SelectMany(item => item.Commit.ParentCommitIds.Where(parent => !compactedIds.Contains(parent))).ToHashSet(StringComparer.Ordinal);
+        var heads = activeCommits.Where(item => !parentIds.Contains(item.Commit.CommitId))
+            .GroupBy(item => item.Commit.CommitId, StringComparer.Ordinal).Select(group => group.First()).ToList();
+        var currentHeads = heads;
+        var identicalHeads = heads.Count > 1 && heads.Skip(1).All(head => MapsEqual(heads[0].Commit.Records, head.Commit.Records));
+        var dataFile = heads.Count == 1 || identicalHeads ? heads[0].File : null;
+        if (heads.Count > 1 && !identicalHeads)
+        {
+            var divergent = GetDivergentRecordKeys(heads.Select(head => head.Commit.Records).ToList());
+            state.RemoteConflictSnapshotJson = null;
+            state.ConflictSummary = $"Há {divergent.Count} registro(s) divergente(s) em {heads.Count} versões privadas. Escolha a versão de cada registro na auditoria.";
+            state.LastError = state.ConflictSummary;
+            await db.SaveChangesAsync(cancellationToken);
+            return new GooglePrivateVaultSyncResult(0, 0, divergent, state.ConflictSummary);
+        }
+        if (dataFile is null && !string.IsNullOrWhiteSpace(state.LastKnownSnapshotJson))
+        {
+            var previous = DeserializeRecordMap(state.LastKnownSnapshotJson);
+            var missingArchiveKeys = previous.Keys.ToList();
+            if (missingArchiveKeys.Count > 0)
             {
-                CryptographicOperations.ZeroMemory(plaintext);
+                state.RemoteConflictSnapshotJson = JsonSerializer.Serialize(new Dictionary<string, string>(), JsonOptions);
+                state.ConflictSummary = "A cópia privada anterior não foi encontrada no Google. Os registros locais foram preservados para revisão.";
+                state.LastError = state.ConflictSummary;
+                await db.SaveChangesAsync(cancellationToken);
+                return new GooglePrivateVaultSyncResult(0, 0, missingArchiveKeys, state.ConflictSummary);
             }
         }
 
-        var localRecords = await BuildLocalRecordsAsync(db, account.Id, cancellationToken);
+        Dictionary<string, string> remoteRecords = new(StringComparer.Ordinal);
+        if (dataFile is not null)
+        {
+            remoteRecords = heads[0].Commit.Records;
+        }
+
         var baseline = DeserializeRecordMap(state.LastKnownSnapshotJson);
-        var conflicts = FindConflicts(baseline, localRecords, remoteRecords);
+        var enabledDomains = GetEnabledPrivateDomains(account);
+        var localRecords = await BuildLocalRecordsAsync(db, account.Id, cancellationToken, enabledDomains);
+        var enabledBaseline = FilterByDomains(baseline, enabledDomains);
+        var enabledRemote = FilterByDomains(remoteRecords, enabledDomains);
+        var conflicts = FindConflicts(enabledBaseline, localRecords, enabledRemote);
         if (conflicts.Count > 0)
         {
             state.RemoteFileId = dataFile?.Id;
@@ -150,9 +229,11 @@ public sealed class GooglePrivateVaultSyncService(
             return new GooglePrivateVaultSyncResult(0, 0, conflicts, state.ConflictSummary);
         }
 
-        var merged = MergeMaps(baseline, localRecords, remoteRecords);
+        var mergedEnabled = MergeMaps(enabledBaseline, localRecords, enabledRemote);
+        var merged = MergeEnabledDomains(remoteRecords, mergedEnabled, enabledDomains);
+        var nextBaseline = MergeBaselineForEnabledDomains(baseline, mergedEnabled, enabledDomains);
         await using var applyTransaction = await db.Database.BeginTransactionAsync(cancellationToken);
-        var importedOrMerged = await ApplyRecordsAsync(db, account.Id, merged, cancellationToken);
+        var importedOrMerged = await ApplyRecordsAsync(db, account.Id, merged, cancellationToken, enabledDomains);
         var pendingUpload = CountDifferences(merged, remoteRecords);
         state.RemoteFileId = dataFile?.Id;
         state.KeyFileId = keyFile?.Id;
@@ -161,27 +242,40 @@ public sealed class GooglePrivateVaultSyncService(
         state.ConflictSummary = null;
         state.LastError = null;
         state.LastDownloadedAtUtc = timeProvider.GetUtcNow();
+        state.LastKnownCommitIdsJson = JsonSerializer.Serialize(heads.Select(item => item.Commit.CommitId).Distinct(StringComparer.Ordinal).ToArray(), JsonOptions);
 
-        if (pendingUpload > 0 && allowUpload)
+        if (allowUpload && (pendingUpload > 0 || (identicalHeads && enabledDomains.Count > 0)))
         {
             await db.SaveChangesAsync(cancellationToken);
             await applyTransaction.CommitAsync(cancellationToken);
-            var packageJson = JsonSerializer.SerializeToUtf8Bytes(
-                new PrivateVaultPackage(1, account.ExternalAccountId, merged), JsonOptions);
+            var parentCommitIds = heads.Select(item => item.Commit.CommitId).Distinct(StringComparer.Ordinal).ToArray();
+            var contentHash = ComputeMapHash(merged);
+            // Content-addressed operation identity makes a retry after an uncertain upload recognizable.
+            var commitId = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
+                account.ExternalAccountId + "|" + ComputeKeyFingerprint(key) + "|" + string.Join(",", parentCommitIds.Order(StringComparer.Ordinal)) + "|" + contentHash))).ToLowerInvariant();
+            var committedAt = timeProvider.GetUtcNow();
+            var newCommit = new PrivateVaultCommit(2, account.ExternalAccountId, commitId, parentCommitIds, commitId, committedAt, merged);
+            var packageJson = JsonSerializer.SerializeToUtf8Bytes(newCommit, JsonOptions);
             var encrypted = GooglePrivateVaultCipher.Encrypt(account.ExternalAccountId, key, packageJson);
             GoogleAppDataFile uploaded;
-            try { uploaded = await drivePort.UploadAsync(accessToken, DataFileName, dataFile?.Id, encrypted, cancellationToken); }
+            try
+            {
+                await PreserveSnapshotKeyAsync(accessToken, account.ExternalAccountId, key, commitId, cancellationToken);
+                uploaded = await drivePort.UploadAsync(accessToken, DataFileName + commitId, null, encrypted, cancellationToken);
+            }
             finally
             {
                 CryptographicOperations.ZeroMemory(packageJson);
                 CryptographicOperations.ZeroMemory(encrypted);
             }
             state.RemoteFileId = uploaded.Id;
+            currentHeads = [(uploaded, newCommit)];
+            state.LastKnownCommitIdsJson = JsonSerializer.Serialize(new[] { commitId }, JsonOptions);
             state.RemoteRevision = uploaded.Revision;
             state.LastUploadedAtUtc = uploaded.ModifiedAtUtc ?? timeProvider.GetUtcNow();
-            state.LastKnownSnapshotJson = JsonSerializer.Serialize(merged, JsonOptions);
+            state.LastKnownSnapshotJson = JsonSerializer.Serialize(nextBaseline, JsonOptions);
             state.LastError = null;
-            MarkFocusSegmentsSynced(db, account.Id);
+            if (enabledDomains.Contains("focus")) MarkFocusSegmentsSynced(db, account.Id);
             pendingUpload = 0;
             await db.SaveChangesAsync(cancellationToken);
         }
@@ -189,15 +283,26 @@ public sealed class GooglePrivateVaultSyncService(
         {
             if (pendingUpload == 0)
             {
-                state.LastKnownSnapshotJson = JsonSerializer.Serialize(merged, JsonOptions);
+                state.LastKnownSnapshotJson = JsonSerializer.Serialize(nextBaseline, JsonOptions);
                 if (dataFile is not null)
                 {
                     state.LastDownloadedAtUtc = dataFile.ModifiedAtUtc ?? timeProvider.GetUtcNow();
                 }
-                MarkFocusSegmentsSynced(db, account.Id);
+                if (enabledDomains.Contains("focus")) MarkFocusSegmentsSynced(db, account.Id);
             }
             await db.SaveChangesAsync(cancellationToken);
             await applyTransaction.CommitAsync(cancellationToken);
+        }
+        if (allowUpload && enabledDomains.Count > 0 && await NoActiveTransfersAsync(db, account.Id, cancellationToken))
+        {
+            var compacted = await PruneSupersededSnapshotsAsync(account, accessToken, key, commits, currentHeads, merged, cancellationToken);
+            if (compacted is not null)
+            {
+                state.RemoteFileId = compacted.Value.FileId;
+                state.LastKnownCommitIdsJson = JsonSerializer.Serialize(new[] { compacted.Value.CommitId }, JsonOptions);
+                state.LastUploadedAtUtc = compacted.Value.CreatedAtUtc;
+                await db.SaveChangesAsync(cancellationToken);
+            }
         }
         return new GooglePrivateVaultSyncResult(importedOrMerged, pendingUpload, [], null);
         }
@@ -217,6 +322,695 @@ public sealed class GooglePrivateVaultSyncService(
         return CountDifferences(current, DeserializeRecordMap(state?.LastKnownSnapshotJson), listKeys: true);
     }
 
+    public async Task<GooglePrivateVaultConflictPreview> GetMultiHeadConflictPreviewAsync(
+        MeridianDeskDbContext db, ConnectedAccount account, string accessToken, CancellationToken cancellationToken = default)
+    {
+        EnsurePrivateArchiveEnabled(account);
+        var archive = await ReadRemoteArchiveAsync(account, accessToken, cancellationToken, allowMultipleHeads: true);
+        try
+        {
+            var local = await BuildLocalRecordsAsync(db, account.Id, cancellationToken);
+            var state = await db.PrivateVaultSyncStates.AsNoTracking().FirstOrDefaultAsync(item => item.ConnectedAccountId == account.Id, cancellationToken);
+            return BuildMultiHeadConflictPreview(archive, local, DeserializeRecordMap(state?.LastKnownSnapshotJson), GetEnabledPrivateDomains(account));
+        }
+        finally { CryptographicOperations.ZeroMemory(archive.Key); }
+    }
+
+    public async Task<GooglePrivateVaultStatus> GetStatusAsync(
+        MeridianDeskDbContext db, ConnectedAccount account, string accessToken, CancellationToken cancellationToken = default)
+    {
+        var state = await db.PrivateVaultSyncStates.AsNoTracking().FirstOrDefaultAsync(item => item.ConnectedAccountId == account.Id, cancellationToken);
+        if (!account.EnableMeridianDataBackup || !account.GrantedScopes.Contains("drive.appdata", StringComparison.OrdinalIgnoreCase))
+        {
+            return new GooglePrivateVaultStatus(account.Id, false, state?.RemoteFileId is not null, state?.LastDownloadedAtUtc,
+                state?.LastUploadedAtUtc, null, 0, 0, 0,
+                account.EnableMeridianDataBackup ? "A conta precisa autorizar drive.appdata." : "Cópia privada desabilitada nesta conta.");
+        }
+        var archive = await ReadRemoteArchiveAsync(account, accessToken, cancellationToken, allowMultipleHeads: true);
+        try
+        {
+            var local = await BuildLocalRecordsAsync(db, account.Id, cancellationToken);
+            var baseline = DeserializeRecordMap(state?.LastKnownSnapshotJson);
+            var enabled = GetEnabledPrivateDomains(account);
+            var remote = archive.Heads.Count == 0 ? new Dictionary<string, string>(StringComparer.Ordinal) : archive.Heads[0].Commit.Records;
+            var enabledLocal = FilterByDomains(local, enabled);
+            var enabledRemote = FilterByDomains(remote, enabled);
+            var localPending = CountDifferences(enabledLocal, FilterByDomains(baseline, enabled));
+            var pendingDownload = CountDifferences(enabledRemote, enabledLocal);
+            var disabledLocal = local.Keys.Count(key => GetPrivateDomain(key) is string domain && !enabled.Contains(domain));
+            return new GooglePrivateVaultStatus(account.Id, true, archive.Commits.Count > 0,
+                state?.LastDownloadedAtUtc, state?.LastUploadedAtUtc,
+                archive.Heads.Select(head => (DateTimeOffset?)head.Commit.CreatedAtUtc).Max(),
+                localPending, pendingDownload, disabledLocal, state?.ConflictSummary);
+        }
+        finally { CryptographicOperations.ZeroMemory(archive.Key); }
+    }
+
+    public async Task<GooglePrivateVaultConflictPreview> GetMultiHeadConflictPreviewAsync(
+        MeridianDeskDbContext db, Guid accountId, ConnectedAccount account, string accessToken, CancellationToken cancellationToken = default)
+    {
+        if (account.Id != accountId) throw new InvalidOperationException("A conta da auditoria não corresponde ao contexto selecionado.");
+        return await GetMultiHeadConflictPreviewAsync(db, account, accessToken, cancellationToken);
+    }
+
+    public async Task<int> ResolveMultiHeadConflictsAsync(
+        MeridianDeskDbContext db, ConnectedAccount account, string accessToken,
+        IReadOnlyDictionary<string, string> selections, CancellationToken cancellationToken = default)
+    {
+        EnsurePrivateArchiveEnabled(account);
+        if (selections.Count == 0) throw new InvalidOperationException("Escolha explicitamente uma versão para cada registro divergente.");
+        var archive = await ReadRemoteArchiveAsync(account, accessToken, cancellationToken, allowMultipleHeads: true);
+        try
+        {
+            PrivateVaultCommit? alreadyCommitted = null;
+            if (archive.Heads.Count == 1)
+            {
+                var currentHead = archive.Heads[0].Commit;
+                var retriedOperationId = BuildHeadResolutionOperationId(selections, currentHead.ParentCommitIds);
+                if (currentHead.OperationId == retriedOperationId) alreadyCommitted = currentHead;
+            }
+            if (alreadyCommitted is null && archive.Heads.Count < 2)
+                throw new InvalidOperationException("Não há múltiplas versões para resolver. Atualize a auditoria.");
+            var operationId = alreadyCommitted?.OperationId ??
+                BuildHeadResolutionOperationId(selections, archive.Heads.Select(head => head.Commit.CommitId));
+            var enabledDomains = GetEnabledPrivateDomains(account);
+            var local = await BuildLocalRecordsAsync(db, account.Id, cancellationToken, enabledDomains);
+            var state = await db.PrivateVaultSyncStates.AsNoTracking().FirstOrDefaultAsync(item => item.ConnectedAccountId == account.Id, cancellationToken);
+            var baseline = DeserializeRecordMap(state?.LastKnownSnapshotJson);
+            Dictionary<string, string> chosen;
+            PrivateVaultTransferCommit result;
+            if (alreadyCommitted is not null)
+            {
+                chosen = MergeMaps(baseline, local, alreadyCommitted.Records);
+                result = new PrivateVaultTransferCommit(alreadyCommitted.CommitId, alreadyCommitted.CreatedAtUtc);
+            }
+            else
+            {
+                var preview = BuildMultiHeadConflictPreview(archive, local, baseline, enabledDomains);
+                if (!preview.CanResolve) throw new InvalidOperationException("Ative a cópia do domínio indicado antes de resolver estes registros.");
+                var conflictKeys = preview.Records.Select(record => record.Key).ToHashSet(StringComparer.Ordinal);
+                if (!conflictKeys.SetEquals(selections.Keys))
+                    throw new InvalidOperationException("A seleção não corresponde à lista atual de conflitos. Atualize a auditoria e escolha uma versão para cada linha.");
+
+                chosen = MergeMaps(baseline, local, archive.Records);
+                foreach (var conflict in preview.Records)
+                {
+                    var selected = selections[conflict.Key];
+                    if (selected == LocalVariantId)
+                    {
+                        if (local.TryGetValue(conflict.Key, out var localValue)) chosen[conflict.Key] = localValue;
+                        else chosen.Remove(conflict.Key);
+                        continue;
+                    }
+                    var selectedHead = archive.Heads.FirstOrDefault(head => head.Commit.CommitId == selected);
+                    if (selectedHead.Commit is null)
+                        throw new InvalidOperationException($"Versão selecionada não pertence mais ao histórico ({selected}). Atualize a auditoria.");
+                    if (selectedHead.Commit.Records.TryGetValue(conflict.Key, out var selectedValue)) chosen[conflict.Key] = selectedValue;
+                    else chosen.Remove(conflict.Key);
+                }
+
+                ValidatePrivateArchiveRecords(chosen);
+                var appended = await AppendArchiveCommitAsync(account, accessToken, archive, chosen, operationId, [], cancellationToken);
+                result = new PrivateVaultTransferCommit(appended.CommitId, appended.CommittedAtUtc);
+            }
+
+            ValidatePrivateArchiveRecords(chosen);
+            await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+            var applied = await ApplyRecordsAsync(db, account.Id, chosen, cancellationToken, enabledDomains);
+            state = await db.PrivateVaultSyncStates.FirstOrDefaultAsync(item => item.ConnectedAccountId == account.Id, cancellationToken)
+                ?? new PrivateVaultSyncState { ConnectedAccountId = account.Id };
+            if (db.Entry(state).State == EntityState.Detached) db.PrivateVaultSyncStates.Add(state);
+            var file = await drivePort.FindAsync(accessToken, DataFileName + result.CommitId, cancellationToken);
+            state.RemoteFileId = file?.Id;
+            state.LastKnownCommitIdsJson = JsonSerializer.Serialize(new[] { result.CommitId }, JsonOptions);
+            var synchronizedRemote = alreadyCommitted?.Records ?? chosen;
+            state.LastKnownSnapshotJson = JsonSerializer.Serialize(MergeBaselineForEnabledDomains(baseline, FilterByDomains(synchronizedRemote, enabledDomains), enabledDomains), JsonOptions);
+            state.RemoteConflictSnapshotJson = null;
+            state.ConflictSummary = null;
+            state.LastError = null;
+            state.LastDownloadedAtUtc = timeProvider.GetUtcNow();
+            state.LastUploadedAtUtc = result.CommittedAtUtc;
+            if (enabledDomains.Contains("focus")) MarkFocusSegmentsSynced(db, account.Id);
+            await db.SaveChangesAsync(cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
+            return applied;
+        }
+        finally { CryptographicOperations.ZeroMemory(archive.Key); }
+    }
+
+    public async Task<PrivateVaultTransferCommit> UpsertTransferBundleAsync(
+        ConnectedAccount destination, string accessToken, RecordTransferOperation operation, string destinationBundleJson,
+        CancellationToken cancellationToken = default)
+    {
+        var bundle = ParseTransferBundle(destinationBundleJson, operation);
+        EnsurePrivateArchiveEnabled(destination, bundle.Kind);
+        var result = await AppendTransferCommitAsync(destination, accessToken, bundle, operation, "destination-upsert", cancellationToken);
+        return new PrivateVaultTransferCommit(result.CommitId, result.CommittedAtUtc);
+    }
+
+    public async Task<GoogleTransferValidation> ValidateTransferBundleAsync(
+        ConnectedAccount? source, string? sourceAccessToken, ConnectedAccount? destination, string? destinationAccessToken,
+        RecordTransferOperation operation, string sourceBundleJson, string destinationBundleJson, CancellationToken cancellationToken = default)
+    {
+        var sourceBundle = ParseTransferBundle(sourceBundleJson, operation);
+        var destinationBundle = ParseTransferBundle(destinationBundleJson, operation);
+        if (source is not null && (!IsArchiveDomainEnabled(source, sourceBundle.Kind) || !source.GrantedScopes.Contains("drive.appdata", StringComparison.OrdinalIgnoreCase)))
+            return new GoogleTransferValidation(false, false, false, "A cópia privada do Meridian está desabilitada na conta de origem.");
+        if (destination is not null && (!IsArchiveDomainEnabled(destination, destinationBundle.Kind) || !destination.GrantedScopes.Contains("drive.appdata", StringComparison.OrdinalIgnoreCase)))
+            return new GoogleTransferValidation(false, false, false, "A cópia privada do Meridian está desabilitada na conta de destino.");
+        RemotePrivateArchive? sourceArchive = null;
+        if (source is not null)
+        {
+            if (string.IsNullOrWhiteSpace(sourceAccessToken)) throw new InvalidOperationException("Token de origem indisponível.");
+            sourceArchive = await ReadRemoteArchiveAsync(source, sourceAccessToken, cancellationToken);
+            foreach (var (key, value) in sourceBundle.Records)
+            {
+                if (!sourceArchive.Records.TryGetValue(key, out var current) || !string.Equals(current, value, StringComparison.Ordinal))
+                {
+                    CryptographicOperations.ZeroMemory(sourceArchive.Key);
+                    return new GoogleTransferValidation(false, true, false, $"O registro privado de origem mudou desde a preparação ({key}).", sourceArchive.Heads.FirstOrDefault().Commit?.CommitId);
+                }
+            }
+        }
+        var sourceVersion = sourceArchive?.Heads.FirstOrDefault().Commit?.CommitId;
+        if (sourceArchive is not null) CryptographicOperations.ZeroMemory(sourceArchive.Key);
+        if (destination is null) return new GoogleTransferValidation(true, false, false, null, sourceVersion);
+        if (string.IsNullOrWhiteSpace(destinationAccessToken)) throw new InvalidOperationException("Token de destino indisponível.");
+        var destinationArchive = await ReadRemoteArchiveAsync(destination, destinationAccessToken, cancellationToken);
+        try
+        {
+            var collision = destinationBundle.Records.FirstOrDefault(pair => destinationArchive.Records.TryGetValue(pair.Key, out var existing) && !string.Equals(existing, pair.Value, StringComparison.Ordinal));
+            if (!string.IsNullOrEmpty(collision.Key))
+                return new GoogleTransferValidation(false, false, true, $"Já existe um registro com a mesma identidade no destino ({collision.Key}).", null);
+            return new GoogleTransferValidation(true, false, false, null, sourceVersion);
+        }
+        finally { CryptographicOperations.ZeroMemory(destinationArchive.Key); }
+    }
+
+    public async Task<PrivateVaultTransferCommit> DeleteTransferBundleFromSourceAsync(
+        ConnectedAccount source, string accessToken, RecordTransferOperation operation, string sourceBundleJson,
+        CancellationToken cancellationToken = default)
+    {
+        var bundle = ParseTransferBundle(sourceBundleJson, operation);
+        EnsurePrivateArchiveEnabled(source, bundle.Kind);
+        var result = await AppendTransferCommitAsync(source, accessToken, bundle, operation, "source-delete", cancellationToken);
+        return new PrivateVaultTransferCommit(result.CommitId, result.CommittedAtUtc);
+    }
+
+    public async Task RollbackTransferBundleAsync(
+        ConnectedAccount destination, string accessToken, RecordTransferOperation operation,
+        CancellationToken cancellationToken = default)
+    {
+        EnsurePrivateArchiveEnabled(destination);
+        var opId = operation.Id.ToString("N");
+        var archive = await ReadRemoteArchiveAsync(destination, accessToken, cancellationToken);
+        try
+        {
+            var applied = archive.Commits.Select(item => item.Commit)
+                .LastOrDefault(commit => commit.OperationId == opId + ":destination-upsert");
+            if (archive.Commits.Any(item => item.Commit.OperationId == opId + ":destination-rollback")) return;
+            var insertedKeys = applied?.InsertedKeys ?? [];
+            if (applied is null || insertedKeys.Length == 0) return;
+            foreach (var key in insertedKeys)
+            {
+                if (!archive.Records.TryGetValue(key, out var current) || !applied.Records.TryGetValue(key, out var inserted) || current != inserted)
+                    throw new InvalidOperationException("Rollback recusado: um registro do destino foi alterado depois da transferência.");
+                archive.Records.Remove(key);
+            }
+            await AppendArchiveCommitAsync(destination, accessToken, archive, archive.Records,
+                opId + ":destination-rollback", insertedKeys, cancellationToken);
+        }
+        finally { CryptographicOperations.ZeroMemory(archive.Key); }
+    }
+
+    private async Task<(string CommitId, DateTimeOffset CommittedAtUtc)> AppendTransferCommitAsync(
+        ConnectedAccount account, string accessToken, RecordTransferBundle bundle, RecordTransferOperation operation,
+        string action, CancellationToken cancellationToken)
+    {
+        var archive = await ReadRemoteArchiveAsync(account, accessToken, cancellationToken, createIfMissing: action == "destination-upsert");
+        try
+        {
+            var opId = operation.Id.ToString("N") + ":" + action;
+            var prior = archive.Commits.FirstOrDefault(item => item.Commit.OperationId == opId);
+            if (prior.Commit is not null)
+            {
+                foreach (var (key, value) in bundle.Records)
+                {
+                    var validRetry = action == "destination-upsert"
+                        ? prior.Commit.Records.TryGetValue(key, out var appliedValue) && string.Equals(appliedValue, value, StringComparison.Ordinal)
+                        : !prior.Commit.Records.ContainsKey(key);
+                    if (!validRetry) throw new InvalidOperationException("A mesma operação de transferência foi repetida com conteúdo diferente.");
+                }
+                return (prior.Commit.CommitId, prior.Commit.CreatedAtUtc);
+            }
+            var inserted = new List<string>();
+            if (action == "destination-upsert")
+            {
+                foreach (var (key, value) in bundle.Records)
+                {
+                    if (archive.Records.TryGetValue(key, out var existing))
+                    {
+                        if (!string.Equals(existing, value, StringComparison.Ordinal))
+                            throw new InvalidOperationException($"Conflito no destino da cópia privada ({key}); origem preservada.");
+                    }
+                    else
+                    {
+                        archive.Records[key] = value;
+                        inserted.Add(key);
+                    }
+                }
+            }
+            else
+            {
+                foreach (var (key, value) in bundle.Records)
+                {
+                    if (!archive.Records.TryGetValue(key, out var existing))
+                        throw new InvalidOperationException($"O registro privado de origem não está confirmado na nuvem ({key}); a origem foi preservada.");
+                    if (!string.Equals(existing, value, StringComparison.Ordinal))
+                        throw new InvalidOperationException($"A origem do pacote privado mudou ({key}); nenhum registro foi removido.");
+                    archive.Records.Remove(key);
+                }
+            }
+            ValidatePrivateArchiveRecords(archive.Records);
+            return await AppendArchiveCommitAsync(account, accessToken, archive, archive.Records, opId, inserted.ToArray(), cancellationToken);
+        }
+        finally { CryptographicOperations.ZeroMemory(archive.Key); }
+    }
+
+    private async Task<RemotePrivateArchive> ReadRemoteArchiveAsync(ConnectedAccount account, string accessToken, CancellationToken cancellationToken,
+        bool createIfMissing = false, bool allowMultipleHeads = false)
+    {
+        var keyFile = await drivePort.FindAsync(accessToken, KeyFileName, cancellationToken);
+        byte[] key;
+        if (keyFile is null)
+        {
+            var existingFiles = await drivePort.FindAllAsync(accessToken, DataFileName, cancellationToken);
+            var snapshotKeyFile = existingFiles.FirstOrDefault(file => file.Name.EndsWith(".key.json", StringComparison.Ordinal));
+            if (snapshotKeyFile is not null)
+            {
+                key = await DownloadRecoveryKeyAsync(accessToken, snapshotKeyFile.Id, account.ExternalAccountId, cancellationToken);
+            }
+            else
+            {
+                if (existingFiles.Any(file => !file.Name.EndsWith(".key.json", StringComparison.Ordinal)))
+                    throw new CryptographicException("Material da chave privada não encontrado; transferência cancelada sem alterar a nuvem.");
+                if (!createIfMissing)
+                    return new RemotePrivateArchive(GooglePrivateVaultCipher.CreateAccountKey(), [], [], new Dictionary<string, string>(StringComparer.Ordinal));
+                key = GooglePrivateVaultCipher.CreateAccountKey();
+                var recovery = Encoding.UTF8.GetBytes(GooglePrivateVaultCipher.SerializeRecoveryMaterial(account.ExternalAccountId, key));
+                try { keyFile = await drivePort.UploadAsync(accessToken, KeyFileName, null, recovery, cancellationToken); }
+                finally { CryptographicOperations.ZeroMemory(recovery); }
+            }
+        }
+        else
+        {
+            key = await DownloadRecoveryKeyAsync(accessToken, keyFile.Id, account.ExternalAccountId, cancellationToken);
+        }
+        try
+        {
+            var files = await drivePort.FindAllAsync(accessToken, DataFileName, cancellationToken);
+            var commits = new List<(GoogleAppDataFile File, PrivateVaultCommit Commit)>();
+            foreach (var file in files.Where(file => !file.Name.EndsWith(".key.json", StringComparison.Ordinal)))
+            {
+                var snapshotKey = files.FirstOrDefault(candidate => candidate.Name == file.Name + ".key.json");
+                if (snapshotKey is not null)
+                {
+                    var recoveredKey = await DownloadRecoveryKeyAsync(accessToken, snapshotKey.Id, account.ExternalAccountId, cancellationToken);
+                    var matches = CryptographicOperations.FixedTimeEquals(key, recoveredKey);
+                    CryptographicOperations.ZeroMemory(recoveredKey);
+                    if (!matches) throw new InvalidOperationException("Snapshots privados foram criados com chaves diferentes; transferência bloqueada para auditoria.");
+                }
+                var encrypted = await drivePort.DownloadAsync(accessToken, file.Id, cancellationToken);
+                var plaintext = GooglePrivateVaultCipher.Decrypt(account.ExternalAccountId, key, encrypted);
+                try
+                {
+                    var commit = JsonSerializer.Deserialize<PrivateVaultCommit>(plaintext, JsonOptions)
+                        ?? throw new InvalidDataException("Snapshot privado inválido.");
+                    if (commit.Version != 2 || commit.GoogleAccountId != account.ExternalAccountId)
+                        throw new InvalidDataException("Snapshot privado pertence a outra conta ou versão.");
+                    commits.Add((file, commit));
+                }
+                finally { CryptographicOperations.ZeroMemory(plaintext); }
+            }
+            var compacted = commits.SelectMany(item => item.Commit.CompactedCommitIds ?? []).ToHashSet(StringComparer.Ordinal);
+            var active = commits.Where(item => !compacted.Contains(item.Commit.CommitId)).ToList();
+            var known = active.Select(item => item.Commit.CommitId).Concat(compacted).ToHashSet(StringComparer.Ordinal);
+            if (active.Any(item => item.Commit.ParentCommitIds.Any(parent => !known.Contains(parent))))
+                throw new InvalidDataException("Histórico privado incompleto; transferência bloqueada.");
+            var parents = active.SelectMany(item => item.Commit.ParentCommitIds.Where(parent => !compacted.Contains(parent))).ToHashSet(StringComparer.Ordinal);
+            var heads = active.Where(item => !parents.Contains(item.Commit.CommitId)).GroupBy(item => item.Commit.CommitId, StringComparer.Ordinal).Select(group => group.First()).ToList();
+            if (heads.Count > 1 && !allowMultipleHeads && !heads.Skip(1).All(head => MapsEqual(heads[0].Commit.Records, head.Commit.Records)))
+                throw new InvalidOperationException("Há snapshots privados divergentes; resolva cada registro na auditoria antes da transferência.");
+            var records = heads.Count == 0 ? new Dictionary<string, string>(StringComparer.Ordinal) : new Dictionary<string, string>(heads[0].Commit.Records, StringComparer.Ordinal);
+            return new RemotePrivateArchive(key, commits, heads, records);
+        }
+        catch
+        {
+            CryptographicOperations.ZeroMemory(key);
+            throw;
+        }
+    }
+
+    private async Task<(string CommitId, DateTimeOffset CommittedAtUtc)> AppendArchiveCommitAsync(
+        ConnectedAccount account, string accessToken, RemotePrivateArchive archive, Dictionary<string, string> records,
+        string operationId, string[] insertedKeys, CancellationToken cancellationToken, string[]? compactedCommitIds = null)
+    {
+        var parentIds = archive.Heads.Select(item => item.Commit.CommitId).Order(StringComparer.Ordinal).ToArray();
+        var created = timeProvider.GetUtcNow();
+        var canonical = JsonSerializer.Serialize(records, JsonOptions);
+        var compactedIds = compactedCommitIds ?? [];
+        var commitId = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(account.ExternalAccountId + "|" + ComputeKeyFingerprint(archive.Key) + "|" + operationId + "|" + string.Join(",", parentIds) + "|" + string.Join(",", compactedIds.Order(StringComparer.Ordinal)) + "|" + canonical))).ToLowerInvariant();
+        var commit = new PrivateVaultCommit(2, account.ExternalAccountId, commitId, parentIds, operationId, created, records, insertedKeys, compactedIds);
+        var plaintext = JsonSerializer.SerializeToUtf8Bytes(commit, JsonOptions);
+        var encrypted = GooglePrivateVaultCipher.Encrypt(account.ExternalAccountId, archive.Key, plaintext);
+        try
+        {
+            await PreserveSnapshotKeyAsync(accessToken, account.ExternalAccountId, archive.Key, commitId, cancellationToken);
+            await drivePort.UploadAsync(accessToken, DataFileName + commitId, null, encrypted, cancellationToken);
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(plaintext);
+            CryptographicOperations.ZeroMemory(encrypted);
+        }
+        return (commitId, created);
+    }
+
+    private async Task<bool> NoActiveTransfersAsync(MeridianDeskDbContext db, Guid accountId, CancellationToken cancellationToken) =>
+        !await db.RecordTransferOperations.AnyAsync(operation =>
+            (operation.SourceAccountId == accountId || operation.DestinationAccountId == accountId) &&
+            operation.State != TransferOperationState.Completed && operation.State != TransferOperationState.Cancelled,
+            cancellationToken);
+
+    private async Task<(string CommitId, DateTimeOffset CreatedAtUtc, string FileId)?> PruneSupersededSnapshotsAsync(
+        ConnectedAccount account, string accessToken, byte[] key, List<(GoogleAppDataFile File, PrivateVaultCommit Commit)> commits,
+        List<(GoogleAppDataFile File, PrivateVaultCommit Commit)> heads, Dictionary<string, string> currentRecords,
+        CancellationToken cancellationToken)
+    {
+        var priorCompacted = commits.SelectMany(item => item.Commit.CompactedCommitIds ?? []).ToHashSet(StringComparer.Ordinal);
+        var cutoff = timeProvider.GetUtcNow().AddDays(-30);
+        var newlyExpired = commits.Where(item => item.Commit.CreatedAtUtc < cutoff && !priorCompacted.Contains(item.Commit.CommitId))
+            .Select(item => item.Commit.CommitId).Distinct(StringComparer.Ordinal).ToArray();
+        var idsToDelete = priorCompacted.Concat(newlyExpired).ToHashSet(StringComparer.Ordinal);
+        (string CommitId, DateTimeOffset CommittedAtUtc)? checkpoint = null;
+        if (newlyExpired.Length > 0)
+        {
+            var allCompacted = priorCompacted.Concat(newlyExpired).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
+            var compactedHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join(",", newlyExpired.Order(StringComparer.Ordinal))))).ToLowerInvariant();
+            var opId = "compaction:" + timeProvider.GetUtcNow().ToString("yyyyMMdd") + ":" + compactedHash;
+            var archive = new RemotePrivateArchive(key, commits, heads, currentRecords);
+            checkpoint = await AppendArchiveCommitAsync(account, accessToken, archive, currentRecords, opId, [], cancellationToken, allCompacted);
+        }
+        if (idsToDelete.Count > 0)
+        {
+            var files = await drivePort.FindAllAsync(accessToken, DataFileName, cancellationToken);
+            foreach (var id in idsToDelete)
+            foreach (var file in files.Where(file => file.Name == DataFileName + id || file.Name == DataFileName + id + ".key.json"))
+                await drivePort.DeleteAsync(accessToken, file.Id, cancellationToken);
+        }
+        if (checkpoint is null) return null;
+        var checkpointFile = await drivePort.FindAsync(accessToken, DataFileName + checkpoint.Value.CommitId, cancellationToken);
+        return checkpointFile is null ? null : (checkpoint.Value.CommitId, checkpoint.Value.CommittedAtUtc, checkpointFile.Id);
+    }
+
+    private async Task PreserveSnapshotKeyAsync(string accessToken, string externalAccountId, byte[] key, string commitId, CancellationToken cancellationToken)
+    {
+        var name = DataFileName + commitId + ".key.json";
+        var existing = await drivePort.FindAsync(accessToken, name, cancellationToken);
+        if (existing is not null)
+        {
+            var existingKey = await DownloadRecoveryKeyAsync(accessToken, existing.Id, externalAccountId, cancellationToken);
+            try
+            {
+                if (!CryptographicOperations.FixedTimeEquals(key, existingKey))
+                    throw new InvalidOperationException("A mesma identidade de snapshot já existe com outro material de chave.");
+            }
+            finally { CryptographicOperations.ZeroMemory(existingKey); }
+            return;
+        }
+        var material = Encoding.UTF8.GetBytes(GooglePrivateVaultCipher.SerializeRecoveryMaterial(externalAccountId, key));
+        try { await drivePort.UploadAsync(accessToken, name, null, material, cancellationToken); }
+        finally { CryptographicOperations.ZeroMemory(material); }
+    }
+
+    private async Task<byte[]> DownloadRecoveryKeyAsync(string accessToken, string fileId, string externalAccountId, CancellationToken cancellationToken)
+    {
+        var recovery = await drivePort.DownloadAsync(accessToken, fileId, cancellationToken);
+        try { return GooglePrivateVaultCipher.DeserializeRecoveryMaterial(externalAccountId, recovery); }
+        finally { CryptographicOperations.ZeroMemory(recovery); }
+    }
+
+    private static string ComputeMapHash(Dictionary<string, string> map)
+    {
+        var canonical = JsonSerializer.SerializeToUtf8Bytes(map, JsonOptions);
+        try { return Convert.ToHexString(SHA256.HashData(canonical)).ToLowerInvariant(); }
+        finally { CryptographicOperations.ZeroMemory(canonical); }
+    }
+
+    private static string ComputeKeyFingerprint(byte[] key) => Convert.ToHexString(SHA256.HashData(key)).ToLowerInvariant();
+
+    private static string BuildHeadResolutionOperationId(IReadOnlyDictionary<string, string> selections, IEnumerable<string> parentHeadIds)
+    {
+        var canonicalSelections = selections.OrderBy(pair => pair.Key, StringComparer.Ordinal)
+            .ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal);
+        var identity = new HeadResolutionIdentity(canonicalSelections, parentHeadIds.Order(StringComparer.Ordinal).ToArray());
+        var json = JsonSerializer.SerializeToUtf8Bytes(identity, JsonOptions);
+        try { return "resolve-heads:" + Convert.ToHexString(SHA256.HashData(json)).ToLowerInvariant(); }
+        finally { CryptographicOperations.ZeroMemory(json); }
+    }
+
+    private static bool MapsEqual(IReadOnlyDictionary<string, string> left, IReadOnlyDictionary<string, string> right) =>
+        left.Count == right.Count && left.All(pair => right.TryGetValue(pair.Key, out var value) && string.Equals(pair.Value, value, StringComparison.Ordinal));
+
+    private static List<string> GetDivergentRecordKeys(IReadOnlyList<Dictionary<string, string>> branches)
+    {
+        return branches.SelectMany(branch => branch.Keys).Distinct(StringComparer.Ordinal)
+            .Where(key => branches.Skip(1).Any(branch =>
+            {
+                branches[0].TryGetValue(key, out var first);
+                branch.TryGetValue(key, out var other);
+                return !string.Equals(first, other, StringComparison.Ordinal);
+            })).ToList();
+    }
+
+    private static HashSet<string> GetEnabledPrivateDomains(ConnectedAccount account)
+    {
+        var domains = new HashSet<string>(StringComparer.Ordinal);
+        if (account.EnableFinanceBackup) domains.Add("finance");
+        if (account.EnableSubscriptionsBackup) domains.Add("subscriptions");
+        if (account.EnableNotesBackup) domains.Add("notes");
+        if (account.EnableFocusTimeBackup) domains.Add("focus");
+        return domains;
+    }
+
+    private static string? GetPrivateDomain(string recordKey)
+    {
+        var separator = recordKey.IndexOf('/');
+        if (separator <= 0) return null;
+        return recordKey[..separator] switch
+        {
+            "payment-account" or "purchase" or "obligation" or "balance" or "income" or "settlement" => "finance",
+            "subscription" or "subscription-note" => "subscriptions",
+            "note-group" or "note" => "notes",
+            "focus-segment" => "focus",
+            _ => null
+        };
+    }
+
+    private static bool IsPrivateDomainEnabled(IReadOnlySet<string>? enabledDomains, string domain) =>
+        enabledDomains is null || enabledDomains.Contains(domain);
+
+    private static Dictionary<string, string> FilterByDomains(IReadOnlyDictionary<string, string> records, IReadOnlySet<string> enabledDomains) =>
+        records.Where(pair => GetPrivateDomain(pair.Key) is string domain && enabledDomains.Contains(domain))
+            .ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal);
+
+    private static Dictionary<string, string> MergeEnabledDomains(
+        IReadOnlyDictionary<string, string> remote, IReadOnlyDictionary<string, string> mergedEnabled, IReadOnlySet<string> enabledDomains)
+    {
+        var result = remote.ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal);
+        foreach (var key in result.Keys.Where(key => GetPrivateDomain(key) is string domain && enabledDomains.Contains(domain)).ToList()) result.Remove(key);
+        foreach (var (key, value) in mergedEnabled) result[key] = value;
+        return result;
+    }
+
+    private static Dictionary<string, string> MergeBaselineForEnabledDomains(
+        IReadOnlyDictionary<string, string> previous, IReadOnlyDictionary<string, string> mergedEnabled, IReadOnlySet<string> enabledDomains)
+    {
+        var result = previous.ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal);
+        foreach (var key in result.Keys.Where(key => GetPrivateDomain(key) is string domain && enabledDomains.Contains(domain)).ToList()) result.Remove(key);
+        foreach (var (key, value) in mergedEnabled) result[key] = value;
+        return result;
+    }
+
+    private static GooglePrivateVaultConflictPreview BuildMultiHeadConflictPreview(
+        RemotePrivateArchive archive, IReadOnlyDictionary<string, string> local, IReadOnlyDictionary<string, string> baseline,
+        IReadOnlySet<string> enabledDomains)
+    {
+        var heads = archive.Heads.Select(head => new GooglePrivateVaultConflictHead(
+            head.Commit.CommitId,
+            $"Snapshot {head.Commit.CreatedAtUtc.ToLocalTime():dd/MM/yyyy HH:mm} · {head.Commit.CommitId[..Math.Min(8, head.Commit.CommitId.Length)]}",
+            head.Commit.CreatedAtUtc)).ToList();
+        var conflicts = new List<GooglePrivateVaultRecordConflict>();
+        foreach (var key in archive.Heads.SelectMany(head => head.Commit.Records.Keys).Concat(local.Keys).Distinct(StringComparer.Ordinal))
+        {
+            var values = archive.Heads.Select(head => head.Commit.Records.TryGetValue(key, out var value) ? value : null).ToList();
+            var remoteDiverges = values.Skip(1).Any(value => !string.Equals(values[0], value, StringComparison.Ordinal));
+            local.TryGetValue(key, out var localValue);
+            baseline.TryGetValue(key, out var oldValue);
+            var localChanged = !string.Equals(oldValue, localValue, StringComparison.Ordinal);
+            var remoteChanged = values.Any(value => !string.Equals(oldValue, value, StringComparison.Ordinal));
+            var localConflict = localChanged && remoteChanged && values.Any(value => !string.Equals(value, localValue, StringComparison.Ordinal));
+            if (!remoteDiverges && !localConflict) continue;
+            var separator = key.IndexOf('/');
+            var displayName = values.Where(value => value is not null).Select(value => GetRecordDisplayName(value!)).FirstOrDefault(name => !string.IsNullOrWhiteSpace(name)) ?? key;
+            var variants = archive.Heads.Select((head, index) => new GooglePrivateVaultConflictVariant(
+                head.Commit.CommitId, heads[index].Label, values[index] is not null, false,
+                values[index] is null ? "Registro removido nesta versão" : GetRecordPreviewText(values[index]!))).ToList();
+            variants.Add(new GooglePrivateVaultConflictVariant(LocalVariantId, "Estado local atual", localValue is not null, true,
+                localValue is null ? "Registro ausente no contexto local" : GetRecordPreviewText(localValue)));
+            conflicts.Add(new GooglePrivateVaultRecordConflict(
+                key, separator < 0 ? key : key[..separator], separator < 0 ? key : key[(separator + 1)..], displayName,
+                GetPrivateDomain(key) is string domain && enabledDomains.Contains(domain), variants));
+        }
+        var canResolve = conflicts.All(record => record.DomainSyncEnabled);
+        return new GooglePrivateVaultConflictPreview(heads, conflicts, canResolve,
+            canResolve
+                ? "Escolha explicitamente a versão de cada registro divergente. Registros iguais entre versões serão mesclados automaticamente."
+                : "Alguns registros pertencem a domínios com cópia desabilitada. Ative esses domínios para resolver sem perder alterações.");
+    }
+
+    private static string GetRecordDisplayName(string json)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            foreach (var property in new[] { "title", "serviceName", "name", "description", "fullName" })
+                if (doc.RootElement.TryGetProperty(property, out var value) && value.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(value.GetString()))
+                    return value.GetString()!;
+        }
+        catch (JsonException) { }
+        return "Registro sem título";
+    }
+
+    private static string GetRecordPreviewText(string json)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(json);
+            var fields = document.RootElement.EnumerateObject()
+                .Where(property => property.Name is not "ownerAccountId" and not "id" and not "taskId" and not "syncState" and not "remoteETag")
+                .Select(property =>
+                {
+                    var value = property.Value.ValueKind switch
+                    {
+                        JsonValueKind.String => property.Value.GetString(),
+                        JsonValueKind.Number => property.Value.ToString(),
+                        JsonValueKind.True => "Sim",
+                        JsonValueKind.False => "Não",
+                        JsonValueKind.Null => null,
+                        _ => null
+                    };
+                    return string.IsNullOrWhiteSpace(value) ? null : $"{property.Name}: {value}";
+                })
+                .Where(value => value is not null)
+                .Take(6)
+                .ToList();
+            if (fields.Count == 0) return "Registro sem campos de prévia";
+            var preview = string.Join(" · ", fields);
+            return preview.Length <= 320 ? preview : preview[..320] + "…";
+        }
+        catch (JsonException) { return "Conteúdo de registro inválido"; }
+    }
+
+    private static void ValidatePrivateArchiveRecords(IReadOnlyDictionary<string, string> records)
+    {
+        var idsByType = records.Keys.Select(key => (Key: key, Separator: key.IndexOf('/')))
+            .Where(item => item.Separator > 0)
+            .GroupBy(item => item.Key[..item.Separator], StringComparer.Ordinal)
+            .ToDictionary(group => group.Key, group => group.Select(item => Guid.Parse(item.Key[(item.Separator + 1)..])).ToHashSet(), StringComparer.Ordinal);
+        bool Has(string type, Guid id) => idsByType.TryGetValue(type, out var ids) && ids.Contains(id);
+        foreach (var (key, json) in records)
+        {
+            var separator = key.IndexOf('/');
+            if (separator <= 0 || !Guid.TryParse(key[(separator + 1)..], out var id)) throw new InvalidDataException($"Chave de registro inválida: {key}.");
+            switch (key[..separator])
+            {
+                case "payment-account":
+                    if (JsonSerializer.Deserialize<PaymentAccount>(json, JsonOptions)?.Id != id) throw new InvalidDataException($"Meio de pagamento inválido: {key}.");
+                    break;
+                case "purchase":
+                    var purchase = JsonSerializer.Deserialize<Purchase>(json, JsonOptions) ?? throw new InvalidDataException($"Compra inválida: {key}.");
+                    if (purchase.Id != id || !Has("payment-account", purchase.PaymentAccountId)) throw new InvalidDataException($"Compra {id:D} referencia um meio de pagamento ausente.");
+                    break;
+                case "obligation":
+                    var obligation = JsonSerializer.Deserialize<FinancialObligation>(json, JsonOptions) ?? throw new InvalidDataException($"Obrigação inválida: {key}.");
+                    if (obligation.Id != id || !Has("purchase", obligation.PurchaseId) || !Has("payment-account", obligation.PaymentAccountId)) throw new InvalidDataException($"Obrigação {id:D} tem dependências ausentes.");
+                    break;
+                case "settlement":
+                    var settlement = JsonSerializer.Deserialize<SettlementEntry>(json, JsonOptions) ?? throw new InvalidDataException($"Liquidação inválida: {key}.");
+                    if (settlement.Id != id || (settlement.FinancialObligationId.HasValue && !Has("obligation", settlement.FinancialObligationId.Value)) ||
+                        (settlement.ExpectedIncomeId.HasValue && !Has("income", settlement.ExpectedIncomeId.Value)) || settlement.BatchInvoicePaymentId.HasValue)
+                        throw new InvalidDataException($"Liquidação {id:D} referencia dados ausentes ou não suportados.");
+                    break;
+                case "subscription":
+                    if (JsonSerializer.Deserialize<SubscriptionItem>(json, JsonOptions)?.Id != id) throw new InvalidDataException($"Assinatura inválida: {key}.");
+                    break;
+                case "subscription-note":
+                    var subNote = JsonSerializer.Deserialize<SubscriptionNote>(json, JsonOptions) ?? throw new InvalidDataException($"Nota de assinatura inválida: {key}.");
+                    if (subNote.Id != id || !Has("subscription", subNote.SubscriptionItemId)) throw new InvalidDataException($"Nota de assinatura {id:D} referencia uma assinatura ausente.");
+                    break;
+                case "note-group":
+                    if (JsonSerializer.Deserialize<NoteGroup>(json, JsonOptions)?.Id != id) throw new InvalidDataException($"Grupo de notas inválido: {key}.");
+                    break;
+                case "note":
+                    var note = JsonSerializer.Deserialize<NoteItem>(json, JsonOptions) ?? throw new InvalidDataException($"Nota inválida: {key}.");
+                    if (note.Id != id || (note.GroupId.HasValue && !Has("note-group", note.GroupId.Value))) throw new InvalidDataException($"Nota {id:D} referencia um agrupamento ausente.");
+                    break;
+            }
+        }
+    }
+
+    private static RecordTransferBundle ParseTransferBundle(string json, RecordTransferOperation operation)
+    {
+        var bundle = JsonSerializer.Deserialize<RecordTransferBundle>(json, JsonOptions)
+            ?? throw new InvalidDataException("Pacote de transferência privada inválido.");
+        if (bundle.OperationId != operation.Id.ToString("N") || bundle.Records.Count == 0)
+            throw new InvalidDataException("O pacote privado não corresponde à operação de transferência.");
+        var normalized = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var (key, value) in bundle.Records)
+        {
+            var separator = key.IndexOf('/');
+            if (separator <= 0 || separator == key.Length - 1) throw new InvalidDataException("Chave de registro inválida no pacote privado.");
+            var kind = key[..separator] switch
+            {
+                "PaymentAccount" => "payment-account", "Purchase" => "purchase", "FinancialObligation" => "obligation",
+                "SettlementEntry" => "settlement", "SubscriptionItem" => "subscription", "SubscriptionNote" => "subscription-note",
+                "NoteGroup" => "note-group", "NoteItem" => "note", _ => throw new InvalidDataException("Tipo não suportado no pacote privado.")
+            };
+            var id = Guid.Parse(key[(separator + 1)..]);
+            normalized[$"{kind}/{id:D}"] = RemoveLocalOwnerIds(value);
+        }
+        return bundle with { Records = normalized };
+    }
+
+    private static void EnsurePrivateArchiveEnabled(ConnectedAccount account, string? bundleKind = null)
+    {
+        if (!account.EnableMeridianDataBackup)
+            throw new InvalidOperationException("A cópia privada do Meridian está desabilitada nesta conta; a transferência privada foi bloqueada.");
+        if (bundleKind is not null && !IsArchiveDomainEnabled(account, bundleKind))
+            throw new InvalidOperationException("A cópia deste domínio está desabilitada nesta conta; a transferência privada foi bloqueada.");
+        if (!account.GrantedScopes.Contains("drive.appdata", StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("A conta não autorizou o acesso privado ao Google Drive; reconecte-a antes da transferência.");
+    }
+
+    private static bool IsArchiveDomainEnabled(ConnectedAccount account, string kind) => kind switch
+    {
+        "Finance" => account.EnableFinanceBackup,
+        "Subscription" => account.EnableSubscriptionsBackup,
+        "Note" => account.EnableNotesBackup,
+        _ => false
+    };
+
     public async Task<int> ResolveConflictsUseGoogleAsync(
         MeridianDeskDbContext db,
         Guid accountId,
@@ -225,19 +1019,26 @@ public sealed class GooglePrivateVaultSyncService(
     {
         var state = await db.PrivateVaultSyncStates.FirstOrDefaultAsync(s => s.ConnectedAccountId == accountId, cancellationToken)
             ?? throw new InvalidOperationException("Não há estado de cópia privada para esta conta.");
+        var account = await db.ConnectedAccounts.FirstOrDefaultAsync(item => item.Id == accountId, cancellationToken)
+            ?? throw new InvalidOperationException("Conta Google não encontrada.");
+        var enabledDomains = GetEnabledPrivateDomains(account);
         var remote = DeserializeRecordMap(state.RemoteConflictSnapshotJson);
-        var local = await BuildLocalRecordsAsync(db, accountId, cancellationToken);
+        var local = await BuildLocalRecordsAsync(db, accountId, cancellationToken, enabledDomains);
         var baseline = DeserializeRecordMap(state.LastKnownSnapshotJson);
-        var initialConflicts = FindConflicts(baseline, local, remote);
-        var merged = MergeMaps(baseline, local, remote);
+        var enabledRemote = FilterByDomains(remote, enabledDomains);
+        var enabledBaseline = FilterByDomains(baseline, enabledDomains);
+        if (recordKeys.Any(key => GetPrivateDomain(key) is string domain && !enabledDomains.Contains(domain)))
+            throw new InvalidOperationException("O domínio deste registro está com a cópia desabilitada.");
+        var initialConflicts = FindConflicts(enabledBaseline, local, enabledRemote);
+        var merged = MergeMaps(enabledBaseline, local, enabledRemote);
         foreach (var recordKey in recordKeys)
         {
             merged.Remove(recordKey);
-            if (remote.TryGetValue(recordKey, out var remoteJson)) merged[recordKey] = remoteJson;
+            if (enabledRemote.TryGetValue(recordKey, out var remoteJson)) merged[recordKey] = remoteJson;
         }
-        var applied = await ApplyRecordsAsync(db, accountId, merged, cancellationToken);
+        var applied = await ApplyRecordsAsync(db, accountId, merged, cancellationToken, enabledDomains);
         var unresolved = initialConflicts.Where(key => !recordKeys.Contains(key, StringComparer.Ordinal)).ToList();
-        state.LastKnownSnapshotJson = JsonSerializer.Serialize(BuildResolvedBaseline(baseline, remote, unresolved), JsonOptions);
+        state.LastKnownSnapshotJson = JsonSerializer.Serialize(MergeBaselineForEnabledDomains(baseline, BuildResolvedBaseline(enabledBaseline, enabledRemote, unresolved), enabledDomains), JsonOptions);
         state.RemoteConflictSnapshotJson = unresolved.Count == 0 ? null : JsonSerializer.Serialize(remote, JsonOptions);
         state.ConflictSummary = unresolved.Count == 0 ? null : $"Há {unresolved.Count} conflito(s) restantes no cofre Meridian privado.";
         state.LastError = state.ConflictSummary;
@@ -253,14 +1054,21 @@ public sealed class GooglePrivateVaultSyncService(
     {
         var state = await db.PrivateVaultSyncStates.FirstOrDefaultAsync(s => s.ConnectedAccountId == accountId, cancellationToken)
             ?? throw new InvalidOperationException("Não há estado de cópia privada para esta conta.");
+        var account = await db.ConnectedAccounts.FirstOrDefaultAsync(item => item.Id == accountId, cancellationToken)
+            ?? throw new InvalidOperationException("Conta Google não encontrada.");
+        var enabledDomains = GetEnabledPrivateDomains(account);
         var remote = DeserializeRecordMap(state.RemoteConflictSnapshotJson);
-        var baseline = DeserializeRecordMap(state.LastKnownSnapshotJson);
-        var local = await BuildLocalRecordsAsync(db, accountId, cancellationToken);
-        var initialConflicts = FindConflicts(baseline, local, remote);
-        var merged = MergeMaps(baseline, local, remote);
-        await ApplyRecordsAsync(db, accountId, merged, cancellationToken);
+        var fullBaseline = DeserializeRecordMap(state.LastKnownSnapshotJson);
+        var baseline = FilterByDomains(fullBaseline, enabledDomains);
+        var local = await BuildLocalRecordsAsync(db, accountId, cancellationToken, enabledDomains);
+        var enabledRemote = FilterByDomains(remote, enabledDomains);
+        if (recordKeys.Any(key => GetPrivateDomain(key) is string domain && !enabledDomains.Contains(domain)))
+            throw new InvalidOperationException("O domínio deste registro está com a cópia desabilitada.");
+        var initialConflicts = FindConflicts(baseline, local, enabledRemote);
+        var merged = MergeMaps(baseline, local, enabledRemote);
+        await ApplyRecordsAsync(db, accountId, merged, cancellationToken, enabledDomains);
         var unresolved = initialConflicts.Where(key => !recordKeys.Contains(key, StringComparer.Ordinal)).ToList();
-        state.LastKnownSnapshotJson = JsonSerializer.Serialize(BuildResolvedBaseline(baseline, remote, unresolved), JsonOptions);
+        state.LastKnownSnapshotJson = JsonSerializer.Serialize(MergeBaselineForEnabledDomains(fullBaseline, BuildResolvedBaseline(baseline, enabledRemote, unresolved), enabledDomains), JsonOptions);
         state.RemoteConflictSnapshotJson = unresolved.Count == 0 ? null : JsonSerializer.Serialize(remote, JsonOptions);
         state.ConflictSummary = unresolved.Count == 0 ? null : $"Há {unresolved.Count} conflito(s) restantes no cofre Meridian privado.";
         state.LastError = state.ConflictSummary;
@@ -361,7 +1169,8 @@ public sealed class GooglePrivateVaultSyncService(
     private static async Task<Dictionary<string, string>> BuildLocalRecordsAsync(
         MeridianDeskDbContext db,
         Guid accountId,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        IReadOnlySet<string>? enabledDomains = null)
     {
         var records = new Dictionary<string, string>(StringComparer.Ordinal);
         await AddRecordsAsync(db.PaymentAccounts, records, "payment-account", accountId, x => x.Id, cancellationToken);
@@ -375,7 +1184,7 @@ public sealed class GooglePrivateVaultSyncService(
         await AddRecordsAsync(db.NoteGroups, records, "note-group", accountId, x => x.Id, cancellationToken);
         await AddRecordsAsync(db.Notes, records, "note", accountId, x => x.Id, cancellationToken);
         await AddRecordsAsync(db.FocusTimeSegments, records, "focus-segment", accountId, x => x.Id, cancellationToken);
-        return records;
+        return enabledDomains is null ? records : FilterByDomains(records, enabledDomains);
     }
 
     private static async Task AddRecordsAsync<T>(
@@ -398,7 +1207,21 @@ public sealed class GooglePrivateVaultSyncService(
     {
         var node = System.Text.Json.Nodes.JsonNode.Parse(json);
         RemoveOwnerProperties(node);
+        RemoveLocalTaskIds(node);
         return node?.ToJsonString(JsonOptions) ?? "{}";
+    }
+
+    private static void RemoveLocalTaskIds(System.Text.Json.Nodes.JsonNode? node)
+    {
+        if (node is System.Text.Json.Nodes.JsonObject obj)
+        {
+            obj.Remove("taskId");
+            foreach (var property in obj.ToList()) RemoveLocalTaskIds(property.Value);
+        }
+        else if (node is System.Text.Json.Nodes.JsonArray array)
+        {
+            foreach (var child in array) RemoveLocalTaskIds(child);
+        }
     }
 
     private static void RemoveOwnerProperties(System.Text.Json.Nodes.JsonNode? node)
@@ -418,30 +1241,46 @@ public sealed class GooglePrivateVaultSyncService(
         MeridianDeskDbContext db,
         Guid accountId,
         Dictionary<string, string> records,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        IReadOnlySet<string>? enabledDomains = null)
     {
         var changed = 0;
-        var affectedTaskIds = (await db.FocusTimeSegments
+        var affectedTaskIds = IsPrivateDomainEnabled(enabledDomains, "focus") ? (await db.FocusTimeSegments
             .Where(s => s.OwnerAccountId == accountId && s.TaskId.HasValue)
             .Select(s => s.TaskId!.Value)
             .Distinct()
-            .ToListAsync(cancellationToken)).ToHashSet();
-        foreach (var record in records.Where(pair => pair.Key.StartsWith("focus-segment/", StringComparison.Ordinal)).Select(pair => JsonSerializer.Deserialize<FocusTimeSegment>(pair.Value, JsonOptions)))
+            .ToListAsync(cancellationToken)).ToHashSet() : new HashSet<Guid>();
+        if (IsPrivateDomainEnabled(enabledDomains, "focus"))
         {
-            if (record?.TaskId is Guid taskId) affectedTaskIds.Add(taskId);
+            foreach (var record in records.Where(pair => pair.Key.StartsWith("focus-segment/", StringComparison.Ordinal))
+                         .Select(pair => JsonSerializer.Deserialize<FocusTimeSegment>(pair.Value, JsonOptions)))
+            {
+                if (record?.TaskId is Guid taskId) affectedTaskIds.Add(taskId);
+            }
         }
-        changed += await ApplyRecordsAsync(db.PaymentAccounts, db, records, "payment-account", accountId, x => x.Id, cancellationToken);
-        changed += await ApplyRecordsAsync(db.Purchases, db, records, "purchase", accountId, x => x.Id, cancellationToken);
-        changed += await ApplyRecordsAsync(db.FinancialObligations, db, records, "obligation", accountId, x => x.Id, cancellationToken);
-        changed += await ApplyRecordsAsync(db.BalanceSnapshots, db, records, "balance", accountId, x => x.Id, cancellationToken);
-        changed += await ApplyRecordsAsync(db.ExpectedIncomes, db, records, "income", accountId, x => x.Id, cancellationToken);
-        changed += await ApplyRecordsAsync(db.SettlementEntries, db, records, "settlement", accountId, x => x.Id, cancellationToken);
-        changed += await ApplyRecordsAsync(db.Subscriptions, db, records, "subscription", accountId, x => x.Id, cancellationToken);
-        changed += await ApplyRecordsAsync(db.SubscriptionNotes, db, records, "subscription-note", accountId, x => x.Id, cancellationToken);
-        changed += await ApplyRecordsAsync(db.NoteGroups, db, records, "note-group", accountId, x => x.Id, cancellationToken);
-        changed += await ApplyRecordsAsync(db.Notes, db, records, "note", accountId, x => x.Id, cancellationToken);
-        changed += await ApplyRecordsAsync(db.FocusTimeSegments, db, records, "focus-segment", accountId, x => x.Id, cancellationToken);
+        if (IsPrivateDomainEnabled(enabledDomains, "finance"))
+        {
+            changed += await ApplyRecordsAsync(db.PaymentAccounts, db, records, "payment-account", accountId, x => x.Id, cancellationToken);
+            changed += await ApplyRecordsAsync(db.Purchases, db, records, "purchase", accountId, x => x.Id, cancellationToken);
+            changed += await ApplyRecordsAsync(db.FinancialObligations, db, records, "obligation", accountId, x => x.Id, cancellationToken);
+            changed += await ApplyRecordsAsync(db.BalanceSnapshots, db, records, "balance", accountId, x => x.Id, cancellationToken);
+            changed += await ApplyRecordsAsync(db.ExpectedIncomes, db, records, "income", accountId, x => x.Id, cancellationToken);
+            changed += await ApplyRecordsAsync(db.SettlementEntries, db, records, "settlement", accountId, x => x.Id, cancellationToken);
+        }
+        if (IsPrivateDomainEnabled(enabledDomains, "subscriptions"))
+        {
+            changed += await ApplyRecordsAsync(db.Subscriptions, db, records, "subscription", accountId, x => x.Id, cancellationToken);
+            changed += await ApplyRecordsAsync(db.SubscriptionNotes, db, records, "subscription-note", accountId, x => x.Id, cancellationToken);
+        }
+        if (IsPrivateDomainEnabled(enabledDomains, "notes"))
+        {
+            changed += await ApplyRecordsAsync(db.NoteGroups, db, records, "note-group", accountId, x => x.Id, cancellationToken);
+            changed += await ApplyRecordsAsync(db.Notes, db, records, "note", accountId, x => x.Id, cancellationToken);
+        }
+        if (IsPrivateDomainEnabled(enabledDomains, "focus"))
+            changed += await ApplyRecordsAsync(db.FocusTimeSegments, db, records, "focus-segment", accountId, x => x.Id, cancellationToken);
 
+        if (IsPrivateDomainEnabled(enabledDomains, "focus")) await RebindFocusSegmentsAsync(db, accountId, cancellationToken);
         await db.SaveChangesAsync(cancellationToken);
         foreach (var taskId in affectedTaskIds)
         {
@@ -499,6 +1338,8 @@ public sealed class GooglePrivateVaultSyncService(
         {
             if (row is null) throw new InvalidDataException($"Registro {kind}/{id:D} inválido no pacote privado.");
             row.OwnerAccountId = accountId;
+            if (row is FocusTimeSegment segment)
+                segment.TaskId = await ResolveTaskIdAsync(db, accountId, segment, cancellationToken);
             if (byId.TryGetValue(id, out var current))
             {
                 db.Entry(current).CurrentValues.SetValues(row);
@@ -512,5 +1353,35 @@ public sealed class GooglePrivateVaultSyncService(
         return changed;
     }
 
-    private sealed record PrivateVaultPackage(int Version, string GoogleAccountId, Dictionary<string, string> Records);
+    private static async Task<Guid?> ResolveTaskIdAsync(MeridianDeskDbContext db, Guid ownerAccountId, FocusTimeSegment segment, CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(segment.TaskExternalId) || string.IsNullOrWhiteSpace(segment.TaskListExternalId)) return null;
+        var ownerExternalId = await db.ConnectedAccounts.AsNoTracking().Where(account => account.Id == ownerAccountId)
+            .Select(account => account.ExternalAccountId).FirstOrDefaultAsync(cancellationToken);
+        if (!string.IsNullOrWhiteSpace(segment.TaskSourceAccountExternalId) &&
+            !string.Equals(ownerExternalId, segment.TaskSourceAccountExternalId, StringComparison.Ordinal)) return null;
+        var list = await db.TaskListSources.AsNoTracking()
+            .Where(x => x.ConnectedAccountId == ownerAccountId && x.ExternalTaskListId == segment.TaskListExternalId)
+            .Select(x => (Guid?)x.Id).FirstOrDefaultAsync(cancellationToken);
+        if (list is null) return null;
+        return await db.TodoTasks.AsNoTracking()
+            .Where(task => task.OwnerAccountId == ownerAccountId && task.TaskListSourceId == list && task.ExternalTaskId == segment.TaskExternalId)
+            .Select(task => (Guid?)task.Id).FirstOrDefaultAsync(cancellationToken);
+    }
+
+    private static async Task RebindFocusSegmentsAsync(MeridianDeskDbContext db, Guid ownerAccountId, CancellationToken cancellationToken)
+    {
+        var segments = await db.FocusTimeSegments.Where(segment => segment.OwnerAccountId == ownerAccountId).ToListAsync(cancellationToken);
+        foreach (var segment in segments)
+        {
+            if (!string.IsNullOrWhiteSpace(segment.TaskExternalId))
+                segment.TaskId = await ResolveTaskIdAsync(db, ownerAccountId, segment, cancellationToken);
+        }
+    }
+
+    private sealed record RecordTransferBundle(string OperationId, string Kind, string RootRecordId, Dictionary<string, string> Records);
+    private sealed record PrivateVaultCommit(int Version, string GoogleAccountId, string CommitId, string[] ParentCommitIds, string OperationId, DateTimeOffset CreatedAtUtc, Dictionary<string, string> Records, string[]? InsertedKeys = null, string[]? CompactedCommitIds = null);
+    private sealed record HeadResolutionIdentity(Dictionary<string, string> Selections, string[] ParentHeadIds);
+    private sealed record RemotePrivateArchive(byte[] Key, List<(GoogleAppDataFile File, PrivateVaultCommit Commit)> Commits,
+        List<(GoogleAppDataFile File, PrivateVaultCommit Commit)> Heads, Dictionary<string, string> Records);
 }

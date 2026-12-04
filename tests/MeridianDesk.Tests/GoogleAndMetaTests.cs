@@ -19,6 +19,7 @@ namespace MeridianDesk.Tests;
 internal sealed class FakeGoogleAuthPort : IGoogleAuthPort
 {
     private int _counter;
+    public int RefreshCallCount { get; private set; }
     public Queue<OAuthTokenResult> NextAuthorizeResults { get; } = new();
     public bool SimulateAuthorizeFailure { get; set; }
     public GoogleOAuthClientCredentials? LastCredentialOverride { get; private set; }
@@ -47,18 +48,27 @@ internal sealed class FakeGoogleAuthPort : IGoogleAuthPort
     }
 
     public Task<OAuthTokenResult> RefreshTokenAsync(string refreshToken, CancellationToken cancellationToken = default)
-        => Task.FromResult(new OAuthTokenResult("sub-1", "user1@gmail.com", "Usuario 1", "new-tok", refreshToken, DateTimeOffset.UtcNow.AddHours(1), "contacts calendar tasks"));
+    {
+        RefreshCallCount++;
+        return Task.FromResult(new OAuthTokenResult("sub-1", "user1@gmail.com", "Usuario 1", "new-tok", refreshToken, DateTimeOffset.UtcNow.AddHours(1), "contacts calendar tasks"));
+    }
 }
 
 internal sealed class FakeGoogleSyncPort : IGoogleSyncPort
 {
     public bool SimulateUnauthorized { get; set; }
     public bool SimulateAmbiguousTimeoutOnUpsert { get; set; }
+    public bool SimulateAmbiguousTimeoutOnTaskUpsert { get; set; }
     public bool SimulateExpiredSyncTokenOnce { get; set; }
     public Dictionary<string, List<RemoteContactPayload>> ContactsByToken { get; } = new();
     public List<RemoteContactPayload> UpsertedContacts { get; } = [];
     public List<RemoteTaskPayload> UpsertedTasks { get; } = [];
+    public List<RemoteTaskPayload> Tasks { get; } = [];
+    public int DeletedTasksCount { get; private set; }
+    public int UpsertedEventsCount { get; private set; }
+    public int DeletedEventsCount { get; private set; }
     public List<string> FetchedContactTokens { get; } = [];
+    public Dictionary<string, List<RemoteEventPayload>> EventsByCalendar { get; } = new(StringComparer.Ordinal);
 
     public Task<GoogleSyncPageResult<RemoteContactPayload>> FetchContactsAsync(string accessToken, string? syncToken, CancellationToken cancellationToken = default)
     {
@@ -86,28 +96,49 @@ internal sealed class FakeGoogleSyncPort : IGoogleSyncPort
         => Task.FromResult<IReadOnlyList<RemoteCalendarInfo>>([new RemoteCalendarInfo("primary", "Principal", "#2563EB", false)]);
 
     public Task<GoogleSyncPageResult<RemoteEventPayload>> FetchEventsAsync(string accessToken, string externalCalendarId, string? syncToken, CancellationToken cancellationToken = default)
-        => Task.FromResult(new GoogleSyncPageResult<RemoteEventPayload>([], "cal-sync-1", false));
+    {
+        EventsByCalendar.TryGetValue(externalCalendarId, out var events);
+        return Task.FromResult(new GoogleSyncPageResult<RemoteEventPayload>(events ?? [], "cal-sync-1", false));
+    }
 
     public Task<(string ExternalEventId, string ETag)> UpsertEventAsync(string accessToken, string externalCalendarId, string? existingEventId, RemoteEventPayload payload, CancellationToken cancellationToken = default)
-        => Task.FromResult((existingEventId ?? "ev-1", "ev-etag-1"));
+    {
+        UpsertedEventsCount++;
+        return Task.FromResult((existingEventId ?? "ev-1", "ev-etag-1"));
+    }
 
     public Task DeleteEventAsync(string accessToken, string externalCalendarId, string externalEventId, CancellationToken cancellationToken = default)
-        => Task.CompletedTask;
+    {
+        DeletedEventsCount++;
+        return Task.CompletedTask;
+    }
 
     public Task<IReadOnlyList<RemoteTaskListInfo>> ListTaskListsAsync(string accessToken, CancellationToken cancellationToken = default)
         => Task.FromResult<IReadOnlyList<RemoteTaskListInfo>>([new RemoteTaskListInfo("list-1", "Minhas Tarefas")]);
 
     public Task<IReadOnlyList<RemoteTaskPayload>> FetchTasksAsync(string accessToken, string externalTaskListId, CancellationToken cancellationToken = default)
-        => Task.FromResult<IReadOnlyList<RemoteTaskPayload>>([]);
+        => Task.FromResult<IReadOnlyList<RemoteTaskPayload>>(Tasks.ToArray());
 
     public Task<(string ExternalTaskId, string ETag)> UpsertTaskAsync(string accessToken, string externalTaskListId, string? existingTaskId, RemoteTaskPayload payload, CancellationToken cancellationToken = default)
     {
         UpsertedTasks.Add(payload);
-        return Task.FromResult((existingTaskId ?? "task-1", "task-etag-1"));
+        var id = existingTaskId ?? "task-1";
+        var remote = payload with { ExternalTaskId = id, ETag = "task-etag-1" };
+        var existing = Tasks.FindIndex(task => task.ExternalTaskId == id);
+        if (existing >= 0) Tasks[existing] = remote; else Tasks.Add(remote);
+        if (SimulateAmbiguousTimeoutOnTaskUpsert && existingTaskId is null)
+        {
+            SimulateAmbiguousTimeoutOnTaskUpsert = false;
+            throw new TimeoutException("Simulated lost task response after server commit.");
+        }
+        return Task.FromResult((id, "task-etag-1"));
     }
 
     public Task DeleteTaskAsync(string accessToken, string externalTaskListId, string externalTaskId, CancellationToken cancellationToken = default)
-        => Task.CompletedTask;
+    {
+        DeletedTasksCount++;
+        return Task.CompletedTask;
+    }
 }
 
 [TestClass]
@@ -132,6 +163,45 @@ public sealed class GoogleAndMetaTests
         {
             Directory.Delete(root, recursive: true);
         }
+    }
+
+    [TestMethod]
+    public async Task PublicContactSyncDoesNoRefreshOrHttpWhenContactsAreDisabled()
+    {
+        var (session, paths, time) = await CreateVaultAsync();
+        try
+        {
+            var auth = new FakeGoogleAuthPort();
+            var sync = new FakeGoogleSyncPort();
+            var orchestrator = new GoogleSyncOrchestrator(session, auth, sync, time);
+            var connected = await orchestrator.ConnectAccountAsync(["contacts"], enableContacts: false);
+            Assert.IsTrue(connected.IsSuccess, connected.ErrorMessage);
+            var account = connected.Value!;
+            var personId = Guid.NewGuid();
+            using (var db = session.CreateDbContext())
+            {
+                db.People.Add(new Person
+                {
+                    Id = personId,
+                    OwnerAccountId = account.Id,
+                    FullName = "Preservar contato",
+                    CreatedAtUtc = time.GetUtcNow(),
+                    UpdatedAtUtc = time.GetUtcNow()
+                });
+                await db.SaveChangesAsync();
+            }
+
+            var report = await orchestrator.SyncContactsForAccountAsync(account.Id, pushPending: true, pullFromGoogle: true);
+
+            Assert.AreEqual(0, report.ContactsPulled);
+            Assert.AreEqual(0, report.OutboxProcessed);
+            Assert.AreEqual(0, auth.RefreshCallCount, "Disabled contact sync must return before OAuth refresh.");
+            Assert.AreEqual(0, sync.FetchedContactTokens.Count, "Disabled contact sync must not call Google APIs.");
+            Assert.AreEqual(0, sync.UpsertedContacts.Count);
+            using var after = session.CreateDbContext();
+            Assert.AreEqual("Preservar contato", (await after.People.SingleAsync(person => person.Id == personId)).FullName);
+        }
+        finally { Cleanup(session, paths); }
     }
 
     [TestMethod]
