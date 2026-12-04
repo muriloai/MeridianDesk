@@ -232,6 +232,43 @@ public sealed class MainViewModelTests
     }
 
     [TestMethod]
+    public async Task SubscriptionEditorWithStaleSnapshotKeepsDraftAndDoesNotOverwriteNewerRecord()
+    {
+        var (vm, session, root) = CreateVm(new DateTimeOffset(2026, 11, 30, 12, 0, 0, TimeSpan.Zero));
+        try
+        {
+            await vm.CreateVaultAsync("SenhaStaleSub1", "SenhaStaleSub1", Argon2Parameters.FastForTests);
+            vm.HasConfirmedRecoverySaved = true;
+            await vm.ConfirmRecoveryKeySavedCommand.ExecuteAsync(null);
+            await vm.AddSubscriptionAsync("Serviço original", "Eu", true, 1200, new DateOnly(2026, 12, 15));
+            var subscription = vm.SubscriptionsList.Single();
+            vm.OpenEditSubscriptionModal(subscription);
+            vm.ModalSubService = "Rascunho da assinatura";
+
+            using (var db = session.CreateDbContext())
+            {
+                var current = await db.Subscriptions.SingleAsync(item => item.Id == subscription.Id);
+                current.ServiceName = "Alteração concorrente";
+                current.UpdatedAtUtc = current.UpdatedAtUtc.AddMinutes(1);
+                await db.SaveChangesAsync();
+            }
+
+            await vm.SaveActiveModalAsync();
+
+            Assert.AreEqual(ActiveModalKind.SubscriptionForm, vm.ActiveModal);
+            Assert.Contains("alterada depois", vm.ModalErrorMessage ?? string.Empty);
+            Assert.AreEqual("Rascunho da assinatura", vm.ModalSubService);
+            using var verify = session.CreateDbContext();
+            Assert.AreEqual("Alteração concorrente", (await verify.Subscriptions.SingleAsync(item => item.Id == subscription.Id)).ServiceName);
+        }
+        finally
+        {
+            session.Dispose();
+            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [TestMethod]
     public async Task SyncGoogleNow_UsesSelectedOwnerAndDoesNotSyncLocalContext()
     {
         var root = Path.Combine(Path.GetTempPath(), $"md_vm_scope_{Guid.NewGuid():N}");

@@ -352,6 +352,64 @@ public sealed class GoogleRecordTransferTests
     }
 
     [TestMethod]
+    public async Task GoogleEventWithoutSourceVersion_IsBlockedBeforeDestinationCreate()
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"md_transfer_event_no_etag_{Guid.NewGuid():N}");
+        var paths = VaultPaths.CreateDefault(Path.Combine(root, "data"), Path.Combine(root, "backups"));
+        var time = new FakeTimeProvider(new DateTimeOffset(2026, 12, 4, 12, 0, 0, TimeSpan.Zero));
+        var session = new VaultSessionService(time, paths);
+        var opened = await session.CreateVaultAsync("SenhaTransferNoEventETag", Argon2Parameters.FastForTests);
+        Assert.IsTrue(opened.IsSuccess, opened.ErrorMessage);
+        try
+        {
+            var source = CreateConnectedAccount("google-event-no-etag-source", "event-no-etag-source-token", time);
+            var destination = CreateConnectedAccount("google-event-no-etag-dest", "event-no-etag-dest-token", time);
+            var sourceCalendar = new CalendarSource { ConnectedAccountId = source.Id, ExternalCalendarId = "source-event-list" };
+            var destinationCalendar = new CalendarSource { ConnectedAccountId = destination.Id, ExternalCalendarId = "destination-event-list" };
+            var starts = time.GetUtcNow().AddDays(2);
+            var ev = new ScheduleEvent
+            {
+                OwnerAccountId = source.Id,
+                CalendarSourceId = sourceCalendar.Id,
+                ExternalEventId = "event-without-source-version",
+                RemoteETag = null,
+                Title = "Evento sem versão",
+                StartAtUtc = starts,
+                EndAtUtc = starts.AddHours(1),
+                SyncState = MeridianDesk.Core.People.SyncState.Synced
+            };
+            await using (var db = session.CreateDbContext())
+            {
+                db.ConnectedAccounts.AddRange(source, destination);
+                db.CalendarSources.AddRange(sourceCalendar, destinationCalendar);
+                db.ScheduleEvents.Add(ev);
+                await db.SaveChangesAsync();
+            }
+            var sync = new FakeGoogleSyncPort();
+            sync.EventsByCalendar[sourceCalendar.ExternalCalendarId] =
+            [
+                new RemoteEventPayload(ev.ExternalEventId!, null, "current-event-etag", ev.Title, null, null,
+                    starts, starts.AddHours(1), "UTC", false, null, null, false)
+            ];
+            var service = CreateService(session, sync, time);
+
+            var result = await service.StartOnlineAsync(TransferRecordKind.Event, ev.Id, destination.Id, destinationCalendar.Id);
+
+            Assert.IsFalse(result.Succeeded);
+            Assert.Contains("mudou no Google", result.Message ?? string.Empty);
+            Assert.AreEqual(0, sync.UpsertedEventsCount);
+            Assert.AreEqual(0, sync.DeletedEventsCount);
+            await using var verify = session.CreateDbContext();
+            Assert.AreEqual(source.Id, (await verify.ScheduleEvents.SingleAsync(item => item.Id == ev.Id)).OwnerAccountId);
+        }
+        finally
+        {
+            session.Dispose();
+            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [TestMethod]
     public async Task GoogleSourceChangesDuringDeferredEventAndTaskTransfers_AreAuditedWithoutDeletingDestinationDrafts()
     {
         var root = Path.Combine(Path.GetTempPath(), $"md_transfer_source_delete_{Guid.NewGuid():N}");

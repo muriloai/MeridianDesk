@@ -65,6 +65,7 @@ internal sealed class FakeGoogleSyncPort : IGoogleSyncPort
     public List<RemoteContactPayload> UpsertedContacts { get; } = [];
     public List<RemoteTaskPayload> UpsertedTasks { get; } = [];
     public List<RemoteTaskPayload> Tasks { get; } = [];
+    public List<(string CalendarId, string EventId, string ETag)> ConditionallyDeletedEvents { get; } = [];
     public int DeletedContactsCount { get; private set; }
     public int DeletedTasksCount { get; private set; }
     public int UpsertedEventsCount { get; private set; }
@@ -121,7 +122,16 @@ internal sealed class FakeGoogleSyncPort : IGoogleSyncPort
     public Task DeleteEventAsync(string accessToken, string externalCalendarId, string externalEventId, CancellationToken cancellationToken = default)
     {
         DeletedEventsCount++;
+        if (EventsByCalendar.TryGetValue(externalCalendarId, out var events))
+            events.RemoveAll(ev => ev.ExternalEventId == externalEventId);
         return Task.CompletedTask;
+    }
+
+    public Task DeleteEventIfMatchAsync(string accessToken, string externalCalendarId, string externalEventId, string expectedETag,
+        CancellationToken cancellationToken = default)
+    {
+        ConditionallyDeletedEvents.Add((externalCalendarId, externalEventId, expectedETag));
+        return DeleteEventAsync(accessToken, externalCalendarId, externalEventId, cancellationToken);
     }
 
     public Task<IReadOnlyList<RemoteTaskListInfo>> ListTaskListsAsync(string accessToken, CancellationToken cancellationToken = default)
@@ -148,6 +158,7 @@ internal sealed class FakeGoogleSyncPort : IGoogleSyncPort
     public Task DeleteTaskAsync(string accessToken, string externalTaskListId, string externalTaskId, CancellationToken cancellationToken = default)
     {
         DeletedTasksCount++;
+        Tasks.RemoveAll(task => task.ExternalTaskId == externalTaskId);
         return Task.CompletedTask;
     }
 }
@@ -383,6 +394,103 @@ public sealed class GoogleAndMetaTests
                 Assert.AreEqual("Bruna", (await db.People.SingleAsync(person => person.Id == recordId)).FullName);
                 Assert.IsTrue(await db.GoogleRecordDeletionOperations.AnyAsync(operation =>
                     operation.RecordId == recordId && operation.State == GoogleRecordDeletionState.PendingConnectivity));
+            }
+        }
+        finally { Cleanup(session, paths); }
+    }
+
+    [TestMethod]
+    public async Task GoogleEventAndTaskDeletionRequireFinalReviewThenRemoveLocallyAndRecordHistory()
+    {
+        var (session, paths, time) = await CreateVaultAsync();
+        try
+        {
+            var sync = new FakeGoogleSyncPort();
+            var orchestrator = new GoogleSyncOrchestrator(session, new FakeGoogleAuthPort(), sync, time);
+            var connected = await orchestrator.ConnectAccountAsync(
+                ["https://www.googleapis.com/auth/calendar", "https://www.googleapis.com/auth/tasks"],
+                enableContacts: false, enableMeridianDataBackup: false);
+            Assert.IsTrue(connected.IsSuccess, connected.ErrorMessage);
+            var account = connected.Value!;
+            await orchestrator.SyncSingleAccountAsync(account.Id);
+
+            MeridianDesk.Core.Schedule.CalendarSource calendar;
+            MeridianDesk.Core.Schedule.TaskListSource taskList;
+            using (var db = session.CreateDbContext())
+            {
+                calendar = await db.CalendarSources.SingleAsync(item => item.ConnectedAccountId == account.Id);
+                taskList = await db.TaskListSources.SingleAsync(item => item.ConnectedAccountId == account.Id);
+            }
+            var eventId = Guid.NewGuid();
+            var taskId = Guid.NewGuid();
+            var start = time.GetUtcNow().AddDays(1);
+            var remoteEvent = new RemoteEventPayload("event-delete-review", null, "etag-event-review", "Evento para excluir",
+                null, null, start, start.AddHours(1), "UTC", false, null, null, false);
+            var remoteTask = new RemoteTaskPayload("task-delete-review", "etag-task-review", "Tarefa para excluir",
+                null, new DateOnly(2026, 12, 8), false, null);
+            using (var db = session.CreateDbContext())
+            {
+                db.ScheduleEvents.Add(new ScheduleEvent
+                {
+                    Id = eventId,
+                    OwnerAccountId = account.Id,
+                    CalendarSourceId = calendar.Id,
+                    ExternalEventId = remoteEvent.ExternalEventId,
+                    RemoteETag = remoteEvent.ETag,
+                    BaseSnapshotJson = EventAuditSnapshot.FromRemote(remoteEvent).Serialize(),
+                    Title = remoteEvent.Title,
+                    StartAtUtc = remoteEvent.StartAtUtc,
+                    EndAtUtc = remoteEvent.EndAtUtc,
+                    TimeZoneId = "UTC",
+                    SyncState = SyncState.Synced,
+                    UpdatedAtUtc = time.GetUtcNow()
+                });
+                db.TodoTasks.Add(new MeridianDesk.Core.Schedule.TodoTask
+                {
+                    Id = taskId,
+                    OwnerAccountId = account.Id,
+                    TaskListSourceId = taskList.Id,
+                    ExternalTaskId = remoteTask.ExternalTaskId,
+                    RemoteETag = remoteTask.ETag,
+                    BaseSnapshotJson = TaskAuditSnapshot.FromRemote(remoteTask).Serialize(),
+                    Title = remoteTask.Title,
+                    DueDate = remoteTask.DueDate,
+                    SyncState = SyncState.Synced,
+                    UpdatedAtUtc = time.GetUtcNow()
+                });
+                await db.SaveChangesAsync();
+            }
+            sync.EventsByCalendar[calendar.ExternalCalendarId] = [remoteEvent];
+            sync.Tasks.Add(remoteTask);
+
+            var eventReview = await orchestrator.BeginRecordDeletionAsync(TransferRecordKind.Event, eventId);
+            var taskReview = await orchestrator.BeginRecordDeletionAsync(TransferRecordKind.Task, taskId);
+            Assert.IsNotNull(eventReview);
+            Assert.IsNotNull(taskReview);
+            Assert.IsTrue(eventReview.NeedsFinalConfirmation, eventReview.Message);
+            Assert.IsTrue(taskReview.NeedsFinalConfirmation, taskReview.Message);
+            Assert.AreEqual(0, sync.DeletedEventsCount);
+            Assert.AreEqual(0, sync.DeletedTasksCount);
+
+            var deletedEvent = await orchestrator.ConfirmRecordDeletionAsync(eventReview.OperationId, eventReview.ConfirmationFingerprint);
+            var deletedTask = await orchestrator.ConfirmRecordDeletionAsync(taskReview.OperationId, taskReview.ConfirmationFingerprint);
+
+            Assert.IsNotNull(deletedEvent);
+            Assert.IsTrue(deletedEvent.IsComplete, deletedEvent.Message);
+            Assert.IsNotNull(deletedTask);
+            Assert.IsTrue(deletedTask.IsComplete, deletedTask.Message);
+            Assert.AreEqual(1, sync.DeletedEventsCount);
+            Assert.AreEqual((calendar.ExternalCalendarId, remoteEvent.ExternalEventId, remoteEvent.ETag),
+                sync.ConditionallyDeletedEvents.Single());
+            Assert.AreEqual(1, sync.DeletedTasksCount);
+            using (var db = session.CreateDbContext())
+            {
+                Assert.IsFalse(await db.ScheduleEvents.AnyAsync(item => item.Id == eventId));
+                Assert.IsFalse(await db.TodoTasks.AnyAsync(item => item.Id == taskId));
+                var history = await db.ChangeHistoryEntries.Where(item => item.RecordId == eventId || item.RecordId == taskId).ToListAsync();
+                Assert.HasCount(2, history);
+                Assert.IsTrue(history.All(item => item.ChangeKind == ChangeHistoryKind.Deleted));
+                Assert.IsTrue(history.All(item => item.ChangeOrigin == "Meridian → Google"));
             }
         }
         finally { Cleanup(session, paths); }
