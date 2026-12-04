@@ -41,6 +41,7 @@ public sealed class GoogleSyncOrchestrator(
     RecordMutationCoordinator? recordMutationCoordinator = null,
     TransferDiagnosticLog? diagnosticLog = null)
 {
+    private static readonly JsonSerializerOptions TransferSnapshotJsonOptions = new(JsonSerializerDefaults.Web);
     private readonly RecordMutationCoordinator _recordMutationCoordinator = recordMutationCoordinator ?? new RecordMutationCoordinator();
     private readonly TransferDiagnosticLog _diagnosticLog = diagnosticLog ?? new TransferDiagnosticLog();
     private sealed record DeletionRecordDetails(Guid? OwnerAccountId, string ContainerExternalId, string ExternalRecordId,
@@ -1355,8 +1356,21 @@ public sealed class GoogleSyncOrchestrator(
                     var missingTasks = await db.TodoTasks
                         .Where(task => task.TaskListSourceId == list.Id && task.ExternalTaskId != null)
                         .ToListAsync(cancellationToken);
-                    foreach (var missing in missingTasks.Where(task => !remoteTaskIds.Contains(task.ExternalTaskId!)))
+                    var missingTaskIds = missingTasks.Where(task => !remoteTaskIds.Contains(task.ExternalTaskId!))
+                        .Select(task => task.Id).ToHashSet();
+                    foreach (var transfer in activeTransferOperations.Where(operation =>
+                                 operation.RecordKind == TransferRecordKind.Task && operation.SourceAccountId == account.Id && IsActiveTransfer(operation.State)))
                     {
+                        var sourceSnapshot = TryDeserializeTransferSnapshot<TodoTask>(transfer.SnapshotJson);
+                        if (sourceSnapshot?.TaskListSourceId == list.Id && !string.IsNullOrWhiteSpace(sourceSnapshot.ExternalTaskId) &&
+                            !remoteTaskIds.Contains(sourceSnapshot.ExternalTaskId))
+                            missingTaskIds.Add(transfer.RecordId);
+                    }
+                    foreach (var missingId in missingTaskIds)
+                    {
+                        var missing = missingTasks.FirstOrDefault(task => task.Id == missingId) ??
+                            await db.TodoTasks.FirstOrDefaultAsync(task => task.Id == missingId, cancellationToken);
+                        if (missing is null) continue;
                         if (await ApplyRemoteTaskDeletionAsync(db, account, list, activeTransferOperations, missing, now, cancellationToken))
                             newlyFlaggedConflicts++;
                     }
@@ -3327,11 +3341,17 @@ public sealed class GoogleSyncOrchestrator(
         IReadOnlyList<RecordTransferOperation> transfers, RemoteEventPayload remote,
         DateTimeOffset now, CancellationToken cancellationToken)
     {
-        var ev = await db.ScheduleEvents.FirstOrDefaultAsync(item => item.CalendarSourceId == calendar.Id &&
-            item.ExternalEventId == remote.ExternalEventId, cancellationToken);
+        var transfer = transfers.FirstOrDefault(operation => operation.RecordKind == TransferRecordKind.Event &&
+            operation.SourceAccountId == account.Id && IsActiveTransfer(operation.State) &&
+            TryDeserializeTransferSnapshot<ScheduleEvent>(operation.SnapshotJson) is { } sourceSnapshot &&
+            sourceSnapshot.CalendarSourceId == calendar.Id && sourceSnapshot.ExternalEventId == remote.ExternalEventId);
+        var ev = transfer is null
+            ? await db.ScheduleEvents.FirstOrDefaultAsync(item => item.CalendarSourceId == calendar.Id &&
+                item.ExternalEventId == remote.ExternalEventId, cancellationToken)
+            : await db.ScheduleEvents.FirstOrDefaultAsync(item => item.Id == transfer.RecordId, cancellationToken);
         if (ev is null) return false;
-        var transfer = transfers.FirstOrDefault(item => item.RecordKind == TransferRecordKind.Event && item.RecordId == ev.Id &&
-            item.SourceAccountId == account.Id && item.State != TransferOperationState.Completed && item.State != TransferOperationState.Cancelled);
+        transfer ??= transfers.FirstOrDefault(item => item.RecordKind == TransferRecordKind.Event && item.RecordId == ev.Id &&
+            item.SourceAccountId == account.Id && IsActiveTransfer(item.State));
         if (transfer is not null)
         {
             transfer.State = TransferOperationState.Conflict;
@@ -3378,6 +3398,18 @@ public sealed class GoogleSyncOrchestrator(
         db.AlertItems.RemoveRange(alerts);
         db.TodoTasks.Remove(task);
         return false;
+    }
+
+    private static T? TryDeserializeTransferSnapshot<T>(string snapshotJson) where T : class
+    {
+        try
+        {
+            return JsonSerializer.Deserialize<T>(snapshotJson, TransferSnapshotJsonOptions);
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
     }
 
     private async Task RecordGoogleOriginDeletionAsync(
@@ -3545,12 +3577,13 @@ public sealed class GoogleSyncOrchestrator(
         IReadOnlyList<RecordTransferOperation> operations, RemoteEventPayload remote,
         DateTimeOffset now, CancellationToken cancellationToken)
     {
-        var candidates = operations.Where(o => o.RecordKind == TransferRecordKind.Event && o.SourceAccountId == account.Id && IsActiveTransfer(o.State)).Select(o => o.RecordId).ToArray();
-        var eventId = await db.ScheduleEvents.Where(e => candidates.Contains(e.Id) && e.CalendarSourceId == calendar.Id && e.ExternalEventId == remote.ExternalEventId)
-            .Select(e => new { e.Id, e.RemoteETag }).FirstOrDefaultAsync(cancellationToken);
-        var operation = eventId is null ? null : operations.FirstOrDefault(o => o.RecordId == eventId.Id && o.RecordKind == TransferRecordKind.Event && o.SourceAccountId == account.Id && IsActiveTransfer(o.State));
+        var operation = operations.FirstOrDefault(candidate => candidate.RecordKind == TransferRecordKind.Event &&
+            candidate.SourceAccountId == account.Id && IsActiveTransfer(candidate.State) &&
+            TryDeserializeTransferSnapshot<ScheduleEvent>(candidate.SnapshotJson) is { } sourceSnapshot &&
+            sourceSnapshot.CalendarSourceId == calendar.Id && sourceSnapshot.ExternalEventId == remote.ExternalEventId);
         if (operation is null) return (false, false);
-        return await FlagTransferSourceChangeAsync(db, operation, eventId!.RemoteETag ?? operation.SourceRemoteVersion, remote.ETag,
+        var sourceSnapshotForVersion = TryDeserializeTransferSnapshot<ScheduleEvent>(operation.SnapshotJson);
+        return await FlagTransferSourceChangeAsync(db, operation, sourceSnapshotForVersion?.RemoteETag ?? operation.SourceRemoteVersion, remote.ETag,
             JsonSerializer.Serialize(remote), now, cancellationToken);
     }
 
@@ -3559,12 +3592,13 @@ public sealed class GoogleSyncOrchestrator(
         IReadOnlyList<RecordTransferOperation> operations, RemoteTaskPayload remote,
         DateTimeOffset now, CancellationToken cancellationToken)
     {
-        var candidates = operations.Where(o => o.RecordKind == TransferRecordKind.Task && o.SourceAccountId == account.Id && IsActiveTransfer(o.State)).Select(o => o.RecordId).ToArray();
-        var taskId = await db.TodoTasks.Where(t => candidates.Contains(t.Id) && t.TaskListSourceId == list.Id && t.ExternalTaskId == remote.ExternalTaskId)
-            .Select(t => new { t.Id, t.RemoteETag }).FirstOrDefaultAsync(cancellationToken);
-        var operation = taskId is null ? null : operations.FirstOrDefault(o => o.RecordId == taskId.Id && o.RecordKind == TransferRecordKind.Task && o.SourceAccountId == account.Id && IsActiveTransfer(o.State));
+        var operation = operations.FirstOrDefault(candidate => candidate.RecordKind == TransferRecordKind.Task &&
+            candidate.SourceAccountId == account.Id && IsActiveTransfer(candidate.State) &&
+            TryDeserializeTransferSnapshot<TodoTask>(candidate.SnapshotJson) is { } sourceSnapshot &&
+            sourceSnapshot.TaskListSourceId == list.Id && sourceSnapshot.ExternalTaskId == remote.ExternalTaskId);
         if (operation is null) return (false, false);
-        return await FlagTransferSourceChangeAsync(db, operation, taskId!.RemoteETag ?? operation.SourceRemoteVersion, remote.ETag,
+        var sourceSnapshotForVersion = TryDeserializeTransferSnapshot<TodoTask>(operation.SnapshotJson);
+        return await FlagTransferSourceChangeAsync(db, operation, sourceSnapshotForVersion?.RemoteETag ?? operation.SourceRemoteVersion, remote.ETag,
             JsonSerializer.Serialize(remote), now, cancellationToken);
     }
 

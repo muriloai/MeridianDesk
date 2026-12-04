@@ -3,7 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="Dock de foco" Width="400" Height="88"
         WindowStyle="None" ResizeMode="NoResize" ShowInTaskbar="False" Topmost="True"
-        Background="#111B2A" FontFamily="Segoe UI" FontSize="12"
+        Background="{DynamicResource SidebarBrush}" FontFamily="Segoe UI" FontSize="12"
         MouseEnter="OnDockMouseEnter" MouseLeave="OnDockMouseLeave"
         LostKeyboardFocus="OnDockLostKeyboardFocus" PreviewKeyDown="OnDockPreviewKeyDown">
     <Window.Resources>
@@ -20,8 +20,8 @@
             <Setter Property="Margin" Value="2" />
         </Style>
         <Style x:Key="AccentButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
-            <Setter Property="Background" Value="#0D9488" />
-            <Setter Property="BorderBrush" Value="#22B8A8" />
+            <Setter Property="Background" Value="{DynamicResource PrimaryBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource PrimaryBorderBrush}" />
             <Setter Property="Foreground" Value="White" />
             <Setter Property="FontWeight" Value="SemiBold" />
         </Style>
@@ -54,12 +54,12 @@
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
-                    <Border Width="30" Height="30" CornerRadius="15" Background="#0D9488" VerticalAlignment="Center">
+                    <Border Width="30" Height="30" CornerRadius="15" Background="{DynamicResource PrimaryBrush}" VerticalAlignment="Center">
                         <TextBlock Text="◉" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="White" FontSize="18" />
                     </Border>
                     <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="2,0,8,0">
                         <StackPanel Orientation="Horizontal">
-                            <TextBlock Text="FOCO" Foreground="#6DE3D0" FontSize="10" FontWeight="Bold" />
+                            <TextBlock Text="FOCO" Foreground="{DynamicResource PrimaryBorderBrush}" FontSize="10" FontWeight="Bold" />
                             <TextBlock x:Name="QueueCount" Foreground="{StaticResource TextSecondary}" FontSize="10" Margin="8,0,0,0" />
                             <TextBlock x:Name="ScopeWarning" Text="Áreas indisponíveis" Foreground="#FFBE88"
                                        FontSize="10" Margin="8,0,0,0" Visibility="Collapsed" />
@@ -82,7 +82,7 @@
                     Background="#1D2D40" BorderBrush="#415970" BorderThickness="1" CornerRadius="18" Padding="15,12">
                 <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                     <StackPanel>
-                        <TextBlock Text="FILA DE FOCO" Foreground="#6DE3D0" FontWeight="Bold" FontSize="11" />
+                        <TextBlock Text="FILA DE FOCO" Foreground="{DynamicResource PrimaryBorderBrush}" FontWeight="Bold" FontSize="11" />
                         <TextBlock Text="Uma tarefa por vez. Interrupções podem ser retomadas em ordem."
                                    Foreground="{StaticResource TextSecondary}" TextWrapping="Wrap" Margin="0,2,0,10" />
 
@@ -170,7 +170,7 @@
                                                         Background="Transparent" BorderThickness="0" Padding="5,3">
                                                     <StackPanel>
                                                         <TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis" MaxWidth="125" />
-                                                        <TextBlock Text="{Binding OwnerLabel}" Foreground="#6DE3D0" FontSize="9" />
+                                                        <TextBlock Text="{Binding OwnerLabel}" Foreground="{DynamicResource PrimaryBorderBrush}" FontSize="9" />
                                                         <TextBlock Text="{Binding ElapsedDisplay}" Foreground="#AFC1D3" FontSize="10" />
                                                     </StackPanel>
                                                 </Button>
@@ -183,7 +183,7 @@
 
                         <Border x:Name="EditorPanel" Visibility="Collapsed" Background="#172538" CornerRadius="10" Padding="10" Margin="0,9,0,0">
                             <StackPanel>
-                                <TextBlock Text="DETALHES DA TAREFA" Foreground="#6DE3D0" FontSize="10" FontWeight="Bold" />
+                                <TextBlock Text="DETALHES DA TAREFA" Foreground="{DynamicResource PrimaryBorderBrush}" FontSize="10" FontWeight="Bold" />
                                 <TextBox x:Name="EditTitleBox" ToolTip="Título" />
                                 <TextBox x:Name="EditNotesBox" Height="64" TextWrapping="Wrap" AcceptsReturn="True"
                                          VerticalScrollBarVisibility="Auto" ToolTip="Anotações" />
@@ -204,7 +204,7 @@
         </Grid>
 
         <Border x:Name="IndicatorSurface" Visibility="Collapsed" Width="54" Height="54" CornerRadius="27"
-                Background="#164C4A" BorderBrush="#49D3C1" BorderThickness="1" HorizontalAlignment="Left" VerticalAlignment="Top">
+                Background="{DynamicResource SidebarElevatedBrush}" BorderBrush="{DynamicResource PrimaryBrush}" BorderThickness="1" HorizontalAlignment="Left" VerticalAlignment="Top">
             <Button Content="◉" FontSize="24" Foreground="White" Background="Transparent" BorderThickness="0"
                     Width="48" Height="48" ToolTip="O tempo continua contando. Abrir dock."
                     Click="OnIndicatorClick" />

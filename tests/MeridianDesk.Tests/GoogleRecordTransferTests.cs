@@ -352,6 +352,125 @@ public sealed class GoogleRecordTransferTests
     }
 
     [TestMethod]
+    public async Task GoogleSourceChangesDuringDeferredEventAndTaskTransfers_AreAuditedWithoutDeletingDestinationDrafts()
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"md_transfer_source_delete_{Guid.NewGuid():N}");
+        var paths = VaultPaths.CreateDefault(Path.Combine(root, "data"), Path.Combine(root, "backups"));
+        var time = new FakeTimeProvider(new DateTimeOffset(2026, 12, 4, 12, 0, 0, TimeSpan.Zero));
+        var session = new VaultSessionService(time, paths);
+        var opened = await session.CreateVaultAsync("SenhaTransferSourceDelete", Argon2Parameters.FastForTests);
+        Assert.IsTrue(opened.IsSuccess, opened.ErrorMessage);
+        try
+        {
+            var source = CreateConnectedAccount("google-source-change", "source-change-token", time);
+            var destination = CreateConnectedAccount("google-destination-change", "destination-change-token", time);
+            var sourceCalendar = new CalendarSource { ConnectedAccountId = source.Id, ExternalCalendarId = "primary", Name = "Origem" };
+            var destinationCalendar = new CalendarSource { ConnectedAccountId = destination.Id, ExternalCalendarId = "destination-primary", Name = "Destino" };
+            var sourceList = new TaskListSource { ConnectedAccountId = source.Id, ExternalTaskListId = "list-1", Name = "Origem" };
+            var destinationList = new TaskListSource { ConnectedAccountId = destination.Id, ExternalTaskListId = "destination-list", Name = "Destino" };
+            var starts = time.GetUtcNow().AddDays(2);
+            var ev = new ScheduleEvent
+            {
+                OwnerAccountId = source.Id,
+                CalendarSourceId = sourceCalendar.Id,
+                ExternalEventId = "event-deleted-at-source",
+                RemoteETag = "event-etag-original",
+                Title = "Rascunho do evento",
+                StartAtUtc = starts,
+                EndAtUtc = starts.AddHours(1),
+                SyncState = MeridianDesk.Core.People.SyncState.Synced
+            };
+            var task = new TodoTask
+            {
+                OwnerAccountId = source.Id,
+                TaskListSourceId = sourceList.Id,
+                ExternalTaskId = "task-deleted-at-source",
+                RemoteETag = "task-etag-original",
+                Title = "Rascunho da tarefa",
+                SyncState = MeridianDesk.Core.People.SyncState.Synced
+            };
+            var updatedEvent = new ScheduleEvent
+            {
+                OwnerAccountId = source.Id,
+                CalendarSourceId = sourceCalendar.Id,
+                ExternalEventId = "event-updated-at-source",
+                RemoteETag = "event-etag-original-2",
+                Title = "Rascunho do evento atualizado",
+                StartAtUtc = starts.AddDays(1),
+                EndAtUtc = starts.AddDays(1).AddHours(1),
+                SyncState = MeridianDesk.Core.People.SyncState.Synced
+            };
+            var updatedTask = new TodoTask
+            {
+                OwnerAccountId = source.Id,
+                TaskListSourceId = sourceList.Id,
+                ExternalTaskId = "task-updated-at-source",
+                RemoteETag = "task-etag-original-2",
+                Title = "Rascunho da tarefa atualizada",
+                SyncState = MeridianDesk.Core.People.SyncState.Synced
+            };
+            await using (var db = session.CreateDbContext())
+            {
+                db.ConnectedAccounts.AddRange(source, destination);
+                db.CalendarSources.AddRange(sourceCalendar, destinationCalendar);
+                db.TaskListSources.AddRange(sourceList, destinationList);
+                db.ScheduleEvents.Add(ev);
+                db.TodoTasks.Add(task);
+                db.ScheduleEvents.Add(updatedEvent);
+                db.TodoTasks.Add(updatedTask);
+                await db.SaveChangesAsync();
+            }
+
+            var transferPort = new FakeGoogleSyncPort();
+            var transfers = CreateService(session, transferPort, time);
+            var eventTransfer = await transfers.StartDeferredAsync(TransferRecordKind.Event, ev.Id, destination.Id, destinationCalendar.Id);
+            var taskTransfer = await transfers.StartDeferredAsync(TransferRecordKind.Task, task.Id, destination.Id, destinationList.Id);
+            var updatedEventTransfer = await transfers.StartDeferredAsync(TransferRecordKind.Event, updatedEvent.Id, destination.Id, destinationCalendar.Id);
+            var updatedTaskTransfer = await transfers.StartDeferredAsync(TransferRecordKind.Task, updatedTask.Id, destination.Id, destinationList.Id);
+            Assert.IsTrue(eventTransfer.Succeeded, eventTransfer.Message);
+            Assert.IsTrue(taskTransfer.Succeeded, taskTransfer.Message);
+            Assert.IsTrue(updatedEventTransfer.Succeeded, updatedEventTransfer.Message);
+            Assert.IsTrue(updatedTaskTransfer.Succeeded, updatedTaskTransfer.Message);
+
+            transferPort.EventsByCalendar["primary"] =
+            [
+                new RemoteEventPayload(ev.ExternalEventId!, null, "event-etag-deleted", ev.Title, null, null,
+                    starts, starts.AddHours(1), "UTC", false, null, null, true),
+                new RemoteEventPayload(updatedEvent.ExternalEventId!, null, "event-etag-updated", "Alterado no Google", null, null,
+                    updatedEvent.StartAtUtc, updatedEvent.EndAtUtc, "UTC", false, null, null, false)
+            ];
+            transferPort.Tasks.Add(new RemoteTaskPayload(updatedTask.ExternalTaskId!, "task-etag-updated",
+                "Alterada no Google", null, null, false, null));
+            var sync = new GoogleSyncOrchestrator(session, new FakeGoogleAuthPort(), transferPort, time);
+
+            await sync.SyncSingleAccountAsync(source.Id);
+
+            await using var verify = session.CreateDbContext();
+            Assert.IsTrue(await verify.ScheduleEvents.AnyAsync(item => item.Id == ev.Id && item.OwnerAccountId == destination.Id));
+            Assert.IsTrue(await verify.TodoTasks.AnyAsync(item => item.Id == task.Id && item.OwnerAccountId == destination.Id));
+            Assert.IsTrue(await verify.ScheduleEvents.AnyAsync(item => item.Id == updatedEvent.Id && item.OwnerAccountId == destination.Id));
+            Assert.IsTrue(await verify.TodoTasks.AnyAsync(item => item.Id == updatedTask.Id && item.OwnerAccountId == destination.Id));
+            var eventOperation = await verify.RecordTransferOperations.SingleAsync(item => item.Id == eventTransfer.OperationId);
+            var taskOperation = await verify.RecordTransferOperations.SingleAsync(item => item.Id == taskTransfer.OperationId);
+            var updatedEventOperation = await verify.RecordTransferOperations.SingleAsync(item => item.Id == updatedEventTransfer.OperationId);
+            var updatedTaskOperation = await verify.RecordTransferOperations.SingleAsync(item => item.Id == updatedTaskTransfer.OperationId);
+            Assert.AreEqual(TransferOperationState.Conflict, eventOperation.State);
+            Assert.AreEqual(TransferOperationState.Conflict, taskOperation.State);
+            Assert.AreEqual(TransferOperationState.Conflict, updatedEventOperation.State);
+            Assert.AreEqual(TransferOperationState.Conflict, updatedTaskOperation.State);
+            Assert.Contains("removida durante a transferência", eventOperation.LastError ?? string.Empty);
+            Assert.Contains("removida durante a transferência", taskOperation.LastError ?? string.Empty);
+            Assert.Contains("mudou durante a transferência", updatedEventOperation.LastError ?? string.Empty);
+            Assert.Contains("mudou durante a transferência", updatedTaskOperation.LastError ?? string.Empty);
+        }
+        finally
+        {
+            session.Dispose();
+            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [TestMethod]
     public async Task DeferredTransferCancellation_RequiresPreviewConfirmationAndRestoresOriginalRecord()
     {
         var root = Path.Combine(Path.GetTempPath(), $"md_transfer_cancel_{Guid.NewGuid():N}");
