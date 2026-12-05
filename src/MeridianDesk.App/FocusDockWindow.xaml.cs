@@ -6,6 +6,7 @@ using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Threading;
 using MeridianDesk.App.Services;
+using MeridianDesk.Core.Common;
 using MeridianDesk.Core.Focus;
 using MeridianDesk.Infrastructure.Focus;
 using Microsoft.Win32;
@@ -31,6 +32,7 @@ public partial class FocusDockWindow : Window
     private bool _allowClose;
     private bool _settingEditorFields;
     private readonly Dictionary<Guid, (string Title, string Notes)> _drafts = [];
+    private readonly ActionExecutionGate _commandGate = new();
 
     public event EventHandler? CloseRequested;
     public event EventHandler? HideRequested;
@@ -254,61 +256,101 @@ public partial class FocusDockWindow : Window
 
     private void OnDisplaySettingsChanged(object? sender, EventArgs e) => Dispatcher.BeginInvoke(Reposition);
 
-    private async Task RunCommandAsync(Func<Task> action)
+    private async Task RunCommandAsync(string actionKey, Func<Task> action, object? sender = null)
     {
-        try
+        var control = sender as Control;
+        await _commandGate.TryRunAsync(actionKey, async () =>
         {
-            StatusText.Text = string.Empty;
-            await action();
-            await RefreshAsync();
-        }
-        catch (Exception ex) { StatusText.Text = ex.Message; }
+            var wasEnabled = control?.IsEnabled ?? false;
+            if (control is not null) control.IsEnabled = false;
+            try
+            {
+                StatusText.Text = string.Empty;
+                await action();
+                await RefreshAsync();
+            }
+            catch (Exception ex) { StatusText.Text = ex.Message; }
+            finally
+            {
+                if (control is not null) control.IsEnabled = wasEnabled;
+            }
+        });
     }
 
     private static Guid TagId(object sender) => (Guid)((FrameworkElement)sender).Tag;
 
-    private async void OnCreateClick(object sender, RoutedEventArgs e) => await RunCommandAsync(async () =>
-    {
-        if (OwnerBox.SelectedItem is not FocusOwnerChoice owner) throw new InvalidOperationException("Selecione a conta dona da tarefa.");
-        await _focus.CreateTaskAsync(NewTitleBox.Text, owner.OwnerAccountId);
-        NewTitleBox.Clear();
-    });
+    private Task TryCreateTaskFromDockAsync(object? sender) =>
+        RunCommandAsync("dock:create", async () =>
+        {
+            if (OwnerBox.SelectedItem is not FocusOwnerChoice owner)
+                throw new InvalidOperationException("Selecione a conta dona da tarefa.");
+            var title = NewTitleBox.Text;
+            var cleanTitle = title.Trim();
+            if (string.IsNullOrWhiteSpace(cleanTitle)) return;
+
+            var fingerprint = $"{owner.OwnerAccountId:N}|{cleanTitle}";
+            await _commandGate.TryRunIdempotentAsync("dock:create:idempotent", fingerprint, async () =>
+            {
+                await _focus.CreateTaskAsync(cleanTitle, owner.OwnerAccountId);
+                NewTitleBox.Clear();
+                return true;
+            });
+        }, sender ?? CreateButton);
+
+    private async void OnCreateClick(object sender, RoutedEventArgs e) =>
+        await TryCreateTaskFromDockAsync(sender);
 
     private async void OnNewTitleKeyDown(object sender, KeyEventArgs e)
     {
-        if (e.Key == Key.Enter) { e.Handled = true; await RunCommandAsync(async () =>
+        if (e.Key == Key.Enter)
         {
-            if (OwnerBox.SelectedItem is not FocusOwnerChoice owner) throw new InvalidOperationException("Selecione a conta dona da tarefa.");
-            await _focus.CreateTaskAsync(NewTitleBox.Text, owner.OwnerAccountId); NewTitleBox.Clear();
-        }); }
+            e.Handled = true;
+            await TryCreateTaskFromDockAsync(CreateButton);
+        }
     }
 
-    private async void OnPinClick(object sender, RoutedEventArgs e) => await RunCommandAsync(() =>
-        AvailableBox.SelectedValue is Guid id ? _focus.PinAsync(id) : Task.CompletedTask);
+    private async void OnPinClick(object sender, RoutedEventArgs e) => await RunCommandAsync("dock:pin", () =>
+        AvailableBox.SelectedValue is Guid id ? _focus.PinAsync(id) : Task.CompletedTask, sender);
 
-    private async void OnStartClick(object sender, RoutedEventArgs e) => await RunCommandAsync(() => _focus.StartAsync(TagId(sender)));
-    private async void OnUpClick(object sender, RoutedEventArgs e) => await RunCommandAsync(() => _focus.MoveAsync(TagId(sender), -1));
-    private async void OnDownClick(object sender, RoutedEventArgs e) => await RunCommandAsync(() => _focus.MoveAsync(TagId(sender), 1));
+    private async void OnStartClick(object sender, RoutedEventArgs e)
+    {
+        var id = TagId(sender);
+        await RunCommandAsync($"dock:start:{id:N}", () => _focus.StartAsync(id), sender);
+    }
+
+    private async void OnUpClick(object sender, RoutedEventArgs e)
+    {
+        var id = TagId(sender);
+        await RunCommandAsync($"dock:move:{id:N}", () => _focus.MoveAsync(id, -1), sender);
+    }
+
+    private async void OnDownClick(object sender, RoutedEventArgs e)
+    {
+        var id = TagId(sender);
+        await RunCommandAsync($"dock:move:{id:N}", () => _focus.MoveAsync(id, 1), sender);
+    }
+
     private async void OnUnpinClick(object sender, RoutedEventArgs e)
     {
         var id = TagId(sender);
         if (!ConfirmDiscardDraft(id)) return;
-        await RunCommandAsync(async () =>
+        await RunCommandAsync($"dock:unpin:{id:N}", async () =>
         {
             await _focus.UnpinAsync(id);
             _drafts.Remove(id);
-        });
+        }, sender);
     }
+
     private async void OnCompleteClick(object sender, RoutedEventArgs e)
     {
         var id = TagId(sender);
         if (!ConfirmDiscardDraft(id)) return;
-        await RunCommandAsync(async () =>
+        await RunCommandAsync($"dock:complete:{id:N}", async () =>
         {
             var next = await _focus.CompleteAsync(id);
             _drafts.Remove(id);
             if (next is not null) StatusText.Text = $"Próxima ocorrência: {next:dd/MM/yyyy}";
-        });
+        }, sender);
     }
 
     private bool ConfirmDiscardDraft(Guid id) => !_drafts.ContainsKey(id) ||
@@ -353,76 +395,76 @@ public partial class FocusDockWindow : Window
     private async void OnSaveTaskClick(object sender, RoutedEventArgs e)
     {
         if (_selectedTaskId is Guid id)
-            await RunCommandAsync(async () =>
+            await RunCommandAsync($"dock:save:{id:N}", async () =>
             {
                 var submitted = (Title: EditTitleBox.Text, Notes: EditNotesBox.Text);
                 await _focus.EditAsync(id, submitted.Title, submitted.Notes);
                 if (_drafts.TryGetValue(id, out var current) && current == submitted)
                     _drafts.Remove(id);
-            });
+            }, sender);
     }
 
     private async void OnAddMinuteClick(object sender, RoutedEventArgs e)
     {
-        if (_selectedTaskId is Guid id) await RunCommandAsync(() => _focus.AdjustMinutesAsync(id, 1));
+        if (_selectedTaskId is Guid id) await RunCommandAsync($"dock:adjust:{id:N}", () => _focus.AdjustMinutesAsync(id, 1), sender);
     }
 
     private async void OnSubtractMinuteClick(object sender, RoutedEventArgs e)
     {
-        if (_selectedTaskId is Guid id) await RunCommandAsync(() => _focus.AdjustMinutesAsync(id, -1));
+        if (_selectedTaskId is Guid id) await RunCommandAsync($"dock:adjust:{id:N}", () => _focus.AdjustMinutesAsync(id, -1), sender);
     }
 
-    private async void OnPlayPauseClick(object sender, RoutedEventArgs e) => await RunCommandAsync(async () =>
+    private async void OnPlayPauseClick(object sender, RoutedEventArgs e) => await RunCommandAsync("dock:play-pause", async () =>
     {
         if (_snapshot?.IsRunning == true) await _focus.PauseAsync();
         else if (_snapshot?.ResumeTaskId is not null || _snapshot?.ActiveTaskId is not null) await _focus.ResumeAsync();
         else if (_snapshot?.Queue.FirstOrDefault() is FocusDockItem first) await _focus.StartAsync(first.Id);
-    });
+    }, sender);
 
     private async void OnLockClick(object sender, RoutedEventArgs e)
     {
-        if (_focus.IsEditingUnlocked)
+        await RunCommandAsync("dock:lock", async () =>
         {
-            _focus.LockEditing();
-            await RefreshAsync();
-            return;
-        }
+            if (_focus.IsEditingUnlocked)
+            {
+                _focus.LockEditing();
+                return;
+            }
 
-        var dialog = new Window
-        {
-            Title = "Desbloquear edições do Dock",
-            Owner = this,
-            WindowStartupLocation = WindowStartupLocation.CenterOwner,
-            SizeToContent = SizeToContent.WidthAndHeight,
-            ResizeMode = ResizeMode.NoResize,
-            WindowStyle = WindowStyle.ToolWindow,
-            Background = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(29, 45, 64)),
-            Foreground = System.Windows.Media.Brushes.White
-        };
-        var panel = new StackPanel { Width = 280 };
-        panel.Children.Add(new TextBlock { Text = "Senha do cofre", Margin = new Thickness(0, 0, 0, 8) });
-        var password = new PasswordBox { MinHeight = 34, Padding = new Thickness(8, 6, 8, 6) };
-        panel.Children.Add(password);
-        var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 12, 0, 0) };
-        var cancel = new Button { Content = "Cancelar", MinWidth = 76, Margin = new Thickness(0, 0, 6, 0), IsCancel = true };
-        var unlock = new Button { Content = "Desbloquear", MinWidth = 88, IsDefault = true };
-        buttons.Children.Add(cancel);
-        buttons.Children.Add(unlock);
-        panel.Children.Add(buttons);
-        dialog.Content = panel;
-        unlock.Click += (_, _) => dialog.DialogResult = true;
-        password.Loaded += (_, _) => password.Focus();
-        if (dialog.ShowDialog() != true) return;
-        if (!await _focus.UnlockEditingAsync(password.Password))
-        {
-            MessageBox.Show(this, "A senha não confere.", "Dock de foco", MessageBoxButton.OK, MessageBoxImage.Warning);
-            return;
-        }
-        await RefreshAsync();
+            var dialog = new Window
+            {
+                Title = "Desbloquear edições do Dock",
+                Owner = this,
+                WindowStartupLocation = WindowStartupLocation.CenterOwner,
+                SizeToContent = SizeToContent.WidthAndHeight,
+                ResizeMode = ResizeMode.NoResize,
+                WindowStyle = WindowStyle.ToolWindow,
+                Background = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(29, 45, 64)),
+                Foreground = System.Windows.Media.Brushes.White
+            };
+            var panel = new StackPanel { Width = 280 };
+            panel.Children.Add(new TextBlock { Text = "Senha do cofre", Margin = new Thickness(0, 0, 0, 8) });
+            var password = new PasswordBox { MinHeight = 34, Padding = new Thickness(8, 6, 8, 6) };
+            panel.Children.Add(password);
+            var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 12, 0, 0) };
+            var cancel = new Button { Content = "Cancelar", MinWidth = 76, Margin = new Thickness(0, 0, 6, 0), IsCancel = true };
+            var unlock = new Button { Content = "Desbloquear", MinWidth = 88, IsDefault = true };
+            buttons.Children.Add(cancel);
+            buttons.Children.Add(unlock);
+            panel.Children.Add(buttons);
+            dialog.Content = panel;
+            unlock.Click += (_, _) => dialog.DialogResult = true;
+            password.Loaded += (_, _) => password.Focus();
+            if (dialog.ShowDialog() != true) return;
+            if (!await _focus.UnlockEditingAsync(password.Password))
+            {
+                MessageBox.Show(this, "A senha não confere.", "Dock de foco", MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
+        }, sender);
     }
 
-    private async void OnResumeClick(object sender, RoutedEventArgs e) => await RunCommandAsync(() => _focus.ResumeAsync());
-    private async void OnUndoClick(object sender, RoutedEventArgs e) => await RunCommandAsync(() => _focus.UndoLastCompletionAsync());
+    private async void OnResumeClick(object sender, RoutedEventArgs e) => await RunCommandAsync("dock:resume", () => _focus.ResumeAsync(), sender);
+    private async void OnUndoClick(object sender, RoutedEventArgs e) => await RunCommandAsync("dock:undo", () => _focus.UndoLastCompletionAsync(), sender);
     private void OnExpandClick(object sender, RoutedEventArgs e) { _expanded = !_expanded; ApplyPresentation(); }
     private void OnHideClick(object sender, RoutedEventArgs e) => HideRequested?.Invoke(this, EventArgs.Empty);
     private void OnCloseClick(object sender, RoutedEventArgs e) => CloseRequested?.Invoke(this, EventArgs.Empty);

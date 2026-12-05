@@ -533,6 +533,8 @@ public partial class MainViewModel
     {
         ModalErrorMessage = string.Empty;
         IsPersonSaveConfirmOpen = false;
+        IsSubmittingModal = false;
+        _modalSubmissionToken = Guid.NewGuid();
         ActiveModal = kind;
         ModalTitle = title;
         ModalPrimaryActionText = primaryActionText;
@@ -561,6 +563,8 @@ public partial class MainViewModel
     [RelayCommand]
     public void CloseModal()
     {
+        _modalSubmissionToken = Guid.Empty;
+        IsSubmittingModal = false;
         _discardModalOnConfirm = false;
         IsPersonSaveConfirmOpen = false;
         IsModalOpen = false;
@@ -589,6 +593,7 @@ public partial class MainViewModel
     [RelayCommand]
     public async Task RequestModalPrimaryActionAsync()
     {
+        if (IsSubmittingModal || !IsModalOpen || _modalSubmissionToken == Guid.Empty) return;
         ModalErrorMessage = string.Empty;
         if (IsModalEditing && !ModalHasChanges) return;
         if (ActiveModal == ActiveModalKind.PersonForm)
@@ -608,6 +613,7 @@ public partial class MainViewModel
     [RelayCommand]
     public async Task ConfirmPersonSaveAsync()
     {
+        if (IsSubmittingModal || !IsModalOpen || _modalSubmissionToken == Guid.Empty) return;
         IsPersonSaveConfirmOpen = false;
         if (_discardModalOnConfirm)
         {
@@ -1130,49 +1136,67 @@ public partial class MainViewModel
     }
 
     [RelayCommand]
-    public async Task SaveActiveModalAsync()
+    public Task SaveActiveModalAsync()
     {
-        ModalErrorMessage = string.Empty;
+        var token = _modalSubmissionToken;
+        var modal = ActiveModal;
+        if (!IsModalOpen || modal == ActiveModalKind.None || token == Guid.Empty || IsSubmittingModal)
+            return Task.CompletedTask;
 
-        switch (ActiveModal)
+        return _actionGate.TryRunAsync($"modal:submit:{token:N}", async () =>
         {
-            case ActiveModalKind.PersonForm:
-                await SavePersonModalAsync();
-                break;
-            case ActiveModalKind.TaskForm:
-                await SaveTaskModalAsync();
-                break;
-            case ActiveModalKind.EventForm:
-                await SaveEventModalAsync();
-                break;
-            case ActiveModalKind.PurchaseForm:
-                await SavePurchaseModalAsync();
-                break;
-            case ActiveModalKind.AccountForm:
-                await SaveAccountModalAsync();
-                break;
-            case ActiveModalKind.BalanceIncomeForm:
-                await SaveBalanceIncomeModalAsync();
-                break;
-            case ActiveModalKind.SubscriptionForm:
-                await SaveSubscriptionModalAsync();
-                break;
-            case ActiveModalKind.NoteGroupForm:
-                await SaveNoteGroupModalAsync();
-                break;
-            case ActiveModalKind.NoteForm:
-                await SaveNoteModalAsync();
-                break;
-            case ActiveModalKind.TransferOwner:
-                await SaveTransferOwnerModalAsync();
-                break;
-            case ActiveModalKind.ConfirmRemoveAlert:
-                await ConfirmRemoveAlertModalAsync();
-                break;
-            case ActiveModalKind.ConfirmAction:
-                await ConfirmGenericActionModalAsync();
-                break;
-        }
+            if (!IsModalOpen || _modalSubmissionToken != token || ActiveModal != modal)
+                return;
+
+            IsSubmittingModal = true;
+            ModalErrorMessage = string.Empty;
+            try
+            {
+                switch (modal)
+                {
+                    case ActiveModalKind.PersonForm:
+                        await SavePersonModalAsync();
+                        break;
+                    case ActiveModalKind.TaskForm:
+                        await SaveTaskModalAsync();
+                        break;
+                    case ActiveModalKind.EventForm:
+                        await SaveEventModalAsync();
+                        break;
+                    case ActiveModalKind.PurchaseForm:
+                        await SavePurchaseModalAsync();
+                        break;
+                    case ActiveModalKind.AccountForm:
+                        await SaveAccountModalAsync();
+                        break;
+                    case ActiveModalKind.BalanceIncomeForm:
+                        await SaveBalanceIncomeModalAsync();
+                        break;
+                    case ActiveModalKind.SubscriptionForm:
+                        await SaveSubscriptionModalAsync();
+                        break;
+                    case ActiveModalKind.NoteGroupForm:
+                        await SaveNoteGroupModalAsync();
+                        break;
+                    case ActiveModalKind.NoteForm:
+                        await SaveNoteModalAsync();
+                        break;
+                    case ActiveModalKind.TransferOwner:
+                        await SaveTransferOwnerModalAsync();
+                        break;
+                    case ActiveModalKind.ConfirmRemoveAlert:
+                        await ConfirmRemoveAlertModalAsync();
+                        break;
+                    case ActiveModalKind.ConfirmAction:
+                        await ConfirmGenericActionModalAsync();
+                        break;
+                }
+            }
+            finally
+            {
+                IsSubmittingModal = false;
+            }
+        });
     }
 
     private async Task ConfirmGenericActionModalAsync()

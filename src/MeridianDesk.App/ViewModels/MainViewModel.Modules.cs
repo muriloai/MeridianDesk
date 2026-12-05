@@ -26,75 +26,79 @@ public partial class MainViewModel
 {
     // --- People & Merge ---
 
-    public async Task SaveSelectedPersonAsync()
+    public Task SaveSelectedPersonAsync()
     {
-        if (SelectedPerson is null) return;
-
-        int? bdayDay = SelectedPerson.BirthdayDay;
-        int? bdayMonth = SelectedPerson.BirthdayMonth;
-        int? bdayYear = SelectedPerson.BirthdayYear;
-        if (!string.IsNullOrWhiteSpace(SelectedPersonBirthdayText))
+        if (SelectedPerson is null) return Task.CompletedTask;
+        var personId = SelectedPerson.Id;
+        return _actionGate.TryRunAsync($"person:save:{personId:N}", async () =>
         {
-            var parts = SelectedPersonBirthdayText.Trim().Split('/', StringSplitOptions.RemoveEmptyEntries);
-            if (parts.Length is 2 or 3 &&
-                int.TryParse(parts[0], out var d) &&
-                int.TryParse(parts[1], out var m) &&
-                d is >= 1 and <= 31 && m is >= 1 and <= 12)
+            if (SelectedPerson is null || SelectedPerson.Id != personId) return;
+
+            int? bdayDay = SelectedPerson.BirthdayDay;
+            int? bdayMonth = SelectedPerson.BirthdayMonth;
+            int? bdayYear = SelectedPerson.BirthdayYear;
+            if (!string.IsNullOrWhiteSpace(SelectedPersonBirthdayText))
             {
-                bdayDay = d;
-                bdayMonth = m;
-                bdayYear = parts.Length == 3 && int.TryParse(parts[2], out var y) && y is >= 1900 and <= 2100 ? y : null;
+                var parts = SelectedPersonBirthdayText.Trim().Split('/', StringSplitOptions.RemoveEmptyEntries);
+                if (parts.Length is 2 or 3 &&
+                    int.TryParse(parts[0], out var d) &&
+                    int.TryParse(parts[1], out var m) &&
+                    d is >= 1 and <= 31 && m is >= 1 and <= 12)
+                {
+                    bdayDay = d;
+                    bdayMonth = m;
+                    bdayYear = parts.Length == 3 && int.TryParse(parts[2], out var y) && y is >= 1900 and <= 2100 ? y : null;
+                }
+                else
+                {
+                    StatusMessage = "Aniversário inválido. Use DD/MM ou DD/MM/AAAA.";
+                    return;
+                }
             }
             else
             {
-                StatusMessage = "Aniversário inválido. Use DD/MM ou DD/MM/AAAA.";
+                bdayDay = null;
+                bdayMonth = null;
+                bdayYear = null;
+            }
+
+            await using var recordMutation = await AcquireRecordMutationAsync(TransferRecordKind.Contact, personId);
+            using var db = _vaultSession.CreateDbContext();
+            var person = await InActiveContext(db.People)
+                .Include(p => p.Provenances)
+                .FirstOrDefaultAsync(p => p.Id == personId);
+            if (person is null) return;
+            if (person.UpdatedAtUtc != SelectedPerson.UpdatedAtUtc)
+            {
+                StatusMessage = "Este contato foi alterado desde que foi carregado. Atualize a tela e reaplique suas mudanças.";
                 return;
             }
-        }
-        else
-        {
-            bdayDay = null;
-            bdayMonth = null;
-            bdayYear = null;
-        }
 
-        var id = SelectedPerson.Id;
-        await using var recordMutation = await AcquireRecordMutationAsync(TransferRecordKind.Contact, id);
-        using var db = _vaultSession.CreateDbContext();
-        var person = await InActiveContext(db.People)
-            .Include(p => p.Provenances)
-            .FirstOrDefaultAsync(p => p.Id == id);
-        if (person is null) return;
-        if (person.UpdatedAtUtc != SelectedPerson.UpdatedAtUtc)
-        {
-            StatusMessage = "Este contato foi alterado desde que foi carregado. Atualize a tela e reaplique suas mudanças.";
-            return;
-        }
+            person.FullName = SelectedPerson.FullName.Trim();
+            person.Nickname = string.IsNullOrWhiteSpace(SelectedPerson.Nickname) ? null : SelectedPerson.Nickname.Trim();
+            person.BirthdayDay = bdayDay;
+            person.BirthdayMonth = bdayMonth;
+            person.BirthdayYear = bdayYear;
+            person.Notes = string.IsNullOrWhiteSpace(SelectedPerson.Notes) ? null : SelectedPerson.Notes;
+            person.MuteBirthdays = SelectedPerson.MuteBirthdays;
+            person.ExcludeFromGoogleSync = SelectedPerson.ExcludeFromGoogleSync;
+            person.UpdatedAtUtc = _timeProvider.GetUtcNow();
 
-        person.FullName = SelectedPerson.FullName.Trim();
-        person.Nickname = string.IsNullOrWhiteSpace(SelectedPerson.Nickname) ? null : SelectedPerson.Nickname.Trim();
-        person.BirthdayDay = bdayDay;
-        person.BirthdayMonth = bdayMonth;
-        person.BirthdayYear = bdayYear;
-        person.Notes = string.IsNullOrWhiteSpace(SelectedPerson.Notes) ? null : SelectedPerson.Notes;
-        person.MuteBirthdays = SelectedPerson.MuteBirthdays;
-        person.ExcludeFromGoogleSync = SelectedPerson.ExcludeFromGoogleSync;
-        person.UpdatedAtUtc = _timeProvider.GetUtcNow();
-
-        foreach (var prov in person.Provenances.Where(p => p.SourceKind == ContactSourceKind.GooglePeople))
-        {
-            if (prov.SyncState != SyncState.NeedsAttention)
+            foreach (var prov in person.Provenances.Where(p => p.SourceKind == ContactSourceKind.GooglePeople))
             {
-                prov.SyncState = SyncState.Pending;
+                if (prov.SyncState != SyncState.NeedsAttention)
+                {
+                    prov.SyncState = SyncState.Pending;
+                }
             }
-        }
 
-        await db.SaveChangesAsync();
-        await LoadPeopleAsync();
-        SelectedPerson = PeopleList.FirstOrDefault(p => p.Id == id);
-        await RefreshDashboardIndicatorsAsync();
-        await RefreshSyncAuditIndicatorsAsync();
-        StatusMessage = $"Contato '{person.FullName}' atualizado.";
+            await db.SaveChangesAsync();
+            await LoadPeopleAsync();
+            SelectedPerson = PeopleList.FirstOrDefault(p => p.Id == personId);
+            await RefreshDashboardIndicatorsAsync();
+            await RefreshSyncAuditIndicatorsAsync();
+            StatusMessage = $"Contato '{person.FullName}' atualizado.";
+        });
     }
 
     [RelayCommand]
@@ -235,48 +239,56 @@ public partial class MainViewModel
     }
 
     [RelayCommand]
-    public async Task MergeSelectedImportAsync()
+    public Task MergeSelectedImportAsync()
     {
-        if (SelectedImportEvaluation is null || SelectedImportEvaluation.MatchedPersonIds.Count == 0) return;
-        var targetId = SelectedImportEvaluation.MatchedPersonIds[0];
-        var cand = SelectedImportEvaluation.Candidate;
+        if (SelectedImportEvaluation is null || SelectedImportEvaluation.MatchedPersonIds.Count == 0) return Task.CompletedTask;
+        return _actionGate.TryRunAsync("import:review-action", async () =>
+        {
+            if (SelectedImportEvaluation is null || SelectedImportEvaluation.MatchedPersonIds.Count == 0) return;
+            var targetId = SelectedImportEvaluation.MatchedPersonIds[0];
+            var cand = SelectedImportEvaluation.Candidate;
 
-        var phoneDigits = cand.Phones
-            .Select(p => PhoneNormalizer.ExtractDigits(PhoneNormalizer.Normalize(p.Number).NormalizedE164 ?? p.Number))
-            .ToHashSet();
-        var emails = cand.Emails.Select(e => PhoneNormalizer.NormalizeEmail(e.Email)).ToHashSet();
-        var addrs = cand.Addresses.Select(a => a.Address.Trim()).ToHashSet();
-        var socials = cand.SocialProfiles.Select(s => s.HandleOrUrl.Trim()).ToHashSet();
+            var phoneDigits = cand.Phones
+                .Select(p => PhoneNormalizer.ExtractDigits(PhoneNormalizer.Normalize(p.Number).NormalizedE164 ?? p.Number))
+                .ToHashSet();
+            var emails = cand.Emails.Select(e => PhoneNormalizer.NormalizeEmail(e.Email)).ToHashSet();
+            var addrs = cand.Addresses.Select(a => a.Address.Trim()).ToHashSet();
+            var socials = cand.SocialProfiles.Select(s => s.HandleOrUrl.Trim()).ToHashSet();
 
-        await _importService.MergeIntoExistingAsync(
-            targetId,
-            cand,
-            new ContactMergeRequest(
-                MergeUseImportedName ? FieldMergeChoice.UseImported : FieldMergeChoice.KeepLocal,
-                FieldMergeChoice.UseImported,
-                MergeUseImportedBirthday ? FieldMergeChoice.UseImported : FieldMergeChoice.KeepLocal,
-                phoneDigits,
-                emails,
-                addrs,
-                socials,
-                AppendImportedNotes: false,
-                QueuePushToGoogle: MergeQueuePushToGoogle));
+            await _importService.MergeIntoExistingAsync(
+                targetId,
+                cand,
+                new ContactMergeRequest(
+                    MergeUseImportedName ? FieldMergeChoice.UseImported : FieldMergeChoice.KeepLocal,
+                    FieldMergeChoice.UseImported,
+                    MergeUseImportedBirthday ? FieldMergeChoice.UseImported : FieldMergeChoice.KeepLocal,
+                    phoneDigits,
+                    emails,
+                    addrs,
+                    socials,
+                    AppendImportedNotes: false,
+                    QueuePushToGoogle: MergeQueuePushToGoogle));
 
-        PendingImportEvaluations.Remove(SelectedImportEvaluation);
-        SelectedImportEvaluation = PendingImportEvaluations.FirstOrDefault();
-        await LoadPeopleAsync();
-        StatusMessage = "Contato mesclado com preservação de procedência.";
+            PendingImportEvaluations.Remove(SelectedImportEvaluation);
+            SelectedImportEvaluation = PendingImportEvaluations.FirstOrDefault();
+            await LoadPeopleAsync();
+            StatusMessage = "Contato mesclado com preservação de procedência.";
+        });
     }
 
     [RelayCommand]
-    public async Task KeepSeparateSelectedImportAsync()
+    public Task KeepSeparateSelectedImportAsync()
     {
-        if (SelectedImportEvaluation is null) return;
-        await _importService.KeepSeparateAsync(SelectedImportEvaluation.Candidate);
-        PendingImportEvaluations.Remove(SelectedImportEvaluation);
-        SelectedImportEvaluation = PendingImportEvaluations.FirstOrDefault();
-        await LoadPeopleAsync();
-        StatusMessage = "Mantido como pessoa distinta.";
+        if (SelectedImportEvaluation is null) return Task.CompletedTask;
+        return _actionGate.TryRunAsync("import:review-action", async () =>
+        {
+            if (SelectedImportEvaluation is null) return;
+            await _importService.KeepSeparateAsync(SelectedImportEvaluation.Candidate);
+            PendingImportEvaluations.Remove(SelectedImportEvaluation);
+            SelectedImportEvaluation = PendingImportEvaluations.FirstOrDefault();
+            await LoadPeopleAsync();
+            StatusMessage = "Mantido como pessoa distinta.";
+        });
     }
 
     // --- Schedule & Tasks ---
@@ -316,66 +328,68 @@ public partial class MainViewModel
     }
 
     [RelayCommand]
-    public async Task ToggleTaskCompletedAsync(Guid taskId)
-    {
-        await using var recordMutation = await AcquireRecordMutationAsync(TransferRecordKind.Task, taskId);
-        using var db = _vaultSession.CreateDbContext();
-        var task = await InActiveContext(db.TodoTasks).FirstOrDefaultAsync(t => t.Id == taskId);
-        if (task is null) return;
-
-        var now = _timeProvider.GetUtcNow();
-        var today = DateOnly.FromDateTime(_timeProvider.GetLocalNow().DateTime);
-
-        if (!task.IsCompleted)
+    public Task ToggleTaskCompletedAsync(Guid taskId) =>
+        _actionGate.TryRunAsync($"task:toggle-done:{taskId:N}", async () =>
         {
-            var nextDate = FocusTaskCompletion.Complete(task, now, today);
+            await using var recordMutation = await AcquireRecordMutationAsync(TransferRecordKind.Task, taskId);
+            using var db = _vaultSession.CreateDbContext();
+            var task = await InActiveContext(db.TodoTasks).FirstOrDefaultAsync(t => t.Id == taskId);
+            if (task is null) return;
+
+            var now = _timeProvider.GetUtcNow();
+            var today = DateOnly.FromDateTime(_timeProvider.GetLocalNow().DateTime);
+
+            if (!task.IsCompleted)
+            {
+                var nextDate = FocusTaskCompletion.Complete(task, now, today);
+                await db.SaveChangesAsync();
+                await LoadScheduleAsync();
+                if (SelectedTask?.Id == taskId) SelectedTask = TasksList.FirstOrDefault(t => t.Id == taskId);
+                await RefreshDashboardIndicatorsAsync();
+                await RefreshSyncAuditIndicatorsAsync();
+                StatusMessage = nextDate is DateOnly date
+                    ? $"Ocorrência concluída. Próxima agendada para {date:dd/MM/yyyy}."
+                    : "Tarefa concluída.";
+                return;
+            }
+
+            task.IsCompleted = false;
+            task.CompletedAtUtc = null;
+            if (!string.IsNullOrWhiteSpace(task.ExternalTaskId) && task.SyncState != SyncState.NeedsAttention)
+            {
+                task.SyncState = SyncState.Pending;
+            }
+            task.UpdatedAtUtc = now;
             await db.SaveChangesAsync();
             await LoadScheduleAsync();
-            if (SelectedTask?.Id == taskId) SelectedTask = TasksList.FirstOrDefault(t => t.Id == taskId);
+            if (SelectedTask?.Id == taskId)
+            {
+                SelectedTask = TasksList.FirstOrDefault(t => t.Id == taskId);
+            }
             await RefreshDashboardIndicatorsAsync();
             await RefreshSyncAuditIndicatorsAsync();
-            StatusMessage = nextDate is DateOnly date
-                ? $"Ocorrência concluída. Próxima agendada para {date:dd/MM/yyyy}."
-                : "Tarefa concluída.";
-            return;
-        }
-
-        task.IsCompleted = false;
-        task.CompletedAtUtc = null;
-        if (!string.IsNullOrWhiteSpace(task.ExternalTaskId) && task.SyncState != SyncState.NeedsAttention)
-        {
-            task.SyncState = SyncState.Pending;
-        }
-        task.UpdatedAtUtc = now;
-        await db.SaveChangesAsync();
-        await LoadScheduleAsync();
-        if (SelectedTask?.Id == taskId)
-        {
-            SelectedTask = TasksList.FirstOrDefault(t => t.Id == taskId);
-        }
-        await RefreshDashboardIndicatorsAsync();
-        await RefreshSyncAuditIndicatorsAsync();
-        StatusMessage = "Tarefa reaberta.";
-    }
+            StatusMessage = "Tarefa reaberta.";
+        });
 
     [RelayCommand]
-    public async Task ToggleTaskStarredAsync(Guid taskId)
-    {
-        await using var recordMutation = await AcquireRecordMutationAsync(TransferRecordKind.Task, taskId);
-        using var db = _vaultSession.CreateDbContext();
-        var task = await InActiveContext(db.TodoTasks).FirstOrDefaultAsync(t => t.Id == taskId);
-        if (task is null) return;
-
-        task.IsStarred = !task.IsStarred;
-        task.UpdatedAtUtc = _timeProvider.GetUtcNow();
-        await db.SaveChangesAsync();
-        await LoadScheduleAsync();
-        if (SelectedTask?.Id == taskId)
+    public Task ToggleTaskStarredAsync(Guid taskId) =>
+        _actionGate.TryRunAsync($"task:toggle-star:{taskId:N}", async () =>
         {
-            SelectedTask = TasksList.FirstOrDefault(t => t.Id == taskId);
-        }
-        StatusMessage = task.IsStarred ? "Tarefa destacada com estrela." : "Destaque removido da tarefa.";
-    }
+            await using var recordMutation = await AcquireRecordMutationAsync(TransferRecordKind.Task, taskId);
+            using var db = _vaultSession.CreateDbContext();
+            var task = await InActiveContext(db.TodoTasks).FirstOrDefaultAsync(t => t.Id == taskId);
+            if (task is null) return;
+
+            task.IsStarred = !task.IsStarred;
+            task.UpdatedAtUtc = _timeProvider.GetUtcNow();
+            await db.SaveChangesAsync();
+            await LoadScheduleAsync();
+            if (SelectedTask?.Id == taskId)
+            {
+                SelectedTask = TasksList.FirstOrDefault(t => t.Id == taskId);
+            }
+            StatusMessage = task.IsStarred ? "Tarefa destacada com estrela." : "Destaque removido da tarefa.";
+        });
 
     [RelayCommand]
     public async Task SaveSelectedTaskAsync()
@@ -614,12 +628,15 @@ public partial class MainViewModel
     }
 
     [RelayCommand]
-    public async Task ResumeGoogleRecordDeletionAsync(SyncAuditEntry? entry)
+    public Task ResumeGoogleRecordDeletionAsync(SyncAuditEntry? entry)
     {
         var target = entry ?? SelectedSyncAuditEntry;
-        if (target?.DeletionOperationId is not Guid operationId) return;
-        var review = await _googleSync.RefreshRecordDeletionAsync(operationId);
-        await PresentGoogleRecordDeletionReviewAsync(review);
+        if (target?.DeletionOperationId is not Guid operationId) return Task.CompletedTask;
+        return _actionGate.TryRunAsync($"deletion:resume:{operationId:N}", async () =>
+        {
+            var review = await _googleSync.RefreshRecordDeletionAsync(operationId);
+            await PresentGoogleRecordDeletionReviewAsync(review);
+        });
     }
 
     [RelayCommand]
@@ -889,17 +906,18 @@ public partial class MainViewModel
     }
 
     [RelayCommand]
-    public async Task SettleObligationFullAsync(Guid obligationId)
-    {
-        using var db = _vaultSession.CreateDbContext();
-        var ob = await InActiveContext(db.FinancialObligations).AsNoTracking().FirstOrDefaultAsync(o => o.Id == obligationId);
-        if (ob is null || ob.RemainingCents <= 0) return;
+    public Task SettleObligationFullAsync(Guid obligationId) =>
+        _actionGate.TryRunAsync($"finance:settle:{obligationId:N}", async () =>
+        {
+            using var db = _vaultSession.CreateDbContext();
+            var ob = await InActiveContext(db.FinancialObligations).AsNoTracking().FirstOrDefaultAsync(o => o.Id == obligationId);
+            if (ob is null || ob.RemainingCents <= 0) return;
 
-        var res = await _financeService.SettleObligationAsync(
-            obligationId, ob.RemainingCents, DateOnly.FromDateTime(_timeProvider.GetLocalNow().DateTime));
-        StatusMessage = res.IsSuccess ? "Baixa registrada." : res.ErrorMessage;
-        await LoadFinanceAsync();
-    }
+            var res = await _financeService.SettleObligationAsync(
+                obligationId, ob.RemainingCents, DateOnly.FromDateTime(_timeProvider.GetLocalNow().DateTime));
+            StatusMessage = res.IsSuccess ? "Baixa registrada." : res.ErrorMessage;
+            await LoadFinanceAsync();
+        });
 
     [RelayCommand]
     public async Task ToggleIncludeExpectedIncomesAsync()
@@ -946,66 +964,71 @@ public partial class MainViewModel
     }
 
     [RelayCommand]
-    public async Task SaveSelectedNoteAsync()
+    public Task SaveSelectedNoteAsync()
     {
-        if (SelectedNote is null) return;
+        if (SelectedNote is null) return Task.CompletedTask;
         var note = SelectedNote;
         var id = note.Id;
-        try
+        return _actionGate.TryRunAsync($"note:save:{id:N}", async () =>
         {
-            await _notesService.UpdateNoteAsync(note.Id, note.Title, note.Body, note.UpdatedAtUtc);
-        }
-        catch (InvalidOperationException ex)
-        {
-            StatusMessage = ex.Message;
-            return;
-        }
-        _selectedNoteBaseline = string.Empty;
-        await LoadNotesAsync();
-        SelectedNote = NotesList.FirstOrDefault(n => n.Id == id);
-        ResetInlineDirtyBaselines();
-        StatusMessage = "Nota salva automaticamente.";
+            try
+            {
+                await _notesService.UpdateNoteAsync(id, note.Title, note.Body, note.UpdatedAtUtc);
+            }
+            catch (InvalidOperationException ex)
+            {
+                StatusMessage = ex.Message;
+                return;
+            }
+            _selectedNoteBaseline = string.Empty;
+            await LoadNotesAsync();
+            SelectedNote = NotesList.FirstOrDefault(n => n.Id == id);
+            ResetInlineDirtyBaselines();
+            StatusMessage = "Nota salva automaticamente.";
+        });
     }
 
     [RelayCommand]
-    public async Task MoveNoteUpAsync(Guid noteId)
-    {
-        var idx = -1;
-        NoteItem? target = null;
-        for (var i = 0; i < NotesList.Count; i++)
+    public Task MoveNoteUpAsync(Guid noteId) =>
+        _actionGate.TryRunAsync($"note:move:{noteId:N}", async () =>
         {
-            if (NotesList[i].Id == noteId)
+            var idx = -1;
+            NoteItem? target = null;
+            for (var i = 0; i < NotesList.Count; i++)
             {
-                idx = i;
-                target = NotesList[i];
-                break;
+                if (NotesList[i].Id == noteId)
+                {
+                    idx = i;
+                    target = NotesList[i];
+                    break;
+                }
             }
-        }
-        if (target is null || idx <= 0) return;
+            if (target is null || idx <= 0) return;
 
-        await _notesService.MoveAndReorderNoteAsync(noteId, target.GroupId, idx - 1);
-        await LoadNotesAsync();
-    }
+            await _notesService.MoveAndReorderNoteAsync(noteId, target.GroupId, idx - 1);
+            await LoadNotesAsync();
+        });
 
     [RelayCommand]
-    public async Task MoveNoteDownAsync(Guid noteId)
-    {
-        var idx = -1;
-        NoteItem? target = null;
-        for (var i = 0; i < NotesList.Count; i++)
+    public Task MoveNoteDownAsync(Guid noteId) =>
+        _actionGate.TryRunAsync($"note:move:{noteId:N}", async () =>
         {
-            if (NotesList[i].Id == noteId)
+            var idx = -1;
+            NoteItem? target = null;
+            for (var i = 0; i < NotesList.Count; i++)
             {
-                idx = i;
-                target = NotesList[i];
-                break;
+                if (NotesList[i].Id == noteId)
+                {
+                    idx = i;
+                    target = NotesList[i];
+                    break;
+                }
             }
-        }
-        if (target is null || idx < 0 || idx >= NotesList.Count - 1) return;
+            if (target is null || idx < 0 || idx >= NotesList.Count - 1) return;
 
-        await _notesService.MoveAndReorderNoteAsync(noteId, target.GroupId, idx + 1);
-        await LoadNotesAsync();
-    }
+            await _notesService.MoveAndReorderNoteAsync(noteId, target.GroupId, idx + 1);
+            await LoadNotesAsync();
+        });
 
     public async Task MoveSelectedNoteToGroupAsync(Guid? groupId)
     {
@@ -1363,12 +1386,12 @@ public partial class MainViewModel
     }
 
     [RelayCommand]
-    public async Task ConnectGoogleAccountAsync()
+    public Task ConnectGoogleAccountAsync()
     {
         if (!ConnectGoogleScopeContacts && !ConnectGoogleScopeCalendar && !ConnectGoogleScopeTasks)
         {
             StatusMessage = "Selecione ao menos um serviço (Contatos, Agenda ou Tarefas) antes de conectar.";
-            return;
+            return Task.CompletedTask;
         }
 
         if (HasPendingGoogleOAuthDraft && string.IsNullOrWhiteSpace(_pendingGoogleOAuthClientId))
@@ -1377,57 +1400,60 @@ public partial class MainViewModel
             StatusMessage = HasSavedGoogleOAuthCredentials
                 ? "Para substituir a credencial atual, informe também o novo Client ID (ou importe o arquivo JSON completo)."
                 : "Informe o Client ID OAuth (ou importe o arquivo JSON) antes de conectar.";
-            return;
+            return Task.CompletedTask;
         }
 
-        var pendingCredentials = !string.IsNullOrWhiteSpace(_pendingGoogleOAuthClientId)
-            ? new GoogleOAuthClientCredentials(_pendingGoogleOAuthClientId, _pendingGoogleOAuthClientSecret)
-            : null;
-
-        try
+        return _actionGate.TryRunAsync("google:connect", async () =>
         {
-            var res = await _googleSync.ConnectAccountAsync(
-                new AccountConnectionRequest(
-                    AccountProviderKind.Google,
-                    ConnectGoogleScopeContacts,
-                    ConnectGoogleScopeCalendar,
-                    ConnectGoogleScopeTasks,
-                    ConnectGoogleEnableMeridianDataBackup,
-                    PendingCredentials: pendingCredentials,
-                    OAuthProfileId: pendingCredentials is null ? SelectedOAuthProfile?.Id : null));
+            var pendingCredentials = !string.IsNullOrWhiteSpace(_pendingGoogleOAuthClientId)
+                ? new GoogleOAuthClientCredentials(_pendingGoogleOAuthClientId, _pendingGoogleOAuthClientSecret)
+                : null;
 
-            if (!res.IsSuccess)
+            try
+            {
+                var res = await _googleSync.ConnectAccountAsync(
+                    new AccountConnectionRequest(
+                        AccountProviderKind.Google,
+                        ConnectGoogleScopeContacts,
+                        ConnectGoogleScopeCalendar,
+                        ConnectGoogleScopeTasks,
+                        ConnectGoogleEnableMeridianDataBackup,
+                        PendingCredentials: pendingCredentials,
+                        OAuthProfileId: pendingCredentials is null ? SelectedOAuthProfile?.Id : null));
+
+                if (!res.IsSuccess)
+                {
+                    if (!IsGoogleOAuthConfigured && !HasPendingGoogleOAuthDraft)
+                    {
+                        IsGoogleOAuthPanelExpanded = true;
+                    }
+                    StatusMessage = res.ErrorMessage;
+                    return;
+                }
+
+                var savedNewCred = pendingCredentials is not null;
+                DiscardPendingGoogleOAuthDraft();
+                IsGoogleOAuthPanelExpanded = false;
+                await LoadSettingsAsync();
+                if (savedNewCred)
+                {
+                    HasSavedGoogleOAuthCredentials = true;
+                    RefreshGoogleOAuthStatus();
+                }
+                await RefreshSyncAuditIndicatorsAsync();
+                StatusMessage = savedNewCred
+                    ? $"Conta Google '{res.Value!.Email}' conectada e credencial salva com segurança."
+                    : $"Conta Google '{res.Value!.Email}' conectada.";
+            }
+            catch (Exception ex)
             {
                 if (!IsGoogleOAuthConfigured && !HasPendingGoogleOAuthDraft)
                 {
                     IsGoogleOAuthPanelExpanded = true;
                 }
-                StatusMessage = res.ErrorMessage;
-                return;
+                StatusMessage = ex.Message;
             }
-
-            var savedNewCred = pendingCredentials is not null;
-            DiscardPendingGoogleOAuthDraft();
-            IsGoogleOAuthPanelExpanded = false;
-            await LoadSettingsAsync();
-            if (savedNewCred)
-            {
-                HasSavedGoogleOAuthCredentials = true;
-                RefreshGoogleOAuthStatus();
-            }
-            await RefreshSyncAuditIndicatorsAsync();
-            StatusMessage = savedNewCred
-                ? $"Conta Google '{res.Value!.Email}' conectada e credencial salva com segurança."
-                : $"Conta Google '{res.Value!.Email}' conectada.";
-        }
-        catch (Exception ex)
-        {
-            if (!IsGoogleOAuthConfigured && !HasPendingGoogleOAuthDraft)
-            {
-                IsGoogleOAuthPanelExpanded = true;
-            }
-            StatusMessage = ex.Message;
-        }
+        });
     }
 
     [RelayCommand]
@@ -1825,24 +1851,27 @@ public partial class MainViewModel
     }
 
     [RelayCommand]
-    public async Task PushSelectedAuditItemAsync(SyncAuditEntry? entry)
+    public Task PushSelectedAuditItemAsync(SyncAuditEntry? entry)
     {
         var target = entry ?? SelectedSyncAuditEntry;
-        if (target is null || IsSyncingGoogle) return;
-
-        try
+        if (target is null || IsSyncingGoogle) return Task.CompletedTask;
+        return _actionGate.TryRunAsync($"audit:push:{target.Domain}:{target.EntityId:N}", async () =>
         {
-            IsSyncingGoogle = true;
-            var res = await _googleSync.PushSingleAuditEntryAsync(target);
-            await LoadSyncAuditAsync();
-            StatusMessage = res.IsSuccess
-                ? $"'{target.Title}' enviado e sincronizado com {target.AccountEmail}."
-                : res.ErrorMessage;
-        }
-        finally
-        {
-            IsSyncingGoogle = false;
-        }
+            if (IsSyncingGoogle) return;
+            try
+            {
+                IsSyncingGoogle = true;
+                var res = await _googleSync.PushSingleAuditEntryAsync(target);
+                await LoadSyncAuditAsync();
+                StatusMessage = res.IsSuccess
+                    ? $"'{target.Title}' enviado e sincronizado com {target.AccountEmail}."
+                    : res.ErrorMessage;
+            }
+            finally
+            {
+                IsSyncingGoogle = false;
+            }
+        });
     }
 
     [RelayCommand]
@@ -1871,55 +1900,63 @@ public partial class MainViewModel
     }
 
     [RelayCommand]
-    public async Task KeepAuditContactLocalOnlyAsync(SyncAuditEntry? entry)
+    public Task KeepAuditContactLocalOnlyAsync(SyncAuditEntry? entry)
     {
         var target = entry ?? SelectedSyncAuditEntry;
-        if (target is null || target.Domain != SyncAuditDomainKind.Contact) return;
-
-        var res = await _googleSync.SetContactExcludeFromSyncAsync(target.EntityId, exclude: true);
-        await LoadSyncAuditAsync();
-        StatusMessage = res.IsSuccess
-            ? $"Contato '{target.Title}' marcado para permanecer apenas no cofre local."
-            : res.ErrorMessage;
+        if (target is null || target.Domain != SyncAuditDomainKind.Contact) return Task.CompletedTask;
+        return _actionGate.TryRunAsync($"audit:exclude:{target.EntityId:N}", async () =>
+        {
+            var res = await _googleSync.SetContactExcludeFromSyncAsync(target.EntityId, exclude: true);
+            await LoadSyncAuditAsync();
+            StatusMessage = res.IsSuccess
+                ? $"Contato '{target.Title}' marcado para permanecer apenas no cofre local."
+                : res.ErrorMessage;
+        });
     }
 
     [RelayCommand]
-    public async Task ResolveConflictKeepLocalAsync(SyncAuditEntry? entry)
+    public Task ResolveConflictKeepLocalAsync(SyncAuditEntry? entry)
     {
         var target = entry ?? SelectedSyncAuditEntry;
-        if (target is null || !target.IsConflict) return;
-
-        var res = await _googleSync.ResolveConflictKeepLocalAsync(target.Domain, target.EntityId, target.ConnectedAccountId);
-        await LoadSyncAuditAsync();
-        StatusMessage = res.IsSuccess
-            ? $"Conflito resolvido em '{target.Title}': sua versão local foi mantida e está pronta para envio."
-            : res.ErrorMessage;
+        if (target is null || !target.IsConflict) return Task.CompletedTask;
+        return _actionGate.TryRunAsync($"audit:resolve:{target.Domain}:{target.EntityId:N}", async () =>
+        {
+            var res = await _googleSync.ResolveConflictKeepLocalAsync(target.Domain, target.EntityId, target.ConnectedAccountId);
+            await LoadSyncAuditAsync();
+            StatusMessage = res.IsSuccess
+                ? $"Conflito resolvido em '{target.Title}': sua versão local foi mantida e está pronta para envio."
+                : res.ErrorMessage;
+        });
     }
 
     [RelayCommand]
-    public async Task ResolveConflictUseGoogleAsync(SyncAuditEntry? entry)
+    public Task ResolveConflictUseGoogleAsync(SyncAuditEntry? entry)
     {
         var target = entry ?? SelectedSyncAuditEntry;
-        if (target is null || !target.IsConflict) return;
-
-        var res = await _googleSync.ResolveConflictUseRemoteAsync(target.Domain, target.EntityId, target.ConnectedAccountId);
-        await LoadSyncAuditAsync();
-        StatusMessage = res.IsSuccess
-            ? $"Conflito resolvido em '{target.Title}': versão da nuvem Google aplicada localmente."
-            : res.ErrorMessage;
+        if (target is null || !target.IsConflict) return Task.CompletedTask;
+        return _actionGate.TryRunAsync($"audit:resolve:{target.Domain}:{target.EntityId:N}", async () =>
+        {
+            var res = await _googleSync.ResolveConflictUseRemoteAsync(target.Domain, target.EntityId, target.ConnectedAccountId);
+            await LoadSyncAuditAsync();
+            StatusMessage = res.IsSuccess
+                ? $"Conflito resolvido em '{target.Title}': versão da nuvem Google aplicada localmente."
+                : res.ErrorMessage;
+        });
     }
 
     [RelayCommand]
-    public async Task ResolveConflictMergeAsync(SyncAuditEntry? entry)
+    public Task ResolveConflictMergeAsync(SyncAuditEntry? entry)
     {
         var target = entry ?? SelectedSyncAuditEntry;
-        if (target is null || !target.IsConflict) return;
-
-        var res = await _googleSync.ResolveConflictMergeAsync(target.Domain, target.EntityId, target.ConnectedAccountId);
-        await LoadSyncAuditAsync();
-        StatusMessage = res.IsSuccess
-            ? $"Conflito mesclado em '{target.Title}': dados combinados e prontos para envio à nuvem."
-            : res.ErrorMessage;
+        if (target is null || !target.IsConflict) return Task.CompletedTask;
+        return _actionGate.TryRunAsync($"audit:resolve:{target.Domain}:{target.EntityId:N}", async () =>
+        {
+            var res = await _googleSync.ResolveConflictMergeAsync(target.Domain, target.EntityId, target.ConnectedAccountId);
+            await LoadSyncAuditAsync();
+            StatusMessage = res.IsSuccess
+                ? $"Conflito mesclado em '{target.Title}': dados combinados e prontos para envio à nuvem."
+                : res.ErrorMessage;
+        });
     }
 
     [RelayCommand]
@@ -2190,18 +2227,20 @@ public partial class MainViewModel
     }
 
     [RelayCommand]
-    public async Task SettleAccountGroupFullAsync(AccountGroupSummary group)
+    public Task SettleAccountGroupFullAsync(AccountGroupSummary group)
     {
         var ids = group.Obligations.Where(o => !o.IsSettled).Select(o => o.Id).ToList();
-        if (ids.Count == 0 || group.TotalRemainingCents <= 0) return;
-
-        var res = await _financeService.SettleInvoiceBatchAsync(
-            ids,
-            group.TotalRemainingCents,
-            DateOnly.FromDateTime(_timeProvider.GetLocalNow().DateTime),
-            $"Pagamento fatura {group.AccountName}");
-        StatusMessage = res.IsSuccess ? $"Fatura '{group.AccountName}' quitada." : res.ErrorMessage;
-        await LoadFinanceAsync();
+        if (ids.Count == 0 || group.TotalRemainingCents <= 0) return Task.CompletedTask;
+        return _actionGate.TryRunAsync($"finance:settle-group:{group.PaymentAccountId:N}", async () =>
+        {
+            var res = await _financeService.SettleInvoiceBatchAsync(
+                ids,
+                group.TotalRemainingCents,
+                DateOnly.FromDateTime(_timeProvider.GetLocalNow().DateTime),
+                $"Pagamento fatura {group.AccountName}");
+            StatusMessage = res.IsSuccess ? $"Fatura '{group.AccountName}' quitada." : res.ErrorMessage;
+            await LoadFinanceAsync();
+        });
     }
 
     public static bool TryParseBrlToCents(string input, out long cents)

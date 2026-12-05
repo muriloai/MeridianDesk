@@ -69,6 +69,7 @@ public partial class MainViewModel : ObservableObject
     private readonly IRecordTransferService? _recordTransferService;
     private readonly RecordMutationCoordinator _recordMutationCoordinator;
     private readonly AccountOperationCoordinator _accountOperationCoordinator;
+    private readonly ActionExecutionGate _actionGate = new();
 
     public MainViewModel(
         IVaultSession vaultSession,
@@ -348,26 +349,30 @@ public partial class MainViewModel : ObservableObject
     }
 
     [RelayCommand]
-    public async Task SyncPrivateVaultNowAsync()
+    public Task SyncPrivateVaultNowAsync()
     {
         var account = SelectedPrivateVaultAccount;
-        if (account is null || IsLoadingPrivateVaultConflicts) return;
-        IsLoadingPrivateVaultConflicts = true;
-        try
+        if (account is null || IsLoadingPrivateVaultConflicts) return Task.CompletedTask;
+        return _actionGate.TryRunAsync($"vault:private-sync:{account.Id:N}", async () =>
         {
-            var res = await _googleSync.SyncPrivateVaultNowAsync(account.Id);
-            StatusMessage = res.Notice ?? $"Cópia privada atualizada ({res.ImportedOrMerged} alterado(s)).";
-            await LoadPrivateVaultConflictsAsync();
-            await RefreshSyncAuditIndicatorsAsync();
-        }
-        catch (Exception ex)
-        {
-            StatusMessage = $"Falha ao atualizar cópia privada: {ex.Message}";
-        }
-        finally
-        {
-            IsLoadingPrivateVaultConflicts = false;
-        }
+            if (IsLoadingPrivateVaultConflicts) return;
+            IsLoadingPrivateVaultConflicts = true;
+            try
+            {
+                var res = await _googleSync.SyncPrivateVaultNowAsync(account.Id);
+                StatusMessage = res.Notice ?? $"Cópia privada atualizada ({res.ImportedOrMerged} alterado(s)).";
+                await LoadPrivateVaultConflictsAsync();
+                await RefreshSyncAuditIndicatorsAsync();
+            }
+            catch (Exception ex)
+            {
+                StatusMessage = $"Falha ao atualizar cópia privada: {ex.Message}";
+            }
+            finally
+            {
+                IsLoadingPrivateVaultConflicts = false;
+            }
+        });
     }
 
     [RelayCommand]
@@ -468,29 +473,33 @@ public partial class MainViewModel : ObservableObject
         OnPropertyChanged(nameof(CanResolvePrivateVaultConflicts));
 
     [RelayCommand]
-    public async Task ResolvePrivateVaultConflictsAsync()
+    public Task ResolvePrivateVaultConflictsAsync()
     {
-        if (!CanResolvePrivateVaultConflicts || SelectedPrivateVaultAccount is null) return;
+        if (!CanResolvePrivateVaultConflicts || SelectedPrivateVaultAccount is null) return Task.CompletedTask;
         var accountId = SelectedPrivateVaultAccount.Id;
-        var selections = PrivateVaultConflictChoices.ToDictionary(
-            choice => choice.Record.Key,
-            choice => choice.SelectedVariant!.IsLocal ? PrivateVaultConstants.LocalVariantId : choice.SelectedVariant.HeadCommitId);
-        IsLoadingPrivateVaultConflicts = true;
-        try
+        return _actionGate.TryRunAsync($"vault:private-resolve:{accountId:N}", async () =>
         {
-            var resolved = await _googleSync.ResolvePrivateVaultConflictsAsync(accountId, selections);
-            PrivateVaultConflictMessage = $"Resolução salva. {resolved} registro(s) foram aplicados à base local.";
-            await LoadPrivateVaultConflictsAsync();
-        }
-        catch (Exception ex)
-        {
-            await LoadPrivateVaultConflictsAsync();
-            PrivateVaultConflictMessage = "A resolução não foi gravada. A auditoria preservou os ramos; atualize a prévia e reveja cada registro. " + ex.Message;
-        }
-        finally
-        {
-            IsLoadingPrivateVaultConflicts = false;
-        }
+            if (!CanResolvePrivateVaultConflicts) return;
+            var selections = PrivateVaultConflictChoices.ToDictionary(
+                choice => choice.Record.Key,
+                choice => choice.SelectedVariant!.IsLocal ? PrivateVaultConstants.LocalVariantId : choice.SelectedVariant.HeadCommitId);
+            IsLoadingPrivateVaultConflicts = true;
+            try
+            {
+                var resolved = await _googleSync.ResolvePrivateVaultConflictsAsync(accountId, selections);
+                PrivateVaultConflictMessage = $"Resolução salva. {resolved} registro(s) foram aplicados à base local.";
+                await LoadPrivateVaultConflictsAsync();
+            }
+            catch (Exception ex)
+            {
+                await LoadPrivateVaultConflictsAsync();
+                PrivateVaultConflictMessage = "A resolução não foi gravada. A auditoria preservou os ramos; atualize a prévia e reveja cada registro. " + ex.Message;
+            }
+            finally
+            {
+                IsLoadingPrivateVaultConflicts = false;
+            }
+        });
     }
 
     [RelayCommand]
@@ -659,59 +668,65 @@ public partial class MainViewModel : ObservableObject
     };
 
     [RelayCommand]
-    public async Task ResumeTransferOperationAsync(TransferOperationDisplayItem? item)
+    public Task ResumeTransferOperationAsync(TransferOperationDisplayItem? item)
     {
-        if (item is null || _recordTransferService is null) return;
-        var result = await _recordTransferService.CompleteOnlineAsync(item.Operation.Id);
-        if (result.NeedsUserChoice)
+        if (item is null || _recordTransferService is null) return Task.CompletedTask;
+        return _actionGate.TryRunAsync($"transfer:resume:{item.Operation.Id:N}", async () =>
         {
-            OpenConfirmActionModal("Possível registro duplicado", result.Message,
-                result.MatchingHints ?? ["O destino contém algo parecido. Confirme somente depois de revisar os dados do registro."],
-                "Prosseguir com a transferência", true,
-                async () =>
-                {
-                    var confirmed = await _recordTransferService.CompleteOnlineAsync(item.Operation.Id, proceedDespitePossibleDuplicate: true);
-                    StatusMessage = confirmed.Message;
-                    await LoadTransferOperationsAsync();
-                    await RefreshCurrentSectionAsync();
-                });
-            return;
-        }
-        StatusMessage = result.Message;
-        await LoadTransferOperationsAsync();
-        await RefreshCurrentSectionAsync();
+            var result = await _recordTransferService.CompleteOnlineAsync(item.Operation.Id);
+            if (result.NeedsUserChoice)
+            {
+                OpenConfirmActionModal("Possível registro duplicado", result.Message,
+                    result.MatchingHints ?? ["O destino contém algo parecido. Confirme somente depois de revisar os dados do registro."],
+                    "Prosseguir com a transferência", true,
+                    async () =>
+                    {
+                        var confirmed = await _recordTransferService.CompleteOnlineAsync(item.Operation.Id, proceedDespitePossibleDuplicate: true);
+                        StatusMessage = confirmed.Message;
+                        await LoadTransferOperationsAsync();
+                        await RefreshCurrentSectionAsync();
+                    });
+                return;
+            }
+            StatusMessage = result.Message;
+            await LoadTransferOperationsAsync();
+            await RefreshCurrentSectionAsync();
+        });
     }
 
     [RelayCommand]
-    public async Task RequestCancelTransferOperation(TransferOperationDisplayItem? item)
+    public Task RequestCancelTransferOperation(TransferOperationDisplayItem? item)
     {
-        if (item is null || _recordTransferService is null) return;
-        TransferCancellationPreview preview;
-        try
+        if (item is null || _recordTransferService is null) return Task.CompletedTask;
+        return _actionGate.TryRunAsync($"transfer:cancel-preview:{item.Operation.Id:N}", async () =>
         {
-            preview = await _recordTransferService.PreviewCancellationAsync(item.Operation.Id);
-        }
-        catch (Exception ex)
-        {
-            StatusMessage = ex.Message;
-            return;
-        }
-        var cancelDiffText = preview.LocalEditsWouldBeDiscarded
-            ? $"=== Original ==={Environment.NewLine}{preview.OriginalSnapshotJson}{Environment.NewLine}{Environment.NewLine}=== Atual (destino local) ==={Environment.NewLine}{preview.CurrentRecordJson}"
-            : preview.CurrentRecordJson;
-        OpenConfirmActionModal("Cancelar transferência?",
-            $"'{item.RecordLabel}' voltará para {item.SourceOwnerLabel}. As alterações feitas enquanto estava em {item.DestinationOwnerLabel} serão descartadas.",
-            ["Se quiser guardar uma cópia das alterações atuais, use 'Copiar dados atuais' nesta operação antes de confirmar.", item.StatusText],
-            "Restaurar registro original", true,
-            async () =>
+            TransferCancellationPreview preview;
+            try
             {
-                var result = await _recordTransferService.CancelAsync(item.Operation.Id, discardEditedDestinationData: true,
-                    expectedPreviewFingerprint: preview.Fingerprint);
-                StatusMessage = result.Message;
-                await LoadTransferOperationsAsync();
-                await RefreshCurrentSectionAsync();
-            },
-            copyDiffText: cancelDiffText);
+                preview = await _recordTransferService.PreviewCancellationAsync(item.Operation.Id);
+            }
+            catch (Exception ex)
+            {
+                StatusMessage = ex.Message;
+                return;
+            }
+            var cancelDiffText = preview.LocalEditsWouldBeDiscarded
+                ? $"=== Original ==={Environment.NewLine}{preview.OriginalSnapshotJson}{Environment.NewLine}{Environment.NewLine}=== Atual (destino local) ==={Environment.NewLine}{preview.CurrentRecordJson}"
+                : preview.CurrentRecordJson;
+            OpenConfirmActionModal("Cancelar transferência?",
+                $"'{item.RecordLabel}' voltará para {item.SourceOwnerLabel}. As alterações feitas enquanto estava em {item.DestinationOwnerLabel} serão descartadas.",
+                ["Se quiser guardar uma cópia das alterações atuais, use 'Copiar dados atuais' nesta operação antes de confirmar.", item.StatusText],
+                "Restaurar registro original", true,
+                async () =>
+                {
+                    var result = await _recordTransferService.CancelAsync(item.Operation.Id, discardEditedDestinationData: true,
+                        expectedPreviewFingerprint: preview.Fingerprint);
+                    StatusMessage = result.Message;
+                    await LoadTransferOperationsAsync();
+                    await RefreshCurrentSectionAsync();
+                },
+                copyDiffText: cancelDiffText);
+        });
     }
 
     [RelayCommand]
@@ -850,8 +865,11 @@ public partial class MainViewModel : ObservableObject
     private bool _syncingInlineDrafts;
     private bool _bypassInlineUnsavedGuard;
     private bool _discardModalOnConfirm;
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(CanSaveModal))] [NotifyPropertyChangedFor(nameof(IsNotSubmittingModal))] private bool _isSubmittingModal;
+    private Guid _modalSubmissionToken;
     private readonly HashSet<object> _observedModalDraftObjects = [];
-    public bool CanSaveModal => (!IsModalEditing || ModalHasChanges) &&
+    public bool IsNotSubmittingModal => !IsSubmittingModal;
+    public bool CanSaveModal => !IsSubmittingModal && (!IsModalEditing || ModalHasChanges) &&
         (ActiveModal != ActiveModalKind.TransferOwner || !TransferNeedsDuplicateConfirmation || TransferProceedDespiteDuplicates);
     public bool IsModalEditing => ActiveModal switch
     {
@@ -1072,23 +1090,26 @@ public partial class MainViewModel : ObservableObject
     }
 
     [RelayCommand]
-    public async Task EnableLocalContextRecoveryAsync()
+    public Task EnableLocalContextRecoveryAsync()
     {
-        if (_contextService is null || IsLocked) return;
-        try
+        if (_contextService is null || IsLocked) return Task.CompletedTask;
+        return _actionGate.TryRunAsync("vault:enable-local-context", async () =>
         {
-            await _contextService.SetLocalEnabledAsync(true);
-            Settings.AllowLocalContext = true;
-            await RefreshOwnerContextsAsync();
-            await LoadSettingsAsync();
-            HasNoAvailableOwnerContext = _contextService.CurrentContext.Kind == OwnerContextKind.Unavailable;
-            if (!HasNoAvailableOwnerContext)
-                StatusMessage = "Conta Local reativada neste cofre.";
-        }
-        catch (Exception ex)
-        {
-            StatusMessage = ex.Message;
-        }
+            try
+            {
+                await _contextService.SetLocalEnabledAsync(true);
+                Settings.AllowLocalContext = true;
+                await RefreshOwnerContextsAsync();
+                await LoadSettingsAsync();
+                HasNoAvailableOwnerContext = _contextService.CurrentContext.Kind == OwnerContextKind.Unavailable;
+                if (!HasNoAvailableOwnerContext)
+                    StatusMessage = "Conta Local reativada neste cofre.";
+            }
+            catch (Exception ex)
+            {
+                StatusMessage = ex.Message;
+            }
+        });
     }
 
     public async Task SetOwnerContextAsync(OwnerChoice choice)
@@ -2655,66 +2676,67 @@ public partial class MainViewModel : ObservableObject
         }
     }
 
-    public async Task SaveSettingsAsync(VaultSettings updated)
-    {
-        if (_contextService is not null)
+    public Task SaveSettingsAsync(VaultSettings updated) =>
+        _actionGate.TryRunAsync("settings:save", async () =>
         {
-            try
+            if (_contextService is not null)
             {
-                if (updated.AllowLocalContext != _persistedAllowLocalContext)
-                    await _contextService.SetLocalEnabledAsync(updated.AllowLocalContext);
-                if (SelectedDefaultOwnerChoice is not null && (updated.AllowLocalContext || SelectedDefaultOwnerChoice.AccountId is not null))
-                    await _contextService.SetDefaultOwnerAsync(SelectedDefaultOwnerChoice.AccountId);
-                else if (updated.AllowLocalContext)
-                    await _contextService.SetDefaultOwnerAsync(null);
+                try
+                {
+                    if (updated.AllowLocalContext != _persistedAllowLocalContext)
+                        await _contextService.SetLocalEnabledAsync(updated.AllowLocalContext);
+                    if (SelectedDefaultOwnerChoice is not null && (updated.AllowLocalContext || SelectedDefaultOwnerChoice.AccountId is not null))
+                        await _contextService.SetDefaultOwnerAsync(SelectedDefaultOwnerChoice.AccountId);
+                    else if (updated.AllowLocalContext)
+                        await _contextService.SetDefaultOwnerAsync(null);
+                }
+                catch (Exception ex)
+                {
+                    StatusMessage = ex.Message;
+                    return;
+                }
             }
-            catch (Exception ex)
+            using var db = _vaultSession.CreateDbContext();
+            var existing = await db.Settings.FirstOrDefaultAsync();
+            if (existing is null)
             {
-                StatusMessage = ex.Message;
-                return;
+                db.Settings.Add(updated);
             }
-        }
-        using var db = _vaultSession.CreateDbContext();
-        var existing = await db.Settings.FirstOrDefaultAsync();
-        if (existing is null)
-        {
-            db.Settings.Add(updated);
-        }
-        else
-        {
-            existing.StartWithWindows = updated.StartWithWindows;
-            existing.MinimizeToTrayOnClose = updated.MinimizeToTrayOnClose;
-            existing.ShowDockOnAllVirtualDesktops = updated.ShowDockOnAllVirtualDesktops;
-            existing.IdleLockMinutes = updated.IdleLockMinutes;
-            existing.LockOnWindowsSessionLock = updated.LockOnWindowsSessionLock;
-            existing.TimeZoneId = updated.TimeZoneId;
-            existing.FirstDayOfWeek = updated.FirstDayOfWeek;
-            existing.DailySummaryTime = updated.DailySummaryTime;
-            existing.BirthdayLeadDays = updated.BirthdayLeadDays;
-            existing.EventLeadMinutes = updated.EventLeadMinutes;
-            existing.SubscriptionLeadDays = updated.SubscriptionLeadDays;
-            existing.FinanceLeadDays = updated.FinanceLeadDays;
-            existing.WindowsNotificationsEnabled = updated.WindowsNotificationsEnabled;
-            existing.GenericExternalNotifications = updated.GenericExternalNotifications;
-            existing.FloatingBannerEnabled = updated.FloatingBannerEnabled;
-            existing.TodayHorizonDays = updated.TodayHorizonDays;
-            existing.BackupDirectory = updated.BackupDirectory;
-            existing.AllowLocalContext = updated.AllowLocalContext;
-            existing.DefaultOwnerAccountId = SelectedDefaultOwnerChoice is not null
-                ? SelectedDefaultOwnerChoice.AccountId
-                : updated.DefaultOwnerAccountId;
-        }
-        HasSavedGoogleOAuthCredentials = await db.GoogleOAuthProfiles.AnyAsync();
-        await db.SaveChangesAsync();
-        _persistedAllowLocalContext = updated.AllowLocalContext;
-        Settings = updated;
-        SettingsSaved?.Invoke(this, EventArgs.Empty);
-        SelectedTodayHorizonDays = updated.TodayHorizonDays switch { 15 => 15, 30 => 30, _ => 7 };
-        RefreshGoogleOAuthStatus();
-        await RefreshConnectedAccountsListAsync(db);
-        await RefreshOwnerContextsAsync();
-        StatusMessage = "Configurações salvas.";
-    }
+            else
+            {
+                existing.StartWithWindows = updated.StartWithWindows;
+                existing.MinimizeToTrayOnClose = updated.MinimizeToTrayOnClose;
+                existing.ShowDockOnAllVirtualDesktops = updated.ShowDockOnAllVirtualDesktops;
+                existing.IdleLockMinutes = updated.IdleLockMinutes;
+                existing.LockOnWindowsSessionLock = updated.LockOnWindowsSessionLock;
+                existing.TimeZoneId = updated.TimeZoneId;
+                existing.FirstDayOfWeek = updated.FirstDayOfWeek;
+                existing.DailySummaryTime = updated.DailySummaryTime;
+                existing.BirthdayLeadDays = updated.BirthdayLeadDays;
+                existing.EventLeadMinutes = updated.EventLeadMinutes;
+                existing.SubscriptionLeadDays = updated.SubscriptionLeadDays;
+                existing.FinanceLeadDays = updated.FinanceLeadDays;
+                existing.WindowsNotificationsEnabled = updated.WindowsNotificationsEnabled;
+                existing.GenericExternalNotifications = updated.GenericExternalNotifications;
+                existing.FloatingBannerEnabled = updated.FloatingBannerEnabled;
+                existing.TodayHorizonDays = updated.TodayHorizonDays;
+                existing.BackupDirectory = updated.BackupDirectory;
+                existing.AllowLocalContext = updated.AllowLocalContext;
+                existing.DefaultOwnerAccountId = SelectedDefaultOwnerChoice is not null
+                    ? SelectedDefaultOwnerChoice.AccountId
+                    : updated.DefaultOwnerAccountId;
+            }
+            HasSavedGoogleOAuthCredentials = await db.GoogleOAuthProfiles.AnyAsync();
+            await db.SaveChangesAsync();
+            _persistedAllowLocalContext = updated.AllowLocalContext;
+            Settings = updated;
+            SettingsSaved?.Invoke(this, EventArgs.Empty);
+            SelectedTodayHorizonDays = updated.TodayHorizonDays switch { 15 => 15, 30 => 30, _ => 7 };
+            RefreshGoogleOAuthStatus();
+            await RefreshConnectedAccountsListAsync(db);
+            await RefreshOwnerContextsAsync();
+            StatusMessage = "Configurações salvas.";
+        });
 
     [RelayCommand]
     public async Task SetDefaultOwnerAsync(OwnerChoice? choice)
@@ -2755,22 +2777,22 @@ public partial class MainViewModel : ObservableObject
     }
 
     [RelayCommand]
-    public async Task<Result<string>> CreateBackupAsync()
-    {
-        if (IsCreatingBackup) return Result<string>.Fail("Backup já está em andamento.");
-        IsCreatingBackup = true;
-        StatusMessage = "Gerando backup criptografado...";
-        try
+    public Task<Result<string>> CreateBackupAsync() =>
+        _actionGate.TryRunAsync("backup:create", async () =>
         {
-            var res = await _vaultSession.CreateEncryptedBackupAsync(Settings.BackupDirectory);
-            StatusMessage = res.IsSuccess ? $"Backup criado em: {res.Value}" : res.ErrorMessage;
-            return res;
-        }
-        finally
-        {
-            IsCreatingBackup = false;
-        }
-    }
+            IsCreatingBackup = true;
+            StatusMessage = "Gerando backup criptografado...";
+            try
+            {
+                var res = await _vaultSession.CreateEncryptedBackupAsync(Settings.BackupDirectory);
+                StatusMessage = res.IsSuccess ? $"Backup criado em: {res.Value}" : res.ErrorMessage;
+                return res;
+            }
+            finally
+            {
+                IsCreatingBackup = false;
+            }
+        }, Result<string>.Fail("Backup já está em andamento."));
 
     public async Task<string> ImportMetaFileAsync(string filePath)
     {

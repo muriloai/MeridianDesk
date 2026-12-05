@@ -2,9 +2,11 @@
 using System.Diagnostics;
 using System.IO;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media.Animation;
 using MeridianDesk.App.ViewModels;
+using MeridianDesk.Core.Common;
 using MeridianDesk.Infrastructure.Finance;
 
 namespace MeridianDesk.App;
@@ -16,6 +18,7 @@ public partial class MainWindow : Window
     private readonly FinanceService? _financeService;
     private readonly Action? _onMinimizedToTray;
     private readonly Action? _openDock;
+    private readonly ActionExecutionGate _buttonGate = new();
     private bool _isClearingOAuthBoxes;
 
     public MainWindow(
@@ -238,21 +241,37 @@ public partial class MainWindow : Window
         SyncAuditSection.Visibility = _vm.CurrentSection == AppSection.SyncAudit ? Visibility.Visible : Visibility.Collapsed;
     }
 
-    private async void OnUnlockClick(object sender, RoutedEventArgs e)
+    private Task RunButtonActionAsync(object? sender, string actionKey, Func<Task> action) =>
+        _buttonGate.TryRunAsync(actionKey, async () =>
+        {
+            var control = sender as Control;
+            var wasEnabled = control?.IsEnabled ?? false;
+            if (control is not null) control.IsEnabled = false;
+            try
+            {
+                await action();
+            }
+            finally
+            {
+                if (control is not null) control.IsEnabled = wasEnabled;
+            }
+        });
+
+    private async void OnUnlockClick(object sender, RoutedEventArgs e) => await RunButtonActionAsync(sender, "vault:unlock", async () =>
     {
         var pwd = UnlockPasswordBox.Password;
         UnlockPasswordBox.Clear();
         await _vm.UnlockVaultAsync(pwd);
-    }
+    });
 
-    private async void OnCreateVaultClick(object sender, RoutedEventArgs e)
+    private async void OnCreateVaultClick(object sender, RoutedEventArgs e) => await RunButtonActionAsync(sender, "vault:create", async () =>
     {
         var pwd = CreatePasswordBox.Password;
         var confirm = ConfirmPasswordBox.Password;
         CreatePasswordBox.Clear();
         ConfirmPasswordBox.Clear();
         await _vm.CreateVaultAsync(pwd, confirm);
-    }
+    });
 
     private void OnChangeVaultFolderClick(object sender, RoutedEventArgs e)
     {
@@ -266,7 +285,7 @@ public partial class MainWindow : Window
         }
     }
 
-    private async void OnRestoreBackupClick(object sender, RoutedEventArgs e)
+    private async void OnRestoreBackupClick(object sender, RoutedEventArgs e) => await RunButtonActionAsync(sender, "vault:restore", async () =>
     {
         var dialog = new Microsoft.Win32.OpenFileDialog
         {
@@ -276,7 +295,7 @@ public partial class MainWindow : Window
         {
             await _vm.RestoreBackupIntoCurrentFolderAsync(dialog.FileName);
         }
-    }
+    });
 
     private void OnCopyRecoveryKeyClick(object sender, RoutedEventArgs e)
     {
@@ -301,13 +320,13 @@ public partial class MainWindow : Window
         FocusActiveGateControl();
     }
 
-    private async void OnRecoverVaultClick(object sender, RoutedEventArgs e)
+    private async void OnRecoverVaultClick(object sender, RoutedEventArgs e) => await RunButtonActionAsync(sender, "vault:recover", async () =>
     {
         var key = RecoveryKeyBox.Text;
         var pwd = RecoveryNewPasswordBox.Password;
         RecoveryNewPasswordBox.Clear();
         await _vm.RecoverVaultAsync(key, pwd);
-    }
+    });
 
     private async void OnNavTodayClick(object sender, RoutedEventArgs e) => await _vm.NavigateAsync(AppSection.Today);
     private async void OnNavPeopleClick(object sender, RoutedEventArgs e) => await _vm.NavigateAsync(AppSection.People);
@@ -358,11 +377,11 @@ public partial class MainWindow : Window
 
     private void OnQuickNewTaskNavClick(object sender, RoutedEventArgs e) => _vm.OpenNewTaskModal();
 
-    private async void OnQuickNewPurchaseNavClick(object sender, RoutedEventArgs e) => await _vm.OpenNewPurchaseModalAsync();
+    private async void OnQuickNewPurchaseNavClick(object sender, RoutedEventArgs e) => await RunButtonActionAsync(sender, "quick:new-purchase", () => _vm.OpenNewPurchaseModalAsync());
 
-    private async void OnQuickNewNoteNavClick(object sender, RoutedEventArgs e) => await _vm.OpenNewNoteModalAsync();
+    private async void OnQuickNewNoteNavClick(object sender, RoutedEventArgs e) => await RunButtonActionAsync(sender, "quick:new-note", () => _vm.OpenNewNoteModalAsync());
 
-    private async void OnSearchPeopleClick(object sender, RoutedEventArgs e) => await _vm.LoadPeopleAsync();
+    private async void OnSearchPeopleClick(object sender, RoutedEventArgs e) => await RunButtonActionAsync(sender, "people:search", () => _vm.LoadPeopleAsync());
 
     private void OnToggleAllContactGroupsClick(object sender, RoutedEventArgs e)
     {
@@ -389,14 +408,14 @@ public partial class MainWindow : Window
         }
     }
 
-    private async void OnImportMetaClick(object sender, RoutedEventArgs e)
+    private async void OnImportMetaClick(object sender, RoutedEventArgs e) => await RunButtonActionAsync(sender, "import:meta", async () =>
     {
         var dialog = new Microsoft.Win32.OpenFileDialog { Filter = "Exportação Meta (*.json;*.zip)|*.json;*.zip" };
         if (dialog.ShowDialog() == true)
         {
             await _vm.EvaluateMetaImportForReviewAsync(dialog.FileName);
         }
-    }
+    });
 
     private void OnOAuthDraftPasswordChanged(object sender, RoutedEventArgs e)
     {
@@ -419,7 +438,7 @@ public partial class MainWindow : Window
         }
     }
 
-    private async void OnImportGoogleOAuthJsonClick(object sender, RoutedEventArgs e)
+    private async void OnImportGoogleOAuthJsonClick(object sender, RoutedEventArgs e) => await RunButtonActionAsync(sender, "google:import-json", async () =>
     {
         var dialog = new Microsoft.Win32.OpenFileDialog { Filter = "JSON OAuth Google (*.json)|*.json" };
         if (dialog.ShowDialog() == true)
@@ -427,10 +446,10 @@ public partial class MainWindow : Window
             ClearOAuthDraftBoxes();
             await _vm.ImportGoogleOAuthJsonAsync(dialog.FileName);
         }
-    }
+    });
 
-    private async void OnSaveSelectedPersonClick(object sender, RoutedEventArgs e) => await _vm.SaveSelectedPersonAsync();
-    private async void OnToggleMutePersonClick(object sender, RoutedEventArgs e) => await _vm.ToggleMuteSelectedPersonAsync();
+    private async void OnSaveSelectedPersonClick(object sender, RoutedEventArgs e) => await RunButtonActionAsync(sender, "person:save-inline", () => _vm.SaveSelectedPersonAsync());
+    private async void OnToggleMutePersonClick(object sender, RoutedEventArgs e) => await RunButtonActionAsync(sender, "person:toggle-mute", () => _vm.ToggleMuteSelectedPersonAsync());
 
     private async void OnOpenWhatsAppClick(object sender, RoutedEventArgs e)
     {
@@ -499,16 +518,16 @@ public partial class MainWindow : Window
         }
     }
 
-    private async void OnChangePasswordClick(object sender, RoutedEventArgs e)
+    private async void OnChangePasswordClick(object sender, RoutedEventArgs e) => await RunButtonActionAsync(sender, "settings:change-password", async () =>
     {
         var current = CurrentPwdBox.Password;
         var next = NewPwdBox.Password;
         CurrentPwdBox.Clear();
         NewPwdBox.Clear();
         await _vm.ChangePasswordAsync(current, next);
-    }
+    });
 
-    private async void OnExportFinanceClick(object sender, RoutedEventArgs e)
+    private async void OnExportFinanceClick(object sender, RoutedEventArgs e) => await RunButtonActionAsync(sender, "finance:export", async () =>
     {
         if (_financeService is null) return;
         var dialog = new Microsoft.Win32.SaveFileDialog
@@ -523,9 +542,9 @@ public partial class MainWindow : Window
             await File.WriteAllTextAsync(Path.ChangeExtension(dialog.FileName, ".json"), json);
             _vm.StatusMessage = "Exportações CSV e JSON gravadas (contém dados legíveis).";
         }
-    }
+    });
 
-    private async void OnSaveSettingsClick(object sender, RoutedEventArgs e) => await _vm.SaveSettingsAsync(_vm.Settings);
+    private async void OnSaveSettingsClick(object sender, RoutedEventArgs e) => await RunButtonActionAsync(sender, "settings:save", () => _vm.SaveSettingsAsync(_vm.Settings));
     private void OnOpenDockClick(object sender, RoutedEventArgs e) => _openDock?.Invoke();
-    private async void OnCreateBackupClick(object sender, RoutedEventArgs e) => await _vm.CreateBackupAsync();
+    private async void OnCreateBackupClick(object sender, RoutedEventArgs e) => await RunButtonActionAsync(sender, "backup:create", () => _vm.CreateBackupAsync());
 }
