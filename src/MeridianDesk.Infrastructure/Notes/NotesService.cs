@@ -14,135 +14,73 @@ public sealed class NotesService(
     AccountOperationCoordinator? operationCoordinator = null,
     RecordMutationCoordinator? mutationCoordinator = null)
 {
-    private readonly AccountOperationCoordinator _operationCoordinator = operationCoordinator ?? new AccountOperationCoordinator();
-    private readonly RecordMutationCoordinator _mutationCoordinator = mutationCoordinator ?? new RecordMutationCoordinator();
+    private readonly SessionLockCoordinators _locks = new(operationCoordinator, mutationCoordinator);
     private OwnerContext Scope => contexts?.CurrentContext ?? OwnerContext.Local;
 
-    private async Task<IAsyncDisposable> AcquireNoteMutationAsync(
-        Guid noteId, Guid? targetGroupId, bool includeSiblings, CancellationToken cancellationToken)
-    {
-        for (var attempt = 0; attempt < 4; attempt++)
-        {
-            HashSet<Guid> expectedAccounts;
-            Guid? expectedOwner;
-            Guid? expectedSourceGroup;
-            List<Guid> expectedIds;
-            using (var lookup = vaultSession.CreateDbContext())
+    private Task<IAsyncDisposable> AcquireNoteMutationAsync(
+        Guid noteId, Guid? targetGroupId, bool includeSiblings, CancellationToken cancellationToken) =>
+        _locks.AcquireVerifiedAsync(
+            async ct =>
             {
-                var note = await lookup.Notes.InContext(Scope).AsNoTracking()
+                using var db = vaultSession.CreateDbContext();
+                var note = await db.Notes.InContext(Scope).AsNoTracking()
                     .Where(item => item.Id == noteId)
                     .Select(item => new { item.OwnerAccountId, item.GroupId })
-                    .FirstOrDefaultAsync(cancellationToken);
-                expectedOwner = note?.OwnerAccountId;
-                expectedSourceGroup = note?.GroupId;
-                var transferAccounts = await lookup.RecordTransferOperations.AsNoTracking()
+                    .FirstOrDefaultAsync(ct);
+                var transferAccounts = await db.RecordTransferOperations.AsNoTracking()
                     .Where(op => op.RecordKind == TransferRecordKind.Note && op.RecordId == noteId &&
                                  op.State != TransferOperationState.Completed && op.State != TransferOperationState.Cancelled)
                     .Select(op => new { op.SourceAccountId, op.DestinationAccountId })
-                    .ToListAsync(cancellationToken);
-                expectedAccounts = transferAccounts.SelectMany(op => new[] { op.SourceAccountId, op.DestinationAccountId })
+                    .ToListAsync(ct);
+                var accountIds = transferAccounts.SelectMany(op => new[] { op.SourceAccountId, op.DestinationAccountId })
                     .Where(id => id.HasValue).Select(id => id!.Value).ToHashSet();
-                if (expectedOwner is Guid ownerId)
-                    expectedAccounts.Add(ownerId);
-                var groups = new[] { expectedSourceGroup, targetGroupId }.Where(id => id.HasValue)
+                if (note?.OwnerAccountId is Guid ownerId)
+                    accountIds.Add(ownerId);
+
+                var groups = new[] { note?.GroupId, targetGroupId }.Where(id => id.HasValue)
                     .Select(id => id!.Value).Distinct().OrderBy(id => id).ToArray();
-                expectedIds = new List<Guid> { noteId };
-                expectedIds.AddRange(groups);
+                var recordIds = new List<Guid> { noteId };
+                recordIds.AddRange(groups);
                 if (includeSiblings && groups.Length > 0)
-                    expectedIds.AddRange(await lookup.Notes.InContext(Scope).AsNoTracking()
+                {
+                    recordIds.AddRange(await db.Notes.InContext(Scope).AsNoTracking()
                         .Where(item => item.GroupId.HasValue && groups.Contains(item.GroupId.Value))
-                        .Select(item => item.Id).ToListAsync(cancellationToken));
-                expectedIds = expectedIds.Distinct().OrderBy(id => id).ToList();
-            }
+                        .Select(item => item.Id).ToListAsync(ct));
+                }
 
-            var accounts = await _operationCoordinator.AcquireAsync(expectedAccounts, cancellationToken);
-            try
-            {
-                var records = await _mutationCoordinator.AcquireManyAsync(
-                    expectedIds.Select(id => (TransferRecordKind.Note, id)), cancellationToken);
-                using var verify = vaultSession.CreateDbContext();
-                var note = await verify.Notes.InContext(Scope).AsNoTracking()
-                    .Where(item => item.Id == noteId)
-                    .Select(item => new { item.OwnerAccountId, item.GroupId })
-                    .FirstOrDefaultAsync(cancellationToken);
-                var currentTransferAccounts = await verify.RecordTransferOperations.AsNoTracking()
-                    .Where(op => op.RecordKind == TransferRecordKind.Note && op.RecordId == noteId &&
-                                 op.State != TransferOperationState.Completed && op.State != TransferOperationState.Cancelled)
-                    .Select(op => new { op.SourceAccountId, op.DestinationAccountId })
-                    .ToListAsync(cancellationToken);
-                var currentAccounts = currentTransferAccounts.SelectMany(op => new[] { op.SourceAccountId, op.DestinationAccountId })
-                    .Where(id => id.HasValue).Select(id => id!.Value).ToHashSet();
-                if (note?.OwnerAccountId is Guid currentOwnerId)
-                    currentAccounts.Add(currentOwnerId);
-                var currentGroups = new[] { note?.GroupId, targetGroupId }.Where(id => id.HasValue)
-                    .Select(id => id!.Value).Distinct().OrderBy(id => id).ToArray();
-                var currentIds = new List<Guid> { noteId };
-                currentIds.AddRange(currentGroups);
-                if (includeSiblings && currentGroups.Length > 0)
-                    currentIds.AddRange(await verify.Notes.InContext(Scope).AsNoTracking()
-                        .Where(item => item.GroupId.HasValue && currentGroups.Contains(item.GroupId.Value))
-                        .Select(item => item.Id).ToListAsync(cancellationToken));
-                currentIds = currentIds.Distinct().OrderBy(id => id).ToList();
-                if (expectedOwner == note?.OwnerAccountId && expectedSourceGroup == note?.GroupId &&
-                    expectedIds.SequenceEqual(currentIds) && currentAccounts.IsSubsetOf(expectedAccounts))
-                    return new MutationLease(accounts, records);
-                await records.DisposeAsync();
-            }
-            catch
-            {
-                await accounts.DisposeAsync();
-                throw;
-            }
-            await accounts.DisposeAsync();
-        }
-        throw new MeridianDesk.Core.Common.UserSafeException(MeridianDesk.Core.Resources.Strings.Notes_NoteOrGroupChanged);
-    }
+                var keys = recordIds.Distinct().OrderBy(id => id)
+                    .Select(id => (TransferRecordKind.Note, id)).ToArray();
+                return new MutationLockPlan<(Guid? OwnerId, Guid? GroupId)>(
+                    accountIds, keys, (note?.OwnerAccountId, note?.GroupId));
+            },
+            (expected, current) =>
+                expected.Snapshot.OwnerId == current.Snapshot.OwnerId &&
+                expected.Snapshot.GroupId == current.Snapshot.GroupId &&
+                expected.RecordKeys.SequenceEqual(current.RecordKeys) &&
+                current.AccountIds.IsSubsetOf(expected.AccountIds),
+            MeridianDesk.Core.Resources.Strings.Notes_NoteOrGroupChanged,
+            cancellationToken: cancellationToken);
 
-    private async Task<IAsyncDisposable> AcquireNoteGroupMutationAsync(Guid groupId, CancellationToken cancellationToken)
-    {
-        for (var attempt = 0; attempt < 4; attempt++)
-        {
-            Guid? owner;
-            List<Guid> noteIds;
-            using (var lookup = vaultSession.CreateDbContext())
+    private Task<IAsyncDisposable> AcquireNoteGroupMutationAsync(Guid groupId, CancellationToken cancellationToken) =>
+        _locks.AcquireVerifiedAsync(
+            async ct =>
             {
-                owner = await lookup.NoteGroups.InContext(Scope).AsNoTracking().Where(item => item.Id == groupId)
-                    .Select(item => (Guid?)item.OwnerAccountId).FirstOrDefaultAsync(cancellationToken);
-                noteIds = await lookup.Notes.InContext(Scope).AsNoTracking().Where(item => item.GroupId == groupId)
-                    .Select(item => item.Id).OrderBy(id => id).ToListAsync(cancellationToken);
-            }
-            var accounts = await _operationCoordinator.AcquireAsync(owner is Guid id ? [id] : [], cancellationToken);
-            try
-            {
-                var ids = noteIds.Append(groupId).Distinct().OrderBy(id => id).ToList();
-                var records = await _mutationCoordinator.AcquireManyAsync(ids.Select(id => (TransferRecordKind.Note, id)), cancellationToken);
-                using var verify = vaultSession.CreateDbContext();
-                var currentOwner = await verify.NoteGroups.InContext(Scope).AsNoTracking().Where(item => item.Id == groupId)
-                    .Select(item => (Guid?)item.OwnerAccountId).FirstOrDefaultAsync(cancellationToken);
-                var currentNoteIds = await verify.Notes.InContext(Scope).AsNoTracking().Where(item => item.GroupId == groupId)
-                    .Select(item => item.Id).OrderBy(id => id).ToListAsync(cancellationToken);
-                if (owner == currentOwner && noteIds.SequenceEqual(currentNoteIds))
-                    return new MutationLease(accounts, records);
-                await records.DisposeAsync();
-            }
-            catch
-            {
-                await accounts.DisposeAsync();
-                throw;
-            }
-            await accounts.DisposeAsync();
-        }
-        throw new MeridianDesk.Core.Common.UserSafeException(MeridianDesk.Core.Resources.Strings.Notes_GroupChanged);
-    }
-
-    private sealed class MutationLease(IAsyncDisposable accounts, IAsyncDisposable records) : IAsyncDisposable
-    {
-        public async ValueTask DisposeAsync()
-        {
-            await records.DisposeAsync();
-            await accounts.DisposeAsync();
-        }
-    }
+                using var db = vaultSession.CreateDbContext();
+                var owner = await db.NoteGroups.InContext(Scope).AsNoTracking().Where(item => item.Id == groupId)
+                    .Select(item => (Guid?)item.OwnerAccountId).FirstOrDefaultAsync(ct);
+                var noteIds = await db.Notes.InContext(Scope).AsNoTracking().Where(item => item.GroupId == groupId)
+                    .Select(item => item.Id).OrderBy(id => id).ToListAsync(ct);
+                HashSet<Guid> accountIds = owner is Guid id ? [id] : [];
+                var keys = noteIds.Append(groupId).Distinct().OrderBy(x => x)
+                    .Select(x => (TransferRecordKind.Note, x)).ToArray();
+                return new MutationLockPlan<(Guid? OwnerId, List<Guid> NoteIds)>(
+                    accountIds, keys, (owner, noteIds));
+            },
+            (expected, current) =>
+                expected.Snapshot.OwnerId == current.Snapshot.OwnerId &&
+                expected.Snapshot.NoteIds.SequenceEqual(current.Snapshot.NoteIds),
+            MeridianDesk.Core.Resources.Strings.Notes_GroupChanged,
+            cancellationToken: cancellationToken);
     public async Task<NoteGroup> CreateGroupAsync(
         string name,
         CancellationToken cancellationToken = default,
@@ -260,6 +198,22 @@ public sealed class NotesService(
 
         await db.SaveChangesAsync(cancellationToken);
         await tx.CommitAsync(cancellationToken);
+    }
+
+    public async Task<IReadOnlyList<NoteGroup>> GetGroupsAsync(CancellationToken cancellationToken = default)
+    {
+        using var db = vaultSession.CreateDbContext();
+        return await db.NoteGroups.InContext(Scope)
+            .AsNoTracking()
+            .OrderBy(g => g.SortOrder)
+            .ToListAsync(cancellationToken);
+    }
+
+    public async Task<int> CountGroupNotesAsync(Guid groupId, Guid? ownerAccountId, CancellationToken cancellationToken = default)
+    {
+        using var db = vaultSession.CreateDbContext();
+        return await db.Notes.InContext(Scope)
+            .CountAsync(n => n.GroupId == groupId && n.OwnerAccountId == ownerAccountId, cancellationToken);
     }
 
     public async Task<IReadOnlyList<NoteItem>> SearchAsync(string? query, Guid? groupId = null, CancellationToken cancellationToken = default)

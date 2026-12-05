@@ -728,24 +728,23 @@ public sealed class GooglePrivateVaultSyncService(
         List<(GoogleAppDataFile File, PrivateVaultCommit Commit)> heads, Dictionary<string, string> currentRecords,
         CancellationToken cancellationToken)
     {
-        var priorCompacted = commits.SelectMany(item => item.Commit.CompactedCommitIds ?? []).ToHashSet(StringComparer.Ordinal);
-        var cutoff = timeProvider.GetUtcNow().AddDays(-30);
-        var newlyExpired = commits.Where(item => item.Commit.CreatedAtUtc < cutoff && !priorCompacted.Contains(item.Commit.CommitId))
-            .Select(item => item.Commit.CommitId).Distinct(StringComparer.Ordinal).ToArray();
-        var idsToDelete = priorCompacted.Concat(newlyExpired).ToHashSet(StringComparer.Ordinal);
+        var plan = PrivateVaultDecisionEngine.PlanRetention(
+            commits.Select(item => new PrivateVaultDecisionEngine.CommitRetentionInput(
+                item.Commit.CommitId, item.Commit.CreatedAtUtc, item.Commit.CompactedCommitIds)).ToList(),
+            timeProvider.GetUtcNow(),
+            TimeSpan.FromDays(30));
+
         (string CommitId, DateTimeOffset CommittedAtUtc)? checkpoint = null;
-        if (newlyExpired.Length > 0)
+        if (plan.NewlyExpiredCommitIds.Count > 0 && plan.DeterministicOperationId is not null)
         {
-            var allCompacted = priorCompacted.Concat(newlyExpired).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
-            var compactedHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join(",", newlyExpired.Order(StringComparer.Ordinal))))).ToLowerInvariant();
-            var opId = "compaction:" + timeProvider.GetUtcNow().ToString("yyyyMMdd") + ":" + compactedHash;
             var archive = new RemotePrivateArchive(key, commits, heads, currentRecords);
-            checkpoint = await AppendArchiveCommitAsync(account, accessToken, archive, currentRecords, opId, [], cancellationToken, allCompacted);
+            checkpoint = await AppendArchiveCommitAsync(
+                account, accessToken, archive, currentRecords, plan.DeterministicOperationId, [], cancellationToken, plan.AllCompactedCommitIds);
         }
-        if (idsToDelete.Count > 0)
+        if (plan.CommitIdsToDelete.Count > 0)
         {
             var files = await drivePort.FindAllAsync(accessToken, DataFileName, cancellationToken);
-            foreach (var id in idsToDelete)
+            foreach (var id in plan.CommitIdsToDelete)
                 foreach (var file in files.Where(file => file.Name == DataFileName + id || file.Name == DataFileName + id + ".key.json"))
                     await drivePort.DeleteAsync(accessToken, file.Id, cancellationToken);
         }
@@ -1149,40 +1148,14 @@ public sealed class GooglePrivateVaultSyncService(
     private static List<string> FindConflicts(
         IReadOnlyDictionary<string, string> baseline,
         IReadOnlyDictionary<string, string> local,
-        IReadOnlyDictionary<string, string> remote)
-    {
-        var conflicts = new List<string>();
-        foreach (var key in baseline.Keys.Concat(local.Keys).Concat(remote.Keys).Distinct(StringComparer.Ordinal))
-        {
-            baseline.TryGetValue(key, out var oldValue);
-            local.TryGetValue(key, out var localValue);
-            remote.TryGetValue(key, out var remoteValue);
-            var localChanged = !string.Equals(oldValue, localValue, StringComparison.Ordinal);
-            var remoteChanged = !string.Equals(oldValue, remoteValue, StringComparison.Ordinal);
-            if (localChanged && remoteChanged && !string.Equals(localValue, remoteValue, StringComparison.Ordinal))
-                conflicts.Add(key);
-        }
-        return conflicts;
-    }
+        IReadOnlyDictionary<string, string> remote) =>
+        PrivateVaultDecisionEngine.FindConflicts(baseline, local, remote);
 
     private static Dictionary<string, string> MergeMaps(
         IReadOnlyDictionary<string, string> baseline,
         IReadOnlyDictionary<string, string> local,
-        IReadOnlyDictionary<string, string> remote)
-    {
-        var merged = new Dictionary<string, string>(StringComparer.Ordinal);
-        foreach (var key in baseline.Keys.Concat(local.Keys).Concat(remote.Keys).Distinct(StringComparer.Ordinal))
-        {
-            baseline.TryGetValue(key, out var oldValue);
-            local.TryGetValue(key, out var localValue);
-            remote.TryGetValue(key, out var remoteValue);
-            var localChanged = !string.Equals(oldValue, localValue, StringComparison.Ordinal);
-            var value = localChanged ? localValue : remoteValue;
-            if (value is not null)
-                merged[key] = value;
-        }
-        return merged;
-    }
+        IReadOnlyDictionary<string, string> remote) =>
+        PrivateVaultDecisionEngine.MergeMaps(baseline, local, remote);
 
     private static int CountDifferences(
         IReadOnlyDictionary<string, string> left,
@@ -1213,17 +1186,8 @@ public sealed class GooglePrivateVaultSyncService(
     private static Dictionary<string, string> BuildResolvedBaseline(
         IReadOnlyDictionary<string, string> previous,
         IReadOnlyDictionary<string, string> remote,
-        IReadOnlyCollection<string> unresolvedConflicts)
-    {
-        var baseline = remote.ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal);
-        foreach (var key in unresolvedConflicts)
-        {
-            baseline.Remove(key);
-            if (previous.TryGetValue(key, out var previousValue))
-                baseline[key] = previousValue;
-        }
-        return baseline;
-    }
+        IReadOnlyCollection<string> unresolvedConflicts) =>
+        PrivateVaultDecisionEngine.BuildResolvedBaseline(previous, remote, unresolvedConflicts);
 
     private static async Task<Dictionary<string, string>> BuildLocalRecordsAsync(
         MeridianDeskDbContext db,

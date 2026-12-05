@@ -8,8 +8,8 @@ using Microsoft.Extensions.Logging;
 namespace MeridianDesk.App.Services;
 
 public sealed class VaultBackgroundWorker(
-    IVaultSession vaultSession,
-    AlertEngineService alertEngine,
+    IVaultSessionState vaultSession,
+    IAlertBackgroundRunner alertRunner,
     ILogger<VaultBackgroundWorker> logger) : BackgroundService
 {
     private readonly SemaphoreSlim _wakeSignal = new(0, 1);
@@ -30,7 +30,7 @@ public sealed class VaultBackgroundWorker(
             {
                 if (vaultSession.IsVaultOpened && vaultSession.HasUnlockedOnce)
                 {
-                    await alertEngine.ReconcileAndDeliverAsync(deliverExternal: true, stoppingToken);
+                    await alertRunner.ReconcileAndDeliverBackgroundAsync(stoppingToken);
                 }
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)

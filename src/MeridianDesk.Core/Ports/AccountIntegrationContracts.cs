@@ -5,12 +5,18 @@ using MeridianDesk.Core.Sync;
 namespace MeridianDesk.Core.Ports;
 
 /// <summary>
-/// Provider-specific integration plugin registered per <see cref="AccountProviderKind"/>.
-/// New account providers implement this contract without altering Core domain rules or App ViewModels.
+/// Common provider identity implemented by segregated account provider capabilities.
 /// </summary>
-public interface IAccountProviderIntegration
+public interface IAccountProviderCapability
 {
     AccountProviderKind Provider { get; }
+}
+
+/// <summary>
+/// Synchronization, audit, and conflict-resolution capability for an account provider.
+/// </summary>
+public interface IAccountSyncProvider : IAccountProviderCapability
+{
 
     bool TryParseClientSecretsJson(string json, out string clientId, out string? clientSecret);
 
@@ -86,7 +92,13 @@ public interface IAccountProviderIntegration
     Task<Result> PushSingleAuditEntryAsync(
         SyncAuditEntry entry,
         CancellationToken cancellationToken = default);
+}
 
+/// <summary>
+/// Remote record deletion review capability for an account provider.
+/// </summary>
+public interface IAccountRecordDeletionProvider : IAccountProviderCapability
+{
     Task<GoogleRecordDeletionReview?> BeginRecordDeletionAsync(
         TransferRecordKind kind,
         Guid recordId,
@@ -109,7 +121,13 @@ public interface IAccountProviderIntegration
     Task CancelRecordDeletionAsync(
         Guid operationId,
         CancellationToken cancellationToken = default);
+}
 
+/// <summary>
+/// Encrypted private archive synchronization capability for an account provider.
+/// </summary>
+public interface IPrivateVaultBackupProvider : IAccountProviderCapability
+{
     Task<PrivateVaultConflictPreview> GetPrivateVaultConflictPreviewAsync(
         Guid accountId,
         CancellationToken cancellationToken = default);
@@ -126,6 +144,18 @@ public interface IAccountProviderIntegration
         Guid accountId,
         IReadOnlyDictionary<string, string> selections,
         CancellationToken cancellationToken = default);
+}
+
+/// <summary>
+/// Provider-specific integration plugin registered per <see cref="AccountProviderKind"/>.
+/// Combines sync, deletion review, and private backup capabilities while allowing callers
+/// to depend on segregated capability interfaces.
+/// </summary>
+public interface IAccountProviderIntegration :
+    IAccountSyncProvider,
+    IAccountRecordDeletionProvider,
+    IPrivateVaultBackupProvider
+{
 }
 
 /// <summary>

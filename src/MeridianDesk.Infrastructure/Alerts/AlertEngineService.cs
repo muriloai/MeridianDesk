@@ -11,17 +11,24 @@ using Microsoft.EntityFrameworkCore;
 
 namespace MeridianDesk.Infrastructure.Alerts;
 
+public interface IAlertBackgroundRunner
+{
+    Task ReconcileAndDeliverBackgroundAsync(CancellationToken cancellationToken = default);
+}
+
 public sealed class AlertEngineService(
     IVaultSession vaultSession,
     TimeProvider timeProvider,
     INotificationChannel? notificationChannel = null,
     IContextService? contexts = null,
     AccountOperationCoordinator? accountCoordinator = null,
-    RecordMutationCoordinator? mutationCoordinator = null)
+    RecordMutationCoordinator? mutationCoordinator = null) : IAlertBackgroundRunner
 {
-    private readonly AccountOperationCoordinator _accountCoordinator = accountCoordinator ?? new AccountOperationCoordinator();
-    private readonly RecordMutationCoordinator _mutationCoordinator = mutationCoordinator ?? new RecordMutationCoordinator();
+    private readonly SessionLockCoordinators _locks = new(accountCoordinator, mutationCoordinator);
     private OwnerContext Scope => contexts?.CurrentContext ?? OwnerContext.Local;
+
+    public Task ReconcileAndDeliverBackgroundAsync(CancellationToken cancellationToken = default) =>
+        ReconcileAndDeliverAsync(deliverExternal: true, cancellationToken);
     public async Task<IReadOnlyList<AlertItem>> ReconcileAndDeliverAsync(
         bool deliverExternal = true,
         CancellationToken cancellationToken = default)
@@ -368,63 +375,14 @@ public sealed class AlertEngineService(
         await db.SaveChangesAsync(cancellationToken);
     }
 
-    private async Task<IAsyncDisposable> AcquirePersonMutationAsync(Guid personId, CancellationToken cancellationToken)
-    {
-        for (var attempt = 0; attempt < 4; attempt++)
-        {
-            HashSet<Guid> expectedAccounts;
-            using (var lookup = vaultSession.CreateDbContext())
-            {
-                var owner = await lookup.People.InContext(Scope).AsNoTracking()
-                    .Where(p => p.Id == personId).Select(p => (Guid?)p.OwnerAccountId).FirstOrDefaultAsync(cancellationToken);
-                var transferAccounts = await lookup.RecordTransferOperations.AsNoTracking()
-                    .Where(op => op.RecordKind == TransferRecordKind.Contact && op.RecordId == personId &&
-                                 op.State != TransferOperationState.Completed && op.State != TransferOperationState.Cancelled)
-                    .Select(op => new { op.SourceAccountId, op.DestinationAccountId })
-                    .ToListAsync(cancellationToken);
-                expectedAccounts = transferAccounts.SelectMany(op => new[] { op.SourceAccountId, op.DestinationAccountId })
-                    .Where(id => id.HasValue).Select(id => id!.Value).ToHashSet();
-                if (owner is Guid ownerId)
-                    expectedAccounts.Add(ownerId);
-            }
-            var accounts = await _accountCoordinator.AcquireAsync(expectedAccounts, cancellationToken);
-            try
-            {
-                var record = await _mutationCoordinator.AcquireAsync(TransferRecordKind.Contact, personId, cancellationToken);
-                using var verify = vaultSession.CreateDbContext();
-                var currentOwner = await verify.People.InContext(Scope).AsNoTracking()
-                    .Where(p => p.Id == personId).Select(p => (Guid?)p.OwnerAccountId).FirstOrDefaultAsync(cancellationToken);
-                var currentTransferAccounts = await verify.RecordTransferOperations.AsNoTracking()
-                    .Where(op => op.RecordKind == TransferRecordKind.Contact && op.RecordId == personId &&
-                                 op.State != TransferOperationState.Completed && op.State != TransferOperationState.Cancelled)
-                    .Select(op => new { op.SourceAccountId, op.DestinationAccountId })
-                    .ToListAsync(cancellationToken);
-                var currentAccounts = currentTransferAccounts.SelectMany(op => new[] { op.SourceAccountId, op.DestinationAccountId })
-                    .Where(id => id.HasValue).Select(id => id!.Value).ToHashSet();
-                if (currentOwner is Guid currentOwnerId)
-                    currentAccounts.Add(currentOwnerId);
-                if (currentAccounts.IsSubsetOf(expectedAccounts))
-                    return new MutationLease(accounts, record);
-                await record.DisposeAsync();
-            }
-            catch
-            {
-                await accounts.DisposeAsync();
-                throw;
-            }
-            await accounts.DisposeAsync();
-        }
-        throw new UserSafeException(MeridianDesk.Core.Resources.Strings.Alert_ContactOwnerChanged);
-    }
-
-    private sealed class MutationLease(IAsyncDisposable accounts, IAsyncDisposable record) : IAsyncDisposable
-    {
-        public async ValueTask DisposeAsync()
-        {
-            await record.DisposeAsync();
-            await accounts.DisposeAsync();
-        }
-    }
+    private Task<IAsyncDisposable> AcquirePersonMutationAsync(Guid personId, CancellationToken cancellationToken) =>
+        Infrastructure.Sync.OwnedRecordLockHelper.AcquirePersonMutationAsync(
+            _locks,
+            vaultSession,
+            Scope,
+            personId,
+            MeridianDesk.Core.Resources.Strings.Alert_ContactOwnerChanged,
+            cancellationToken);
 
     public async Task<int> PurgeOperationalHistoryAsync(CancellationToken cancellationToken = default)
     {

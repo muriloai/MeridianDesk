@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.IO;
 using System.Net.Http;
 using System.Windows;
 using MeridianDesk.App.Services;
@@ -51,46 +52,34 @@ public partial class App : System.Windows.Application
         RegisterGlobalExceptionHandlers();
         SqlCipherInitializer.EnsureInitialized();
 
+        if (e.Args.Contains("--smoke", StringComparer.OrdinalIgnoreCase))
+        {
+            var smokeDir = Path.Combine(Path.GetTempPath(), $"meridian-smoke-{Guid.NewGuid():N}");
+            try
+            {
+                using var smokeHost = BuildHost(
+                    e.Args,
+                    new NullNotificationChannel(),
+                    VaultPaths.CreateDefault(smokeDir, Path.Combine(smokeDir, "backups")));
+                _ = smokeHost.Services.GetRequiredService<MainViewModel>();
+                _ = smokeHost.Services.GetRequiredService<IAccountSyncService>();
+                Shutdown(0);
+            }
+            catch
+            {
+                Shutdown(1);
+            }
+            finally
+            {
+                try { if (Directory.Exists(smokeDir)) Directory.Delete(smokeDir, recursive: true); } catch { }
+            }
+            return;
+        }
+
         _tray = new TrayAndNotificationService();
         _tray.DockReservedHeight = () => _dockWindow?.IsVisible == true ? _dockWindow.Height + 8 : 0;
 
-        var builder = Host.CreateApplicationBuilder(e.Args);
-        builder.Logging.ClearProviders();
-#if DEBUG
-        builder.Logging.AddDebug();
-        builder.Logging.SetMinimumLevel(LogLevel.Information);
-#else
-        builder.Logging.SetMinimumLevel(LogLevel.Warning);
-#endif
-        builder.Logging.AddProvider(new AppDiagnosticLoggerProvider(AppDiagnosticLog.Default));
-        builder.Services.AddSingleton(TimeProvider.System);
-        builder.Services.AddSingleton(_ => VaultPaths.CreateDefault());
-        builder.Services.AddSingleton<IVaultSession, VaultSessionService>();
-        builder.Services.AddSingleton<INotificationChannel>(_tray);
-        builder.Services.AddSingleton<IStartupRegistrationService, WindowsStartupService>();
-        builder.Services.AddSingleton(new HttpClient());
-        builder.Services.AddSingleton<IContextService, ContextService>();
-
-        builder.Services.AddSingleton<AlertEngineService>();
-        builder.Services.AddSingleton<TodayQueryService>();
-        builder.Services.AddSingleton<ContactImportService>();
-        builder.Services.AddSingleton<FinanceService>();
-        builder.Services.AddSingleton<SubscriptionService>();
-        builder.Services.AddSingleton<NotesService>();
-        builder.Services.AddSingleton<FocusDockService>();
-        builder.Services.AddSingleton<IFocusOwnerRemovalGuard>(sp => sp.GetRequiredService<FocusDockService>());
-        builder.Services.AddSingleton<AccountOperationCoordinator>();
-        builder.Services.AddSingleton<RecordMutationCoordinator>();
-        builder.Services.AddSingleton<TransferDiagnosticLog>();
-        builder.Services.AddGoogleIntegration();
-        builder.Services.AddSingleton<IAccountRemovalService, AccountRemovalService>();
-        builder.Services.AddSingleton<IAccountSyncService, AccountSyncRouter>();
-        builder.Services.AddSingleton<ChangeHistoryService>();
-        builder.Services.AddSingleton<MainViewModel>();
-        builder.Services.AddSingleton<VaultBackgroundWorker>();
-        builder.Services.AddHostedService(sp => sp.GetRequiredService<VaultBackgroundWorker>());
-
-        _host = builder.Build();
+        _host = BuildHost(e.Args, _tray);
         await _host.StartAsync();
 
         var startup = _host.Services.GetRequiredService<IStartupRegistrationService>();
@@ -107,9 +96,8 @@ public partial class App : System.Windows.Application
         _vaultSession.StateChanged += OnVaultStateChanged;
         vm.SettingsSaved += OnSettingsSaved;
         var worker = _host.Services.GetRequiredService<VaultBackgroundWorker>();
-        var finService = _host.Services.GetRequiredService<FinanceService>();
 
-        _mainWindow = new MainWindow(vm, () => _isExiting, finService, () => _tray?.NotifyMinimizedToTray(), OpenDock);
+        _mainWindow = new MainWindow(vm, () => _isExiting, () => _tray?.NotifyMinimizedToTray(), OpenDock);
         _idleMonitor = new IdleLockMonitor(
             () => Dispatcher.Invoke(() => { _focusService?.LockEditing(); vm.Lock(); }),
             () => worker.TriggerImmediateRun(),
@@ -447,5 +435,62 @@ public partial class App : System.Windows.Application
             AppDiagnosticLog.Default.RecordException("TaskScheduler", "UnobservedTaskException", args.Exception);
             args.SetObserved();
         };
+    }
+
+    public static IHost BuildHost(
+        string[] args,
+        INotificationChannel notificationChannel,
+        VaultPaths? vaultPathsOverride = null)
+    {
+        var builder = Host.CreateApplicationBuilder(args);
+        builder.Logging.ClearProviders();
+#if DEBUG
+        builder.Logging.AddDebug();
+        builder.Logging.SetMinimumLevel(LogLevel.Information);
+#else
+        builder.Logging.SetMinimumLevel(LogLevel.Warning);
+#endif
+        builder.Logging.AddProvider(new AppDiagnosticLoggerProvider(AppDiagnosticLog.Default));
+        builder.Services.AddSingleton(TimeProvider.System);
+        builder.Services.AddSingleton(_ => vaultPathsOverride ?? VaultPaths.CreateDefault());
+        builder.Services.AddSingleton<IVaultSession, VaultSessionService>();
+        builder.Services.AddSingleton<IVaultSessionState>(sp => sp.GetRequiredService<IVaultSession>());
+        builder.Services.AddSingleton(notificationChannel);
+        builder.Services.AddSingleton<IStartupRegistrationService, WindowsStartupService>();
+        builder.Services.AddSingleton(new HttpClient());
+        builder.Services.AddSingleton<IContextService, ContextService>();
+
+        builder.Services.AddSingleton<AlertEngineService>();
+        builder.Services.AddSingleton<IAlertBackgroundRunner>(sp => sp.GetRequiredService<AlertEngineService>());
+        builder.Services.AddSingleton<ConnectedAccountService>();
+        builder.Services.AddSingleton<TodayQueryService>();
+        builder.Services.AddSingleton<ContactImportService>();
+        builder.Services.AddSingleton<FinanceService>();
+        builder.Services.AddSingleton<SubscriptionService>();
+        builder.Services.AddSingleton<NotesService>();
+        builder.Services.AddSingleton<FocusDockService>();
+        builder.Services.AddSingleton<IFocusOwnerRemovalGuard>(sp => sp.GetRequiredService<FocusDockService>());
+        builder.Services.AddSingleton<AccountOperationCoordinator>();
+        builder.Services.AddSingleton<RecordMutationCoordinator>();
+        builder.Services.AddSingleton<SessionLockCoordinators>();
+        builder.Services.AddSingleton<TransferDiagnosticLog>();
+        builder.Services.AddGoogleIntegration();
+        builder.Services.AddSingleton<IAccountRemovalService, AccountRemovalService>();
+        builder.Services.AddSingleton<IAccountSyncService, AccountSyncRouter>();
+        builder.Services.AddSingleton<ChangeHistoryService>();
+        builder.Services.AddSingleton<MainViewModel>();
+        builder.Services.AddSingleton<VaultBackgroundWorker>();
+        builder.Services.AddHostedService(sp => sp.GetRequiredService<VaultBackgroundWorker>());
+
+        return builder.Build();
+    }
+
+    private sealed class NullNotificationChannel : INotificationChannel
+    {
+        public Task DeliverWindowsNotificationAsync(MeridianDesk.Core.Alerts.AlertItem alert, bool genericMode, CancellationToken cancellationToken = default) =>
+            Task.CompletedTask;
+
+        public Task DeliverFloatingBannerAsync(MeridianDesk.Core.Alerts.AlertItem alert, bool genericMode, CancellationToken cancellationToken = default) =>
+            Task.CompletedTask;
     }
 }

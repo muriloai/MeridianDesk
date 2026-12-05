@@ -745,6 +745,15 @@
   <data name="Finance_ExportJsonWarning" xml:space="preserve">
     <value>Exportação com dados legíveis fora do cofre.</value>
   </data>
+  <data name="Finance_ExportInvalidPath" xml:space="preserve">
+    <value>Informe um caminho válido para a exportação financeira.</value>
+  </data>
+  <data name="Finance_ExportDestinationExists" xml:space="preserve">
+    <value>Um ou ambos os arquivos de destino já existem.</value>
+  </data>
+  <data name="Finance_ExportWriteFailed" xml:space="preserve">
+    <value>Não foi possível concluir a exportação em CSV e JSON. Nenhum arquivo parcial foi mantido.</value>
+  </data>
   <data name="Dock_VaultMustBeOpenToRemoveAccount" xml:space="preserve">
     <value>O cofre precisa estar aberto para remover uma conta.</value>
   </data>
@@ -909,6 +918,15 @@
   </data>
   <data name="SyncRouter_ProviderNotRegistered" xml:space="preserve">
     <value>Provedor de conta '{0}' não está registrado.</value>
+  </data>
+  <data name="SyncRouter_AccountNotFound" xml:space="preserve">
+    <value>Conta conectada não encontrada.</value>
+  </data>
+  <data name="SyncRouter_OrphanRecordCannotSync" xml:space="preserve">
+    <value>O registro não possui conta proprietária e não pode ser enviado a um provedor.</value>
+  </data>
+  <data name="SyncRouter_DeletionOperationNotFound" xml:space="preserve">
+    <value>Operação de exclusão não encontrada ou sem conta proprietária.</value>
   </data>
   <data name="Today_OverdueDateFormat" xml:space="preserve">
     <value>Atrasada ({0:dd/MM})</value>

@@ -5,10 +5,10 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media.Animation;
+using MeridianDesk.App.Services;
 using MeridianDesk.App.ViewModels;
 using MeridianDesk.Core.Common;
 using MeridianDesk.Core.Resources;
-using MeridianDesk.Infrastructure.Finance;
 using MeridianDesk.Infrastructure.Sync;
 
 namespace MeridianDesk.App;
@@ -17,7 +17,6 @@ public partial class MainWindow : Window
 {
     private readonly MainViewModel _vm;
     private readonly Func<bool> _isExiting;
-    private readonly FinanceService? _financeService;
     private readonly Action? _onMinimizedToTray;
     private readonly Action? _openDock;
     private readonly ActionExecutionGate _buttonGate = new();
@@ -26,14 +25,12 @@ public partial class MainWindow : Window
     public MainWindow(
         MainViewModel vm,
         Func<bool> isExiting,
-        FinanceService? financeService = null,
         Action? onMinimizedToTray = null,
         Action? openDock = null)
     {
         InitializeComponent();
         _vm = vm;
         _isExiting = isExiting;
-        _financeService = financeService;
         _onMinimizedToTray = onMinimizedToTray;
         _openDock = openDock;
         DataContext = _vm;
@@ -246,22 +243,7 @@ public partial class MainWindow : Window
     }
 
     private Task RunButtonActionAsync(object? sender, string actionKey, Func<Task> action) =>
-        _buttonGate.TryRunAsync(actionKey, async () =>
-        {
-            var control = sender as Control;
-            var wasEnabled = control?.IsEnabled ?? false;
-            if (control is not null)
-                control.IsEnabled = false;
-            try
-            {
-                await action();
-            }
-            finally
-            {
-                if (control is not null)
-                    control.IsEnabled = wasEnabled;
-            }
-        });
+        ButtonActionRunner.RunAsync(_buttonGate, sender, actionKey, action);
 
     private async void OnUnlockClick(object sender, RoutedEventArgs e) => await RunButtonActionAsync(sender, "vault:unlock", async () =>
     {
@@ -538,24 +520,6 @@ public partial class MainWindow : Window
         CurrentPwdBox.Clear();
         NewPwdBox.Clear();
         await _vm.ChangePasswordAsync(current, next);
-    });
-
-    private async void OnExportFinanceClick(object sender, RoutedEventArgs e) => await RunButtonActionAsync(sender, "finance:export", async () =>
-    {
-        if (_financeService is null)
-            return;
-        var dialog = new Microsoft.Win32.SaveFileDialog
-        {
-            Filter = Strings.MainWin_CsvFilter,
-            FileName = $"meridian-financeiro-{_vm.SelectedFinanceYear}-{_vm.SelectedFinanceMonth:D2}.csv"
-        };
-        if (dialog.ShowDialog() == true)
-        {
-            var (csv, json) = await _financeService.ExportPeriodAsync(_vm.SelectedFinanceYear, _vm.SelectedFinanceMonth);
-            await File.WriteAllTextAsync(dialog.FileName, csv);
-            await File.WriteAllTextAsync(Path.ChangeExtension(dialog.FileName, ".json"), json);
-            _vm.StatusMessage = Strings.MainWin_CsvJsonExported;
-        }
     });
 
     private async void OnSaveSettingsClick(object sender, RoutedEventArgs e) => await RunButtonActionAsync(sender, "settings:save", () => _vm.SaveSettingsAsync(_vm.Settings));

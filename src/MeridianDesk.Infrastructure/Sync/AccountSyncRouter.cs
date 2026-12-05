@@ -129,61 +129,69 @@ public sealed class AccountSyncRouter : IAccountSyncService
         await (await ResolveProviderForAccountAsync(accountId, cancellationToken))
             .BuildAuditOverviewAsync(accountId, cancellationToken);
 
-    public async Task<Result> ResolveConflictKeepLocalAsync(
+    public Task<Result> ResolveConflictKeepLocalAsync(
         SyncAuditDomainKind domain,
         Guid entityId,
         Guid accountId,
-        CancellationToken cancellationToken = default)
-    {
-        var integration = await ResolveProviderForAccountAsync(accountId, cancellationToken);
-        return await integration.ResolveConflictKeepLocalAsync(domain, entityId, accountId, cancellationToken);
-    }
+        CancellationToken cancellationToken = default) =>
+        ExecuteForAccountAsync(accountId, integration => integration.ResolveConflictKeepLocalAsync(domain, entityId, accountId, cancellationToken), cancellationToken);
 
-    public async Task<Result> ResolveConflictUseRemoteAsync(
+    public Task<Result> ResolveConflictUseRemoteAsync(
         SyncAuditDomainKind domain,
         Guid entityId,
         Guid accountId,
-        CancellationToken cancellationToken = default)
-    {
-        var integration = await ResolveProviderForAccountAsync(accountId, cancellationToken);
-        return await integration.ResolveConflictUseRemoteAsync(domain, entityId, accountId, cancellationToken);
-    }
+        CancellationToken cancellationToken = default) =>
+        ExecuteForAccountAsync(accountId, integration => integration.ResolveConflictUseRemoteAsync(domain, entityId, accountId, cancellationToken), cancellationToken);
 
-    public async Task<Result> ResolveConflictMergeAsync(
+    public Task<Result> ResolveConflictMergeAsync(
         SyncAuditDomainKind domain,
         Guid entityId,
         Guid accountId,
-        CancellationToken cancellationToken = default)
-    {
-        var integration = await ResolveProviderForAccountAsync(accountId, cancellationToken);
-        return await integration.ResolveConflictMergeAsync(domain, entityId, accountId, cancellationToken);
-    }
+        CancellationToken cancellationToken = default) =>
+        ExecuteForAccountAsync(accountId, integration => integration.ResolveConflictMergeAsync(domain, entityId, accountId, cancellationToken), cancellationToken);
 
-    public async Task<Result> RevertLocalChangesToBaseAsync(
+    public Task<Result> RevertLocalChangesToBaseAsync(
         SyncAuditDomainKind domain,
         Guid entityId,
         Guid accountId,
-        CancellationToken cancellationToken = default)
-    {
-        var integration = await ResolveProviderForAccountAsync(accountId, cancellationToken);
-        return await integration.RevertLocalChangesToBaseAsync(domain, entityId, accountId, cancellationToken);
-    }
+        CancellationToken cancellationToken = default) =>
+        ExecuteForAccountAsync(accountId, integration => integration.RevertLocalChangesToBaseAsync(domain, entityId, accountId, cancellationToken), cancellationToken);
 
     public async Task<Result> SetContactExcludeFromSyncAsync(
         Guid personId,
         bool exclude,
         CancellationToken cancellationToken = default)
     {
-        var integration = await ResolveProviderForRecordAsync(SyncAuditDomainKind.Contact, personId, null, cancellationToken);
-        return await integration.SetContactExcludeFromSyncAsync(personId, exclude, cancellationToken);
+        try
+        {
+            var integration = await ResolveProviderForRecordAsync(SyncAuditDomainKind.Contact, personId, null, cancellationToken);
+            return await integration.SetContactExcludeFromSyncAsync(personId, exclude, cancellationToken);
+        }
+        catch (Exception ex) when (ex is UserSafeException or UserSafeInvalidOperationException)
+        {
+            return Result.Fail(ex.Message);
+        }
     }
 
-    public async Task<Result> PushSingleAuditEntryAsync(
+    public Task<Result> PushSingleAuditEntryAsync(
         SyncAuditEntry entry,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        ExecuteForAccountAsync(entry.ConnectedAccountId, integration => integration.PushSingleAuditEntryAsync(entry, cancellationToken), cancellationToken);
+
+    private async Task<Result> ExecuteForAccountAsync(
+        Guid accountId,
+        Func<IAccountProviderIntegration, Task<Result>> action,
+        CancellationToken cancellationToken)
     {
-        var integration = await ResolveProviderForAccountAsync(entry.ConnectedAccountId, cancellationToken);
-        return await integration.PushSingleAuditEntryAsync(entry, cancellationToken);
+        try
+        {
+            var integration = await ResolveProviderForAccountAsync(accountId, cancellationToken);
+            return await action(integration);
+        }
+        catch (Exception ex) when (ex is UserSafeException or UserSafeInvalidOperationException)
+        {
+            return Result.Fail(ex.Message);
+        }
     }
 
     public async Task<GoogleRecordDeletionReview?> BeginRecordDeletionAsync(
@@ -191,7 +199,19 @@ public sealed class AccountSyncRouter : IAccountSyncService
         Guid recordId,
         CancellationToken cancellationToken = default)
     {
-        var integration = await ResolveProviderForTransferKindAsync(kind, recordId, cancellationToken);
+        var domain = kind switch
+        {
+            TransferRecordKind.Contact => SyncAuditDomainKind.Contact,
+            TransferRecordKind.Event => SyncAuditDomainKind.Event,
+            _ => SyncAuditDomainKind.Task
+        };
+        var ownerAccountId = await FindRecordOwnerAccountIdAsync(domain, recordId, cancellationToken);
+        if (!ownerAccountId.HasValue)
+        {
+            // Local records have no cloud owner and never dispatch to any provider.
+            return null;
+        }
+        var integration = await ResolveProviderForAccountAsync(ownerAccountId.Value, cancellationToken);
         return await integration.BeginRecordDeletionAsync(kind, recordId, cancellationToken);
     }
 
@@ -337,7 +357,26 @@ public sealed class AccountSyncRouter : IAccountSyncService
             .Where(a => a.Id == accountId)
             .Select(a => (AccountProviderKind?)a.Provider)
             .FirstOrDefaultAsync(cancellationToken);
-        return GetProvider(provider ?? AccountProviderKind.Google);
+        if (!provider.HasValue)
+        {
+            throw new UserSafeInvalidOperationException(MeridianDesk.Core.Resources.Strings.SyncRouter_AccountNotFound);
+        }
+        return GetProvider(provider.Value);
+    }
+
+    private async Task<Guid?> FindRecordOwnerAccountIdAsync(
+        SyncAuditDomainKind domain,
+        Guid entityId,
+        CancellationToken cancellationToken)
+    {
+        using var db = _vaultSession.CreateDbContext();
+        return domain switch
+        {
+            SyncAuditDomainKind.Contact => await db.People.AsNoTracking().Where(p => p.Id == entityId).Select(p => p.OwnerAccountId).FirstOrDefaultAsync(cancellationToken),
+            SyncAuditDomainKind.Event => await db.ScheduleEvents.AsNoTracking().Where(e => e.Id == entityId).Select(e => e.OwnerAccountId).FirstOrDefaultAsync(cancellationToken),
+            SyncAuditDomainKind.Task => await db.TodoTasks.AsNoTracking().Where(t => t.Id == entityId).Select(t => t.OwnerAccountId).FirstOrDefaultAsync(cancellationToken),
+            _ => null
+        };
     }
 
     private async Task<IAccountProviderIntegration> ResolveProviderForRecordAsync(
@@ -351,33 +390,12 @@ public sealed class AccountSyncRouter : IAccountSyncService
             return await ResolveProviderForAccountAsync(explicitAccountId.Value, cancellationToken);
         }
 
-        using var db = _vaultSession.CreateDbContext();
-        Guid? ownerAccountId = domain switch
-        {
-            SyncAuditDomainKind.Contact => await db.People.AsNoTracking().Where(p => p.Id == entityId).Select(p => p.OwnerAccountId).FirstOrDefaultAsync(cancellationToken),
-            SyncAuditDomainKind.Event => await db.ScheduleEvents.AsNoTracking().Where(e => e.Id == entityId).Select(e => e.OwnerAccountId).FirstOrDefaultAsync(cancellationToken),
-            SyncAuditDomainKind.Task => await db.TodoTasks.AsNoTracking().Where(t => t.Id == entityId).Select(t => t.OwnerAccountId).FirstOrDefaultAsync(cancellationToken),
-            _ => null
-        };
+        var ownerAccountId = await FindRecordOwnerAccountIdAsync(domain, entityId, cancellationToken);
         if (ownerAccountId.HasValue)
         {
             return await ResolveProviderForAccountAsync(ownerAccountId.Value, cancellationToken);
         }
-        return GetProvider(AccountProviderKind.Google);
-    }
-
-    private Task<IAccountProviderIntegration> ResolveProviderForTransferKindAsync(
-        TransferRecordKind kind,
-        Guid recordId,
-        CancellationToken cancellationToken)
-    {
-        var domain = kind switch
-        {
-            TransferRecordKind.Contact => SyncAuditDomainKind.Contact,
-            TransferRecordKind.Event => SyncAuditDomainKind.Event,
-            _ => SyncAuditDomainKind.Task
-        };
-        return ResolveProviderForRecordAsync(domain, recordId, null, cancellationToken);
+        throw new UserSafeInvalidOperationException(MeridianDesk.Core.Resources.Strings.SyncRouter_OrphanRecordCannotSync);
     }
 
     private async Task<IAccountProviderIntegration> ResolveProviderForDeletionOperationAsync(
@@ -389,9 +407,11 @@ public sealed class AccountSyncRouter : IAccountSyncService
             .Where(o => o.Id == operationId)
             .Select(o => (Guid?)o.ConnectedAccountId)
             .FirstOrDefaultAsync(cancellationToken);
-        return accountId.HasValue
-            ? await ResolveProviderForAccountAsync(accountId.Value, cancellationToken)
-            : GetProvider(AccountProviderKind.Google);
+        if (!accountId.HasValue)
+        {
+            throw new UserSafeInvalidOperationException(MeridianDesk.Core.Resources.Strings.SyncRouter_DeletionOperationNotFound);
+        }
+        return await ResolveProviderForAccountAsync(accountId.Value, cancellationToken);
     }
 
     private static SyncAuditOverview MergeOverviews(IReadOnlyList<SyncAuditOverview> overviews)

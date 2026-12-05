@@ -19,7 +19,7 @@ namespace MeridianDesk.Integrations.Google;
 
 public sealed partial class GoogleSyncOrchestrator
 {
-    Task<AccountSyncReport> IAccountProviderIntegration.SyncContactsForAccountAsync(
+    Task<AccountSyncReport> IAccountSyncProvider.SyncContactsForAccountAsync(
         Guid accountId,
         bool pushUnlinkedLocals,
         CancellationToken cancellationToken) =>

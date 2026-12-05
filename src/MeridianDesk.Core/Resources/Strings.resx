@@ -745,6 +745,15 @@
   <data name="Finance_ExportJsonWarning" xml:space="preserve">
     <value>Export containing plaintext data outside the vault.</value>
   </data>
+  <data name="Finance_ExportInvalidPath" xml:space="preserve">
+    <value>Select a valid destination path for the financial export.</value>
+  </data>
+  <data name="Finance_ExportDestinationExists" xml:space="preserve">
+    <value>One or both destination files already exist.</value>
+  </data>
+  <data name="Finance_ExportWriteFailed" xml:space="preserve">
+    <value>Could not complete the CSV and JSON export. No partial file was kept.</value>
+  </data>
   <data name="Dock_VaultMustBeOpenToRemoveAccount" xml:space="preserve">
     <value>The vault must be open to remove an account.</value>
   </data>
@@ -909,6 +918,15 @@
   </data>
   <data name="SyncRouter_ProviderNotRegistered" xml:space="preserve">
     <value>Account provider '{0}' is not registered.</value>
+  </data>
+  <data name="SyncRouter_AccountNotFound" xml:space="preserve">
+    <value>Connected account was not found.</value>
+  </data>
+  <data name="SyncRouter_OrphanRecordCannotSync" xml:space="preserve">
+    <value>Record has no owning account and cannot be dispatched to a cloud provider.</value>
+  </data>
+  <data name="SyncRouter_DeletionOperationNotFound" xml:space="preserve">
+    <value>Deletion review operation was not found or has no owning account.</value>
   </data>
   <data name="Today_OverdueDateFormat" xml:space="preserve">
     <value>Overdue ({0:dd/MM})</value>

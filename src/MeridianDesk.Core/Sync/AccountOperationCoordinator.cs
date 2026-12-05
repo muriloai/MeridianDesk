@@ -7,7 +7,7 @@ namespace MeridianDesk.Core.Sync;
 /// </summary>
 public sealed class AccountOperationCoordinator
 {
-    private static readonly ConcurrentDictionary<Guid, SemaphoreSlim> AccountGates = new();
+    private readonly ConcurrentDictionary<Guid, SemaphoreSlim> _accountGates = new();
 
     public async Task<IAsyncDisposable> AcquireAsync(IEnumerable<Guid> accountIds, CancellationToken cancellationToken = default)
     {
@@ -17,7 +17,7 @@ public sealed class AccountOperationCoordinator
         {
             foreach (var id in orderedIds)
             {
-                var gate = AccountGates.GetOrAdd(id, static _ => new SemaphoreSlim(1, 1));
+                var gate = _accountGates.GetOrAdd(id, static _ => new SemaphoreSlim(1, 1));
                 await gate.WaitAsync(cancellationToken);
                 acquired.Add(gate);
             }

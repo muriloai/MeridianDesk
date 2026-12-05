@@ -6,12 +6,16 @@ using MeridianDesk.Core.Common;
 using MeridianDesk.Core.Contexts;
 using MeridianDesk.Infrastructure.Contexts;
 using MeridianDesk.Core.Finance;
+using MeridianDesk.Core.Resources;
 using MeridianDesk.Core.Sync;
 using MeridianDesk.Infrastructure.Vault;
 using MeridianDesk.Infrastructure.Persistence;
+using MeridianDesk.Infrastructure.Sync;
 using Microsoft.EntityFrameworkCore;
 
 namespace MeridianDesk.Infrastructure.Finance;
+
+public sealed record FinanceExportResult(string CsvPath, string JsonPath);
 
 public sealed record DailyCashFlowPoint(
     DateOnly Date,
@@ -50,8 +54,7 @@ public sealed class FinanceService(
     AccountOperationCoordinator? operationCoordinator = null,
     RecordMutationCoordinator? mutationCoordinator = null)
 {
-    private readonly AccountOperationCoordinator _operationCoordinator = operationCoordinator ?? new AccountOperationCoordinator();
-    private readonly RecordMutationCoordinator _mutationCoordinator = mutationCoordinator ?? new RecordMutationCoordinator();
+    private readonly SessionLockCoordinators _locks = new(operationCoordinator, mutationCoordinator);
     private OwnerContext Scope => contexts?.CurrentContext ?? OwnerContext.Local;
 
     private static async Task<HashSet<Guid>> CollectTransferAccountIdsAsync(
@@ -75,163 +78,78 @@ public sealed class FinanceService(
         return ids;
     }
 
-    private async Task<IAsyncDisposable> AcquireFinanceRecordMutationAsync(Guid obligationId, CancellationToken cancellationToken)
-    {
-        for (var attempt = 0; attempt < 4; attempt++)
-        {
-            HashSet<Guid> expectedAccounts;
-            using (var lookup = vaultSession.CreateDbContext())
+    private Task<IAsyncDisposable> AcquireFinanceRecordMutationAsync(Guid obligationId, CancellationToken cancellationToken) =>
+        _locks.AcquireVerifiedAsync(
+            async ct =>
             {
-                var expectedOwner = await lookup.FinancialObligations.InContext(Scope).AsNoTracking()
+                using var db = vaultSession.CreateDbContext();
+                var owner = await db.FinancialObligations.InContext(Scope).AsNoTracking()
                     .Where(item => item.Id == obligationId).Select(item => (Guid?)item.OwnerAccountId)
-                    .FirstOrDefaultAsync(cancellationToken);
-                expectedAccounts = await CollectTransferAccountIdsAsync(lookup, [obligationId], cancellationToken);
-                if (expectedOwner is Guid owner)
-                    expectedAccounts.Add(owner);
-            }
+                    .FirstOrDefaultAsync(ct);
+                var accounts = await CollectTransferAccountIdsAsync(db, [obligationId], ct);
+                if (owner is Guid ownerId)
+                    accounts.Add(ownerId);
+                return new MutationLockPlan<bool>(accounts, [(TransferRecordKind.Finance, obligationId)], true);
+            },
+            (expected, current) => current.AccountIds.IsSubsetOf(expected.AccountIds),
+            MeridianDesk.Core.Resources.Strings.Finance_ObligationOwnerChanged,
+            cancellationToken: cancellationToken);
 
-            var accounts = await _operationCoordinator.AcquireAsync(expectedAccounts, cancellationToken);
-            try
+    private Task<IAsyncDisposable> AcquireExpectedIncomeMutationAsync(Guid expectedIncomeId, CancellationToken cancellationToken) =>
+        _locks.AcquireVerifiedAsync(
+            async ct =>
             {
-                var record = await _mutationCoordinator.AcquireAsync(TransferRecordKind.Finance, obligationId, cancellationToken);
-                using var verify = vaultSession.CreateDbContext();
-                var currentOwner = await verify.FinancialObligations.InContext(Scope).AsNoTracking()
-                    .Where(item => item.Id == obligationId).Select(item => (Guid?)item.OwnerAccountId)
-                    .FirstOrDefaultAsync(cancellationToken);
-                var currentAccounts = await CollectTransferAccountIdsAsync(verify, [obligationId], cancellationToken);
-                if (currentOwner is Guid ownerId)
-                    currentAccounts.Add(ownerId);
-                if (currentAccounts.IsSubsetOf(expectedAccounts))
-                    return new MutationLease(accounts, record);
-                await record.DisposeAsync();
-            }
-            catch
-            {
-                await accounts.DisposeAsync();
-                throw;
-            }
-            await accounts.DisposeAsync();
-        }
-        throw new UserSafeException(MeridianDesk.Core.Resources.Strings.Finance_ObligationOwnerChanged);
-    }
-
-    private async Task<IAsyncDisposable> AcquireExpectedIncomeMutationAsync(Guid expectedIncomeId, CancellationToken cancellationToken)
-    {
-        for (var attempt = 0; attempt < 4; attempt++)
-        {
-            Guid? expectedOwner;
-            using (var lookup = vaultSession.CreateDbContext())
-                expectedOwner = await lookup.ExpectedIncomes.InContext(Scope).AsNoTracking()
+                using var db = vaultSession.CreateDbContext();
+                var owner = await db.ExpectedIncomes.InContext(Scope).AsNoTracking()
                     .Where(item => item.Id == expectedIncomeId).Select(item => (Guid?)item.OwnerAccountId)
-                    .FirstOrDefaultAsync(cancellationToken);
+                    .FirstOrDefaultAsync(ct);
+                HashSet<Guid> accounts = owner is Guid id ? [id] : [];
+                return new MutationLockPlan<Guid?>(accounts, [(TransferRecordKind.Finance, expectedIncomeId)], owner);
+            },
+            (expected, current) => expected.Snapshot == current.Snapshot,
+            MeridianDesk.Core.Resources.Strings.Finance_IncomeOwnerChanged,
+            cancellationToken: cancellationToken);
 
-            var accounts = await _operationCoordinator.AcquireAsync(
-                expectedOwner is Guid owner ? [owner] : [], cancellationToken);
-            try
+    private Task<IAsyncDisposable> AcquirePaymentAccountMutationAsync(Guid paymentAccountId, CancellationToken cancellationToken) =>
+        _locks.AcquireVerifiedAsync(
+            async ct =>
             {
-                var record = await _mutationCoordinator.AcquireAsync(TransferRecordKind.Finance, expectedIncomeId, cancellationToken);
-                using var verify = vaultSession.CreateDbContext();
-                var currentOwner = await verify.ExpectedIncomes.InContext(Scope).AsNoTracking()
-                    .Where(item => item.Id == expectedIncomeId).Select(item => (Guid?)item.OwnerAccountId)
-                    .FirstOrDefaultAsync(cancellationToken);
-                if (expectedOwner == currentOwner)
-                    return new MutationLease(accounts, record);
-                await record.DisposeAsync();
-            }
-            catch
-            {
-                await accounts.DisposeAsync();
-                throw;
-            }
-            await accounts.DisposeAsync();
-        }
-        throw new UserSafeException(MeridianDesk.Core.Resources.Strings.Finance_IncomeOwnerChanged);
-    }
-
-    private async Task<IAsyncDisposable> AcquirePaymentAccountMutationAsync(Guid paymentAccountId, CancellationToken cancellationToken)
-    {
-        for (var attempt = 0; attempt < 4; attempt++)
-        {
-            Guid? expectedOwner;
-            List<Guid> expectedObligationIds;
-            using (var lookup = vaultSession.CreateDbContext())
-            {
-                expectedOwner = await lookup.PaymentAccounts.InContext(Scope).AsNoTracking()
+                using var db = vaultSession.CreateDbContext();
+                var owner = await db.PaymentAccounts.InContext(Scope).AsNoTracking()
                     .Where(item => item.Id == paymentAccountId).Select(item => (Guid?)item.OwnerAccountId)
-                    .FirstOrDefaultAsync(cancellationToken);
-                expectedObligationIds = await lookup.FinancialObligations.InContext(Scope).AsNoTracking()
+                    .FirstOrDefaultAsync(ct);
+                var obligationIds = await db.FinancialObligations.InContext(Scope).AsNoTracking()
                     .Where(item => item.PaymentAccountId == paymentAccountId).Select(item => item.Id)
-                    .OrderBy(id => id).ToListAsync(cancellationToken);
-            }
-            var accounts = await _operationCoordinator.AcquireAsync(
-                expectedOwner is Guid owner ? [owner] : [], cancellationToken);
-            try
-            {
-                var records = await _mutationCoordinator.AcquireManyAsync(
-                    expectedObligationIds.Append(paymentAccountId).Select(id => (TransferRecordKind.Finance, id)), cancellationToken);
-                using var verify = vaultSession.CreateDbContext();
-                var currentOwner = await verify.PaymentAccounts.InContext(Scope).AsNoTracking()
-                    .Where(item => item.Id == paymentAccountId).Select(item => (Guid?)item.OwnerAccountId)
-                    .FirstOrDefaultAsync(cancellationToken);
-                var currentObligationIds = await verify.FinancialObligations.InContext(Scope).AsNoTracking()
-                    .Where(item => item.PaymentAccountId == paymentAccountId).Select(item => item.Id)
-                    .OrderBy(id => id).ToListAsync(cancellationToken);
-                if (expectedOwner == currentOwner && expectedObligationIds.SequenceEqual(currentObligationIds))
-                    return new MutationLease(accounts, records);
-                await records.DisposeAsync();
-            }
-            catch
-            {
-                await accounts.DisposeAsync();
-                throw;
-            }
-            await accounts.DisposeAsync();
-        }
-        throw new UserSafeException(MeridianDesk.Core.Resources.Strings.Finance_PaymentAccountChanged);
-    }
+                    .OrderBy(id => id).ToListAsync(ct);
+                HashSet<Guid> accounts = owner is Guid id ? [id] : [];
+                var keys = obligationIds.Append(paymentAccountId)
+                    .Select(id => (TransferRecordKind.Finance, id)).ToArray();
+                return new MutationLockPlan<(Guid? Owner, List<Guid> ObligationIds)>(accounts, keys, (owner, obligationIds));
+            },
+            (expected, current) =>
+                expected.Snapshot.Owner == current.Snapshot.Owner &&
+                expected.Snapshot.ObligationIds.SequenceEqual(current.Snapshot.ObligationIds),
+            MeridianDesk.Core.Resources.Strings.Finance_PaymentAccountChanged,
+            cancellationToken: cancellationToken);
 
-    private async Task<IAsyncDisposable> AcquireFinanceBatchMutationAsync(IReadOnlyCollection<Guid> obligationIds, CancellationToken cancellationToken)
-    {
-        for (var attempt = 0; attempt < 4; attempt++)
-        {
-            Dictionary<Guid, Guid?> expectedOwners;
-            using (var lookup = vaultSession.CreateDbContext())
-                expectedOwners = await lookup.FinancialObligations.InContext(Scope).AsNoTracking()
+    private Task<IAsyncDisposable> AcquireFinanceBatchMutationAsync(IReadOnlyCollection<Guid> obligationIds, CancellationToken cancellationToken) =>
+        _locks.AcquireVerifiedAsync(
+            async ct =>
+            {
+                using var db = vaultSession.CreateDbContext();
+                var owners = await db.FinancialObligations.InContext(Scope).AsNoTracking()
                     .Where(item => obligationIds.Contains(item.Id))
-                    .ToDictionaryAsync(item => item.Id, item => item.OwnerAccountId, cancellationToken);
-
-            var accounts = await _operationCoordinator.AcquireAsync(expectedOwners.Values.OfType<Guid>(), cancellationToken);
-            try
-            {
-                var records = await _mutationCoordinator.AcquireManyAsync(
-                    obligationIds.Select(id => (TransferRecordKind.Finance, id)), cancellationToken);
-                using var verify = vaultSession.CreateDbContext();
-                var currentOwners = await verify.FinancialObligations.InContext(Scope).AsNoTracking()
-                    .Where(item => obligationIds.Contains(item.Id))
-                    .ToDictionaryAsync(item => item.Id, item => item.OwnerAccountId, cancellationToken);
-                if (expectedOwners.Count == currentOwners.Count && expectedOwners.All(pair =>
-                        currentOwners.TryGetValue(pair.Key, out var owner) && owner == pair.Value))
-                    return new MutationLease(accounts, records);
-                await records.DisposeAsync();
-            }
-            catch
-            {
-                await accounts.DisposeAsync();
-                throw;
-            }
-            await accounts.DisposeAsync();
-        }
-        throw new UserSafeException(MeridianDesk.Core.Resources.Strings.Finance_BatchOwnerChanged);
-    }
-
-    private sealed class MutationLease(IAsyncDisposable accounts, IAsyncDisposable records) : IAsyncDisposable
-    {
-        public async ValueTask DisposeAsync()
-        {
-            await records.DisposeAsync();
-            await accounts.DisposeAsync();
-        }
-    }
+                    .ToDictionaryAsync(item => item.Id, item => item.OwnerAccountId, ct);
+                var accounts = owners.Values.OfType<Guid>().ToHashSet();
+                var keys = obligationIds.Select(id => (TransferRecordKind.Finance, id)).ToArray();
+                return new MutationLockPlan<Dictionary<Guid, Guid?>>(accounts, keys, owners);
+            },
+            (expected, current) =>
+                expected.Snapshot.Count == current.Snapshot.Count &&
+                expected.Snapshot.All(pair =>
+                    current.Snapshot.TryGetValue(pair.Key, out var owner) && owner == pair.Value),
+            MeridianDesk.Core.Resources.Strings.Finance_BatchOwnerChanged,
+            cancellationToken: cancellationToken);
     public async Task<Purchase> CreatePurchaseAsync(
         string description,
         long totalAmountCents,
@@ -607,6 +525,245 @@ public sealed class FinanceService(
         });
 
         return (sb.ToString(), json);
+    }
+
+    public async Task<IReadOnlyList<PaymentAccount>> GetPaymentAccountsAsync(CancellationToken cancellationToken = default)
+    {
+        using var db = vaultSession.CreateDbContext();
+        return await db.PaymentAccounts.InContext(Scope)
+            .AsNoTracking()
+            .OrderBy(a => a.Name)
+            .ToListAsync(cancellationToken);
+    }
+
+    public async Task<PaymentAccount> CreatePaymentAccountAsync(
+        string name,
+        PaymentAccountKind kind,
+        int dueDay,
+        ClosingRuleKind closingRule,
+        int closingValue,
+        ClosingDayPurchaseRule closingDayBehavior,
+        OwnerSelection? ownerSelection = null,
+        CancellationToken cancellationToken = default)
+    {
+        using var db = vaultSession.CreateDbContext();
+        var ownerId = contexts is null ? null : await contexts.GetCreationOwnerAsync(ownerSelection, cancellationToken);
+        var account = new PaymentAccount
+        {
+            OwnerAccountId = ownerId,
+            Name = name.Trim(),
+            Kind = kind,
+            DueDayOfMonth = Math.Clamp(dueDay, 1, 31),
+            ClosingRuleKind = closingRule,
+            ClosingDayOrOffset = Math.Clamp(closingValue, 1, 31),
+            ClosingDayBehavior = closingDayBehavior
+        };
+        db.PaymentAccounts.Add(account);
+        await db.SaveChangesAsync(cancellationToken);
+        return account;
+    }
+
+    public async Task RecordInitialBalanceAsync(
+        long amountCents,
+        DateOnly asOfDate,
+        OwnerSelection? ownerSelection = null,
+        CancellationToken cancellationToken = default)
+    {
+        using var db = vaultSession.CreateDbContext();
+        var ownerId = contexts is null ? null : await contexts.GetCreationOwnerAsync(ownerSelection, cancellationToken);
+        db.BalanceSnapshots.Add(new BalanceSnapshot
+        {
+            OwnerAccountId = ownerId,
+            AsOfDate = asOfDate,
+            AmountCents = amountCents,
+            CreatedAtUtc = timeProvider.GetUtcNow()
+        });
+        await db.SaveChangesAsync(cancellationToken);
+    }
+
+    public async Task AddExpectedIncomeAsync(
+        string description,
+        long amountCents,
+        DateOnly expectedDate,
+        OwnerSelection? ownerSelection = null,
+        CancellationToken cancellationToken = default)
+    {
+        using var db = vaultSession.CreateDbContext();
+        var ownerId = contexts is null ? null : await contexts.GetCreationOwnerAsync(ownerSelection, cancellationToken);
+        db.ExpectedIncomes.Add(new ExpectedIncome
+        {
+            OwnerAccountId = ownerId,
+            Description = description.Trim(),
+            AmountCents = amountCents,
+            ExpectedDate = expectedDate
+        });
+        await db.SaveChangesAsync(cancellationToken);
+    }
+
+    public async Task<Result> SettleObligationFullAsync(
+        Guid obligationId,
+        DateOnly settlementDate,
+        CancellationToken cancellationToken = default)
+    {
+        long remaining;
+        using (var db = vaultSession.CreateDbContext())
+        {
+            var ob = await db.FinancialObligations.InContext(Scope)
+                .AsNoTracking()
+                .FirstOrDefaultAsync(o => o.Id == obligationId, cancellationToken);
+            if (ob is null || ob.RemainingCents <= 0)
+            {
+                return Result.Fail(Strings.Finance_EntryNotFound);
+            }
+            remaining = ob.RemainingCents;
+        }
+
+        return await SettleObligationAsync(obligationId, remaining, settlementDate, cancellationToken: cancellationToken);
+    }
+
+    /// <summary>
+    /// Generates CSV and JSON for the period, stages both in temporary files, and publishes them together.
+    /// Rolls back or restores the first file if publishing the second fails.
+    /// </summary>
+    public async Task<Result<FinanceExportResult>> ExportPeriodToFilesAsync(
+        int year,
+        int month,
+        string csvDestinationPath,
+        bool overwriteExisting = true,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(csvDestinationPath))
+        {
+            return Result<FinanceExportResult>.Fail(Strings.Finance_ExportInvalidPath);
+        }
+
+        var csvPath = Path.GetFullPath(csvDestinationPath);
+        var jsonPath = Path.ChangeExtension(csvPath, ".json");
+        if (string.Equals(csvPath, jsonPath, StringComparison.OrdinalIgnoreCase))
+        {
+            jsonPath = csvPath + ".json";
+        }
+
+        if (!overwriteExisting && (File.Exists(csvPath) || File.Exists(jsonPath)))
+        {
+            return Result<FinanceExportResult>.Fail(Strings.Finance_ExportDestinationExists);
+        }
+
+        string csvContent;
+        string jsonContent;
+        try
+        {
+            (csvContent, jsonContent) = await ExportPeriodAsync(year, month, cancellationToken);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            AppDiagnosticLog.Default.RecordException("FinanceExport", "GenerateContent", ex);
+            return Result<FinanceExportResult>.Fail(ErrorSanitizer.ToUserSafeMessage(ex, Strings.Finance_ExportWriteFailed));
+        }
+
+        var targetDir = Path.GetDirectoryName(csvPath);
+        if (string.IsNullOrWhiteSpace(targetDir))
+        {
+            return Result<FinanceExportResult>.Fail(Strings.Finance_ExportInvalidPath);
+        }
+
+        var token = Guid.NewGuid().ToString("N");
+        var csvTempPath = Path.Combine(targetDir, $"{Path.GetFileName(csvPath)}.tmp-{token}");
+        var jsonTempPath = Path.Combine(targetDir, $"{Path.GetFileName(jsonPath)}.tmp-{token}");
+        var csvBackupPath = Path.Combine(targetDir, $"{Path.GetFileName(csvPath)}.bak-{token}");
+        var jsonBackupPath = Path.Combine(targetDir, $"{Path.GetFileName(jsonPath)}.bak-{token}");
+
+        var hadCsvBefore = false;
+        var hadJsonBefore = false;
+        var csvPublished = false;
+
+        try
+        {
+            Directory.CreateDirectory(targetDir);
+            var utf8NoBom = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
+            await File.WriteAllTextAsync(csvTempPath, csvContent, utf8NoBom, cancellationToken);
+            await File.WriteAllTextAsync(jsonTempPath, jsonContent, utf8NoBom, cancellationToken);
+
+            if (!overwriteExisting && (File.Exists(csvPath) || File.Exists(jsonPath)))
+            {
+                return Result<FinanceExportResult>.Fail(Strings.Finance_ExportDestinationExists);
+            }
+
+            if (File.Exists(csvPath))
+            {
+                File.Copy(csvPath, csvBackupPath, overwrite: true);
+                hadCsvBefore = true;
+            }
+            if (File.Exists(jsonPath))
+            {
+                File.Copy(jsonPath, jsonBackupPath, overwrite: true);
+                hadJsonBefore = true;
+            }
+
+            File.Move(csvTempPath, csvPath, overwrite: overwriteExisting);
+            csvPublished = true;
+            File.Move(jsonTempPath, jsonPath, overwrite: overwriteExisting);
+
+            return Result<FinanceExportResult>.Ok(new FinanceExportResult(csvPath, jsonPath));
+        }
+        catch (OperationCanceledException)
+        {
+            RollbackPartialPublish(csvPath, jsonPath, csvBackupPath, jsonBackupPath, hadCsvBefore, hadJsonBefore, csvPublished);
+            throw;
+        }
+        catch (Exception ex)
+        {
+            AppDiagnosticLog.Default.RecordException("FinanceExport", "PublishFiles", ex);
+            RollbackPartialPublish(csvPath, jsonPath, csvBackupPath, jsonBackupPath, hadCsvBefore, hadJsonBefore, csvPublished);
+            return Result<FinanceExportResult>.Fail(ErrorSanitizer.ToUserSafeMessage(ex, Strings.Finance_ExportWriteFailed));
+        }
+        finally
+        {
+            TryDeleteQuietly(csvTempPath);
+            TryDeleteQuietly(jsonTempPath);
+            TryDeleteQuietly(csvBackupPath);
+            TryDeleteQuietly(jsonBackupPath);
+        }
+    }
+
+    private static void RollbackPartialPublish(
+        string csvPath,
+        string jsonPath,
+        string csvBackupPath,
+        string jsonBackupPath,
+        bool hadCsvBefore,
+        bool hadJsonBefore,
+        bool csvPublished)
+    {
+        if (csvPublished)
+        {
+            try
+            {
+                if (hadCsvBefore && File.Exists(csvBackupPath))
+                    File.Move(csvBackupPath, csvPath, overwrite: true);
+                else if (!hadCsvBefore && File.Exists(csvPath))
+                    File.Delete(csvPath);
+            }
+            catch (Exception rollbackEx)
+            {
+                AppDiagnosticLog.Default.RecordException("FinanceExport", "RollbackCsv", rollbackEx);
+            }
+        }
+
+        if (hadJsonBefore && File.Exists(jsonBackupPath) && !File.Exists(jsonPath))
+        {
+            try { File.Move(jsonBackupPath, jsonPath, overwrite: true); }
+            catch (Exception rollbackEx) { AppDiagnosticLog.Default.RecordException("FinanceExport", "RollbackJson", rollbackEx); }
+        }
+    }
+
+    private static void TryDeleteQuietly(string path)
+    {
+        try { if (File.Exists(path)) File.Delete(path); } catch { }
     }
 
     public async Task<Result> DeleteObligationAsync(Guid obligationId, CancellationToken cancellationToken = default)

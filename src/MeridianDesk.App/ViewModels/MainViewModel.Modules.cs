@@ -826,78 +826,26 @@ public partial class MainViewModel
         }
     }
 
-    // --- Finance ---
+    // --- Finance (delegated to FinanceViewModel) ---
 
     public void UpdatePurchasePreview(
         long totalCents,
         DateOnly purchaseDate,
         Guid accountId,
         PurchaseModality modality,
-        int installments)
-    {
-        var acc = PaymentAccounts.FirstOrDefault(a => a.Id == accountId);
-        if (acc is null || totalCents <= 0)
-        {
-            PurchasePreviewText = string.Empty;
-            return;
-        }
+        int installments) =>
+        Finance.UpdatePurchasePreview(totalCents, purchaseDate, accountId, modality, installments);
 
-        var dummy = new Purchase
-        {
-            Description = Strings.Common_Preview,
-            TotalAmountCents = totalCents,
-            PurchaseDate = purchaseDate,
-            PaymentAccountId = accountId,
-            Modality = modality,
-            InstallmentCount = Math.Max(1, installments)
-        };
-        var obs = BillingCycleCalculator.BuildObligationsForPurchase(dummy, acc);
-        if (obs.Count == 0)
-        {
-            PurchasePreviewText = string.Empty;
-            return;
-        }
-
-        var first = obs[0];
-        var last = obs[^1];
-        PurchasePreviewText = modality == PurchaseModality.Installments
-            ? Strings.Format(Strings.Mod_FirstInstallmentFormat, DomainPrimitives.FormatBrl(first.AmountCents), first.DueDate, DomainPrimitives.FormatBrl(last.AmountCents), last.DueDate)
-            : Strings.Format(Strings.Mod_FirstChargeFormat, DomainPrimitives.FormatBrl(first.AmountCents), first.DueDate);
-    }
-
-    public async Task AddPaymentAccountAsync(
+    public Task AddPaymentAccountAsync(
         string name,
         PaymentAccountKind kind,
         int dueDay,
         ClosingRuleKind closingRule,
         int closingValue,
-        ClosingDayPurchaseRule closingDayBehavior)
-    {
-        if (string.IsNullOrWhiteSpace(name))
-            return;
-        var acc = new PaymentAccount
-        {
-            OwnerAccountId = await ResolveNewRecordOwnerAsync(),
-            Name = name.Trim(),
-            Kind = kind,
-            DueDayOfMonth = Math.Clamp(dueDay, 1, 31),
-            ClosingRuleKind = closingRule,
-            ClosingDayOrOffset = Math.Clamp(closingValue, 1, 31),
-            ClosingDayBehavior = closingDayBehavior
-        };
+        ClosingDayPurchaseRule closingDayBehavior) =>
+        Finance.AddPaymentAccountAsync(name, kind, dueDay, closingRule, closingValue, closingDayBehavior);
 
-        using var db = _vaultSession.CreateDbContext();
-        db.PaymentAccounts.Add(acc);
-        await db.SaveChangesAsync();
-
-        var cycles = BillingCycleCalculator.PreviewNextCycles(acc, DateOnly.FromDateTime(_timeProvider.GetLocalNow().DateTime), 3);
-        CyclePreviewText = Strings.Modal_NextCyclesPrefix + string.Join(" | ", cycles.Select(c => Strings.Format(Strings.Modal_CycleCloseDueFormat, c.ClosingDate, c.DueDate)));
-
-        await LoadFinanceAsync();
-        StatusMessage = Strings.Format(Strings.Mod_AccountCreatedFormat, acc.Name);
-    }
-
-    public async Task AddPurchaseAsync(
+    public Task AddPurchaseAsync(
         string description,
         long totalCents,
         DateOnly purchaseDate,
@@ -905,70 +853,20 @@ public partial class MainViewModel
         Guid accountId,
         PurchaseModality modality,
         int installments = 1,
-        DateOnly? explicitDueDate = null)
-    {
-        if (string.IsNullOrWhiteSpace(description) || totalCents <= 0)
-            return;
-        await _financeService.CreatePurchaseAsync(
-            description, totalCents, purchaseDate, vendorName, accountId, modality, installments,
-            explicitSingleDueDate: explicitDueDate);
-        await LoadFinanceAsync();
-        StatusMessage = Strings.Mod_PurchaseRecorded;
-    }
+        DateOnly? explicitDueDate = null) =>
+        Finance.AddPurchaseAsync(description, totalCents, purchaseDate, vendorName, accountId, modality, installments, explicitDueDate);
 
-    public async Task SetInitialBalanceAsync(long amountCents, DateOnly asOfDate)
-    {
-        using var db = _vaultSession.CreateDbContext();
-        db.BalanceSnapshots.Add(new BalanceSnapshot
-        {
-            OwnerAccountId = await ResolveNewRecordOwnerAsync(),
-            AsOfDate = asOfDate,
-            AmountCents = amountCents,
-            CreatedAtUtc = _timeProvider.GetUtcNow()
-        });
-        await db.SaveChangesAsync();
-        await LoadFinanceAsync();
-        StatusMessage = Strings.Mod_OpeningBalanceRecorded;
-    }
+    public Task SetInitialBalanceAsync(long amountCents, DateOnly asOfDate) =>
+        Finance.SetInitialBalanceAsync(amountCents, asOfDate);
 
-    public async Task AddExpectedIncomeAsync(string description, long amountCents, DateOnly expectedDate)
-    {
-        if (string.IsNullOrWhiteSpace(description) || amountCents <= 0)
-            return;
-        using var db = _vaultSession.CreateDbContext();
-        db.ExpectedIncomes.Add(new ExpectedIncome
-        {
-            OwnerAccountId = await ResolveNewRecordOwnerAsync(),
-            Description = description.Trim(),
-            AmountCents = amountCents,
-            ExpectedDate = expectedDate
-        });
-        await db.SaveChangesAsync();
-        await LoadFinanceAsync();
-        StatusMessage = Strings.Mod_ExpectedIncomeSaved;
-    }
+    public Task AddExpectedIncomeAsync(string description, long amountCents, DateOnly expectedDate) =>
+        Finance.AddExpectedIncomeAsync(description, amountCents, expectedDate);
 
     [RelayCommand]
-    public Task SettleObligationFullAsync(Guid obligationId) =>
-        _actionGate.TryRunAsync($"finance:settle:{obligationId:N}", async () =>
-        {
-            using var db = _vaultSession.CreateDbContext();
-            var ob = await InActiveContext(db.FinancialObligations).AsNoTracking().FirstOrDefaultAsync(o => o.Id == obligationId);
-            if (ob is null || ob.RemainingCents <= 0)
-                return;
-
-            var res = await _financeService.SettleObligationAsync(
-                obligationId, ob.RemainingCents, DateOnly.FromDateTime(_timeProvider.GetLocalNow().DateTime));
-            StatusMessage = res.IsSuccess ? Strings.Mod_SettlementRecorded : res.ErrorMessage;
-            await LoadFinanceAsync();
-        });
+    public Task SettleObligationFullAsync(Guid obligationId) => Finance.SettleObligationFullAsync(obligationId);
 
     [RelayCommand]
-    public async Task ToggleIncludeExpectedIncomesAsync()
-    {
-        IncludeExpectedIncomes = !IncludeExpectedIncomes;
-        await LoadFinanceAsync();
-    }
+    public Task ToggleIncludeExpectedIncomesAsync() => Finance.ToggleIncludeExpectedIncomesAsync();
 
     // --- Subscriptions & Notes ---
 
@@ -1181,8 +1079,7 @@ public partial class MainViewModel
         if (group is null)
             return;
 
-        using var db = _vaultSession.CreateDbContext();
-        var noteCount = await InActiveContext(db.Notes).CountAsync(n => n.GroupId == group.Id && n.OwnerAccountId == group.OwnerAccountId);
+        var noteCount = await _notesService.CountGroupNotesAsync(group.Id, group.OwnerAccountId);
         if (noteCount > 0)
         {
             OpenNoticeModal(
@@ -1578,28 +1475,8 @@ public partial class MainViewModel
 
     private async Task SetAccountSyncServiceAsync(ConnectedAccount account, SyncAuditDomainKind domain, bool enabled)
     {
-        await using var accountOperation = await _accountOperationCoordinator.AcquireAsync([account.Id]);
-        using (var db = _vaultSession.CreateDbContext())
-        {
-            var target = await db.ConnectedAccounts.FirstOrDefaultAsync(item => item.Id == account.Id);
-            if (target is null)
-                return;
-            switch (domain)
-            {
-                case SyncAuditDomainKind.Contact:
-                    target.EnableContactsSync = enabled;
-                    break;
-                case SyncAuditDomainKind.Event:
-                    target.EnableCalendarSync = enabled;
-                    break;
-                case SyncAuditDomainKind.Task:
-                    target.EnableTasksSync = enabled;
-                    break;
-                default:
-                    throw new ArgumentOutOfRangeException(nameof(domain));
-            }
-            await db.SaveChangesAsync();
-        }
+        if (!await _connectedAccountService.SetSyncDomainEnabledAsync(account.Id, domain, enabled))
+            return;
 
         await LoadSettingsAsync();
         await RefreshSyncAuditIndicatorsAsync();
@@ -2155,12 +2032,8 @@ public partial class MainViewModel
     {
         if (account is null)
             return;
-        using var db = _vaultSession.CreateDbContext();
-        var current = await db.ConnectedAccounts.FirstOrDefaultAsync(a => a.Id == account.Id);
-        if (current is null)
+        if (!await _connectedAccountService.RenameLabelAsync(account.Id, account.UserLabel))
             return;
-        current.UserLabel = string.IsNullOrWhiteSpace(account.UserLabel) ? null : account.UserLabel.Trim();
-        await db.SaveChangesAsync();
         await RefreshOwnerContextsAsync();
         StatusMessage = Strings.Mod_AccountLabelUpdated;
     }
@@ -2194,12 +2067,8 @@ public partial class MainViewModel
             isDanger: !next,
             async () =>
             {
-                using var db = _vaultSession.CreateDbContext();
-                var current = await db.ConnectedAccounts.FirstOrDefaultAsync(a => a.Id == account.Id);
-                if (current is null)
+                if (!await _connectedAccountService.SetMeridianDataBackupAsync(account.Id, next))
                     return;
-                current.EnableMeridianDataBackup = next;
-                await db.SaveChangesAsync();
                 await LoadSettingsAsync();
                 StatusMessage = next ? Strings.Mod_PrivateBackupEnabledStatus : Strings.Mod_PrivateBackupDisabledStatus;
             });
@@ -2231,22 +2100,10 @@ public partial class MainViewModel
     {
         if (account is null)
             return;
-        using var db = _vaultSession.CreateDbContext();
-        var current = await db.ConnectedAccounts.FirstOrDefaultAsync(x => x.Id == account.Id);
+        var (current, count) = await _connectedAccountService.GetPrivateDomainSummaryAsync(account.Id, domainKey);
         if (current is null)
             return;
         var next = !isEnabled(current);
-        var count = domainKey switch
-        {
-            "finance" => await db.FinancialObligations.CountAsync(x => x.OwnerAccountId == current.Id) +
-                            await db.ExpectedIncomes.CountAsync(x => x.OwnerAccountId == current.Id) +
-                            await db.PaymentAccounts.CountAsync(x => x.OwnerAccountId == current.Id) +
-                            await db.Purchases.CountAsync(x => x.OwnerAccountId == current.Id) +
-                            await db.BalanceSnapshots.CountAsync(x => x.OwnerAccountId == current.Id),
-            "subscriptions" => await db.Subscriptions.CountAsync(x => x.OwnerAccountId == current.Id),
-            "notes" => await db.Notes.CountAsync(x => x.OwnerAccountId == current.Id) + await db.NoteGroups.CountAsync(x => x.OwnerAccountId == current.Id),
-            _ => await db.FocusTimeSegments.CountAsync(x => x.OwnerAccountId == current.Id)
-        };
         var master = current.EnableMeridianDataBackup ? Strings.Mod_PrivateDomainGlobalEnabledNote : Strings.Mod_PrivateDomainGlobalDisabledNote;
         var subtitle = next
             ? Strings.Format(Strings.Mod_PrivateDomainEnableBodyFormat, domainLabel, current.Email)
@@ -2267,23 +2124,15 @@ public partial class MainViewModel
             isDanger: !next,
             async () =>
             {
-                using var saveDb = _vaultSession.CreateDbContext();
-                var tracked = await saveDb.ConnectedAccounts.FirstOrDefaultAsync(x => x.Id == current.Id);
-                if (tracked is null)
+                if (!await _connectedAccountService.SetPrivateDomainEnabledAsync(current.Id, setEnabled, next))
                     return;
-                setEnabled(tracked, next);
-                await saveDb.SaveChangesAsync();
                 await LoadSettingsAsync();
                 StatusMessage = next ? Strings.Format(Strings.Mod_PrivateDomainEnabledStatusFormat, domainLabel) : Strings.Format(Strings.Mod_PrivateDomainDisabledStatusFormat, domainLabel);
             });
     }
 
-    public async Task AdjustObligationDueDateAsync(Guid obligationId, DateOnly newDueDate)
-    {
-        var res = await _financeService.AdjustObligationDatesAsync(obligationId, newDueDate);
-        StatusMessage = res.IsSuccess ? Strings.Format(Strings.Mod_DueDateAdjustedFormat, newDueDate) : res.ErrorMessage;
-        await LoadFinanceAsync();
-    }
+    public Task AdjustObligationDueDateAsync(Guid obligationId, DateOnly newDueDate) =>
+        Finance.AdjustObligationDueDateAsync(obligationId, newDueDate);
 
     public async Task<Result> ChangePasswordAsync(string currentPassword, string newPassword)
     {
@@ -2329,22 +2178,8 @@ public partial class MainViewModel
     }
 
     [RelayCommand]
-    public Task SettleAccountGroupFullAsync(AccountGroupSummary group)
-    {
-        var ids = group.Obligations.Where(o => !o.IsSettled).Select(o => o.Id).ToList();
-        if (ids.Count == 0 || group.TotalRemainingCents <= 0)
-            return Task.CompletedTask;
-        return _actionGate.TryRunAsync($"finance:settle-group:{group.PaymentAccountId:N}", async () =>
-        {
-            var res = await _financeService.SettleInvoiceBatchAsync(
-                ids,
-                group.TotalRemainingCents,
-                DateOnly.FromDateTime(_timeProvider.GetLocalNow().DateTime),
-                Strings.Format(Strings.Mod_InvoicePaymentNoteFormat, group.AccountName));
-            StatusMessage = res.IsSuccess ? Strings.Format(Strings.Mod_InvoiceSettledStatusFormat, group.AccountName) : res.ErrorMessage;
-            await LoadFinanceAsync();
-        });
-    }
+    public Task SettleAccountGroupFullAsync(AccountGroupSummary group) =>
+        Finance.SettleAccountGroupFullAsync(group);
 
     public static bool TryParseBrlToCents(string input, out long cents)
     {

@@ -10,7 +10,10 @@ using Microsoft.Data.Sqlite;
 
 namespace MeridianDesk.Infrastructure.Vault;
 
-public interface IVaultSession : IDisposable
+/// <summary>
+/// Read-only view of vault session lifecycle state for background observers.
+/// </summary>
+public interface IVaultSessionState
 {
     VaultPaths Paths { get; }
     bool IsVaultOpened { get; }
@@ -18,7 +21,10 @@ public interface IVaultSession : IDisposable
     bool HasUnlockedOnce { get; }
     VaultMetadata? CurrentMetadata { get; }
     event EventHandler? StateChanged;
+}
 
+public interface IVaultSession : IVaultSessionState, IDisposable
+{
     MeridianDeskDbContext CreateDbContext();
     string ProtectSecret(string plaintext, string purpose);
     string? UnprotectSecret(string? protectedValue, string purpose);

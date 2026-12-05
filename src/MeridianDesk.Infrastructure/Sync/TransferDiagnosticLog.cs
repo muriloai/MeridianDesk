@@ -14,43 +14,15 @@ public sealed partial class TransferDiagnosticLog
 {
     private readonly string _path;
 
-    public TransferDiagnosticLog(string? path = null, string? baseDirectory = null, string? fallbackDirectory = null) =>
-        _path = ResolvePath(path, baseDirectory, fallbackDirectory);
+    public TransferDiagnosticLog(
+        string? path = null,
+        string? baseDirectory = null,
+        string? fallbackDirectory = null,
+        Func<string, string?>? getEnvironmentVariable = null) =>
+        _path = DiagnosticPathResolver.ResolveLogFilePath(
+            "meridian-contextos.log", path, baseDirectory, fallbackDirectory, getEnvironmentVariable);
 
     public string PathName => _path;
-
-    private static string ResolvePath(string? explicitPath, string? baseDirectory, string? fallbackDirectory)
-    {
-        if (!string.IsNullOrWhiteSpace(explicitPath))
-            return Path.GetFullPath(explicitPath);
-
-        var effectiveBase = string.IsNullOrWhiteSpace(baseDirectory)
-            ? AppContext.BaseDirectory
-            : Path.GetFullPath(baseDirectory);
-
-        if (FindProjectRoot(effectiveBase) is string projectRoot && VaultPaths.CanWriteToDirectory(projectRoot))
-            return Path.Combine(projectRoot, "meridian-contextos.log");
-
-        if (VaultPaths.CanWriteToDirectory(effectiveBase))
-            return Path.Combine(effectiveBase, "meridian-contextos.log");
-
-        var appDataDir = string.IsNullOrWhiteSpace(fallbackDirectory)
-            ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MeridianDesk")
-            : Path.GetFullPath(fallbackDirectory);
-        return Path.Combine(appDataDir, "meridian-contextos.log");
-    }
-
-    private static string? FindProjectRoot(string startDirectory)
-    {
-        for (var directory = new DirectoryInfo(startDirectory); directory is not null; directory = directory.Parent)
-        {
-            if (Directory.Exists(Path.Combine(directory.FullName, ".git")) ||
-                File.Exists(Path.Combine(directory.FullName, "MeridianDesk.slnx")))
-                return directory.FullName;
-        }
-        return Environment.GetEnvironmentVariable("MERIDIAN_PROJECT_ROOT") is { Length: > 0 } configured && Directory.Exists(configured)
-            ? configured : null;
-    }
 
     public async Task TryWriteAsync(RecordTransferOperation operation, string stage, Exception exception, CancellationToken cancellationToken = default)
     {

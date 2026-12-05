@@ -248,6 +248,9 @@ public static class Strings
     public static string Finance_ExportCsvWarning => Get();
     public static string Finance_ExportCsvHeader => Get();
     public static string Finance_ExportJsonWarning => Get();
+    public static string Finance_ExportInvalidPath => Get();
+    public static string Finance_ExportDestinationExists => Get();
+    public static string Finance_ExportWriteFailed => Get();
     public static string Dock_VaultMustBeOpenToRemoveAccount => Get();
     public static string Dock_AccountRemovalInProgress => Get();
     public static string Dock_AccountMustBeQuiescent => Get();
@@ -303,6 +306,9 @@ public static class Strings
     public static string Sub_NotFound => Get();
     public static string SyncRouter_NoAccountConnected => Get();
     public static string SyncRouter_ProviderNotRegistered => Get();
+    public static string SyncRouter_AccountNotFound => Get();
+    public static string SyncRouter_OrphanRecordCannotSync => Get();
+    public static string SyncRouter_DeletionOperationNotFound => Get();
     public static string Today_OverdueDateFormat => Get();
     public static string Today_DueDateFormat => Get();
     public static string Today_RenewalFormat => Get();

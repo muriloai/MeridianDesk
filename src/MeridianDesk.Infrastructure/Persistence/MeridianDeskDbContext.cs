@@ -7,6 +7,7 @@ using MeridianDesk.Core.Schedule;
 using MeridianDesk.Core.Settings;
 using MeridianDesk.Core.Subscriptions;
 using MeridianDesk.Core.Sync;
+using MeridianDesk.Infrastructure.Persistence.Configurations;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 
@@ -75,167 +76,11 @@ public sealed class MeridianDeskDbContext(
     {
         base.OnModelCreating(modelBuilder);
 
-        modelBuilder.Entity<VaultSettings>(e =>
-        {
-            e.HasKey(x => x.Id);
-            e.Property(x => x.TimeZoneId).HasMaxLength(128);
-        });
-
-        modelBuilder.Entity<FocusDockState>(e => e.HasKey(x => x.Id));
-        modelBuilder.Entity<FocusTimeEntry>(e => e.HasKey(x => x.TaskId));
-        modelBuilder.Entity<FocusTimeSegment>(e =>
-        {
-            e.HasKey(x => x.Id);
-            e.HasIndex(x => new { x.OwnerAccountId, x.SyncState, x.UpdatedAtUtc });
-            e.Property(x => x.TaskTitle).HasMaxLength(512).IsRequired();
-        });
-
-        modelBuilder.Entity<Person>(e =>
-        {
-            e.HasKey(x => x.Id);
-            e.Ignore(x => x.SyncState);
-            e.Property(x => x.FullName).HasMaxLength(256).IsRequired();
-            e.HasMany(x => x.Phones).WithOne().HasForeignKey(x => x.PersonId).OnDelete(DeleteBehavior.Cascade);
-            e.HasMany(x => x.Emails).WithOne().HasForeignKey(x => x.PersonId).OnDelete(DeleteBehavior.Cascade);
-            e.HasMany(x => x.Addresses).WithOne().HasForeignKey(x => x.PersonId).OnDelete(DeleteBehavior.Cascade);
-            e.HasMany(x => x.SocialProfiles).WithOne().HasForeignKey(x => x.PersonId).OnDelete(DeleteBehavior.Cascade);
-            e.HasMany(x => x.Provenances).WithOne().HasForeignKey(x => x.PersonId).OnDelete(DeleteBehavior.Cascade);
-        });
-
-        modelBuilder.Entity<PersonPhone>(e =>
-        {
-            e.HasKey(x => x.Id);
-            e.HasIndex(x => x.NormalizedE164);
-        });
-
-        modelBuilder.Entity<PersonEmail>(e =>
-        {
-            e.HasKey(x => x.Id);
-            e.HasIndex(x => x.NormalizedEmail);
-        });
-
-        modelBuilder.Entity<PersonProvenance>(e =>
-        {
-            e.HasKey(x => x.Id);
-            e.HasIndex(x => new { x.SourceKind, x.ExternalAccountId, x.ExternalRecordId });
-        });
-
-        modelBuilder.Entity<ImportDecision>(e =>
-        {
-            e.HasKey(x => x.Id);
-            e.HasIndex(x => new { x.SourceKind, x.ExternalAccountId, x.ExternalKey }).IsUnique();
-        });
-
-        modelBuilder.Entity<ConnectedAccount>(e =>
-        {
-            e.HasKey(x => x.Id);
-            e.HasIndex(x => new { x.Provider, x.ExternalAccountId }).IsUnique();
-            e.HasIndex(x => x.OAuthProfileId);
-        });
-
-        modelBuilder.Entity<GoogleOAuthProfile>(e =>
-        {
-            e.HasKey(x => x.Id);
-            e.Property(x => x.Name).HasMaxLength(128).IsRequired();
-            e.Property(x => x.EncryptedClientId).IsRequired();
-        });
-
-        modelBuilder.Entity<PrivateVaultSyncState>(e =>
-        {
-            e.HasKey(x => x.ConnectedAccountId);
-            e.HasIndex(x => x.RemoteFileId);
-        });
-
-        modelBuilder.Entity<RecordTransferOperation>(e =>
-        {
-            e.HasKey(x => x.Id);
-            e.HasIndex(x => x.IdempotencyKey).IsUnique();
-            e.HasIndex(x => new { x.RecordKind, x.RecordId, x.State });
-            e.HasIndex(x => new { x.SourceAccountId, x.State });
-            e.HasIndex(x => new { x.DestinationAccountId, x.State });
-        });
-
-        modelBuilder.Entity<ChangeHistoryEntry>(e =>
-        {
-            e.HasKey(x => x.Id);
-            e.HasIndex(x => x.ExpiresAtUtc);
-            e.HasIndex(x => new { x.OwnerAccountId, x.RecordKind, x.RecordId, x.OccurredAtUtc });
-        });
-
-        modelBuilder.Entity<GoogleRecordDeletionOperation>(e =>
-        {
-            e.HasKey(x => x.Id);
-            e.HasIndex(x => new { x.ConnectedAccountId, x.State, x.UpdatedAtUtc });
-            e.HasIndex(x => new { x.RecordKind, x.RecordId, x.State });
-        });
-
-        modelBuilder.Entity<CalendarSource>(e =>
-        {
-            e.HasKey(x => x.Id);
-            e.HasIndex(x => new { x.ConnectedAccountId, x.ExternalCalendarId }).IsUnique();
-        });
-
-        modelBuilder.Entity<ScheduleEvent>(e =>
-        {
-            e.HasKey(x => x.Id);
-            e.HasIndex(x => new { x.CalendarSourceId, x.ExternalEventId });
-            e.HasIndex(x => x.OwnerAccountId);
-        });
-
-        modelBuilder.Entity<TaskListSource>(e =>
-        {
-            e.HasKey(x => x.Id);
-            e.HasIndex(x => new { x.ConnectedAccountId, x.ExternalTaskListId }).IsUnique();
-        });
-
-        modelBuilder.Entity<TodoTask>(e =>
-        {
-            e.HasKey(x => x.Id);
-            e.HasIndex(x => new { x.TaskListSourceId, x.ExternalTaskId });
-            e.HasIndex(x => x.OwnerAccountId);
-        });
-
-        modelBuilder.Entity<SyncOutboxItem>(e =>
-        {
-            e.HasKey(x => x.Id);
-            e.HasIndex(x => new { x.ConnectedAccountId, x.Status, x.CreatedAtUtc });
-        });
-
-        modelBuilder.Entity<AlertItem>(e =>
-        {
-            e.HasKey(x => x.Id);
-            e.HasIndex(x => x.StableKey).IsUnique();
-            e.HasIndex(x => new { x.Status, x.OccurrenceDate });
-        });
-
-        modelBuilder.Entity<AlertHistoryEntry>(e =>
-        {
-            e.HasKey(x => x.Id);
-            e.HasIndex(x => x.OccurredAtUtc);
-            e.HasIndex(x => x.AlertItemId);
-        });
-
-        modelBuilder.Entity<PaymentAccount>(e => e.HasKey(x => x.Id));
-        modelBuilder.Entity<Purchase>(e => e.HasKey(x => x.Id));
-
-        modelBuilder.Entity<FinancialObligation>(e =>
-        {
-            e.HasKey(x => x.Id);
-            e.HasIndex(x => x.StableKey).IsUnique();
-            e.HasIndex(x => new { x.PaymentAccountId, x.DueDate });
-        });
-
-        modelBuilder.Entity<BalanceSnapshot>(e => e.HasKey(x => x.Id));
-        modelBuilder.Entity<ExpectedIncome>(e => e.HasKey(x => x.Id));
-        modelBuilder.Entity<SettlementEntry>(e => e.HasKey(x => x.Id));
-
-        modelBuilder.Entity<SubscriptionItem>(e =>
-        {
-            e.HasKey(x => x.Id);
-            e.HasMany(x => x.History).WithOne().HasForeignKey(x => x.SubscriptionItemId).OnDelete(DeleteBehavior.Cascade);
-        });
-
-        modelBuilder.Entity<NoteGroup>(e => e.HasKey(x => x.Id));
-        modelBuilder.Entity<NoteItem>(e => e.HasKey(x => x.Id));
+        modelBuilder.ApplyFocusAndSettingsConfigurations();
+        modelBuilder.ApplyPeopleConfigurations();
+        modelBuilder.ApplyScheduleAndSyncConfigurations();
+        modelBuilder.ApplyAlertsAndSubscriptionsConfigurations();
+        modelBuilder.ApplyFinanceConfigurations();
+        modelBuilder.ApplyNotesConfigurations();
     }
 }

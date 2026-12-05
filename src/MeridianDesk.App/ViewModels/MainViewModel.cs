@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.ComponentModel;
 using System.Globalization;
 using System.IO;
 using System.Reflection;
@@ -18,6 +19,7 @@ using MeridianDesk.Core.Settings;
 using MeridianDesk.Core.Subscriptions;
 using MeridianDesk.Core.Sync;
 using MeridianDesk.Core.Vault;
+using MeridianDesk.Infrastructure.Accounts;
 using MeridianDesk.Infrastructure.Alerts;
 using MeridianDesk.Infrastructure.Contexts;
 using MeridianDesk.Infrastructure.Sync;
@@ -71,6 +73,7 @@ public partial class MainViewModel : ObservableObject
     private readonly IRecordTransferService? _recordTransferService;
     private readonly RecordMutationCoordinator _recordMutationCoordinator;
     private readonly AccountOperationCoordinator _accountOperationCoordinator;
+    private readonly ConnectedAccountService _connectedAccountService;
     private readonly ActionExecutionGate _actionGate = new();
 
     public MainViewModel(
@@ -89,7 +92,8 @@ public partial class MainViewModel : ObservableObject
         ChangeHistoryService? changeHistoryService = null,
         IRecordTransferService? recordTransferService = null,
         RecordMutationCoordinator? recordMutationCoordinator = null,
-        AccountOperationCoordinator? accountOperationCoordinator = null)
+        AccountOperationCoordinator? accountOperationCoordinator = null,
+        ConnectedAccountService? connectedAccountService = null)
     {
         _vaultSession = vaultSession;
         _todayService = todayService;
@@ -107,6 +111,7 @@ public partial class MainViewModel : ObservableObject
         _recordTransferService = recordTransferService;
         _recordMutationCoordinator = recordMutationCoordinator ?? new RecordMutationCoordinator();
         _accountOperationCoordinator = accountOperationCoordinator ?? new AccountOperationCoordinator();
+        _connectedAccountService = connectedAccountService ?? new ConnectedAccountService(_vaultSession, _accountOperationCoordinator);
         PropertyChanged += OnModalDraftPropertyChanged;
 
         VaultExists = _vaultSession.Paths.VaultExists();
@@ -116,13 +121,59 @@ public partial class MainViewModel : ObservableObject
 
         var nowLocal = _timeProvider.GetLocalNow().DateTime;
         var now = DateOnly.FromDateTime(nowLocal);
-        SelectedFinanceYear = now.Year;
-        SelectedFinanceMonth = now.Month;
+        Finance = new FinanceViewModel(
+            _financeService,
+            _timeProvider,
+            _actionGate,
+            message => StatusMessage = message,
+            RefreshPendingTransferIdsAsync,
+            items => ApplyTemporaryOwnerFilter(items),
+            () => SelectedCreationOwnerChoice?.Selection,
+            () => !IsLocked && _vaultSession.IsVaultOpened,
+            asIncome => OpenBalanceIncomeModal(asIncome),
+            OpenNewAccountModal,
+            OpenNewPurchaseModalAsync,
+            RequestDeletePaymentAccount,
+            RequestDeleteObligation,
+            RequestTransferRecordAsync,
+            () => ShowOwnerBadges,
+            ConnectedAccounts,
+            () => PendingTransferRecordIds);
+        Finance.PropertyChanged += OnFinanceViewModelPropertyChanged;
         CalendarDisplayYear = now.Year;
         CalendarDisplayMonth = now.Month;
         SelectedCalendarDate = now;
         FocusedDashboardDate = now;
         TodayDateDisplay = FormatDateHeader(nowLocal);
+    }
+
+    public FinanceViewModel Finance { get; }
+
+    private void OnFinanceViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        var mapped = e.PropertyName switch
+        {
+            nameof(FinanceViewModel.SelectedYear) => nameof(SelectedFinanceYear),
+            nameof(FinanceViewModel.SelectedMonth) => nameof(SelectedFinanceMonth),
+            nameof(FinanceViewModel.IncludeExpectedIncomes) => nameof(IncludeExpectedIncomes),
+            nameof(FinanceViewModel.ExpectedIncomesToggleLabel) => nameof(ExpectedIncomesToggleLabel),
+            nameof(FinanceViewModel.Search) => nameof(FinanceSearch),
+            nameof(FinanceViewModel.AvailableBalanceDisplay) => nameof(AvailableBalanceDisplay),
+            nameof(FinanceViewModel.OverdueDisplay) => nameof(OverdueDisplay),
+            nameof(FinanceViewModel.ExpectedIncomeDisplay) => nameof(ExpectedIncomeDisplay),
+            nameof(FinanceViewModel.ObligationsDisplay) => nameof(ObligationsDisplay),
+            nameof(FinanceViewModel.ProjectedEndDisplay) => nameof(ProjectedEndDisplay),
+            nameof(FinanceViewModel.LowestBalanceDisplay) => nameof(FinanceLowestBalanceDisplay),
+            nameof(FinanceViewModel.CoverageSummary) => nameof(FinanceCoverageSummary),
+            nameof(FinanceViewModel.HasActivityInMonth) => nameof(HasFinanceActivityInMonth),
+            nameof(FinanceViewModel.HasInsufficiencyWarning) => nameof(HasInsufficiencyWarning),
+            nameof(FinanceViewModel.InsufficiencyWarning) => nameof(InsufficiencyWarning),
+            nameof(FinanceViewModel.PurchasePreviewText) => nameof(PurchasePreviewText),
+            nameof(FinanceViewModel.CyclePreviewText) => nameof(CyclePreviewText),
+            _ => null
+        };
+        if (mapped is not null)
+            OnPropertyChanged(mapped);
     }
 
     private sealed class CombinedRecordMutationLease(IAsyncDisposable accountLease, IAsyncDisposable recordLease) : IAsyncDisposable
@@ -807,28 +858,52 @@ public partial class MainViewModel : ObservableObject
     public ObservableCollection<string> TaskListNames { get; } = [Strings.Core_MyTasks, Strings.Form_LabelWork, Strings.Form_LabelPersonal, Strings.Form_LabelProjects];
     public ObservableCollection<string> TaskListFilterOptions { get; } = [Strings.Common_All_Fem, Strings.Core_MyTasks];
 
-    // Finance
-    [ObservableProperty] private int _selectedFinanceYear;
-    [ObservableProperty] private int _selectedFinanceMonth;
-    [ObservableProperty] private bool _includeExpectedIncomes = true;
-    [ObservableProperty] private string _expectedIncomesToggleLabel = Strings.VM_PromisesIncluded;
-    [ObservableProperty] private string _financeSearch = string.Empty;
-    [ObservableProperty] private string _availableBalanceDisplay = "R$ 0,00";
-    [ObservableProperty] private string _overdueDisplay = "R$ 0,00";
-    [ObservableProperty] private string _expectedIncomeDisplay = "R$ 0,00";
-    [ObservableProperty] private string _obligationsDisplay = "R$ 0,00";
-    [ObservableProperty] private string _projectedEndDisplay = "R$ 0,00";
-    [ObservableProperty] private string _financeLowestBalanceDisplay = "R$ 0,00";
-    [ObservableProperty] private string _financeCoverageSummary = string.Empty;
-    [ObservableProperty] private bool _hasFinanceActivityInMonth;
-    [ObservableProperty] private bool _hasInsufficiencyWarning;
-    [ObservableProperty] private string _insufficiencyWarning = Strings.VM_NoDeficitInPeriod;
-    [ObservableProperty] private string _purchasePreviewText = string.Empty;
-    [ObservableProperty] private string _cyclePreviewText = string.Empty;
-    public ObservableCollection<AccountGroupSummary> FinanceGroups { get; } = [];
-    public ObservableCollection<PaymentAccount> PaymentAccounts { get; } = [];
+    // Finance (delegated to child FinanceViewModel)
+    public int SelectedFinanceYear
+    {
+        get => Finance.SelectedYear;
+        set => Finance.SelectedYear = value;
+    }
+    public int SelectedFinanceMonth
+    {
+        get => Finance.SelectedMonth;
+        set => Finance.SelectedMonth = value;
+    }
+    public bool IncludeExpectedIncomes
+    {
+        get => Finance.IncludeExpectedIncomes;
+        set => Finance.IncludeExpectedIncomes = value;
+    }
+    public string ExpectedIncomesToggleLabel => Finance.ExpectedIncomesToggleLabel;
+    public string FinanceSearch
+    {
+        get => Finance.Search;
+        set => Finance.Search = value;
+    }
+    public string AvailableBalanceDisplay => Finance.AvailableBalanceDisplay;
+    public string OverdueDisplay => Finance.OverdueDisplay;
+    public string ExpectedIncomeDisplay => Finance.ExpectedIncomeDisplay;
+    public string ObligationsDisplay => Finance.ObligationsDisplay;
+    public string ProjectedEndDisplay => Finance.ProjectedEndDisplay;
+    public string FinanceLowestBalanceDisplay => Finance.LowestBalanceDisplay;
+    public string FinanceCoverageSummary => Finance.CoverageSummary;
+    public bool HasFinanceActivityInMonth => Finance.HasActivityInMonth;
+    public bool HasInsufficiencyWarning => Finance.HasInsufficiencyWarning;
+    public string InsufficiencyWarning => Finance.InsufficiencyWarning;
+    public string PurchasePreviewText
+    {
+        get => Finance.PurchasePreviewText;
+        set => Finance.PurchasePreviewText = value;
+    }
+    public string CyclePreviewText
+    {
+        get => Finance.CyclePreviewText;
+        set => Finance.CyclePreviewText = value;
+    }
+    public ObservableCollection<AccountGroupSummary> FinanceGroups => Finance.Groups;
+    public ObservableCollection<PaymentAccount> PaymentAccounts => Finance.PaymentAccounts;
+    public ObservableCollection<FinanceCashFlowDayBar> FinanceDailyBars => Finance.DailyBars;
     public ObservableCollection<PaymentAccount> ModalPurchaseAccounts { get; } = [];
-    public ObservableCollection<FinanceCashFlowDayBar> FinanceDailyBars { get; } = [];
 
     // Subscriptions & Notes
     [ObservableProperty] private string _subscriptionsSelfTotalDisplay = "R$ 0,00";
@@ -1080,6 +1155,7 @@ public partial class MainViewModel : ObservableObject
         RebuildOwnerFilterChoices(accounts, available);
         OnPropertyChanged(nameof(IsAllOwnerContext));
         OnPropertyChanged(nameof(ShowOwnerBadges));
+        Finance.NotifyShellBindingsChanged();
         OnPropertyChanged(nameof(ShowOwnerFilters));
         OnPropertyChanged(nameof(CanCreateRecords));
         _isRefreshingOwnerChoices = false;
@@ -1343,8 +1419,7 @@ public partial class MainViewModel : ObservableObject
         TodayPeriodItems.Clear();
         _allPeopleCache.Clear();
         PeopleList.Clear();
-        FinanceGroups.Clear();
-        FinanceDailyBars.Clear();
+        Finance.ClearSensitiveState();
         NotesList.Clear();
         ActiveAlerts.Clear();
         SyncModuleSummaries.Clear();
@@ -1373,11 +1448,6 @@ public partial class MainViewModel : ObservableObject
         StatusMessage = Strings.VM_InterfaceLocked;
     }
 
-    partial void OnIncludeExpectedIncomesChanged(bool value)
-    {
-        ExpectedIncomesToggleLabel = value ? Strings.VM_PromisesIncluded : Strings.VM_PromisesHidden;
-    }
-
     partial void OnPeopleSearchChanged(string value)
     {
         if (!IsLocked && _vaultSession.IsVaultOpened)
@@ -1399,14 +1469,6 @@ public partial class MainViewModel : ObservableObject
         if (!IsLocked && _vaultSession.IsVaultOpened)
         {
             _ = LoadNotesAsync();
-        }
-    }
-
-    partial void OnFinanceSearchChanged(string value)
-    {
-        if (!IsLocked && _vaultSession.IsVaultOpened)
-        {
-            _ = LoadFinanceAsync();
         }
     }
 
@@ -1895,6 +1957,7 @@ public partial class MainViewModel : ObservableObject
             .ToListAsync();
         _pendingTransferRecordIds = ids.ToHashSet();
         OnPropertyChanged(nameof(PendingTransferRecordIds));
+        Finance.NotifyShellBindingsChanged();
     }
 
     [RelayCommand]
@@ -2114,7 +2177,7 @@ public partial class MainViewModel : ObservableObject
             .ToListAsync();
 
         ApplyPeopleFilterFromCache();
-        await RefreshConnectedAccountsListAsync(db);
+        await RefreshConnectedAccountsListAsync();
         await RefreshPendingTransferIdsAsync();
     }
 
@@ -2151,9 +2214,9 @@ public partial class MainViewModel : ObservableObject
         }
     }
 
-    private async Task RefreshConnectedAccountsListAsync(MeridianDesk.Infrastructure.Persistence.MeridianDeskDbContext db)
+    private async Task RefreshConnectedAccountsListAsync()
     {
-        var accounts = await db.ConnectedAccounts.AsNoTracking().OrderBy(a => a.Email).ToListAsync();
+        var accounts = await _connectedAccountService.GetConnectedAccountsAsync();
         ConnectedAccounts.Clear();
         foreach (var a in accounts)
         {
@@ -2472,85 +2535,13 @@ public partial class MainViewModel : ObservableObject
         StatusMessage = Strings.Modal_TaskSaved;
     }
 
-    public async Task LoadFinanceAsync()
-    {
-        using (var db = _vaultSession.CreateDbContext())
-        {
-            var accs = ApplyTemporaryOwnerFilter(await InActiveContext(db.PaymentAccounts).AsNoTracking().OrderBy(a => a.Name).ToListAsync());
-            PaymentAccounts.Clear();
-            foreach (var a in accs)
-                PaymentAccounts.Add(a);
-        }
-
-        var report = await _financeService.BuildMonthlyProjectionAsync(
-            SelectedFinanceYear, SelectedFinanceMonth, IncludeExpectedIncomes, FinanceSearch);
-
-        AvailableBalanceDisplay = DomainPrimitives.FormatBrl(report.AvailableBalanceCents);
-        OverdueDisplay = DomainPrimitives.FormatBrl(report.OverdueCents);
-        ExpectedIncomeDisplay = DomainPrimitives.FormatBrl(report.ExpectedIncomeCents);
-        ObligationsDisplay = DomainPrimitives.FormatBrl(report.TotalObligationsCents);
-        ProjectedEndDisplay = DomainPrimitives.FormatBrl(report.ProjectedEndBalanceCents);
-        FinanceLowestBalanceDisplay = DomainPrimitives.FormatBrl(report.LowestProjectedBalanceCents);
-        HasInsufficiencyWarning = report.FirstInsufficientDate.HasValue;
-        InsufficiencyWarning = report.FirstInsufficientDate.HasValue
-            ? Strings.Format(Strings.VM_CashAlertFormat, report.FirstInsufficientDate.Value, DomainPrimitives.FormatBrl(report.FirstInsufficientDeficitCents))
-            : Strings.VM_CashBalanced;
-
-        FinanceCoverageSummary = report.FirstInsufficientDate.HasValue
-            ? Strings.Format(Strings.VM_OverdraftRiskFormat, report.FirstInsufficientDate.Value, DomainPrimitives.FormatBrl(report.FirstInsufficientDeficitCents))
-            : report.TotalObligationsCents > 0
-                ? Strings.Format(Strings.VM_FullCoverageFormat, DomainPrimitives.FormatBrl(report.LowestProjectedBalanceCents))
-                : Strings.VM_NoDueDatesThisMonth;
-
-        FinanceDailyBars.Clear();
-        var maxVol = report.DailyTimeline.Count == 0
-            ? 1L
-            : Math.Max(1L, report.DailyTimeline.Max(d => Math.Max(d.OutflowCents, d.InflowCents)));
-        HasFinanceActivityInMonth = report.DailyTimeline.Any(d => d.OutflowCents > 0 || d.InflowCents > 0);
-
-        foreach (var pt in report.DailyTimeline)
-        {
-            var outH = pt.OutflowCents > 0 ? Math.Max(6.0, (double)pt.OutflowCents / maxVol * 64.0) : 0.0;
-            var inH = pt.InflowCents > 0 ? Math.Max(6.0, (double)pt.InflowCents / maxVol * 64.0) : 0.0;
-            var tip = Strings.Format(Strings.VM_CashBarTooltipFormat, pt.Date, DomainPrimitives.FormatBrl(pt.InflowCents), DomainPrimitives.FormatBrl(pt.OutflowCents), DomainPrimitives.FormatBrl(pt.RunningBalanceCents));
-            FinanceDailyBars.Add(new FinanceCashFlowDayBar(
-                pt.Date,
-                pt.DayNumber.ToString("D2", CultureInfo.InvariantCulture),
-                pt.OutflowCents,
-                pt.InflowCents,
-                pt.RunningBalanceCents,
-                outH,
-                inH,
-                pt.IsDeficit,
-                pt.OutflowCents > 0 || pt.InflowCents > 0,
-                pt.OutflowCents > 0,
-                pt.InflowCents > 0,
-                tip));
-        }
-
-        FinanceGroups.Clear();
-        foreach (var g in report.GroupedByCollector)
-            FinanceGroups.Add(g);
-        await RefreshPendingTransferIdsAsync();
-    }
+    public Task LoadFinanceAsync() => Finance.LoadAsync();
 
     [RelayCommand]
-    public async Task PreviousFinanceMonthAsync()
-    {
-        var d = new DateOnly(SelectedFinanceYear, SelectedFinanceMonth, 1).AddMonths(-1);
-        SelectedFinanceYear = d.Year;
-        SelectedFinanceMonth = d.Month;
-        await LoadFinanceAsync();
-    }
+    public Task PreviousFinanceMonthAsync() => Finance.PreviousMonthAsync();
 
     [RelayCommand]
-    public async Task NextFinanceMonthAsync()
-    {
-        var d = new DateOnly(SelectedFinanceYear, SelectedFinanceMonth, 1).AddMonths(1);
-        SelectedFinanceYear = d.Year;
-        SelectedFinanceMonth = d.Month;
-        await LoadFinanceAsync();
-    }
+    public Task NextFinanceMonthAsync() => Finance.NextMonthAsync();
 
     public async Task LoadSubscriptionsAsync()
     {
@@ -2587,14 +2578,11 @@ public partial class MainViewModel : ObservableObject
 
     public async Task LoadNotesAsync()
     {
-        using (var db = _vaultSession.CreateDbContext())
-        {
-            var groups = ApplyTemporaryOwnerFilter(await InActiveContext(db.NoteGroups).AsNoTracking().OrderBy(g => g.SortOrder).ToListAsync());
-            MeridianDesk.App.Converters.NoteGroupTitleConverter.RegisterGroups(groups);
-            NoteGroups.Clear();
-            foreach (var g in groups)
-                NoteGroups.Add(g);
-        }
+        var groups = ApplyTemporaryOwnerFilter(await _notesService.GetGroupsAsync());
+        MeridianDesk.App.Converters.NoteGroupTitleConverter.RegisterGroups(groups);
+        NoteGroups.Clear();
+        foreach (var g in groups)
+            NoteGroups.Add(g);
 
         SelectedNoteFilterGroup = SelectedNoteGroupFilterId.HasValue
             ? NoteGroups.FirstOrDefault(g => g.Id == SelectedNoteGroupFilterId.Value)
@@ -2737,7 +2725,7 @@ public partial class MainViewModel : ObservableObject
         Settings = loadedSettings;
 
         SelectedTodayHorizonDays = Settings.TodayHorizonDays switch { 15 => 15, 30 => 30, _ => 7 };
-        await RefreshConnectedAccountsListAsync(db);
+        await RefreshConnectedAccountsListAsync();
 
         var muted = ApplyTemporaryOwnerFilter(await InActiveContext(db.People).AsNoTracking().Where(p => p.MuteBirthdays).OrderBy(p => p.FullName).ToListAsync());
         MutedPeople.Clear();
@@ -2852,7 +2840,7 @@ public partial class MainViewModel : ObservableObject
             SettingsSaved?.Invoke(this, EventArgs.Empty);
             SelectedTodayHorizonDays = updated.TodayHorizonDays switch { 15 => 15, 30 => 30, _ => 7 };
             RefreshGoogleOAuthStatus();
-            await RefreshConnectedAccountsListAsync(db);
+            await RefreshConnectedAccountsListAsync();
             await RefreshOwnerContextsAsync();
             StatusMessage = Strings.VM_SettingsSaved;
         });
