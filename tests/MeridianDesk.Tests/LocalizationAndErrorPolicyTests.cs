@@ -7,8 +7,8 @@ using MeridianDesk.Core.Common;
 using MeridianDesk.Core.Resources;
 using MeridianDesk.Core.Sync;
 using MeridianDesk.Core.Vault;
+using MeridianDesk.Infrastructure.Persistence;
 using MeridianDesk.Infrastructure.Sync;
-using MeridianDesk.Infrastructure.Vault;
 using Microsoft.Extensions.Logging;
 
 namespace MeridianDesk.Tests;
@@ -31,7 +31,7 @@ public sealed partial class LocalizationAndErrorPolicyTests
             .Where(p => p.PropertyType == typeof(string) && p.Name != nameof(Strings.Culture))
             .ToList();
 
-        Assert.IsTrue(properties.Count > 1000, $"Expected >1000 localized keys, found {properties.Count}.");
+        Assert.IsGreaterThan(1000, properties.Count, $"Expected >1000 localized keys, found {properties.Count}.");
 
         var manager = Strings.ResourceManager;
         var neutralAttr = typeof(Strings).Assembly.GetCustomAttribute<NeutralResourcesLanguageAttribute>();
@@ -72,13 +72,13 @@ public sealed partial class LocalizationAndErrorPolicyTests
         try
         {
             Strings.Culture = CultureInfo.GetCultureInfo("en");
-            Assert.IsFalse(string.IsNullOrWhiteSpace(Strings.Login_ViewLocation));
+            Assert.IsFalse(string.IsNullOrWhiteSpace(Strings.Login_ViewLocationButton));
             var enIncompatible = Strings.Format(Strings.Vault_SchemaIncompatible, "vault-data", 0, 1);
             Assert.Contains("vault-data", enIncompatible);
             Assert.Contains("selected vault", enIncompatible, StringComparison.OrdinalIgnoreCase);
 
             Strings.Culture = CultureInfo.GetCultureInfo("pt-BR");
-            Assert.IsFalse(string.IsNullOrWhiteSpace(Strings.Login_ViewLocation));
+            Assert.IsFalse(string.IsNullOrWhiteSpace(Strings.Login_ViewLocationButton));
             var ptIncompatible = Strings.Format(Strings.Vault_SchemaIncompatible, "vault-data", 0, 1);
             Assert.Contains("vault-data", ptIncompatible);
             Assert.Contains("cofre selecionado", ptIncompatible, StringComparison.OrdinalIgnoreCase);
@@ -93,7 +93,8 @@ public sealed partial class LocalizationAndErrorPolicyTests
     [TestMethod]
     public void VaultSchemaVersion_IsV1_And_VersionIsConfiguredOnAppAssembly()
     {
-        Assert.AreEqual(1, VaultSchemaMigrator.CurrentSchemaVersion);
+        int actualSchemaVersion = VaultSchemaMigrator.CurrentSchemaVersion;
+        Assert.AreEqual(1, actualSchemaVersion);
 
         var paths = VaultPaths.CreateDefault(@"C:\temp\meridian\vault-data", @"C:\temp\meridian\backups");
         Assert.AreEqual("vault-data", paths.GetFolderLabel());
@@ -153,15 +154,16 @@ public sealed partial class LocalizationAndErrorPolicyTests
             var diagText = await File.ReadAllTextAsync(appLogPath);
             var transferText = await File.ReadAllTextAsync(transferLogPath);
 
+            bool detailedLogging = ErrorSanitizer.IsDetailedLoggingEnabled;
 #if DEBUG
-            Assert.IsTrue(ErrorSanitizer.IsDetailedLoggingEnabled);
+            Assert.IsTrue(detailedLogging);
             Assert.Contains("|DEBUG|", diagText);
             Assert.Contains("CPF-999.888.777-66", diagText);
             Assert.Contains("|DEBUG|", transferText);
             Assert.Contains("access_token=[REDACTED]", transferText);
             Assert.DoesNotContain("ya29.super-secret-oauth-token", transferText);
 #else
-            Assert.IsFalse(ErrorSanitizer.IsDetailedLoggingEnabled);
+            Assert.IsFalse(detailedLogging);
             Assert.Contains("|RELEASE|", diagText);
             Assert.Contains(typeof(IOException).FullName!, diagText);
             Assert.DoesNotContain("CPF-999.888.777-66", diagText);
