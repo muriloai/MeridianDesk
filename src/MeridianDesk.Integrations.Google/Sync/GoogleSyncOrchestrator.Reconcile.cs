@@ -6,6 +6,7 @@ using MeridianDesk.Core.Alerts;
 using MeridianDesk.Core.Common;
 using MeridianDesk.Core.People;
 using MeridianDesk.Core.Ports;
+using MeridianDesk.Core.Resources;
 using MeridianDesk.Core.Schedule;
 using MeridianDesk.Core.Sync;
 using MeridianDesk.Core.Vault;
@@ -42,7 +43,7 @@ public sealed partial class GoogleSyncOrchestrator
         {
             transfer.State = TransferOperationState.Conflict;
             transfer.RemoteSourceSnapshotJson = JsonSerializer.Serialize(remote);
-            transfer.LastError = "A origem Google foi removida durante a transferência. Resolva esta operação na Auditoria; o registro local foi preservado.";
+            transfer.LastError = Strings.Reconcile_SourceRemovedDuringTransfer;
             transfer.UpdatedAtUtc = now;
             provenance.SyncState = SyncState.NeedsAttention;
             provenance.ConflictSummary = transfer.LastError;
@@ -81,7 +82,7 @@ public sealed partial class GoogleSyncOrchestrator
         {
             transfer.State = TransferOperationState.Conflict;
             transfer.RemoteSourceSnapshotJson = JsonSerializer.Serialize(remote);
-            transfer.LastError = "A origem Google foi removida durante a transferência. Resolva esta operação na Auditoria; o registro local foi preservado.";
+            transfer.LastError = Strings.Reconcile_SourceRemovedDuringTransfer;
             transfer.UpdatedAtUtc = now;
             ev.SyncState = SyncState.NeedsAttention;
             ev.ConflictSummary = transfer.LastError;
@@ -108,7 +109,7 @@ public sealed partial class GoogleSyncOrchestrator
         {
             transfer.State = TransferOperationState.Conflict;
             transfer.RemoteSourceSnapshotJson = "{\"deleted\":true}";
-            transfer.LastError = "A origem Google foi removida durante a transferência. Resolva esta operação na Auditoria; o registro local foi preservado.";
+            transfer.LastError = Strings.Reconcile_SourceRemovedDuringTransfer;
             transfer.UpdatedAtUtc = now;
             task.SyncState = SyncState.NeedsAttention;
             task.ConflictSummary = transfer.LastError;
@@ -147,7 +148,7 @@ public sealed partial class GoogleSyncOrchestrator
             RecordKind = kind,
             RecordId = recordId,
             ChangeKind = ChangeHistoryKind.Deleted,
-            ChangeOrigin = operation is null ? "Google (removido no Google)" : "Google (solicitação confirmada pela sincronização)",
+            ChangeOrigin = operation is null ? Strings.Del_OriginRemovedOnGoogle : Strings.Del_OriginConfirmedBySync,
             SnapshotJson = snapshot,
             OccurredAtUtc = now,
             ExpiresAtUtc = now.AddMonths(1)
@@ -185,7 +186,7 @@ public sealed partial class GoogleSyncOrchestrator
             var newPerson = new Person
             {
                 OwnerAccountId = account.Id,
-                FullName = string.IsNullOrWhiteSpace(remote.FullName) ? "Sem nome" : remote.FullName,
+                FullName = string.IsNullOrWhiteSpace(remote.FullName) ? Strings.Common_Unnamed : remote.FullName,
                 Nickname = remote.Nickname,
                 BirthdayMonth = remote.BirthdayMonth,
                 BirthdayDay = remote.BirthdayDay,
@@ -203,7 +204,7 @@ public sealed partial class GoogleSyncOrchestrator
                     RawNumber = num,
                     NormalizedE164 = norm,
                     Label = label,
-                    IsWhatsApp = string.Equals(label, "Celular", StringComparison.OrdinalIgnoreCase),
+                    IsWhatsApp = PhoneNormalizer.IsMobileLabel(label),
                     NeedsRegionCorrection = fix
                 });
             }
@@ -263,7 +264,7 @@ public sealed partial class GoogleSyncOrchestrator
             prov.SyncState = SyncState.NeedsAttention;
             prov.RemoteConflictSnapshotJson = remoteSnap.Serialize();
             prov.RemoteConflictETag = remote.ETag;
-            prov.ConflictSummary = $"Alteração simultânea no Google ({remote.FullName}). Edição local preservada.";
+            prov.ConflictSummary = Strings.Format(Strings.Reconcile_SimultaneousContactChange, remote.FullName);
             return true;
         }
 
@@ -345,7 +346,7 @@ public sealed partial class GoogleSyncOrchestrator
         {
             operation.State = TransferOperationState.Conflict;
             operation.RemoteSourceSnapshotJson = remoteSnapshotJson;
-            operation.LastError = "A origem Google mudou durante a transferência. O pull foi retido; audite a origem antes de continuar.";
+            operation.LastError = Strings.Reconcile_SourceChangedDuringTransfer;
             operation.UpdatedAtUtc = now;
             await db.SaveChangesAsync(cancellationToken);
         }
@@ -412,7 +413,7 @@ public sealed partial class GoogleSyncOrchestrator
             ev.SyncState = SyncState.NeedsAttention;
             ev.RemoteConflictSnapshotJson = remoteSnap.Serialize();
             ev.RemoteConflictETag = remote.ETag;
-            ev.ConflictSummary = "Compromisso alterado localmente e no Google Calendar. Edição local preservada.";
+            ev.ConflictSummary = Strings.Reconcile_SimultaneousEventChange;
             return true;
         }
 
@@ -483,7 +484,7 @@ public sealed partial class GoogleSyncOrchestrator
             task.SyncState = SyncState.NeedsAttention;
             task.RemoteConflictSnapshotJson = remoteSnap.Serialize();
             task.RemoteConflictETag = remote.ETag;
-            task.ConflictSummary = "Tarefa alterada localmente e no Google Tasks. Edição local preservada.";
+            task.ConflictSummary = Strings.Reconcile_SimultaneousTaskChange;
             return true;
         }
 
@@ -520,7 +521,7 @@ public sealed partial class GoogleSyncOrchestrator
                 RawNumber = p.Value,
                 NormalizedE164 = norm,
                 Label = p.Label,
-                IsWhatsApp = string.Equals(p.Label, "Celular", StringComparison.OrdinalIgnoreCase),
+                IsWhatsApp = PhoneNormalizer.IsMobileLabel(p.Label),
                 NeedsRegionCorrection = fix
             });
         }

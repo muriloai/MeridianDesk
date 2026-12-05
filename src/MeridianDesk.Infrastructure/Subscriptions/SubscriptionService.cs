@@ -68,7 +68,7 @@ public sealed class SubscriptionService(
             }
             await accounts.DisposeAsync();
         }
-        throw new InvalidOperationException("O dono da assinatura mudou durante a operação. Reabra o registro e tente novamente.");
+        throw new MeridianDesk.Core.Common.UserSafeException(MeridianDesk.Core.Resources.Strings.Sub_OwnerChanged);
     }
 
     private sealed class MutationLease(IAsyncDisposable accounts, IAsyncDisposable record) : IAsyncDisposable
@@ -101,7 +101,7 @@ public sealed class SubscriptionService(
         {
             OwnerAccountId = ownerId,
             ServiceName = serviceName.Trim(),
-            PaidBy = string.IsNullOrWhiteSpace(paidBy) ? (isPaidBySelf ? "Eu" : "Terceiro") : paidBy.Trim(),
+            PaidBy = string.IsNullOrWhiteSpace(paidBy) ? (isPaidBySelf ? Strings.Core_Self : Strings.Core_ThirdParty) : paidBy.Trim(),
             IsPaidBySelf = isPaidBySelf,
             InformativeAmountCents = informativeAmountCents,
             NextRenewalDate = nextRenewalDate,
@@ -155,7 +155,7 @@ public sealed class SubscriptionService(
         var sub = await db.Subscriptions.InContext(Scope).FirstOrDefaultAsync(s => s.Id == subscriptionId, cancellationToken);
         if (sub is null)
         {
-            return Result.Fail("Assinatura não encontrada.");
+            return Result.Fail(MeridianDesk.Core.Resources.Strings.Sub_NotFound);
         }
 
         var relatedAlerts = await db.AlertItems.InContext(Scope)

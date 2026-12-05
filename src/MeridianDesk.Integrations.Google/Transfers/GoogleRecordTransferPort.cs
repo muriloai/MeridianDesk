@@ -1,7 +1,9 @@
 using System.Text.Json;
+using MeridianDesk.Core.Common;
 using MeridianDesk.Core.Notes;
 using MeridianDesk.Core.People;
 using MeridianDesk.Core.Ports;
+using MeridianDesk.Core.Resources;
 using MeridianDesk.Core.Schedule;
 using MeridianDesk.Core.Subscriptions;
 using MeridianDesk.Core.Sync;
@@ -39,21 +41,21 @@ public sealed class GoogleRecordTransferPort(
             : null;
 
         if (operation.SourceAccountId is not null && source is null)
-            return new(false, false, false, "A conta de origem foi removida; reconecte-a para validar a transferência.");
+            return new(false, false, false, Strings.Transfer_SourceAccountRemoved);
         if (operation.DestinationAccountId is not null && destination is null)
-            return new(false, false, false, "A conta de destino não está conectada.");
+            return new(false, false, false, Strings.Transfer_DestAccountNotConnected);
         if (source?.Status != null && source.Status != AccountStatus.Active)
-            return new(false, false, false, "A conta de origem não está disponível para validar a transferência.");
+            return new(false, false, false, Strings.Transfer_SourceAccountUnavailable);
         if (destination?.Status != null && destination.Status != AccountStatus.Active)
-            return new(false, false, false, "A conta de destino não está disponível para transferir.");
+            return new(false, false, false, Strings.Transfer_DestAccountUnavailable);
         if (source is not null && destination is not null &&
             string.Equals(source.ExternalAccountId, destination.ExternalAccountId, StringComparison.Ordinal))
-            return new(false, false, false, "Origem e destino apontam para a mesma identidade Google. Nenhum recurso será removido.");
+            return new(false, false, false, Strings.Transfer_SameGoogleIdentity);
         var privateKind = operation.RecordKind is TransferRecordKind.Note or TransferRecordKind.Subscription or TransferRecordKind.Finance;
         if (!privateKind && source is not null && !IsEnabled(source, operation.RecordKind))
-            return new(false, false, false, "A sincronização deste serviço está desabilitada na conta de origem.");
+            return new(false, false, false, Strings.Transfer_ServiceDisabledOnSource);
         if (!privateKind && destination is not null && !IsEnabled(destination, operation.RecordKind))
-            return new(false, false, false, "A sincronização deste serviço está desabilitada na conta de destino.");
+            return new(false, false, false, Strings.Transfer_ServiceDisabledOnDest);
 
         if (operation.RecordKind is TransferRecordKind.Note or TransferRecordKind.Subscription or TransferRecordKind.Finance)
         {
@@ -62,10 +64,10 @@ public sealed class GoogleRecordTransferPort(
             var sourceDomainEnabled = source is not null && IsPrivateDomainEnabled(source, operation.RecordKind);
             var destinationDomainEnabled = destination is not null && IsPrivateDomainEnabled(destination, operation.RecordKind);
             if (destination is not null && !destinationDomainEnabled)
-                return new(false, false, false, "A cópia deste domínio está desabilitada no destino. A conclusão online foi bloqueada; a transferência pode continuar pendente no cofre local.");
+                return new(false, false, false, Strings.Transfer_PrivateDomainDisabledOnDest);
             if (source is not null && !sourceDomainEnabled &&
                 !await IsPrivateSourceAbsentFromKnownRemoteSnapshotAsync(source.Id, sourceBundle, cancellationToken))
-                return new(false, false, false, "A origem tem uma cópia privada conhecida, mas a sincronização deste domínio está desabilitada. Habilite-a para transferir e remover a cópia remota com segurança.");
+                return new(false, false, false, Strings.Transfer_SourcePrivateCopySyncDisabled);
             var sourceForArchive = sourceDomainEnabled ? source : null;
             var destinationForArchive = destinationDomainEnabled ? destination : null;
             var sourceTokenForArchive = sourceForArchive is null ? null : await GetTokenAsync(sourceForArchive, cancellationToken);
@@ -78,7 +80,7 @@ public sealed class GoogleRecordTransferPort(
         }
 
         if (operation.RecordKind is not (TransferRecordKind.Contact or TransferRecordKind.Event or TransferRecordKind.Task))
-            return new(false, false, false, "Tipo de registro não suportado por este executor.");
+            return new(false, false, false, Strings.Transfer_UnsupportedRecordKind);
 
         var sourceToken = source is null ? null : await GetTokenAsync(source, cancellationToken);
         var destinationToken = destination is null ? null : await GetTokenAsync(destination, cancellationToken);
@@ -86,7 +88,7 @@ public sealed class GoogleRecordTransferPort(
         {
             var person = JsonSerializer.Deserialize<Person>(destinationRecordJson, JsonOptions);
             if (person?.SocialProfiles.Count > 0)
-                return new(false, false, false, "Este contato tem perfis sociais que o adaptador Google não preserva; a transferência foi bloqueada antes de qualquer alteração.");
+                return new(false, false, false, Strings.Transfer_ContactSocialProfilesBlocked);
         }
         if (operation.RecordKind == TransferRecordKind.Task && destination is not null)
         {
@@ -104,8 +106,7 @@ public sealed class GoogleRecordTransferPort(
                     unsupportedFields.Add("subtarefas");
                 if (unsupportedFields.Count > 0)
                     return new(false, false, false,
-                        $"Transferência para o Google Tasks bloqueada: a tarefa possui campos exclusivos do Meridian ({string.Join(", ", unsupportedFields)}) que o Google Tasks não preserva. " +
-                        "Alternativas: remova esses campos antes de enviar para o Google, ou mantenha a tarefa no contexto Local / cancele a transferência.");
+                        Strings.Format(Strings.Transfer_TaskMeridianFieldsBlocked, string.Join(", ", unsupportedFields)));
             }
         }
         if (operation.RecordKind == TransferRecordKind.Event && operation.SourceAccountId is not null && operation.DestinationAccountId is not null)
@@ -118,7 +119,7 @@ public sealed class GoogleRecordTransferPort(
                 ? await calendarDb.CalendarSources.FirstOrDefaultAsync(c => c.Id == destinationCalendarId, cancellationToken) : null;
             if (sourceCalendar is not null && destinationCalendar is not null &&
                 string.Equals(sourceCalendar.ExternalCalendarId, destinationCalendar.ExternalCalendarId, StringComparison.Ordinal))
-                return new(false, false, false, "Origem e destino apontam para a mesma agenda compartilhada. A exclusão poderia remover também o evento visível no destino.");
+                return new(false, false, false, Strings.Transfer_SameSharedCalendar);
         }
         if (operation.RecordKind == TransferRecordKind.Task && operation.SourceAccountId is not null && operation.DestinationAccountId is not null)
         {
@@ -159,7 +160,7 @@ public sealed class GoogleRecordTransferPort(
             using var privateDb = vaultSession.CreateDbContext();
             var privateDestination = await privateDb.ConnectedAccounts.FirstAsync(a => a.Id == privateDestinationId, cancellationToken);
             if (!IsPrivateDomainEnabled(privateDestination, operation.RecordKind))
-                throw new InvalidOperationException("A cópia deste domínio está desabilitada no destino; não é seguro concluir online sem publicar o registro.");
+                throw new UserSafeInvalidOperationException(Strings.Transfer_PrivateDomainDisabledOnlineBlocked);
             var privateToken = await GetTokenAsync(privateDestination, cancellationToken);
             var bundle = await BuildPrivateBundleAsync(operation, destinationRecordJson, cancellationToken);
             var commit = await privateVaultTransferPort.UpsertTransferBundleAsync(privateDestination, privateToken, operation, bundle, cancellationToken);
@@ -176,7 +177,7 @@ public sealed class GoogleRecordTransferPort(
             case TransferRecordKind.Contact:
                 {
                     var person = JsonSerializer.Deserialize<Person>(destinationRecordJson, JsonOptions)
-                        ?? throw new InvalidDataException("Snapshot de contato inválido.");
+                        ?? throw new InvalidDataException(Strings.Transfer_InvalidContactSnapshot);
                     var contacts = await syncPort.FetchContactsAsync(token, null, cancellationToken);
                     var marker = operation.IdempotencyKey.ToString("N");
                     var marked = contacts.Items.FirstOrDefault(c => c.ClientData?.Any(x => x.Key == TransferMarkerKey && x.Value == marker) == true);
@@ -195,7 +196,7 @@ public sealed class GoogleRecordTransferPort(
                         }
                     }
                     if (operation.DestinationApplyAttemptedAtUtc is not null)
-                        throw new InvalidOperationException("O resultado da criação do contato é ambíguo. Nenhuma nova criação foi enviada; revise os candidatos na Auditoria.");
+                        throw new UserSafeInvalidOperationException(Strings.Transfer_AmbiguousContactCreate);
 
                     var payload = ToRemoteContact(person, marker);
                     var created = await syncPort.UpsertContactAsync(token, null, null, payload, cancellationToken);
@@ -204,9 +205,9 @@ public sealed class GoogleRecordTransferPort(
             case TransferRecordKind.Event:
                 {
                     var ev = JsonSerializer.Deserialize<ScheduleEvent>(destinationRecordJson, JsonOptions)
-                        ?? throw new InvalidDataException("Snapshot de evento inválido.");
+                        ?? throw new InvalidDataException(Strings.Transfer_InvalidEventSnapshot);
                     if (ev.RecurringEventId is not null)
-                        throw new InvalidOperationException("Eventos recorrentes não podem ser transferidos nesta versão.");
+                        throw new UserSafeInvalidOperationException(Strings.Transfer_RecurringEventsUnsupported);
                     var calendar = await db.CalendarSources.FirstAsync(c => c.Id == operation.DestinationContainerId, cancellationToken);
                     var deterministicId = operation.IdempotencyKey.ToString("N");
                     var existingEvent = (await syncPort.FetchEventsAsync(token, calendar.ExternalCalendarId, null, cancellationToken)).Items
@@ -219,7 +220,7 @@ public sealed class GoogleRecordTransferPort(
             case TransferRecordKind.Task:
                 {
                     var task = JsonSerializer.Deserialize<TodoTask>(destinationRecordJson, JsonOptions)
-                        ?? throw new InvalidDataException("Snapshot de tarefa inválido.");
+                        ?? throw new InvalidDataException(Strings.Transfer_InvalidTaskSnapshot);
                     var list = await db.TaskListSources.FirstAsync(l => l.Id == operation.DestinationContainerId, cancellationToken);
                     var tasks = await syncPort.FetchTasksAsync(token, list.ExternalTaskListId, cancellationToken);
                     var markerId = operation.DestinationRemoteRecordId;
@@ -233,12 +234,12 @@ public sealed class GoogleRecordTransferPort(
                         }
                     }
                     if (operation.DestinationApplyAttemptedAtUtc is not null)
-                        throw new InvalidOperationException("O resultado da criação da tarefa é ambíguo. Nenhuma nova criação foi enviada; revise os candidatos na Auditoria.");
+                        throw new UserSafeInvalidOperationException(Strings.Transfer_AmbiguousTaskCreate);
                     var created = await syncPort.UpsertTaskAsync(token, list.ExternalTaskListId, null, ToRemoteTask(task), cancellationToken);
                     return new(created.ExternalTaskId, created.ETag);
                 }
             default:
-                throw new NotSupportedException("Tipo de registro não é nativo do Google.");
+                throw new NotSupportedException(Strings.Transfer_NotNativeGoogleType);
         }
     }
 
@@ -255,7 +256,7 @@ public sealed class GoogleRecordTransferPort(
             {
                 if (await IsPrivateSourceAbsentFromKnownRemoteSnapshotAsync(privateSource.Id, sourceBundle, cancellationToken))
                     return;
-                throw new InvalidOperationException("A origem ainda pode conter uma cópia privada, mas a sincronização do domínio está desabilitada. A operação foi mantida pendente.");
+                throw new UserSafeInvalidOperationException(Strings.Transfer_SourcePrivateCopyKeptPending);
             }
             var privateToken = await GetTokenAsync(privateSource, cancellationToken);
             await privateVaultTransferPort.DeleteTransferBundleFromSourceAsync(privateSource, privateToken, operation, sourceBundle, cancellationToken);
@@ -271,7 +272,7 @@ public sealed class GoogleRecordTransferPort(
             case TransferRecordKind.Contact:
                 {
                     var person = JsonSerializer.Deserialize<Person>(originalRecordJson, JsonOptions)
-                        ?? throw new InvalidDataException("Snapshot de contato inválido.");
+                        ?? throw new InvalidDataException(Strings.Transfer_InvalidContactSnapshot);
                     var provenance = person.Provenances.FirstOrDefault(p => p.SourceKind == ContactSourceKind.GooglePeople && p.ExternalAccountId == source.ExternalAccountId);
                     if (provenance is null)
                         return;
@@ -281,16 +282,16 @@ public sealed class GoogleRecordTransferPort(
                         return;
                     if (string.IsNullOrWhiteSpace(provenance.RemoteETag) ||
                         !string.Equals(current.ETag, provenance.RemoteETag, StringComparison.Ordinal))
-                        throw new InvalidOperationException("O contato de origem mudou após a validação. Sincronize a origem e resolva a divergência na Auditoria antes de retomar a transferência.");
+                        throw new UserSafeInvalidOperationException(Strings.Transfer_SourceContactChangedAfterValidation, sourceRejectedWithoutMutation: true);
                     if (current.HasUnmodeledFields)
-                        throw new InvalidOperationException("O contato de origem contém campos que o Meridian não preserva. A origem foi mantida e a transferência precisa ser revisada.");
+                        throw new UserSafeInvalidOperationException(Strings.Transfer_SourceContactUnpreservedFields, sourceRejectedWithoutMutation: true);
                     await syncPort.DeleteContactAsync(token, provenance.ExternalRecordId, cancellationToken);
                     break;
                 }
             case TransferRecordKind.Event:
                 {
                     var ev = JsonSerializer.Deserialize<ScheduleEvent>(originalRecordJson, JsonOptions)
-                        ?? throw new InvalidDataException("Snapshot de evento inválido.");
+                        ?? throw new InvalidDataException(Strings.Transfer_InvalidEventSnapshot);
                     if (string.IsNullOrWhiteSpace(ev.ExternalEventId) || ev.CalendarSourceId is null)
                         return;
                     var calendar = await db.CalendarSources.FirstAsync(c => c.Id == ev.CalendarSourceId, cancellationToken);
@@ -299,16 +300,16 @@ public sealed class GoogleRecordTransferPort(
                     if (current is null)
                         return;
                     if (!string.Equals(current.ETag, ev.RemoteETag, StringComparison.Ordinal))
-                        throw new InvalidOperationException("O evento de origem mudou após a validação. Sincronize e resolva o conflito na Auditoria.");
+                        throw new UserSafeInvalidOperationException(Strings.Transfer_SourceEventChangedAfterValidation, sourceRejectedWithoutMutation: true);
                     if (string.IsNullOrWhiteSpace(ev.RemoteETag))
-                        throw new InvalidOperationException("O evento não tem versão base para exclusão condicional; a origem foi preservada.");
+                        throw new UserSafeInvalidOperationException(Strings.Transfer_EventMissingBaseVersion, sourceRejectedWithoutMutation: true);
                     await syncPort.DeleteEventIfMatchAsync(token, calendar.ExternalCalendarId, ev.ExternalEventId, ev.RemoteETag, cancellationToken);
                     break;
                 }
             case TransferRecordKind.Task:
                 {
                     var task = JsonSerializer.Deserialize<TodoTask>(originalRecordJson, JsonOptions)
-                        ?? throw new InvalidDataException("Snapshot de tarefa inválido.");
+                        ?? throw new InvalidDataException(Strings.Transfer_InvalidTaskSnapshot);
                     if (string.IsNullOrWhiteSpace(task.ExternalTaskId) || task.TaskListSourceId is null)
                         return;
                     var list = await db.TaskListSources.FirstAsync(l => l.Id == task.TaskListSourceId, cancellationToken);
@@ -316,12 +317,12 @@ public sealed class GoogleRecordTransferPort(
                     if (current is null)
                         return;
                     if (string.IsNullOrWhiteSpace(task.RemoteETag) || !string.Equals(current.ETag, task.RemoteETag, StringComparison.Ordinal))
-                        throw new InvalidOperationException("A tarefa de origem mudou após a validação. Sincronize a origem e resolva a divergência na Auditoria antes de retomar a transferência.");
+                        throw new UserSafeInvalidOperationException(Strings.Transfer_SourceTaskChangedAfterValidation, sourceRejectedWithoutMutation: true);
                     await syncPort.DeleteTaskAsync(token, list.ExternalTaskListId, task.ExternalTaskId, cancellationToken);
                     break;
                 }
             default:
-                throw new NotSupportedException("Tipo de registro não é nativo do Google.");
+                throw new NotSupportedException(Strings.Transfer_NotNativeGoogleType);
         }
     }
 
@@ -349,7 +350,7 @@ public sealed class GoogleRecordTransferPort(
             case TransferRecordKind.Event:
                 var calendar = await db.CalendarSources.FirstAsync(c => c.Id == operation.DestinationContainerId, cancellationToken);
                 if (string.IsNullOrWhiteSpace(operation.DestinationRemoteVersion))
-                    throw new InvalidOperationException("ETag do destino ausente; a cópia não pode ser removida com segurança.");
+                    throw new UserSafeInvalidOperationException(Strings.Transfer_DestETagMissing);
                 await syncPort.DeleteEventIfMatchAsync(token, calendar.ExternalCalendarId, operation.DestinationRemoteRecordId,
                     operation.DestinationRemoteVersion, cancellationToken);
                 break;
@@ -361,7 +362,7 @@ public sealed class GoogleRecordTransferPort(
                         return;
                     if (string.IsNullOrWhiteSpace(operation.DestinationRemoteVersion) ||
                         !string.Equals(current.ETag, operation.DestinationRemoteVersion, StringComparison.Ordinal))
-                        throw new InvalidOperationException("O contato de destino foi alterado no Google desde a cópia. A cópia foi preservada; revise-a antes de cancelar a transferência.");
+                        throw new UserSafeInvalidOperationException(Strings.Transfer_DestContactChanged);
                     await syncPort.DeleteContactAsync(token, current.ExternalRecordId, cancellationToken);
                     break;
                 }
@@ -375,7 +376,7 @@ public sealed class GoogleRecordTransferPort(
                         return;
                     if (string.IsNullOrWhiteSpace(operation.DestinationRemoteVersion) ||
                         !string.Equals(current.ETag, operation.DestinationRemoteVersion, StringComparison.Ordinal))
-                        throw new InvalidOperationException("A tarefa de destino foi alterada no Google desde a cópia. A cópia foi preservada; revise-a antes de cancelar a transferência.");
+                        throw new UserSafeInvalidOperationException(Strings.Transfer_DestTaskChanged);
                     await syncPort.DeleteTaskAsync(token, list.ExternalTaskListId, current.ExternalTaskId, cancellationToken);
                     break;
                 }
@@ -509,7 +510,7 @@ public sealed class GoogleRecordTransferPort(
                 {
                     kind = "Subscription";
                     var item = JsonSerializer.Deserialize<SubscriptionItem>(recordJson, JsonOptions)
-                        ?? throw new InvalidDataException("Snapshot de assinatura inválido.");
+                        ?? throw new InvalidDataException(Strings.Transfer_InvalidSubscriptionSnapshot);
                     var notes = await db.SubscriptionNotes.AsNoTracking().Where(n => n.SubscriptionItemId == item.Id).ToListAsync(ct);
                     item.History = notes;
                     records[$"SubscriptionItem/{item.Id:D}"] = JsonSerializer.Serialize(item, JsonOptions);
@@ -537,12 +538,12 @@ public sealed class GoogleRecordTransferPort(
                 {
                     kind = "Finance";
                     var root = JsonSerializer.Deserialize<MeridianDesk.Core.Finance.FinancialObligation>(recordJson, JsonOptions)
-                        ?? throw new InvalidDataException("Snapshot financeiro inválido.");
+                        ?? throw new InvalidDataException(Strings.Transfer_InvalidFinanceSnapshot);
                     if (operation.DestinationContainerId is not Guid paymentAccountId)
-                        throw new InvalidOperationException("Selecione uma conta de pagamento equivalente no destino.");
+                        throw new UserSafeInvalidOperationException(Strings.Transfer_SelectDestPaymentAccount);
                     var paymentAccount = await db.PaymentAccounts.AsNoTracking().FirstAsync(p => p.Id == paymentAccountId, ct);
                     if (paymentAccount.OwnerAccountId != operation.DestinationAccountId)
-                        throw new InvalidOperationException("A conta de pagamento mapeada não pertence ao destino.");
+                        throw new UserSafeInvalidOperationException(Strings.Transfer_DestPaymentAccountWrongOwner);
                     var purchase = await db.Purchases.AsNoTracking().FirstAsync(p => p.Id == root.PurchaseId, ct);
                     purchase.OwnerAccountId = operation.DestinationAccountId;
                     purchase.PaymentAccountId = paymentAccount.Id;
@@ -566,7 +567,7 @@ public sealed class GoogleRecordTransferPort(
                     break;
                 }
             default:
-                throw new NotSupportedException("Este registro não pertence ao cofre privado.");
+                throw new NotSupportedException(Strings.Transfer_NotPrivateVaultRecord);
         }
         return JsonSerializer.Serialize(new PrivateTransferBundle(operation.Id.ToString("N"), kind, operation.RecordId.ToString("D"), records), JsonOptions);
     }

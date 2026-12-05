@@ -6,6 +6,7 @@ using MeridianDesk.Core.Alerts;
 using MeridianDesk.Core.Common;
 using MeridianDesk.Core.People;
 using MeridianDesk.Core.Ports;
+using MeridianDesk.Core.Resources;
 using MeridianDesk.Core.Schedule;
 using MeridianDesk.Core.Sync;
 using MeridianDesk.Core.Vault;
@@ -100,10 +101,10 @@ public sealed partial class GoogleSyncOrchestrator
                         SyncAuditDomainKind.Contact,
                         "Contatos",
                         p.FullName,
-                        $"Novo contato local · {diffs.Count} campo(s) preenchido(s)",
+                        Strings.Format(Strings.Audit_NewLocalContactSubtitle, diffs.Count),
                         SyncAuditItemState.PendingCreate,
-                        "Novo local (Subir)",
-                        $"Criado localmente e ainda inexistente no Google Contatos ({contactsAccount.Email}).",
+                        Strings.Audit_StateNewLocalPush,
+                        Strings.Format(Strings.Audit_NewLocalContactReason, contactsAccount.Email),
                         p.UpdatedAtUtc,
                         null,
                         diffs,
@@ -118,8 +119,8 @@ public sealed partial class GoogleSyncOrchestrator
                     var diffs = ContactAuditSnapshot.ComputeDiffs(baseSnap, localSnap, remoteSnap);
                     var conflictFields = diffs.Where(d => d.IsConflictingPoint).Select(d => d.FieldName).ToList();
                     var subtitle = conflictFields.Count > 0
-                        ? $"Conflito em: {string.Join(", ", conflictFields)}"
-                        : prov.ConflictSummary ?? "Alterado localmente e na nuvem Google.";
+                        ? Strings.Format(Strings.Audit_ConflictInFields, string.Join(", ", conflictFields))
+                        : prov.ConflictSummary ?? Strings.Audit_ChangedLocalAndCloud;
 
                     contactConflicts++;
                     entries.Add(new SyncAuditEntry(
@@ -131,8 +132,8 @@ public sealed partial class GoogleSyncOrchestrator
                         p.FullName,
                         subtitle,
                         SyncAuditItemState.Conflict,
-                        "Conflito bloqueante",
-                        "Este contato foi alterado localmente sem antes baixar uma nova versão modificada na nuvem Google. Escolha abaixo qual versão prevalece ou mescle os dados.",
+                        Strings.Audit_StateBlockingConflict,
+                        Strings.Audit_ContactConflictReason,
                         p.UpdatedAtUtc,
                         prov.LastSyncedAtUtc,
                         diffs,
@@ -146,8 +147,8 @@ public sealed partial class GoogleSyncOrchestrator
                     var diffs = ContactAuditSnapshot.ComputeDiffs(baseSnap, localSnap, null);
                     var changedNames = diffs.Select(d => d.FieldName).ToList();
                     var subtitle = changedNames.Count > 0
-                        ? $"Alterado: {string.Join(", ", changedNames)}"
-                        : "Marcado para atualização no Google";
+                        ? Strings.Format(Strings.Audit_ChangedFields, string.Join(", ", changedNames))
+                        : Strings.Audit_MarkedForGoogleUpdate;
 
                     contactUpdates++;
                     entries.Add(new SyncAuditEntry(
@@ -159,10 +160,10 @@ public sealed partial class GoogleSyncOrchestrator
                         p.FullName,
                         subtitle,
                         SyncAuditItemState.PendingUpdate,
-                        "Alterado local (Subir)",
+                        Strings.Audit_StateChangedLocalPush,
                         baseSnap is not null
-                            ? $"Comparação entre o dado original vindo do Google ({contactsAccount.Email}) e a sua edição local pendente de envio."
-                            : $"Registro vinculado a {contactsAccount.Email} modificado localmente e pronto para atualização.",
+                            ? Strings.Format(Strings.Audit_ContactModifiedReason, contactsAccount.Email)
+                            : Strings.Format(Strings.Audit_ContactModifiedSubtitle, contactsAccount.Email),
                         p.UpdatedAtUtc,
                         prov.LastSyncedAtUtc,
                         diffs,
@@ -179,10 +180,10 @@ public sealed partial class GoogleSyncOrchestrator
                         SyncAuditDomainKind.Contact,
                         "Contatos",
                         p.FullName,
-                        $"Em dia · último sync {prov.LastSyncedAtUtc.ToLocalTime():dd/MM/yyyy HH:mm}",
+                        Strings.Format(Strings.Audit_SyncedLastSync, prov.LastSyncedAtUtc.ToLocalTime()),
                         SyncAuditItemState.Synced,
-                        "Sincronizado",
-                        $"Contato idêntico à última revisão sincronizada com {contactsAccount.Email}.",
+                        Strings.Conv_SyncStateSynced,
+                        Strings.Format(Strings.Audit_ContactSyncedReason, contactsAccount.Email),
                         p.UpdatedAtUtc,
                         prov.LastSyncedAtUtc,
                         [],
@@ -237,10 +238,10 @@ public sealed partial class GoogleSyncOrchestrator
                         SyncAuditDomainKind.Event,
                         "Agenda",
                         ev.Title,
-                        $"Novo compromisso local · {localSnap.FormatScheduleWindow()}",
+                        Strings.Format(Strings.Audit_NewLocalEventSubtitle, localSnap.FormatScheduleWindow()),
                         SyncAuditItemState.PendingCreate,
-                        "Novo local (Subir)",
-                        $"Compromisso criado offline e pronto para envio à agenda de {ownerAcc.Email}.",
+                        Strings.Audit_StateNewLocalPush,
+                        Strings.Format(Strings.Audit_NewLocalEventReason, ownerAcc.Email),
                         ev.UpdatedAtUtc,
                         null,
                         diffs,
@@ -262,10 +263,10 @@ public sealed partial class GoogleSyncOrchestrator
                         SyncAuditDomainKind.Event,
                         "Agenda",
                         ev.Title,
-                        conflictFields.Count > 0 ? $"Conflito em: {string.Join(", ", conflictFields)}" : (ev.ConflictSummary ?? "Conflito na Agenda"),
+                        conflictFields.Count > 0 ? Strings.Format(Strings.Audit_ConflictInFields, string.Join(", ", conflictFields)) : (ev.ConflictSummary ?? Strings.Audit_CalendarConflict),
                         SyncAuditItemState.Conflict,
-                        "Conflito bloqueante",
-                        "Compromisso editado localmente enquanto outra alteração ocorreu no Google Calendar.",
+                        Strings.Audit_StateBlockingConflict,
+                        Strings.Audit_EventConflictReason,
                         ev.UpdatedAtUtc,
                         null,
                         diffs,
@@ -286,10 +287,10 @@ public sealed partial class GoogleSyncOrchestrator
                         SyncAuditDomainKind.Event,
                         "Agenda",
                         ev.Title,
-                        changed.Count > 0 ? $"Alterado: {string.Join(", ", changed)}" : "Alterado localmente",
+                        changed.Count > 0 ? Strings.Format(Strings.Audit_ChangedFields, string.Join(", ", changed)) : Strings.Audit_ModifiedLocallyMasc,
                         SyncAuditItemState.PendingUpdate,
-                        "Alterado local (Subir)",
-                        $"Compromisso modificado localmente perante o Google Calendar ({ownerAcc.Email}).",
+                        Strings.Audit_StateChangedLocalPush,
+                        Strings.Format(Strings.Audit_EventModifiedReason, ownerAcc.Email),
                         ev.UpdatedAtUtc,
                         null,
                         diffs,
@@ -306,10 +307,10 @@ public sealed partial class GoogleSyncOrchestrator
                         SyncAuditDomainKind.Event,
                         "Agenda",
                         ev.Title,
-                        $"Em dia · {EventAuditSnapshot.FromEntity(ev).FormatScheduleWindow()}",
+                        Strings.Format(Strings.Audit_UpToDatePrefix, EventAuditSnapshot.FromEntity(ev).FormatScheduleWindow()),
                         SyncAuditItemState.Synced,
-                        "Sincronizado",
-                        $"Sincronizado com Google Calendar ({ownerAcc.Email}).",
+                        Strings.Conv_SyncStateSynced,
+                        Strings.Format(Strings.Audit_SyncedWithGoogleCalendar, ownerAcc.Email),
                         ev.UpdatedAtUtc,
                         null,
                         [],
@@ -329,21 +330,21 @@ public sealed partial class GoogleSyncOrchestrator
                 if (!accountsById.TryGetValue(del.ConnectedAccountId, out var acc))
                     continue;
                 eventDeletes++;
-                var label = TryExtractTitleFromDeleteJson(del.PayloadJson) ?? "Compromisso excluído localmente";
+                var label = TryExtractTitleFromDeleteJson(del.PayloadJson) ?? Strings.Audit_EventDeletedLocally;
                 entries.Add(new SyncAuditEntry(
                     del.Id,
                     acc.Id,
                     acc.Email,
                     SyncAuditDomainKind.Event,
-                    "Agenda",
+                    Strings.Schedule_TabCalendar,
                     label,
-                    "Remoção pendente no Google Calendar",
+                    Strings.Audit_PendingRemovalCalendar,
                     SyncAuditItemState.PendingDelete,
-                    "Exclusão pendente",
-                    $"Excluído no cofre local; será removido do Google Calendar ({acc.Email}) ao sincronizar.",
+                    Strings.Audit_StatePendingDeletion,
+                    Strings.Format(Strings.Audit_EventPendingDeletionReason, acc.Email),
                     del.UpdatedAtUtc,
                     null,
-                    [new SyncFieldDiff("Registro", "Existente no Google", "Excluído localmente", null, true, false, false)],
+                    [new SyncFieldDiff(Strings.Audit_FieldRecord, Strings.Audit_ExistsInGoogle, Strings.Audit_DeletedLocally, null, true, false, false)],
                     CanRevertToGoogleBase: false,
                     CanKeepLocalOnly: false));
             }
@@ -394,10 +395,10 @@ public sealed partial class GoogleSyncOrchestrator
                         SyncAuditDomainKind.Task,
                         "Tarefas",
                         task.Title,
-                        $"Nova tarefa local · Lista '{task.ListName}'",
+                        Strings.Format(Strings.Audit_NewLocalTaskSubtitle, task.ListName),
                         SyncAuditItemState.PendingCreate,
-                        "Novo local (Subir)",
-                        $"Tarefa criada localmente e pronta para envio ao Google Tasks ({ownerAcc.Email}).",
+                        Strings.Audit_StateNewLocalPush,
+                        Strings.Format(Strings.Audit_NewLocalTaskReason, ownerAcc.Email),
                         task.UpdatedAtUtc,
                         null,
                         diffs,
@@ -419,10 +420,10 @@ public sealed partial class GoogleSyncOrchestrator
                         SyncAuditDomainKind.Task,
                         "Tarefas",
                         task.Title,
-                        conflictFields.Count > 0 ? $"Conflito em: {string.Join(", ", conflictFields)}" : (task.ConflictSummary ?? "Conflito em Tarefa"),
+                        conflictFields.Count > 0 ? Strings.Format(Strings.Audit_ConflictInFields, string.Join(", ", conflictFields)) : (task.ConflictSummary ?? Strings.Audit_TaskConflict),
                         SyncAuditItemState.Conflict,
-                        "Conflito bloqueante",
-                        "Tarefa alterada localmente e também modificada no Google Tasks antes da sincronização.",
+                        Strings.Audit_StateBlockingConflict,
+                        Strings.Audit_TaskConflictReason,
                         task.UpdatedAtUtc,
                         null,
                         diffs,
@@ -443,10 +444,10 @@ public sealed partial class GoogleSyncOrchestrator
                         SyncAuditDomainKind.Task,
                         "Tarefas",
                         task.Title,
-                        changed.Count > 0 ? $"Alterado: {string.Join(", ", changed)}" : "Alterada localmente",
+                        changed.Count > 0 ? Strings.Format(Strings.Audit_ChangedFields, string.Join(", ", changed)) : Strings.Audit_ModifiedLocallyFem,
                         SyncAuditItemState.PendingUpdate,
-                        "Alterado local (Subir)",
-                        $"Tarefa modificada localmente perante o Google Tasks ({ownerAcc.Email}).",
+                        Strings.Audit_StateChangedLocalPush,
+                        Strings.Format(Strings.Audit_TaskModifiedReason, ownerAcc.Email),
                         task.UpdatedAtUtc,
                         null,
                         diffs,
@@ -463,10 +464,10 @@ public sealed partial class GoogleSyncOrchestrator
                         SyncAuditDomainKind.Task,
                         "Tarefas",
                         task.Title,
-                        $"Em dia · {(task.IsCompleted ? "Concluída" : "Pendente")}",
+                        Strings.Format(Strings.Audit_UpToDatePrefix, task.IsCompleted ? Strings.Core_Completed : Strings.Core_Pending),
                         SyncAuditItemState.Synced,
-                        "Sincronizado",
-                        $"Sincronizada com Google Tasks ({ownerAcc.Email}).",
+                        Strings.Conv_SyncStateSynced,
+                        Strings.Format(Strings.Audit_SyncedWithGoogleTasks, ownerAcc.Email),
                         task.UpdatedAtUtc,
                         null,
                         [],
@@ -486,21 +487,21 @@ public sealed partial class GoogleSyncOrchestrator
                 if (!accountsById.TryGetValue(del.ConnectedAccountId, out var acc))
                     continue;
                 taskDeletes++;
-                var label = TryExtractTitleFromDeleteJson(del.PayloadJson) ?? "Tarefa excluída localmente";
+                var label = TryExtractTitleFromDeleteJson(del.PayloadJson) ?? Strings.Audit_TaskDeletedLocally;
                 entries.Add(new SyncAuditEntry(
                     del.Id,
                     acc.Id,
                     acc.Email,
                     SyncAuditDomainKind.Task,
-                    "Tarefas",
+                    Strings.Schedule_TabTasks,
                     label,
-                    "Remoção pendente no Google Tasks",
+                    Strings.Audit_PendingRemovalTasks,
                     SyncAuditItemState.PendingDelete,
-                    "Exclusão pendente",
-                    $"Excluída no cofre local; será removida do Google Tasks ({acc.Email}) ao sincronizar.",
+                    Strings.Audit_StatePendingDeletion,
+                    Strings.Format(Strings.Audit_TaskPendingDeletionReason, acc.Email),
                     del.UpdatedAtUtc,
                     null,
-                    [new SyncFieldDiff("Registro", "Existente no Google", "Excluído localmente", null, true, false, false)],
+                    [new SyncFieldDiff(Strings.Audit_FieldRecord, Strings.Audit_ExistsInGoogle, Strings.Audit_DeletedLocally, null, true, false, false)],
                     CanRevertToGoogleBase: false,
                     CanKeepLocalOnly: false));
             }
@@ -524,16 +525,16 @@ public sealed partial class GoogleSyncOrchestrator
                 : ComputeDeletionDifferences(deletion, deletion.LocalSnapshotJson, deletion.ExpectedRemoteSnapshotJson);
             var reason = deletion.LastError ?? (deletion.State switch
             {
-                GoogleRecordDeletionState.NeedsRestoreConfirmation => "A versão local diverge do Google. Confira os campos, aceite restaurar a versão da nuvem e depois confirme a exclusão.",
-                GoogleRecordDeletionState.NeedsFinalConfirmation => "A versão local foi conferida. Confirme a exclusão no Google para concluir.",
-                GoogleRecordDeletionState.RemoteResultUnknown => "O resultado remoto ainda precisa ser consultado antes de qualquer nova tentativa.",
-                _ => "A exclusão está pendente. Consulte a versão atual do Google pela Auditoria para continuar."
+                GoogleRecordDeletionState.NeedsRestoreConfirmation => Strings.Audit_DeletionDivergesReason,
+                GoogleRecordDeletionState.NeedsFinalConfirmation => Strings.Audit_DeletionReadyReason,
+                GoogleRecordDeletionState.RemoteResultUnknown => Strings.Audit_DeletionUncertainReason,
+                _ => Strings.Audit_DeletionPendingReason
             });
             entries.Add(new SyncAuditEntry(
                 deletion.RecordId, ownerAccount.Id, ownerAccount.Email, domain,
-                domain switch { SyncAuditDomainKind.Contact => "Contatos", SyncAuditDomainKind.Event => "Agenda", _ => "Tarefas" },
-                title, "Exclusão Google precisa de revisão", entryState,
-                isConflict ? "Revisar antes de excluir" : "Exclusão pendente", reason,
+                domain switch { SyncAuditDomainKind.Contact => Strings.Nav_Contacts, SyncAuditDomainKind.Event => Strings.Schedule_TabCalendar, _ => Strings.Schedule_TabTasks },
+                title, Strings.Audit_DeletionNeedsReview, entryState,
+                isConflict ? Strings.Audit_ReviewBeforeDeleting : Strings.Audit_StatePendingDeletion, reason,
                 deletion.UpdatedAtUtc, null, diffs, false, false, deletion.Id,
                 deletion.State != GoogleRecordDeletionState.RemoteResultUnknown));
             switch (domain)
@@ -603,10 +604,10 @@ public sealed partial class GoogleSyncOrchestrator
             .FirstOrDefault();
 
         var lastSyncSummary = accounts.Count == 0
-            ? "Nenhuma conta Google conectada (modo 100% offline)."
+            ? Strings.Audit_NoGoogleConnectedOffline
             : latestSync is not null
-                ? $"Última operação: {latestSync.LastSyncAtUtc!.Value.ToLocalTime():dd/MM/yyyy HH:mm} ({latestSync.Email})"
-                : "Contas conectadas · aguardando primeira sincronização manual.";
+                ? Strings.Format(Strings.Audit_LastOperationSummary, latestSync.LastSyncAtUtc!.Value.ToLocalTime(), latestSync.Email)
+                : Strings.Audit_ConnectedAwaitingManualSync;
 
         var orderedEntries = entries
             .OrderBy(e => e.State switch
@@ -628,7 +629,7 @@ public sealed partial class GoogleSyncOrchestrator
             accounts.Count > 0,
             IsSyncBlocked: totalConflicts > 0,
             BlockReason: totalConflicts > 0
-                ? $"A sincronização com o Google está bloqueada por {totalConflicts} conflito(s) pendente(s). Resolva cada conflito abaixo para liberar o envio."
+                ? Strings.Format(Strings.Audit_SyncBlockedByConflictsSummary, totalConflicts)
                 : null,
             lastSyncSummary,
             moduleRows,
@@ -657,7 +658,7 @@ public sealed partial class GoogleSyncOrchestrator
                         p => p.PersonId == entityId && p.SourceKind == ContactSourceKind.GooglePeople && p.ExternalAccountId == accIdStr,
                         cancellationToken);
                     if (prov is null)
-                        return Result.Fail("Vínculo de contato não encontrado.");
+                        return Result.Fail(Strings.Audit_ContactLinkNotFound);
 
                     if (!string.IsNullOrWhiteSpace(prov.RemoteConflictETag))
                     {
@@ -677,7 +678,7 @@ public sealed partial class GoogleSyncOrchestrator
                 {
                     var ev = await db.ScheduleEvents.FirstOrDefaultAsync(e => e.Id == entityId, cancellationToken);
                     if (ev is null)
-                        return Result.Fail("Compromisso não encontrado.");
+                        return Result.Fail(Strings.Audit_EventNotFound);
 
                     if (!string.IsNullOrWhiteSpace(ev.RemoteConflictETag))
                         ev.RemoteETag = ev.RemoteConflictETag;
@@ -694,7 +695,7 @@ public sealed partial class GoogleSyncOrchestrator
                 {
                     var task = await db.TodoTasks.FirstOrDefaultAsync(t => t.Id == entityId, cancellationToken);
                     if (task is null)
-                        return Result.Fail("Tarefa não encontrada.");
+                        return Result.Fail(Strings.Audit_TaskNotFound);
 
                     if (!string.IsNullOrWhiteSpace(task.RemoteConflictETag))
                         task.RemoteETag = task.RemoteConflictETag;
@@ -740,11 +741,11 @@ public sealed partial class GoogleSyncOrchestrator
                     var prov = person?.Provenances.FirstOrDefault(
                         p => p.SourceKind == ContactSourceKind.GooglePeople && p.ExternalAccountId == accIdStr);
                     if (person is null || prov is null)
-                        return Result.Fail("Contato não encontrado.");
+                        return Result.Fail(Strings.Audit_ContactNotFound);
 
                     var remoteSnap = ContactAuditSnapshot.TryDeserialize(prov.RemoteConflictSnapshotJson);
                     if (remoteSnap is null)
-                        return Result.Fail("Snapshot remoto do conflito indisponível. Clique em 'Verificar nuvem' novamente.");
+                        return Result.Fail(Strings.Audit_RemoteConflictSnapshotUnavailableRefresh);
 
                     ApplyContactSnapshotToPerson(person, remoteSnap, now);
                     if (!string.IsNullOrWhiteSpace(prov.RemoteConflictETag))
@@ -763,11 +764,11 @@ public sealed partial class GoogleSyncOrchestrator
                 {
                     var ev = await db.ScheduleEvents.FirstOrDefaultAsync(e => e.Id == entityId, cancellationToken);
                     if (ev is null)
-                        return Result.Fail("Compromisso não encontrado.");
+                        return Result.Fail(Strings.Audit_EventNotFound);
 
                     var remoteSnap = EventAuditSnapshot.TryDeserialize(ev.RemoteConflictSnapshotJson);
                     if (remoteSnap is null)
-                        return Result.Fail("Snapshot remoto do conflito indisponível.");
+                        return Result.Fail(Strings.Audit_RemoteConflictSnapshotUnavailable);
 
                     ApplyEventSnapshot(ev, remoteSnap, now);
                     if (!string.IsNullOrWhiteSpace(ev.RemoteConflictETag))
@@ -785,11 +786,11 @@ public sealed partial class GoogleSyncOrchestrator
                 {
                     var task = await db.TodoTasks.FirstOrDefaultAsync(t => t.Id == entityId, cancellationToken);
                     if (task is null)
-                        return Result.Fail("Tarefa não encontrada.");
+                        return Result.Fail(Strings.Audit_TaskNotFound);
 
                     var remoteSnap = TaskAuditSnapshot.TryDeserialize(task.RemoteConflictSnapshotJson);
                     if (remoteSnap is null)
-                        return Result.Fail("Snapshot remoto do conflito indisponível.");
+                        return Result.Fail(Strings.Audit_RemoteConflictSnapshotUnavailable);
 
                     ApplyTaskSnapshot(task, remoteSnap, now);
                     if (!string.IsNullOrWhiteSpace(task.RemoteConflictETag))
@@ -836,11 +837,11 @@ public sealed partial class GoogleSyncOrchestrator
                     var prov = person?.Provenances.FirstOrDefault(
                         p => p.SourceKind == ContactSourceKind.GooglePeople && p.ExternalAccountId == accIdStr);
                     if (person is null || prov is null)
-                        return Result.Fail("Contato não encontrado.");
+                        return Result.Fail(Strings.Audit_ContactNotFound);
 
                     var remoteSnap = ContactAuditSnapshot.TryDeserialize(prov.RemoteConflictSnapshotJson);
                     if (remoteSnap is null)
-                        return Result.Fail("Snapshot remoto indisponível.");
+                        return Result.Fail(Strings.Audit_RemoteSnapshotUnavailable);
 
                     if (string.IsNullOrWhiteSpace(person.Nickname) && !string.IsNullOrWhiteSpace(remoteSnap.Nickname))
                     {
@@ -871,7 +872,7 @@ public sealed partial class GoogleSyncOrchestrator
                                 RawNumber = rp.Value,
                                 NormalizedE164 = norm,
                                 Label = rp.Label,
-                                IsWhatsApp = string.Equals(rp.Label, "Celular", StringComparison.OrdinalIgnoreCase),
+                                IsWhatsApp = PhoneNormalizer.IsMobileLabel(rp.Label),
                                 NeedsRegionCorrection = fix
                             });
                         }
@@ -920,7 +921,7 @@ public sealed partial class GoogleSyncOrchestrator
                         }
                         else if (!person.Notes.Contains(remoteSnap.Notes, StringComparison.OrdinalIgnoreCase))
                         {
-                            person.Notes = $"{person.Notes.Trim()}\n\n[Nuvem Google]: {remoteSnap.Notes.Trim()}";
+                            person.Notes = $"{person.Notes.Trim()}\n\n{Strings.Audit_CloudNoteTag}: {remoteSnap.Notes.Trim()}";
                         }
                     }
 
@@ -938,10 +939,10 @@ public sealed partial class GoogleSyncOrchestrator
                 {
                     var ev = await db.ScheduleEvents.FirstOrDefaultAsync(e => e.Id == entityId, cancellationToken);
                     if (ev is null)
-                        return Result.Fail("Compromisso não encontrado.");
+                        return Result.Fail(Strings.Audit_EventNotFound);
                     var remoteSnap = EventAuditSnapshot.TryDeserialize(ev.RemoteConflictSnapshotJson);
                     if (remoteSnap is null)
-                        return Result.Fail("Snapshot remoto indisponível.");
+                        return Result.Fail(Strings.Audit_RemoteSnapshotUnavailable);
 
                     if (string.IsNullOrWhiteSpace(ev.Location) && !string.IsNullOrWhiteSpace(remoteSnap.Location))
                     {
@@ -953,7 +954,7 @@ public sealed partial class GoogleSyncOrchestrator
                             ? remoteSnap.Description
                             : ev.Description.Contains(remoteSnap.Description, StringComparison.OrdinalIgnoreCase)
                                 ? ev.Description
-                                : $"{ev.Description.Trim()}\n\n[Nuvem Google]: {remoteSnap.Description.Trim()}";
+                                : $"{ev.Description.Trim()}\n\n{Strings.Audit_CloudNoteTag}: {remoteSnap.Description.Trim()}";
                     }
                     if (!string.IsNullOrWhiteSpace(ev.RemoteConflictETag))
                         ev.RemoteETag = ev.RemoteConflictETag;
@@ -969,10 +970,10 @@ public sealed partial class GoogleSyncOrchestrator
                 {
                     var task = await db.TodoTasks.FirstOrDefaultAsync(t => t.Id == entityId, cancellationToken);
                     if (task is null)
-                        return Result.Fail("Tarefa não encontrada.");
+                        return Result.Fail(Strings.Audit_TaskNotFound);
                     var remoteSnap = TaskAuditSnapshot.TryDeserialize(task.RemoteConflictSnapshotJson);
                     if (remoteSnap is null)
-                        return Result.Fail("Snapshot remoto indisponível.");
+                        return Result.Fail(Strings.Audit_RemoteSnapshotUnavailable);
 
                     if (!task.DueDate.HasValue && remoteSnap.DueDate.HasValue)
                     {
@@ -984,7 +985,7 @@ public sealed partial class GoogleSyncOrchestrator
                             ? remoteSnap.Notes
                             : task.Notes.Contains(remoteSnap.Notes, StringComparison.OrdinalIgnoreCase)
                                 ? task.Notes
-                                : $"{task.Notes.Trim()}\n\n[Nuvem Google]: {remoteSnap.Notes.Trim()}";
+                                : $"{task.Notes.Trim()}\n\n{Strings.Audit_CloudNoteTag}: {remoteSnap.Notes.Trim()}";
                     }
                     if (!string.IsNullOrWhiteSpace(task.RemoteConflictETag))
                         task.RemoteETag = task.RemoteConflictETag;
@@ -1029,11 +1030,11 @@ public sealed partial class GoogleSyncOrchestrator
                     var prov = person?.Provenances.FirstOrDefault(
                         p => p.SourceKind == ContactSourceKind.GooglePeople && p.ExternalAccountId == accIdStr);
                     if (person is null || prov is null)
-                        return Result.Fail("Contato não encontrado.");
+                        return Result.Fail(Strings.Audit_ContactNotFound);
 
                     var baseSnap = ContactAuditSnapshot.TryDeserialize(prov.BaseSnapshotJson);
                     if (baseSnap is null)
-                        return Result.Fail("Snapshot original do Google não encontrado para este item.");
+                        return Result.Fail(Strings.Audit_OriginalGoogleSnapshotMissing);
 
                     ApplyContactSnapshotToPerson(person, baseSnap, now);
                     prov.SyncState = SyncState.Synced;
@@ -1045,10 +1046,10 @@ public sealed partial class GoogleSyncOrchestrator
                 {
                     var ev = await db.ScheduleEvents.FirstOrDefaultAsync(e => e.Id == entityId, cancellationToken);
                     if (ev is null)
-                        return Result.Fail("Compromisso não encontrado.");
+                        return Result.Fail(Strings.Audit_EventNotFound);
                     var baseSnap = EventAuditSnapshot.TryDeserialize(ev.BaseSnapshotJson);
                     if (baseSnap is null)
-                        return Result.Fail("Snapshot original do Google não encontrado.");
+                        return Result.Fail(Strings.Audit_OriginalSnapshotMissing);
 
                     ApplyEventSnapshot(ev, baseSnap, now);
                     ev.SyncState = SyncState.Synced;
@@ -1060,10 +1061,10 @@ public sealed partial class GoogleSyncOrchestrator
                 {
                     var task = await db.TodoTasks.FirstOrDefaultAsync(t => t.Id == entityId, cancellationToken);
                     if (task is null)
-                        return Result.Fail("Tarefa não encontrada.");
+                        return Result.Fail(Strings.Audit_TaskNotFound);
                     var baseSnap = TaskAuditSnapshot.TryDeserialize(task.BaseSnapshotJson);
                     if (baseSnap is null)
-                        return Result.Fail("Snapshot original do Google não encontrado.");
+                        return Result.Fail(Strings.Audit_OriginalSnapshotMissing);
 
                     ApplyTaskSnapshot(task, baseSnap, now);
                     task.SyncState = SyncState.Synced;
@@ -1115,12 +1116,12 @@ public sealed partial class GoogleSyncOrchestrator
             if (!currentAccounts.IsSubsetOf(expectedAccounts))
                 continue;
             if (person is null)
-                return Result.Fail("Contato não encontrado.");
+                return Result.Fail(Strings.Audit_ContactNotFound);
             person.ExcludeFromGoogleSync = exclude;
             await db.SaveChangesAsync(cancellationToken);
             return Result.Ok();
         }
-        return Result.Fail("O dono do contato mudou durante a atualização de sincronização. Tente novamente.");
+        return Result.Fail(Strings.Audit_ContactOwnerChangedRetry);
     }
 
     public async Task<Result> PushSingleAuditEntryAsync(
@@ -1131,7 +1132,7 @@ public sealed partial class GoogleSyncOrchestrator
             .AcquireAsync([entry.ConnectedAccountId], cancellationToken);
         if (entry.IsConflict)
         {
-            return Result.Fail("Este registro possui conflito pendente. Resolva o conflito antes de enviar.");
+            return Result.Fail(Strings.Audit_RecordHasPendingConflict);
         }
 
         // First fetch latest from cloud to ensure no unseen remote change occurred
@@ -1142,7 +1143,7 @@ public sealed partial class GoogleSyncOrchestrator
         }
         if (preflight.BlockedByConflicts || preflight.ConflictsFlagged > 0)
         {
-            return Result.Fail("Sincronização bloqueada: foi detectado conflito com uma versão mais nova na nuvem Google. Revise os pontos de conflito.");
+            return Result.Fail(Strings.Audit_SyncBlockedNewerCloudConflict);
         }
 
         var now = timeProvider.GetUtcNow();
@@ -1152,7 +1153,7 @@ public sealed partial class GoogleSyncOrchestrator
             using var deleteDb = vaultSession.CreateDbContext();
             var deleteAccount = await deleteDb.ConnectedAccounts.FirstOrDefaultAsync(a => a.Id == entry.ConnectedAccountId, cancellationToken);
             if (deleteAccount is null)
-                return Result.Fail("Conta Google não encontrada.");
+                return Result.Fail(Strings.PrivateVault_GoogleAccountNotFound);
             var deleteToken = await EnsureValidAccessTokenAsync(deleteAccount, cancellationToken);
             var ob = await deleteDb.SyncOutboxItems.FirstOrDefaultAsync(o => o.Id == entry.EntityId, cancellationToken);
             if (ob is not null && ob.Status == OutboxStatus.Pending)
@@ -1168,7 +1169,7 @@ public sealed partial class GoogleSyncOrchestrator
         using var db = vaultSession.CreateDbContext();
         var account = await db.ConnectedAccounts.FirstOrDefaultAsync(a => a.Id == entry.ConnectedAccountId, cancellationToken);
         if (account is null)
-            return Result.Fail("Conta Google não encontrada.");
+            return Result.Fail(Strings.PrivateVault_GoogleAccountNotFound);
 
         var accessToken = await EnsureValidAccessTokenAsync(account, cancellationToken);
 
@@ -1183,7 +1184,7 @@ public sealed partial class GoogleSyncOrchestrator
                         .Include(p => p.Provenances)
                         .FirstOrDefaultAsync(p => p.Id == entry.EntityId, cancellationToken);
                     if (person is null)
-                        return Result.Fail("Contato não encontrado.");
+                        return Result.Fail(Strings.Audit_ContactNotFound);
                     var prov = person.Provenances.FirstOrDefault(
                         p => p.SourceKind == ContactSourceKind.GooglePeople && p.ExternalAccountId == account.Id.ToString());
                     await PushSinglePersonAsync(db, account, accessToken, person, prov, now, cancellationToken);
@@ -1193,7 +1194,7 @@ public sealed partial class GoogleSyncOrchestrator
                 {
                     var ev = await db.ScheduleEvents.FirstOrDefaultAsync(e => e.Id == entry.EntityId, cancellationToken);
                     if (ev is null)
-                        return Result.Fail("Compromisso não encontrado.");
+                        return Result.Fail(Strings.Audit_EventNotFound);
                     await PushSingleEventAsync(db, account, accessToken, ev, now, cancellationToken);
                     break;
                 }
@@ -1201,7 +1202,7 @@ public sealed partial class GoogleSyncOrchestrator
                 {
                     var task = await db.TodoTasks.FirstOrDefaultAsync(t => t.Id == entry.EntityId, cancellationToken);
                     if (task is null)
-                        return Result.Fail("Tarefa não encontrada.");
+                        return Result.Fail(Strings.Audit_TaskNotFound);
                     await PushSingleTaskAsync(db, account, accessToken, task, now, cancellationToken);
                     break;
                 }
@@ -1209,7 +1210,7 @@ public sealed partial class GoogleSyncOrchestrator
 
         account.LastSyncAtUtc = now;
         account.LastSyncOutcome = SyncOutcomeKind.Success;
-        account.LastSyncSummary = $"Item '{entry.Title}' sincronizado em {now.ToLocalTime():dd/MM/yyyy HH:mm}.";
+        account.LastSyncSummary = Strings.Format(Strings.Audit_ItemSyncedAt, entry.Title, now.ToLocalTime());
         await db.SaveChangesAsync(cancellationToken);
         return Result.Ok();
     }

@@ -6,6 +6,7 @@ using MeridianDesk.Core.Alerts;
 using MeridianDesk.Core.Common;
 using MeridianDesk.Core.People;
 using MeridianDesk.Core.Ports;
+using MeridianDesk.Core.Resources;
 using MeridianDesk.Core.Schedule;
 using MeridianDesk.Core.Sync;
 using MeridianDesk.Core.Vault;
@@ -73,7 +74,7 @@ public sealed partial class GoogleSyncOrchestrator(
         if (currentCount >= ConnectedAccount.MaxAccountsPerProvider)
         {
             return Result<ConnectedAccount>.Fail(
-                $"Limite de {ConnectedAccount.MaxAccountsPerProvider} contas Google por cofre atingido.");
+                Strings.Format(Strings.Sync_MaxAccountsReached, ConnectedAccount.MaxAccountsPerProvider));
         }
 
         GoogleOAuthClientCredentials? selectedCredentials = pendingCredentials;
@@ -81,16 +82,16 @@ public sealed partial class GoogleSyncOrchestrator(
         {
             if (pendingCredentials is not null)
             {
-                return Result<ConnectedAccount>.Fail("Escolha um perfil OAuth salvo ou forneça novas credenciais, não ambos.");
+                return Result<ConnectedAccount>.Fail(Strings.Sync_ChooseProfileOrCredsNotBoth);
             }
             var profile = await dbCheck.GoogleOAuthProfiles.AsNoTracking()
                 .FirstOrDefaultAsync(p => p.Id == oauthProfileId.Value, cancellationToken);
             if (profile is null)
-                return Result<ConnectedAccount>.Fail("Perfil OAuth não encontrado.");
+                return Result<ConnectedAccount>.Fail(Strings.GoogleAuth_OAuthProfileNotFound);
             var profileClientId = vaultSession.UnprotectSecret(profile.EncryptedClientId, VaultCrypto.GoogleOAuthClientIdPurpose);
             var profileClientSecret = vaultSession.UnprotectSecret(profile.EncryptedClientSecret, VaultCrypto.GoogleOAuthClientSecretPurpose);
             if (string.IsNullOrWhiteSpace(profileClientId))
-                return Result<ConnectedAccount>.Fail("Credenciais do perfil OAuth não puderam ser lidas.");
+                return Result<ConnectedAccount>.Fail(Strings.Sync_ProfileCredsUnreadable);
             selectedCredentials = new GoogleOAuthClientCredentials(profileClientId, profileClientSecret);
         }
 
@@ -168,7 +169,7 @@ public sealed partial class GoogleSyncOrchestrator(
             EnableMeridianDataBackup = enableMeridianDataBackup,
             Status = AccountStatus.Active,
             LastSyncOutcome = SyncOutcomeKind.Never,
-            LastSyncSummary = "Conectada · aguardando sincronização manual"
+            LastSyncSummary = Strings.Sync_ConnectedAwaitingSync
         };
 
         dbCheck.ConnectedAccounts.Add(account);
@@ -204,7 +205,7 @@ public sealed partial class GoogleSyncOrchestrator(
         var now = timeProvider.GetUtcNow();
         var created = new GoogleOAuthProfile
         {
-            Name = $"OAuth {profiles.Count + 1}",
+            Name = Strings.Format(Strings.Sync_OAuthDefaultProfileFormat, profiles.Count + 1),
             EncryptedClientId = vaultSession.ProtectSecret(clientId.Trim(), VaultCrypto.GoogleOAuthClientIdPurpose),
             EncryptedClientSecret = string.IsNullOrWhiteSpace(clientSecret)
                 ? null
@@ -221,7 +222,7 @@ public sealed partial class GoogleSyncOrchestrator(
         using var db = vaultSession.CreateDbContext();
         if (await db.ConnectedAccounts.AnyAsync(a => a.Provider == AccountProviderKind.Google, cancellationToken))
         {
-            throw new InvalidOperationException("Há contas Google conectadas. Remova cada conta pelo fluxo de remoção local para revisar pendências e limpar os dados com segurança.");
+            throw new UserSafeInvalidOperationException(Strings.Sync_DisconnectAccountsBeforeRemovingOAuth);
         }
         db.GoogleOAuthProfiles.RemoveRange(await db.GoogleOAuthProfiles.ToListAsync(cancellationToken));
         await db.SaveChangesAsync(cancellationToken);

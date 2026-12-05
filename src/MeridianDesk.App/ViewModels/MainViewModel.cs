@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using System.Globalization;
 using System.IO;
+using System.Reflection;
 using System.Text.Json;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -11,6 +12,7 @@ using MeridianDesk.Core.Finance;
 using MeridianDesk.Core.Notes;
 using MeridianDesk.Core.People;
 using MeridianDesk.Core.Ports;
+using MeridianDesk.Core.Resources;
 using MeridianDesk.Core.Schedule;
 using MeridianDesk.Core.Settings;
 using MeridianDesk.Core.Subscriptions;
@@ -203,11 +205,28 @@ public partial class MainViewModel : ObservableObject
     [ObservableProperty] private string _pendingRecoveryKey = string.Empty;
     [ObservableProperty] private bool _hasConfirmedRecoverySaved;
     [ObservableProperty] private string _vaultDirectoryDisplay = string.Empty;
-    [ObservableProperty] private string _vaultFolderName = "Cofre padrão";
+    [ObservableProperty] private string _vaultFolderName = Strings.Common_DefaultVaultName;
     [ObservableProperty] private bool _isVaultPathRevealed;
+    [ObservableProperty] private bool _isLoginVaultPathRevealed;
     [ObservableProperty] private string? _recoveryKeyBanner;
     [ObservableProperty] private string? _statusMessage;
     [ObservableProperty] private AppSection _currentSection = AppSection.Today;
+
+    private static string ResolveSolutionVersion()
+    {
+        var info = typeof(MainViewModel).Assembly
+            .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?
+            .InformationalVersion;
+        if (!string.IsNullOrWhiteSpace(info))
+        {
+            var plusIdx = info.IndexOf('+');
+            return plusIdx >= 0 ? info[..plusIdx] : info;
+        }
+        return typeof(MainViewModel).Assembly.GetName().Version?.ToString(3) ?? "0.1.0";
+    }
+
+    public string AppVersionDisplay => Strings.Format(Strings.App_LoginVersionFormat, ResolveSolutionVersion());
+    public string AboutVersionDisplay => Strings.Format(Strings.App_VersionBadgeFormat, ResolveSolutionVersion());
 
     public bool ShowQuickActionBar => CurrentSection is not (AppSection.Settings or AppSection.About or AppSection.SyncAudit);
 
@@ -1260,7 +1279,8 @@ public partial class MainViewModel : ObservableObject
         }
 
         IsLocked = false;
-        StatusMessage = "Bem-vindo de volta!";
+        IsLoginVaultPathRevealed = false;
+        StatusMessage = Strings.VM_WelcomeBack;
         await RefreshOwnerContextsAsync();
         await RefreshCurrentSectionAsync();
         return Result.Ok();
@@ -1276,7 +1296,8 @@ public partial class MainViewModel : ObservableObject
         }
 
         IsLocked = false;
-        StatusMessage = "Senha redefinida com a chave de recuperação.";
+        IsLoginVaultPathRevealed = false;
+        StatusMessage = Strings.VM_PasswordResetWithRecovery;
         await RefreshOwnerContextsAsync();
         await RefreshCurrentSectionAsync();
         return Result.Ok();
@@ -1348,7 +1369,8 @@ public partial class MainViewModel : ObservableObject
         SelectedEvent = null;
         SelectedSubscription = null;
         IsVaultPathRevealed = false;
-        StatusMessage = "Interface bloqueada.";
+        IsLoginVaultPathRevealed = false;
+        StatusMessage = Strings.VM_InterfaceLocked;
     }
 
     partial void OnIncludeExpectedIncomesChanged(bool value)
@@ -1635,6 +1657,9 @@ public partial class MainViewModel : ObservableObject
 
     [RelayCommand]
     public void ToggleVaultPathVisibility() => IsVaultPathRevealed = !IsVaultPathRevealed;
+
+    [RelayCommand]
+    public void ToggleLoginVaultPathVisibility() => IsLoginVaultPathRevealed = !IsLoginVaultPathRevealed;
 
     [RelayCommand]
     public void ShowActiveAlertsTab() => ShowAlertHistory = false;

@@ -112,7 +112,7 @@ public sealed class FinanceService(
             }
             await accounts.DisposeAsync();
         }
-        throw new InvalidOperationException("O dono do lançamento financeiro mudou durante a operação. Reabra o registro e tente novamente.");
+        throw new UserSafeException(MeridianDesk.Core.Resources.Strings.Finance_ObligationOwnerChanged);
     }
 
     private async Task<IAsyncDisposable> AcquireExpectedIncomeMutationAsync(Guid expectedIncomeId, CancellationToken cancellationToken)
@@ -145,7 +145,7 @@ public sealed class FinanceService(
             }
             await accounts.DisposeAsync();
         }
-        throw new InvalidOperationException("O dono do recebimento mudou durante a operação. Reabra o registro e tente novamente.");
+        throw new UserSafeException(MeridianDesk.Core.Resources.Strings.Finance_IncomeOwnerChanged);
     }
 
     private async Task<IAsyncDisposable> AcquirePaymentAccountMutationAsync(Guid paymentAccountId, CancellationToken cancellationToken)
@@ -187,7 +187,7 @@ public sealed class FinanceService(
             }
             await accounts.DisposeAsync();
         }
-        throw new InvalidOperationException("A conta de pagamento mudou durante a operação. Reabra o registro e tente novamente.");
+        throw new UserSafeException(MeridianDesk.Core.Resources.Strings.Finance_PaymentAccountChanged);
     }
 
     private async Task<IAsyncDisposable> AcquireFinanceBatchMutationAsync(IReadOnlyCollection<Guid> obligationIds, CancellationToken cancellationToken)
@@ -221,7 +221,7 @@ public sealed class FinanceService(
             }
             await accounts.DisposeAsync();
         }
-        throw new InvalidOperationException("O dono de um ou mais lançamentos mudou durante o pagamento. Reabra a seleção e tente novamente.");
+        throw new UserSafeException(MeridianDesk.Core.Resources.Strings.Finance_BatchOwnerChanged);
     }
 
     private sealed class MutationLease(IAsyncDisposable accounts, IAsyncDisposable records) : IAsyncDisposable
@@ -252,7 +252,7 @@ public sealed class FinanceService(
         using var tx = await db.Database.BeginTransactionAsync(cancellationToken);
 
         var account = await db.PaymentAccounts.InContext(Scope).FirstOrDefaultAsync(a => a.Id == paymentAccountId, cancellationToken)
-            ?? throw new InvalidOperationException("Conta ou meio de cobrança não encontrado.");
+            ?? throw new UserSafeException(MeridianDesk.Core.Resources.Strings.Finance_AccountOrMethodNotFound);
 
         account.LastUsedAtUtc = now;
 
@@ -294,7 +294,7 @@ public sealed class FinanceService(
         using var db = vaultSession.CreateDbContext();
         var ob = await db.FinancialObligations.InContext(Scope).FirstOrDefaultAsync(o => o.Id == obligationId, cancellationToken);
         if (ob is null)
-            return Result.Fail("Obrigação não encontrada.");
+            return Result.Fail(MeridianDesk.Core.Resources.Strings.Finance_ObligationNotFound);
 
         ob.DueDate = newDueDate;
         ob.InvoiceReferenceMonth = new DateOnly(newDueDate.Year, newDueDate.Month, 1);
@@ -315,7 +315,7 @@ public sealed class FinanceService(
         CancellationToken cancellationToken = default)
     {
         if (paidAmountCents <= 0)
-            return Result.Fail("O valor pago deve ser positivo.");
+            return Result.Fail(MeridianDesk.Core.Resources.Strings.Finance_PaidAmountPositive);
 
         await using var mutation = await AcquireFinanceRecordMutationAsync(obligationId, cancellationToken);
         using var db = vaultSession.CreateDbContext();
@@ -323,10 +323,10 @@ public sealed class FinanceService(
 
         var ob = await db.FinancialObligations.InContext(Scope).FirstOrDefaultAsync(o => o.Id == obligationId, cancellationToken);
         if (ob is null)
-            return Result.Fail("Obrigação não encontrada.");
+            return Result.Fail(MeridianDesk.Core.Resources.Strings.Finance_ObligationNotFound);
         if (paidAmountCents > ob.RemainingCents)
         {
-            return Result.Fail("O valor informado excede o saldo em aberto desta obrigação.");
+            return Result.Fail(MeridianDesk.Core.Resources.Strings.Finance_AmountExceedsRemaining);
         }
 
         ob.PaidAmountCents += paidAmountCents;
@@ -355,7 +355,7 @@ public sealed class FinanceService(
         CancellationToken cancellationToken = default)
     {
         if (totalPaymentCents <= 0)
-            return Result.Fail("O valor pago deve ser positivo.");
+            return Result.Fail(MeridianDesk.Core.Resources.Strings.Finance_PaidAmountPositive);
 
         await using var mutation = await AcquireFinanceBatchMutationAsync(obligationIds, cancellationToken);
         using var db = vaultSession.CreateDbContext();
@@ -368,7 +368,7 @@ public sealed class FinanceService(
             .ToListAsync(cancellationToken);
 
         if (obligations.Count == 0)
-            return Result.Fail("Nenhuma obrigação selecionada.");
+            return Result.Fail(MeridianDesk.Core.Resources.Strings.Finance_NoObligationSelected);
 
         var batchId = Guid.NewGuid();
         var remainingToApply = totalPaymentCents;
@@ -395,7 +395,7 @@ public sealed class FinanceService(
                 BatchInvoicePaymentId = batchId,
                 SettledDate = settledDate,
                 AmountCents = apply,
-                Note = note ?? "Pagamento de fatura",
+                Note = note ?? MeridianDesk.Core.Resources.Strings.Finance_InvoicePaymentNote,
                 CreatedAtUtc = now
             });
         }
@@ -413,7 +413,7 @@ public sealed class FinanceService(
         CancellationToken cancellationToken = default)
     {
         if (receivedAmountCents <= 0)
-            return Result.Fail("O valor recebido deve ser positivo.");
+            return Result.Fail(MeridianDesk.Core.Resources.Strings.Finance_ReceivedAmountPositive);
 
         await using var mutation = await AcquireExpectedIncomeMutationAsync(expectedIncomeId, cancellationToken);
         using var db = vaultSession.CreateDbContext();
@@ -421,7 +421,7 @@ public sealed class FinanceService(
 
         var income = await db.ExpectedIncomes.InContext(Scope).FirstOrDefaultAsync(i => i.Id == expectedIncomeId, cancellationToken);
         if (income is null)
-            return Result.Fail("Recebimento esperado não encontrado.");
+            return Result.Fail(MeridianDesk.Core.Resources.Strings.Finance_ExpectedIncomeNotFound);
 
         income.ReceivedAmountCents += receivedAmountCents;
         db.SettlementEntries.Add(new SettlementEntry
@@ -576,8 +576,8 @@ public sealed class FinanceService(
     {
         var report = await BuildMonthlyProjectionAsync(year, month, includeExpectedIncomes: true, cancellationToken: cancellationToken);
         var sb = new StringBuilder();
-        sb.AppendLine("Aviso: este arquivo contém dados financeiros legíveis fora do cofre.");
-        sb.AppendLine("Conta;Descrição;Fornecedor;Vencimento;ValorBRL;PagoBRL;EmAbertoBRL");
+        sb.AppendLine(MeridianDesk.Core.Resources.Strings.Finance_ExportCsvWarning);
+        sb.AppendLine(MeridianDesk.Core.Resources.Strings.Finance_ExportCsvHeader);
 
         foreach (var group in report.GroupedByCollector)
         {
@@ -592,7 +592,7 @@ public sealed class FinanceService(
 
         var json = JsonSerializer.Serialize(new
         {
-            Warning = "Exportação com dados legíveis fora do cofre.",
+            Warning = MeridianDesk.Core.Resources.Strings.Finance_ExportJsonWarning,
             report.Year,
             report.Month,
             report.AvailableBalanceCents,
@@ -618,7 +618,7 @@ public sealed class FinanceService(
         var ob = await db.FinancialObligations.InContext(Scope).FirstOrDefaultAsync(o => o.Id == obligationId, cancellationToken);
         if (ob is null)
         {
-            return Result.Fail("Lançamento financeiro não encontrado.");
+            return Result.Fail(MeridianDesk.Core.Resources.Strings.Finance_EntryNotFound);
         }
 
         var settlements = await db.SettlementEntries.InContext(Scope)
@@ -663,14 +663,14 @@ public sealed class FinanceService(
         var acc = await db.PaymentAccounts.InContext(Scope).FirstOrDefaultAsync(a => a.Id == accountId, cancellationToken);
         if (acc is null)
         {
-            return Result.Fail("Conta ou cartão não encontrado.");
+            return Result.Fail(MeridianDesk.Core.Resources.Strings.Finance_AccountOrCardNotFound);
         }
 
         var inUse = await db.FinancialObligations.InContext(Scope).AnyAsync(o => o.PaymentAccountId == accountId, cancellationToken)
             || await db.Purchases.InContext(Scope).AnyAsync(p => p.PaymentAccountId == accountId, cancellationToken);
         if (inUse)
         {
-            return Result.Fail($"A conta '{acc.Name}' possui lançamentos vinculados e não pode ser excluída.");
+            return Result.Fail(MeridianDesk.Core.Resources.Strings.Format(MeridianDesk.Core.Resources.Strings.Finance_AccountHasLinkedEntries, acc.Name));
         }
 
         db.PaymentAccounts.Remove(acc);

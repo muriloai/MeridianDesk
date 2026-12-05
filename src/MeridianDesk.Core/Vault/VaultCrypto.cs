@@ -85,7 +85,7 @@ public static class VaultCrypto
     {
         if (masterKey.Length != KeySizeBytes)
         {
-            throw new ArgumentException("Master key must be 32 bytes.", nameof(masterKey));
+            throw new ArgumentException(MeridianDesk.Core.Resources.Strings.Core_MasterKeyLengthError, nameof(masterKey));
         }
 
         var parameters = kdf ?? Argon2Parameters.Interactive;
@@ -210,7 +210,7 @@ public static class VaultCrypto
     {
         if (masterKey.Length != KeySizeBytes)
         {
-            throw new ArgumentException("Master key must be 32 bytes.", nameof(masterKey));
+            throw new ArgumentException(MeridianDesk.Core.Resources.Strings.Core_MasterKeyLengthError, nameof(masterKey));
         }
 
         ArgumentException.ThrowIfNullOrWhiteSpace(purpose);
@@ -249,7 +249,7 @@ public static class VaultCrypto
 
         if (masterKey.Length != KeySizeBytes)
         {
-            throw new ArgumentException("Master key must be 32 bytes.", nameof(masterKey));
+            throw new ArgumentException(MeridianDesk.Core.Resources.Strings.Core_MasterKeyLengthError, nameof(masterKey));
         }
 
         if (!protectedValue.StartsWith(SecretCipherPrefix, StringComparison.Ordinal))

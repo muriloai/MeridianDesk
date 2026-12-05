@@ -97,7 +97,7 @@ public sealed class BalanceSnapshot : IOwnedRecord
     public Guid? OwnerAccountId { get; set; }
     public DateOnly AsOfDate { get; set; }
     public long AmountCents { get; set; }
-    public string Note { get; set; } = "Saldo inicial";
+    public string Note { get; set; } = MeridianDesk.Core.Resources.Strings.Core_OpeningBalanceNote;
     public DateTimeOffset CreatedAtUtc { get; set; }
 }
 

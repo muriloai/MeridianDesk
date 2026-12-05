@@ -4,7 +4,9 @@ using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using MeridianDesk.Core.Common;
 using MeridianDesk.Core.Ports;
+using MeridianDesk.Core.Resources;
 using MeridianDesk.Core.Vault;
 using MeridianDesk.Infrastructure.Vault;
 using Microsoft.EntityFrameworkCore;
@@ -36,7 +38,7 @@ public sealed class GoogleOAuthDesktopAdapter(
 
         if (string.IsNullOrWhiteSpace(clientId))
         {
-            throw new InvalidOperationException("Configure a credencial OAuth em Configurações > Contas Google (ou importe o arquivo JSON do Google Cloud) antes de conectar.");
+            throw new UserSafeException(Strings.GoogleAuth_ConfigureCredentialsFirst);
         }
 
         var port = GetAvailableLoopbackPort();
@@ -66,8 +68,8 @@ public sealed class GoogleOAuthDesktopAdapter(
         var error = query["error"];
 
         var responseHtml = string.IsNullOrEmpty(error)
-            ? "<html><body><h3>Autorização concluída. Você pode fechar esta aba e voltar ao Meridian Desk.</h3></body></html>"
-            : $"<html><body><h3>Autorização cancelada ou recusada ({WebUtility.HtmlEncode(error)}).</h3></body></html>";
+            ? Strings.GoogleAuth_HtmlSuccess
+            : Strings.Format(Strings.GoogleAuth_HtmlCancelled, WebUtility.HtmlEncode(error));
 
         var buffer = Encoding.UTF8.GetBytes(responseHtml);
         context.Response.ContentLength64 = buffer.Length;
@@ -77,12 +79,12 @@ public sealed class GoogleOAuthDesktopAdapter(
 
         if (!string.IsNullOrEmpty(error))
         {
-            throw new InvalidOperationException($"Autorização Google recusada: {error}");
+            throw new UserSafeException(Strings.Format(Strings.GoogleAuth_DeniedFormat, ErrorSanitizer.SanitizeField(error)));
         }
 
         if (!string.Equals(state, returnedState, StringComparison.Ordinal) || string.IsNullOrWhiteSpace(code))
         {
-            throw new InvalidOperationException("Retorno OAuth inválido ou estado divergente.");
+            throw new UserSafeException(Strings.GoogleAuth_InvalidCallbackState);
         }
 
         return await ExchangeCodeAsync(clientId, clientSecret, code, codeVerifier, redirectUri, string.Join(' ', scopes), cancellationToken);
@@ -119,7 +121,7 @@ public sealed class GoogleOAuthDesktopAdapter(
     {
         if (string.IsNullOrWhiteSpace(clientId))
         {
-            throw new InvalidOperationException("Configure o perfil OAuth desta conta Google antes de sincronizar.");
+            throw new UserSafeException(Strings.GoogleAuth_ConfigureProfileBeforeSync);
         }
 
         var form = new Dictionary<string, string>

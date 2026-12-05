@@ -1,5 +1,7 @@
 using System.Net;
+using MeridianDesk.Core.Common;
 using MeridianDesk.Core.Ports;
+using MeridianDesk.Core.Resources;
 using MeridianDesk.Core.Schedule;
 using MeridianDesk.Core.Vault;
 using MeridianDesk.Infrastructure.Vault;
@@ -30,7 +32,7 @@ public sealed class GoogleAccountAccessTokenProvider(
             ? DecryptToken(account.EncryptedRefreshToken, VaultCrypto.GoogleAccountRefreshTokenPurpose)
             : null;
         if (string.IsNullOrWhiteSpace(refresh))
-            throw new HttpRequestException("Refresh token ausente.", null, HttpStatusCode.Unauthorized);
+            throw new HttpRequestException(Strings.GoogleAuth_MissingRefreshToken, null, HttpStatusCode.Unauthorized);
 
         GoogleOAuthClientCredentials credentials;
         if (account.OAuthProfileId is Guid profileId)
@@ -39,17 +41,17 @@ public sealed class GoogleAccountAccessTokenProvider(
             var profile = await db.GoogleOAuthProfiles.AsNoTracking()
                 .FirstOrDefaultAsync(p => p.Id == profileId, cancellationToken);
             if (profile is null)
-                throw new InvalidOperationException("O perfil OAuth vinculado a esta conta não existe mais. Reconecte-a com o perfil correto.");
+                throw new UserSafeException(Strings.GoogleAuth_ProfileMissing);
             var clientId = vaultSession.UnprotectSecret(profile.EncryptedClientId, VaultCrypto.GoogleOAuthClientIdPurpose);
             var clientSecret = vaultSession.UnprotectSecret(profile.EncryptedClientSecret, VaultCrypto.GoogleOAuthClientSecretPurpose);
             if (string.IsNullOrWhiteSpace(clientId))
-                throw new InvalidOperationException("O perfil OAuth desta conta não pôde ser decifrado. Verifique o cofre local.");
+                throw new UserSafeException(Strings.GoogleAuth_ProfileDecryptFailed);
             credentials = new GoogleOAuthClientCredentials(clientId, clientSecret);
         }
         else
         {
             // Accounts must remain bound to the exact Client ID that minted their refresh token.
-            throw new InvalidOperationException("Esta conta não tem perfil OAuth vinculado. Reconecte-a selecionando o perfil usado na autorização.");
+            throw new UserSafeException(Strings.GoogleAuth_NoLinkedProfile);
         }
 
         var refreshed = await authPort.RefreshTokenAsync(refresh, credentials, cancellationToken);

@@ -3,7 +3,8 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:scm="clr-namespace:System.ComponentModel;assembly=WindowsBase"
         xmlns:conv="clr-namespace:MeridianDesk.App.Converters"
-        Title="Meridian Desk"
+        xmlns:res="clr-namespace:MeridianDesk.Core.Resources;assembly=MeridianDesk.Core"
+        Title="{x:Static res:Strings.App_Name}"
         Icon="pack://application:,,,/MeridianDesk;component/Assets/meridian.ico"
         Width="1340"
         Height="860"
@@ -96,6 +97,7 @@
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
                         <ContentControl Grid.Column="0"
                                         Template="{StaticResource MeridianBrandEmblem}"
@@ -103,92 +105,215 @@
                                         Height="48"
                                         Margin="0,0,14,0" />
                         <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                            <TextBlock Text="Meridian Desk"
+                            <TextBlock Text="{x:Static res:Strings.App_Name}"
                                        FontFamily="{StaticResource AppFontFamily}"
                                        FontSize="22"
                                        FontWeight="SemiBold"
                                        Foreground="{DynamicResource TextPrimaryBrush}" />
-                            <TextBlock Text="Organizador pessoal criptografado"
+                            <TextBlock Text="{x:Static res:Strings.App_Tagline}"
                                        FontSize="12"
                                        Foreground="{DynamicResource TextMutedBrush}"
                                        Margin="0,2,0,0" />
                         </StackPanel>
+                        <TextBlock Grid.Column="2"
+                                   Text="{Binding AppVersionDisplay}"
+                                   FontSize="10.5"
+                                   Foreground="{DynamicResource TextMutedBrush}"
+                                   Opacity="0.72"
+                                   VerticalAlignment="Top"
+                                   Margin="8,2,0,0" />
                     </Grid>
 
                     <!-- 1. Desbloqueio -->
                     <StackPanel x:Name="UnlockPanel" Visibility="Collapsed">
-                        <TextBlock Text="Senha do cofre" Style="{StaticResource FormLabelStyle}" />
+                        <TextBlock Text="{x:Static res:Strings.Login_VaultPasswordLabel}" Style="{StaticResource FormLabelStyle}" />
                         <PasswordBox x:Name="UnlockPasswordBox" Margin="0,0,0,14" />
-                        <Button Content="Desbloquear" Style="{StaticResource PrimaryButtonStyle}" Click="OnUnlockClick" IsDefault="True" Margin="0,0,0,10" />
-                        <Button Content="Recuperar com chave de segurança" Style="{StaticResource SecondaryButtonStyle}" Click="OnShowRecoveryPanelClick" />
+                        <Button Content="{x:Static res:Strings.Login_UnlockButton}" Style="{StaticResource PrimaryButtonStyle}" Click="OnUnlockClick" IsDefault="True" Margin="0,0,0,10" />
+                        <Button Content="{x:Static res:Strings.Login_RecoverWithKeyButton}" Style="{StaticResource SecondaryButtonStyle}" Click="OnShowRecoveryPanelClick" />
 
                         <DockPanel Margin="0,16,0,0" ToolTip="{Binding VaultDirectoryDisplay}">
-                            <Button DockPanel.Dock="Right" Content="Abrir outro cofre..." Style="{StaticResource SubtleLinkButtonStyle}" Click="OnChangeVaultFolderClick" />
+                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                                <Button Style="{StaticResource SubtleLinkButtonStyle}"
+                                        Command="{Binding ToggleLoginVaultPathVisibilityCommand}"
+                                        ToolTip="{x:Static res:Strings.Login_ViewLocationTooltip}"
+                                        FontSize="11"
+                                        Margin="0,0,10,0">
+                                    <Button.Content>
+                                        <TextBlock>
+                                            <TextBlock.Style>
+                                                <Style TargetType="TextBlock">
+                                                    <Setter Property="Text" Value="{x:Static res:Strings.Login_ViewLocationButton}" />
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding IsLoginVaultPathRevealed}" Value="True">
+                                                            <Setter Property="Text" Value="{x:Static res:Strings.Login_HideLocationButton}" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </TextBlock.Style>
+                                        </TextBlock>
+                                    </Button.Content>
+                                </Button>
+                                <Button Content="{x:Static res:Strings.Login_OpenAnotherVaultLink}" Style="{StaticResource SubtleLinkButtonStyle}" Click="OnChangeVaultFolderClick" />
+                            </StackPanel>
                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                 <Viewbox Width="13" Height="13" Margin="0,0,6,0" VerticalAlignment="Center">
                                     <Path Data="{StaticResource GeomFolder}" Width="24" Height="24" Stroke="{DynamicResource TextMutedBrush}" StrokeThickness="2" />
                                 </Viewbox>
-                                <TextBlock Text="{Binding VaultFolderName}" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
+                                <TextBlock Text="{Binding VaultFolderName, StringFormat={x:Static res:Strings.Login_SelectedVaultFormat}}"
+                                           FontSize="11.5"
+                                           Foreground="{DynamicResource TextMutedBrush}"
+                                           VerticalAlignment="Center"
+                                           TextTrimming="CharacterEllipsis" />
                             </StackPanel>
                         </DockPanel>
+
+                        <Border Background="{DynamicResource SurfaceMutedBrush}"
+                                BorderBrush="{DynamicResource BorderBrushLight}"
+                                BorderThickness="1"
+                                CornerRadius="{StaticResource ControlCornerRadius}"
+                                Padding="8,5"
+                                Margin="0,8,0,0"
+                                Visibility="{Binding IsLoginVaultPathRevealed, Converter={StaticResource BoolToVis}}">
+                            <DockPanel>
+                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="6,0,0,0">
+                                    <Button Style="{StaticResource IconOnlyButtonStyle}" Width="24" Height="24" Padding="4"
+                                            ToolTip="{x:Static res:Strings.Common_OpenFolder}" Click="OnOpenVaultFolderClick" Margin="0,0,2,0">
+                                        <Viewbox Width="13" Height="13">
+                                            <Path Data="{StaticResource GeomFolder}" Width="24" Height="24" Stroke="{DynamicResource TextSecondaryBrush}" StrokeThickness="2" />
+                                        </Viewbox>
+                                    </Button>
+                                    <Button Style="{StaticResource IconOnlyButtonStyle}" Width="24" Height="24" Padding="4"
+                                            ToolTip="{x:Static res:Strings.Common_CopyPath}" Click="OnCopyVaultPathClick">
+                                        <Viewbox Width="13" Height="13">
+                                            <Path Data="{StaticResource GeomCopy}" Width="24" Height="24" Stroke="{DynamicResource TextSecondaryBrush}" StrokeThickness="2" />
+                                        </Viewbox>
+                                    </Button>
+                                </StackPanel>
+                                <TextBox Text="{Binding VaultDirectoryDisplay, Mode=OneWay}"
+                                         IsReadOnly="True"
+                                         BorderThickness="0"
+                                         Background="Transparent"
+                                         Padding="0"
+                                         FontFamily="Consolas, monospace"
+                                         FontSize="11"
+                                         Foreground="{DynamicResource TextSecondaryBrush}"
+                                         VerticalAlignment="Center" />
+                            </DockPanel>
+                        </Border>
                     </StackPanel>
 
                     <!-- 2. Criação de Novo Cofre -->
                     <StackPanel x:Name="CreateVaultPanel" Visibility="Collapsed">
-                        <TextBlock Style="{StaticResource SectionTitleStyle}" Text="Criar novo cofre" Margin="0,0,0,4" />
-                        <TextBlock Text="Defina uma senha para proteger localmente seus dados com criptografia AES-256-GCM." FontSize="12" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap" Margin="0,0,0,14" />
+                        <TextBlock Style="{StaticResource SectionTitleStyle}" Text="{x:Static res:Strings.Login_CreateVaultTitle}" Margin="0,0,0,4" />
+                        <TextBlock Text="{x:Static res:Strings.Login_CreateVaultDescription}" FontSize="12" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap" Margin="0,0,0,14" />
 
-                        <TextBlock Text="Senha (mínimo de 6 caracteres)" Style="{StaticResource FormLabelStyle}" />
+                        <TextBlock Text="{x:Static res:Strings.Login_PasswordMinCharsLabel}" Style="{StaticResource FormLabelStyle}" />
                         <PasswordBox x:Name="CreatePasswordBox" Margin="0,0,0,12" />
 
-                        <TextBlock Text="Confirmar senha" Style="{StaticResource FormLabelStyle}" />
+                        <TextBlock Text="{x:Static res:Strings.Login_ConfirmPasswordLabel}" Style="{StaticResource FormLabelStyle}" />
                         <PasswordBox x:Name="ConfirmPasswordBox" Margin="0,0,0,16" />
 
-                        <Button Content="Criar cofre" Style="{StaticResource PrimaryButtonStyle}" Click="OnCreateVaultClick" Margin="0,0,0,10" />
+                        <Button Content="{x:Static res:Strings.Login_CreateVaultButton}" Style="{StaticResource PrimaryButtonStyle}" Click="OnCreateVaultClick" Margin="0,0,0,10" />
 
                         <UniformGrid Columns="2" Margin="0,0,0,10">
-                            <Button Content="Escolher pasta..." Style="{StaticResource SecondaryButtonStyle}" Click="OnChangeVaultFolderClick" Margin="0,0,5,0" />
-                            <Button Content="Restaurar backup..." Style="{StaticResource SecondaryButtonStyle}" Click="OnRestoreBackupClick" Margin="5,0,0,0" />
+                            <Button Content="{x:Static res:Strings.Login_ChooseFolderButton}" Style="{StaticResource SecondaryButtonStyle}" Click="OnChangeVaultFolderClick" Margin="0,0,5,0" />
+                            <Button Content="{x:Static res:Strings.Login_RestoreBackupButton}" Style="{StaticResource SecondaryButtonStyle}" Click="OnRestoreBackupClick" Margin="5,0,0,0" />
                         </UniformGrid>
 
-                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" ToolTip="{Binding VaultDirectoryDisplay}">
-                            <Viewbox Width="12" Height="12" Margin="0,0,6,0" VerticalAlignment="Center">
-                                <Path Data="{StaticResource GeomFolder}" Width="24" Height="24" Stroke="{DynamicResource TextMutedBrush}" StrokeThickness="2" />
-                            </Viewbox>
-                            <TextBlock Text="{Binding VaultFolderName, StringFormat=Destino: {0}}" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" />
-                        </StackPanel>
+                        <DockPanel ToolTip="{Binding VaultDirectoryDisplay}">
+                            <Button DockPanel.Dock="Right"
+                                    Style="{StaticResource SubtleLinkButtonStyle}"
+                                    Command="{Binding ToggleLoginVaultPathVisibilityCommand}"
+                                    ToolTip="{x:Static res:Strings.Login_ViewLocationTooltip}"
+                                    FontSize="11">
+                                <Button.Content>
+                                    <TextBlock>
+                                        <TextBlock.Style>
+                                            <Style TargetType="TextBlock">
+                                                <Setter Property="Text" Value="{x:Static res:Strings.Login_ViewLocationButton}" />
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsLoginVaultPathRevealed}" Value="True">
+                                                        <Setter Property="Text" Value="{x:Static res:Strings.Login_HideLocationButton}" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                    </TextBlock>
+                                </Button.Content>
+                            </Button>
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <Viewbox Width="12" Height="12" Margin="0,0,6,0" VerticalAlignment="Center">
+                                    <Path Data="{StaticResource GeomFolder}" Width="24" Height="24" Stroke="{DynamicResource TextMutedBrush}" StrokeThickness="2" />
+                                </Viewbox>
+                                <TextBlock Text="{Binding VaultFolderName, StringFormat={x:Static res:Strings.Login_SelectedFolderFormat}}" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" TextTrimming="CharacterEllipsis" />
+                            </StackPanel>
+                        </DockPanel>
+
+                        <Border Background="{DynamicResource SurfaceMutedBrush}"
+                                BorderBrush="{DynamicResource BorderBrushLight}"
+                                BorderThickness="1"
+                                CornerRadius="{StaticResource ControlCornerRadius}"
+                                Padding="8,5"
+                                Margin="0,8,0,0"
+                                Visibility="{Binding IsLoginVaultPathRevealed, Converter={StaticResource BoolToVis}}">
+                            <DockPanel>
+                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="6,0,0,0">
+                                    <Button Style="{StaticResource IconOnlyButtonStyle}" Width="24" Height="24" Padding="4"
+                                            ToolTip="{x:Static res:Strings.Common_OpenFolder}" Click="OnOpenVaultFolderClick" Margin="0,0,2,0">
+                                        <Viewbox Width="13" Height="13">
+                                            <Path Data="{StaticResource GeomFolder}" Width="24" Height="24" Stroke="{DynamicResource TextSecondaryBrush}" StrokeThickness="2" />
+                                        </Viewbox>
+                                    </Button>
+                                    <Button Style="{StaticResource IconOnlyButtonStyle}" Width="24" Height="24" Padding="4"
+                                            ToolTip="{x:Static res:Strings.Common_CopyPath}" Click="OnCopyVaultPathClick">
+                                        <Viewbox Width="13" Height="13">
+                                            <Path Data="{StaticResource GeomCopy}" Width="24" Height="24" Stroke="{DynamicResource TextSecondaryBrush}" StrokeThickness="2" />
+                                        </Viewbox>
+                                    </Button>
+                                </StackPanel>
+                                <TextBox Text="{Binding VaultDirectoryDisplay, Mode=OneWay}"
+                                         IsReadOnly="True"
+                                         BorderThickness="0"
+                                         Background="Transparent"
+                                         Padding="0"
+                                         FontFamily="Consolas, monospace"
+                                         FontSize="11"
+                                         Foreground="{DynamicResource TextSecondaryBrush}"
+                                         VerticalAlignment="Center" />
+                            </DockPanel>
+                        </Border>
                     </StackPanel>
 
                     <!-- 3. Confirmação da Chave de Recuperação -->
                     <StackPanel x:Name="RecoveryKeyConfirmationPanel" Visibility="Collapsed">
-                        <TextBlock Style="{StaticResource SectionTitleStyle}" Text="Guarde sua chave de recuperação" Margin="0,0,0,4" />
-                        <TextBlock Text="Esta chave é a única forma de recuperar o cofre caso você esqueça a senha. Ela não será exibida novamente." TextWrapping="Wrap" FontSize="12" Foreground="{DynamicResource TextMutedBrush}" Margin="0,0,0,14" />
+                        <TextBlock Style="{StaticResource SectionTitleStyle}" Text="{x:Static res:Strings.Login_SaveRecoveryKeyTitle}" Margin="0,0,0,4" />
+                        <TextBlock Text="{x:Static res:Strings.Login_SaveRecoveryKeyDescription}" TextWrapping="Wrap" FontSize="12" Foreground="{DynamicResource TextMutedBrush}" Margin="0,0,0,14" />
 
                         <Border Background="{DynamicResource WarningBgBrush}" BorderBrush="{DynamicResource WarningBorderBrush}" BorderThickness="1" CornerRadius="{StaticResource CardCornerRadius}" Padding="14" Margin="0,0,0,12">
                             <TextBox Text="{Binding PendingRecoveryKey, Mode=OneWay}" IsReadOnly="True" BorderThickness="0" Background="Transparent" FontFamily="Consolas, monospace" FontSize="14" FontWeight="SemiBold" Foreground="#92400E" TextWrapping="Wrap" HorizontalAlignment="Center" />
                         </Border>
 
-                        <Button Content="Copiar chave" Style="{StaticResource SecondaryButtonStyle}" Click="OnCopyRecoveryKeyClick" Margin="0,0,0,14" HorizontalAlignment="Stretch" />
+                        <Button Content="{x:Static res:Strings.Login_CopyKeyButton}" Style="{StaticResource SecondaryButtonStyle}" Click="OnCopyRecoveryKeyClick" Margin="0,0,0,14" HorizontalAlignment="Stretch" />
 
-                        <CheckBox Content="Confirmo que salvei esta chave em local seguro" IsChecked="{Binding HasConfirmedRecoverySaved}" Margin="0,0,0,16" />
+                        <CheckBox Content="{x:Static res:Strings.Login_ConfirmRecoverySavedCheck}" IsChecked="{Binding HasConfirmedRecoverySaved}" Margin="0,0,0,16" />
 
-                        <Button Content="Continuar para o cofre" Style="{StaticResource PrimaryButtonStyle}" Command="{Binding ConfirmRecoveryKeySavedCommand}" IsEnabled="{Binding HasConfirmedRecoverySaved}" />
+                        <Button Content="{x:Static res:Strings.Login_ContinueToVaultButton}" Style="{StaticResource PrimaryButtonStyle}" Command="{Binding ConfirmRecoveryKeySavedCommand}" IsEnabled="{Binding HasConfirmedRecoverySaved}" />
                     </StackPanel>
 
                     <!-- 4. Recuperação de Acesso -->
                     <StackPanel x:Name="RecoveryPanel" Visibility="Collapsed">
-                        <TextBlock Style="{StaticResource SectionTitleStyle}" Text="Recuperar acesso" Margin="0,0,0,4" />
-                        <TextBlock Text="Informe a chave de recuperação e defina uma nova senha." FontSize="12" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap" Margin="0,0,0,14" />
+                        <TextBlock Style="{StaticResource SectionTitleStyle}" Text="{x:Static res:Strings.Login_RecoverAccessTitle}" Margin="0,0,0,4" />
+                        <TextBlock Text="{x:Static res:Strings.Login_RecoverAccessDescription}" FontSize="12" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap" Margin="0,0,0,14" />
 
-                        <TextBlock Text="Chave de recuperação" Style="{StaticResource FormLabelStyle}" />
-                        <TextBox x:Name="RecoveryKeyBox" FontFamily="Consolas, monospace" conv:InputAssist.Placeholder="Cole aqui sua chave..." Margin="0,0,0,12" />
+                        <TextBlock Text="{x:Static res:Strings.Login_RecoveryKeyLabel}" Style="{StaticResource FormLabelStyle}" />
+                        <TextBox x:Name="RecoveryKeyBox" FontFamily="Consolas, monospace" conv:InputAssist.Placeholder="{x:Static res:Strings.Login_RecoveryKeyPlaceholder}" Margin="0,0,0,12" />
 
-                        <TextBlock Text="Nova senha" Style="{StaticResource FormLabelStyle}" />
+                        <TextBlock Text="{x:Static res:Strings.Login_NewPasswordLabel}" Style="{StaticResource FormLabelStyle}" />
                         <PasswordBox x:Name="RecoveryNewPasswordBox" Margin="0,0,0,16" />
 
                         <UniformGrid Columns="2">
-                            <Button Content="Redefinir e abrir" Style="{StaticResource PrimaryButtonStyle}" Click="OnRecoverVaultClick" Margin="0,0,5,0" />
-                            <Button Content="Voltar" Style="{StaticResource SecondaryButtonStyle}" Click="OnBackToUnlockClick" Margin="5,0,0,0" />
+                            <Button Content="{x:Static res:Strings.Login_ResetAndOpenButton}" Style="{StaticResource PrimaryButtonStyle}" Click="OnRecoverVaultClick" Margin="0,0,5,0" />
+                            <Button Content="{x:Static res:Strings.Common_Back}" Style="{StaticResource SecondaryButtonStyle}" Click="OnBackToUnlockClick" Margin="5,0,0,0" />
                         </UniformGrid>
                     </StackPanel>
 
@@ -4571,7 +4696,7 @@
                                             <TextBlock Text="Organizador pessoal portátil para Windows x64 com banco cifrado localmente." FontSize="12.5" Foreground="{DynamicResource TextMutedBrush}" Margin="0,3,0,0" />
                                         </StackPanel>
                                         <Border Grid.Column="2" Background="{DynamicResource PrimarySubtleBrush}" BorderBrush="{DynamicResource PrimaryBorderBrush}" BorderThickness="1" CornerRadius="{StaticResource ControlCornerRadius}" Padding="12,5" VerticalAlignment="Center">
-                                            <TextBlock Text="Versão 0.1.0 · win-x64" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource PrimaryBrush}" />
+                                            <TextBlock Text="{Binding AboutVersionDisplay}" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource PrimaryBrush}" />
                                         </Border>
                                     </Grid>
                                 </Border>

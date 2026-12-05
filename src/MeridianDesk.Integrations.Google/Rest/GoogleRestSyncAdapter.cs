@@ -116,7 +116,7 @@ public sealed class GoogleRestSyncAdapter(HttpClient httpClient) : IGoogleSyncPo
             modified = parsed;
         }
         if (string.IsNullOrWhiteSpace(id))
-            throw new InvalidOperationException("Google Drive retornou um arquivo appData sem identificador.");
+            throw new MeridianDesk.Core.Common.UserSafeException(MeridianDesk.Core.Resources.Strings.GoogleRest_AppDataNoFileId);
         return new GoogleAppDataFile(id, name, revision, modified);
     }
 
@@ -212,7 +212,7 @@ public sealed class GoogleRestSyncAdapter(HttpClient httpClient) : IGoogleSyncPo
                         foreach (var e in eArr.EnumerateArray())
                         {
                             var val = e.TryGetProperty("value", out var v) ? v.GetString() : null;
-                            var lbl = e.TryGetProperty("type", out var t) ? t.GetString() ?? "Pessoal" : "Pessoal";
+                            var lbl = e.TryGetProperty("type", out var t) ? t.GetString() ?? MeridianDesk.Core.Resources.Strings.Core_DefaultEmailPersonal : MeridianDesk.Core.Resources.Strings.Core_DefaultEmailPersonal;
                             if (!string.IsNullOrWhiteSpace(val))
                                 emails.Add((val, lbl));
                         }
@@ -224,7 +224,7 @@ public sealed class GoogleRestSyncAdapter(HttpClient httpClient) : IGoogleSyncPo
                         foreach (var a in aArr.EnumerateArray())
                         {
                             var val = a.TryGetProperty("formattedValue", out var fv) ? fv.GetString() : null;
-                            var lbl = a.TryGetProperty("type", out var t) ? t.GetString() ?? "Casa" : "Casa";
+                            var lbl = a.TryGetProperty("type", out var t) ? t.GetString() ?? MeridianDesk.Core.Resources.Strings.Core_DefaultAddressHome : MeridianDesk.Core.Resources.Strings.Core_DefaultAddressHome;
                             if (!string.IsNullOrWhiteSpace(val))
                                 addresses.Add((val, lbl));
                         }
@@ -339,7 +339,7 @@ public sealed class GoogleRestSyncAdapter(HttpClient httpClient) : IGoogleSyncPo
     public async Task DeleteContactAsync(string accessToken, string resourceName, CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(resourceName) || !resourceName.StartsWith("people/", StringComparison.Ordinal))
-            throw new InvalidOperationException("A origem do contato não possui um resourceName Google válido.");
+            throw new MeridianDesk.Core.Common.UserSafeException(MeridianDesk.Core.Resources.Strings.GoogleRest_InvalidContactResourceName);
         using var req = CreateRequest(HttpMethod.Delete,
             $"https://people.googleapis.com/v1/people/{Uri.EscapeDataString(resourceName["people/".Length..])}:deleteContact", accessToken);
         using var res = await httpClient.SendAsync(req, cancellationToken);
@@ -350,18 +350,18 @@ public sealed class GoogleRestSyncAdapter(HttpClient httpClient) : IGoogleSyncPo
     private static string MapGooglePhoneTypeToLocal(string? googleType) =>
         googleType?.Trim().ToLowerInvariant() switch
         {
-            "mobile" or "cell" or "celular" => "Celular",
-            "home" or "homefax" or "fixo" or "residencial" => "Fixo",
-            "work" or "workmobile" or "trabalho" or "comercial" => "Trabalho",
-            _ => "Celular"
+            "mobile" or "cell" or "celular" => MeridianDesk.Core.Resources.Strings.Core_DefaultPhoneMobile,
+            "home" or "homefax" or "fixo" or "residencial" or "landline" => MeridianDesk.Core.Resources.Strings.Core_DefaultPhoneLandline,
+            "work" or "workmobile" or "trabalho" or "comercial" => MeridianDesk.Core.Resources.Strings.Core_DefaultPhoneWork,
+            _ => MeridianDesk.Core.Resources.Strings.Core_DefaultPhoneMobile
         };
 
     private static string MapLocalPhoneTypeToGoogle(string? localLabel) =>
         localLabel?.Trim().ToLowerInvariant() switch
         {
-            "fixo" => "home",
-            "trabalho" or "comercial" => "work",
-            "outro" => "other",
+            "fixo" or "landline" => "home",
+            "trabalho" or "comercial" or "work" => "work",
+            "outro" or "other" => "other",
             _ => "mobile"
         };
 
@@ -421,7 +421,7 @@ public sealed class GoogleRestSyncAdapter(HttpClient httpClient) : IGoogleSyncPo
                     var id = item.GetProperty("id").GetString() ?? "";
                     var etag = item.TryGetProperty("etag", out var et) ? et.GetString() ?? "" : "";
                     var status = item.TryGetProperty("status", out var st) ? st.GetString() : "confirmed";
-                    var title = item.TryGetProperty("summary", out var sm) ? sm.GetString() ?? "(Sem título)" : "(Sem título)";
+                    var title = item.TryGetProperty("summary", out var sm) ? sm.GetString() ?? MeridianDesk.Core.Resources.Strings.Common_Untitled : MeridianDesk.Core.Resources.Strings.Common_Untitled;
                     var desc = item.TryGetProperty("description", out var ds) ? ds.GetString() : null;
                     var loc = item.TryGetProperty("location", out var lc) ? lc.GetString() : null;
                     var recId = item.TryGetProperty("recurringEventId", out var rc) ? rc.GetString() : null;
@@ -558,7 +558,7 @@ public sealed class GoogleRestSyncAdapter(HttpClient httpClient) : IGoogleSyncPo
         CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(expectedETag))
-            throw new InvalidOperationException("ETag da origem ausente; exclusão condicional não é possível.");
+            throw new MeridianDesk.Core.Common.UserSafeException(MeridianDesk.Core.Resources.Strings.GoogleRest_MissingEventETag);
         var url = $"https://www.googleapis.com/calendar/v3/calendars/{Uri.EscapeDataString(externalCalendarId)}/events/{Uri.EscapeDataString(externalEventId)}";
         using var req = CreateRequest(HttpMethod.Delete, url, accessToken);
         req.Headers.TryAddWithoutValidation("If-Match", expectedETag);
@@ -580,7 +580,7 @@ public sealed class GoogleRestSyncAdapter(HttpClient httpClient) : IGoogleSyncPo
             {
                 list.Add(new RemoteTaskListInfo(
                     item.GetProperty("id").GetString() ?? "",
-                    item.TryGetProperty("title", out var t) ? t.GetString() ?? "Tarefas" : "Tarefas"));
+                    item.TryGetProperty("title", out var t) ? t.GetString() ?? MeridianDesk.Core.Resources.Strings.Schedule_TabTasks : MeridianDesk.Core.Resources.Strings.Schedule_TabTasks));
             }
         }
         return list;
@@ -608,7 +608,7 @@ public sealed class GoogleRestSyncAdapter(HttpClient httpClient) : IGoogleSyncPo
                 {
                     var id = item.GetProperty("id").GetString() ?? "";
                     var etag = item.TryGetProperty("etag", out var et) ? et.GetString() ?? "" : "";
-                    var title = item.TryGetProperty("title", out var t) ? t.GetString() ?? "(Sem título)" : "(Sem título)";
+                    var title = item.TryGetProperty("title", out var t) ? t.GetString() ?? MeridianDesk.Core.Resources.Strings.Common_Untitled : MeridianDesk.Core.Resources.Strings.Common_Untitled;
                     var notes = item.TryGetProperty("notes", out var n) ? n.GetString() : null;
                     var status = item.TryGetProperty("status", out var s) ? s.GetString() : "needsAction";
                     DateOnly? due = null;

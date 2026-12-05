@@ -1,3 +1,4 @@
+using MeridianDesk.Core.Common;
 using MeridianDesk.Core.Contexts;
 using MeridianDesk.Core.Schedule;
 using MeridianDesk.Infrastructure.Persistence;
@@ -74,7 +75,7 @@ public sealed class ContextService(IVaultSession vaultSession) : IContextService
         var available = await GetAvailableContextsAsync(cancellationToken);
         var canonical = context.Kind == OwnerContextKind.All ? available.FirstOrDefault(c => c.Kind == OwnerContextKind.All) : context;
         if (canonical is null || !available.Contains(canonical))
-            throw new InvalidOperationException("O contexto solicitado não está disponível.");
+            throw new UserSafeException(MeridianDesk.Core.Resources.Strings.Context_NotAvailable);
         context = canonical;
         if (current == context)
             return;
@@ -90,25 +91,25 @@ public sealed class ContextService(IVaultSession vaultSession) : IContextService
         if (current.Kind is OwnerContextKind.Account)
             return current.AccountId;
         if (current.Kind != OwnerContextKind.All)
-            throw new InvalidOperationException("Não há contexto disponível para criar registros.");
+            throw new UserSafeException(MeridianDesk.Core.Resources.Strings.Context_NoneAvailableForCreation);
         if (selection is { UseDefault: false })
         {
             if (selection.AccountId is null)
             {
                 if (!available.Any(c => c.Kind == OwnerContextKind.Local))
-                    throw new InvalidOperationException("Local está desabilitado; escolha uma conta Google.");
+                    throw new UserSafeException(MeridianDesk.Core.Resources.Strings.Context_LocalDisabledChooseGoogle);
                 return null;
             }
             var hasAccount = await IsAvailableAccountAsync(selection.AccountId.Value, cancellationToken);
             if (!hasAccount)
-                throw new InvalidOperationException("A conta de destino não está disponível.");
+                throw new UserSafeException(MeridianDesk.Core.Resources.Strings.Context_DestinationNotAvailable);
             return selection.AccountId;
         }
         var ownerId = await GetDefaultOwnerAsync(cancellationToken);
         if (ownerId is null && !available.Any(c => c.Kind == OwnerContextKind.Local))
-            throw new InvalidOperationException("Selecione uma conta de destino para o novo registro.");
+            throw new UserSafeException(MeridianDesk.Core.Resources.Strings.Context_SelectDestinationAccount);
         if (ownerId is not null && !available.Any(c => c.Kind == OwnerContextKind.Account && c.AccountId == ownerId))
-            throw new InvalidOperationException("A conta padrão não está disponível. Selecione uma conta de destino.");
+            throw new UserSafeException(MeridianDesk.Core.Resources.Strings.Context_DefaultNotAvailable);
         return ownerId;
     }
 
@@ -132,9 +133,9 @@ public sealed class ContextService(IVaultSession vaultSession) : IContextService
         using var db = vaultSession.CreateDbContext();
         var settings = await db.Settings.FirstOrDefaultAsync(cancellationToken) ?? new MeridianDesk.Core.Settings.VaultSettings();
         if (ownerId is null && !settings.AllowLocalContext)
-            throw new InvalidOperationException("Local está desabilitado.");
+            throw new UserSafeException(MeridianDesk.Core.Resources.Strings.Context_LocalDisabled);
         if (ownerId is not null && !await db.ConnectedAccounts.AnyAsync(x => x.Id == ownerId, cancellationToken))
-            throw new InvalidOperationException("Conta não conectada.");
+            throw new UserSafeException(MeridianDesk.Core.Resources.Strings.Context_AccountNotConnected);
         settings.DefaultOwnerAccountId = ownerId;
         if (db.Entry(settings).State == EntityState.Detached)
             db.Settings.Add(settings);

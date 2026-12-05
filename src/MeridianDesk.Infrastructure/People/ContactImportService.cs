@@ -1,4 +1,5 @@
 using System.Text.Json;
+using MeridianDesk.Core.Common;
 using MeridianDesk.Core.Contexts;
 using MeridianDesk.Core.People;
 using MeridianDesk.Core.Schedule;
@@ -79,7 +80,7 @@ public sealed class ContactImportService(
             {
                 existingCount++;
                 evaluations.Add(new ImportCandidateEvaluation(
-                    c, ImportMatchCategory.ExistingLink, [linkedPerson.Id], "Vínculo externo já registrado."));
+                    c, ImportMatchCategory.ExistingLink, [linkedPerson.Id], MeridianDesk.Core.Resources.Strings.Import_ExternalLinkExists));
                 continue;
             }
 
@@ -92,7 +93,7 @@ public sealed class ContactImportService(
             if (priorKeepSeparate)
             {
                 evaluations.Add(new ImportCandidateEvaluation(
-                    c, ImportMatchCategory.SkippedByPriorDecision, [], "Marcado anteriormente para manter separado."));
+                    c, ImportMatchCategory.SkippedByPriorDecision, [], MeridianDesk.Core.Resources.Strings.Import_MarkedKeepSeparate));
                 continue;
             }
 
@@ -114,7 +115,7 @@ public sealed class ContactImportService(
             {
                 dupCount++;
                 evaluations.Add(new ImportCandidateEvaluation(
-                    c, ImportMatchCategory.SuggestedMatch, byEmailOrPhone, "E-mail ou telefone normalizado coincide."));
+                    c, ImportMatchCategory.SuggestedMatch, byEmailOrPhone, MeridianDesk.Core.Resources.Strings.Import_EmailOrPhoneMatches));
                 continue;
             }
 
@@ -122,7 +123,7 @@ public sealed class ContactImportService(
             {
                 dupCount++;
                 evaluations.Add(new ImportCandidateEvaluation(
-                    c, ImportMatchCategory.RequiresReview, byEmailOrPhone, "Telefone ou e-mail compartilhado por mais de um contato."));
+                    c, ImportMatchCategory.RequiresReview, byEmailOrPhone, MeridianDesk.Core.Resources.Strings.Import_SharedPhoneOrEmail));
                 continue;
             }
 
@@ -137,13 +138,13 @@ public sealed class ContactImportService(
             {
                 dupCount++;
                 evaluations.Add(new ImportCandidateEvaluation(
-                    c, ImportMatchCategory.RequiresReview, byName, "Nome semelhante encontrado (homonimo ou duplicado)."));
+                    c, ImportMatchCategory.RequiresReview, byName, MeridianDesk.Core.Resources.Strings.Import_SimilarNameFound));
                 continue;
             }
 
             newCount++;
             evaluations.Add(new ImportCandidateEvaluation(
-                c, ImportMatchCategory.NewPerson, [], "Novo contato."));
+                c, ImportMatchCategory.NewPerson, [], MeridianDesk.Core.Resources.Strings.Import_NewContact));
         }
 
         return new ImportPreviewSummary(
@@ -202,11 +203,11 @@ public sealed class ContactImportService(
             .Include(p => p.SocialProfiles)
             .Include(p => p.Provenances)
             .FirstOrDefaultAsync(p => p.Id == localPersonId, cancellationToken)
-            ?? throw new InvalidOperationException("Contato local não encontrado.");
+            ?? throw new UserSafeException(MeridianDesk.Core.Resources.Strings.Import_LocalContactNotFound);
 
         var candidateOwnerId = await ResolveImportOwnerAsync(db, candidate, cancellationToken);
         if (candidateOwnerId != person.OwnerAccountId)
-            throw new InvalidOperationException("O contato de origem e o contato selecionado pertencem a donos diferentes. A importação não pode mesclar dados entre contas.");
+            throw new UserSafeException(MeridianDesk.Core.Resources.Strings.Import_DifferentOwnersMergeBlocked);
 
         ContactMergeRules.ApplyMerge(person, candidate, mergeRequest, now);
 
@@ -305,7 +306,7 @@ public sealed class ContactImportService(
             }
             await accounts.DisposeAsync();
         }
-        throw new InvalidOperationException("O dono do contato mudou durante a importação. Reabra a revisão e tente novamente.");
+        throw new UserSafeException(MeridianDesk.Core.Resources.Strings.Import_ContactOwnerChanged);
     }
 
     private sealed class MutationLease(IAsyncDisposable accounts, IAsyncDisposable record) : IAsyncDisposable
@@ -347,7 +348,7 @@ public sealed class ContactImportService(
     private async Task<Guid?> ResolveImportOwnerAsync(MeridianDeskDbContext db, ImportedContactCandidate candidate, CancellationToken cancellationToken)
     {
         if (contexts?.CurrentContext.Kind == OwnerContextKind.Unavailable)
-            throw new InvalidOperationException("Não há contexto disponível para importar este contato.");
+            throw new UserSafeException(MeridianDesk.Core.Resources.Strings.Import_NoContextForImport);
 
         if (candidate.SourceKind == ContactSourceKind.GooglePeople)
         {
@@ -367,9 +368,9 @@ public sealed class ContactImportService(
     {
         var scope = contexts!.CurrentContext;
         if (scope.Kind == OwnerContextKind.Account && scope.AccountId != sourceOwnerId)
-            throw new InvalidOperationException("O contato pertence a outra conta Google. Troque para o contexto correto ou use Todos.");
+            throw new UserSafeException(MeridianDesk.Core.Resources.Strings.Import_ContactBelongsToOtherGoogleAccount);
         if (scope.Kind == OwnerContextKind.Local)
-            throw new InvalidOperationException("O contato pertence a uma conta Google. Troque para o contexto da conta ou use Todos.");
+            throw new UserSafeException(MeridianDesk.Core.Resources.Strings.Import_ContactBelongsToGoogleAccount);
         return sourceOwnerId;
     }
 
@@ -378,7 +379,7 @@ public sealed class ContactImportService(
         var person = new Person
         {
             OwnerAccountId = ownerId,
-            FullName = string.IsNullOrWhiteSpace(c.FullName) ? "Sem nome" : c.FullName.Trim(),
+            FullName = string.IsNullOrWhiteSpace(c.FullName) ? MeridianDesk.Core.Resources.Strings.Common_Unnamed : c.FullName.Trim(),
             Nickname = string.IsNullOrWhiteSpace(c.Nickname) ? null : c.Nickname.Trim(),
             BirthdayMonth = c.BirthdayMonth,
             BirthdayDay = c.BirthdayDay,
@@ -396,7 +397,7 @@ public sealed class ContactImportService(
                 PersonId = person.Id,
                 RawNumber = num.Trim(),
                 NormalizedE164 = norm,
-                Label = string.IsNullOrWhiteSpace(label) ? "Celular" : label,
+                Label = string.IsNullOrWhiteSpace(label) ? MeridianDesk.Core.Resources.Strings.Core_DefaultPhoneMobile : label,
                 NeedsRegionCorrection = needsFix
             });
         }
@@ -408,7 +409,7 @@ public sealed class ContactImportService(
                 PersonId = person.Id,
                 Email = email.Trim(),
                 NormalizedEmail = PhoneNormalizer.NormalizeEmail(email),
-                Label = string.IsNullOrWhiteSpace(label) ? "Pessoal" : label
+                Label = string.IsNullOrWhiteSpace(label) ? MeridianDesk.Core.Resources.Strings.Core_DefaultEmailPersonal : label
             });
         }
 
@@ -418,7 +419,7 @@ public sealed class ContactImportService(
             {
                 PersonId = person.Id,
                 AddressText = addr.Trim(),
-                Label = string.IsNullOrWhiteSpace(label) ? "Casa" : label
+                Label = string.IsNullOrWhiteSpace(label) ? MeridianDesk.Core.Resources.Strings.Core_DefaultAddressHome : label
             });
         }
 

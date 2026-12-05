@@ -105,7 +105,7 @@ public sealed class AccountSyncRouter : IAccountSyncService
             {
                 return await fallback.BuildProviderAuditOverviewAsync(cancellationToken);
             }
-            return new SyncAuditOverview(0, 0, 0, false, false, null, "Nenhuma conta conectada.", [], []);
+            return new SyncAuditOverview(0, 0, 0, false, false, null, MeridianDesk.Core.Resources.Strings.SyncRouter_NoAccountConnected, [], []);
         }
 
         if (activeProviders.Count == 1 && _providers.TryGetValue(activeProviders[0], out var single))
@@ -325,7 +325,7 @@ public sealed class AccountSyncRouter : IAccountSyncService
     {
         if (_providers.TryGetValue(provider, out var integration))
             return integration;
-        throw new InvalidOperationException($"Provedor de conta '{provider}' não está registrado.");
+        throw new InvalidOperationException(MeridianDesk.Core.Resources.Strings.Format(MeridianDesk.Core.Resources.Strings.SyncRouter_ProviderNotRegistered, provider));
     }
 
     private async Task<IAccountProviderIntegration> ResolveProviderForAccountAsync(

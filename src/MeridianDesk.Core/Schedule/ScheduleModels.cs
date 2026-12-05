@@ -129,7 +129,7 @@ public sealed class TodoTask : MeridianDesk.Core.Contexts.IOwnedRecord
     public Guid? TaskListSourceId { get; set; }
     public string? ExternalTaskId { get; set; }
     public string? RemoteETag { get; set; }
-    public string ListName { get; set; } = "Minhas tarefas";
+    public string ListName { get; set; } = MeridianDesk.Core.Resources.Strings.Core_MyTasks;
     public string Title { get; set; } = string.Empty;
     public string? Notes { get; set; }
     public DateOnly? DueDate { get; set; }
@@ -194,11 +194,11 @@ public static class TodoTaskHelper
     public static string FormatRecurrenceLabel(TaskRecurrenceKind recurrence) =>
         recurrence switch
         {
-            TaskRecurrenceKind.Daily => "Diária",
-            TaskRecurrenceKind.Weekly => "Semanal",
-            TaskRecurrenceKind.Monthly => "Mensal",
-            TaskRecurrenceKind.Yearly => "Anual",
-            _ => "Não repete"
+            TaskRecurrenceKind.Daily => MeridianDesk.Core.Resources.Strings.Core_RecurrenceDaily,
+            TaskRecurrenceKind.Weekly => MeridianDesk.Core.Resources.Strings.Core_RecurrenceWeekly,
+            TaskRecurrenceKind.Monthly => MeridianDesk.Core.Resources.Strings.Core_RecurrenceMonthly,
+            TaskRecurrenceKind.Yearly => MeridianDesk.Core.Resources.Strings.Core_RecurrenceYearly,
+            _ => MeridianDesk.Core.Resources.Strings.Core_RecurrenceNone
         };
 }
 

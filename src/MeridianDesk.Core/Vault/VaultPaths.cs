@@ -24,6 +24,15 @@ public sealed record VaultPaths(string DataDirectory, string BackupDirectory)
 
     public bool VaultExists() => File.Exists(MetadataPath) && File.Exists(DatabasePath);
 
+    public string GetFolderLabel()
+    {
+        if (string.IsNullOrWhiteSpace(DataDirectory))
+            return "vault-data";
+        var trimmed = DataDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        var leaf = Path.GetFileName(trimmed);
+        return string.IsNullOrWhiteSpace(leaf) ? trimmed : leaf;
+    }
+
     public static bool CanWriteToDirectory(string directoryPath)
     {
         try

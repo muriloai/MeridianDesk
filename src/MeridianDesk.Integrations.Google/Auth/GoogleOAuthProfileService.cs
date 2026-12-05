@@ -1,4 +1,6 @@
+using MeridianDesk.Core.Common;
 using MeridianDesk.Core.Ports;
+using MeridianDesk.Core.Resources;
 using MeridianDesk.Core.Sync;
 using MeridianDesk.Core.Vault;
 using MeridianDesk.Infrastructure.Vault;
@@ -38,14 +40,14 @@ public sealed class GoogleOAuthProfileService(IVaultSession vaultSession, TimePr
         var clientId = (credentials.ClientId ?? string.Empty).Trim();
         var clientSecret = string.IsNullOrWhiteSpace(credentials.ClientSecret) ? null : credentials.ClientSecret.Trim();
         if (cleanName.Length is < 1 or > 128)
-            throw new ArgumentException("Informe um nome de perfil OAuth de até 128 caracteres.", nameof(name));
+            throw new UserSafeException(Strings.GoogleAuth_ProfileNameLength);
         if (clientId.Length is < 8 or > 512)
-            throw new ArgumentException("Client ID OAuth inválido.", nameof(credentials));
+            throw new UserSafeException(Strings.GoogleAuth_InvalidClientId);
 
         using var db = vaultSession.CreateDbContext();
         var duplicateName = await db.GoogleOAuthProfiles.AnyAsync(p => p.Name.ToLower() == cleanName.ToLower(), cancellationToken);
         if (duplicateName)
-            throw new InvalidOperationException("Já existe um perfil OAuth com esse nome.");
+            throw new UserSafeException(Strings.GoogleAuth_ProfileNameExists);
         var now = timeProvider.GetUtcNow();
         var profile = new GoogleOAuthProfile
         {
@@ -65,12 +67,12 @@ public sealed class GoogleOAuthProfileService(IVaultSession vaultSession, TimePr
     {
         var cleanName = (name ?? string.Empty).Trim();
         if (cleanName.Length is < 1 or > 128)
-            throw new ArgumentException("Informe um nome de perfil OAuth de até 128 caracteres.", nameof(name));
+            throw new UserSafeException(Strings.GoogleAuth_ProfileNameLength);
         using var db = vaultSession.CreateDbContext();
         var profile = await db.GoogleOAuthProfiles.FirstOrDefaultAsync(p => p.Id == profileId, cancellationToken)
-            ?? throw new InvalidOperationException("Perfil OAuth não encontrado.");
+            ?? throw new UserSafeException(Strings.GoogleAuth_ProfileNotFound);
         if (await db.GoogleOAuthProfiles.AnyAsync(p => p.Id != profileId && p.Name.ToLower() == cleanName.ToLower(), cancellationToken))
-            throw new InvalidOperationException("Já existe um perfil OAuth com esse nome.");
+            throw new UserSafeException(Strings.GoogleAuth_ProfileNameExists);
         profile.Name = cleanName;
         profile.UpdatedAtUtc = timeProvider.GetUtcNow();
         await db.SaveChangesAsync(cancellationToken);
@@ -80,9 +82,9 @@ public sealed class GoogleOAuthProfileService(IVaultSession vaultSession, TimePr
     {
         using var db = vaultSession.CreateDbContext();
         if (await db.ConnectedAccounts.AnyAsync(a => a.OAuthProfileId == profileId, cancellationToken))
-            throw new InvalidOperationException("Este perfil OAuth ainda está vinculado a uma conta conectada. Remova a conta ou reconecte-a com outro perfil primeiro.");
+            throw new UserSafeException(Strings.GoogleAuth_ProfileInUse);
         var profile = await db.GoogleOAuthProfiles.FirstOrDefaultAsync(p => p.Id == profileId, cancellationToken)
-            ?? throw new InvalidOperationException("Perfil OAuth não encontrado.");
+            ?? throw new UserSafeException(Strings.GoogleAuth_ProfileNotFound);
         db.GoogleOAuthProfiles.Remove(profile);
         await db.SaveChangesAsync(cancellationToken);
     }
@@ -91,11 +93,11 @@ public sealed class GoogleOAuthProfileService(IVaultSession vaultSession, TimePr
     {
         using var db = vaultSession.CreateDbContext();
         var profile = await db.GoogleOAuthProfiles.AsNoTracking().FirstOrDefaultAsync(p => p.Id == profileId, cancellationToken)
-            ?? throw new InvalidOperationException("Perfil OAuth não encontrado.");
+            ?? throw new UserSafeException(Strings.GoogleAuth_ProfileNotFound);
         var id = vaultSession.UnprotectSecret(profile.EncryptedClientId, VaultCrypto.GoogleOAuthClientIdPurpose);
         var secret = vaultSession.UnprotectSecret(profile.EncryptedClientSecret, VaultCrypto.GoogleOAuthClientSecretPurpose);
         if (string.IsNullOrWhiteSpace(id))
-            throw new InvalidOperationException("Credenciais do perfil OAuth não puderam ser decifradas.");
+            throw new UserSafeException(Strings.GoogleAuth_ProfileCredsDecryptFailed);
         return new GoogleOAuthClientCredentials(id, secret);
     }
 }

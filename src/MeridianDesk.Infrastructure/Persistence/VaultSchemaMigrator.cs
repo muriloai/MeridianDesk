@@ -1,7 +1,9 @@
 using System.IO.Compression;
 using System.Text.Json;
 using MeridianDesk.Core.Common;
+using MeridianDesk.Core.Resources;
 using MeridianDesk.Core.Vault;
+using MeridianDesk.Infrastructure.Sync;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 
@@ -11,7 +13,7 @@ public sealed record SchemaMigrationStep(int TargetVersion, string Description, 
 
 public static class VaultSchemaMigrator
 {
-    public const int CurrentSchemaVersion = 3;
+    public const int CurrentSchemaVersion = 1;
 
     private static readonly IReadOnlyList<SchemaMigrationStep> Steps = [];
 
@@ -24,11 +26,12 @@ public static class VaultSchemaMigrator
         int? targetSchemaVersionOverride = null)
     {
         var targetVersion = targetSchemaVersionOverride ?? CurrentSchemaVersion;
+        var vaultName = paths.GetFolderLabel();
 
         if (metadata.SchemaVersion > targetVersion)
         {
             return Result<VaultMetadata>.Fail(
-                $"O cofre usa o esquema v{metadata.SchemaVersion}, mais recente que esta versão do aplicativo (v{targetVersion}). Atualize o executável antes de abrir.");
+                Strings.Format(Strings.Vault_SchemaNewerThanApp, vaultName, metadata.SchemaVersion, targetVersion));
         }
 
         if (metadata.SchemaVersion == targetVersion)
@@ -39,7 +42,7 @@ public static class VaultSchemaMigrator
         if (metadata.SchemaVersion < targetVersion && customSteps is null && Steps.Count == 0)
         {
             return Result<VaultMetadata>.Fail(
-                $"O cofre usa o esquema v{metadata.SchemaVersion}, incompatível com esta versão (v{targetVersion}). Crie um novo cofre ou use a versão do aplicativo que o criou.");
+                Strings.Format(Strings.Vault_SchemaIncompatible, vaultName, metadata.SchemaVersion, targetVersion));
         }
 
         var dbSize = new FileInfo(paths.DatabasePath).Length;
@@ -50,8 +53,7 @@ public static class VaultSchemaMigrator
             var drive = new DriveInfo(root);
             if (drive.AvailableFreeSpace < requiredBytes)
             {
-                return Result<VaultMetadata>.Fail(
-                    "Espaço em disco insuficiente para preparar a cópia segura de migração.");
+                return Result<VaultMetadata>.Fail(Strings.Vault_InsufficientDiskSpaceMigration);
             }
         }
 
@@ -125,7 +127,7 @@ public static class VaultSchemaMigrator
                     var integrity = integrityCmd.ExecuteScalar()?.ToString();
                     if (!string.Equals(integrity, "ok", StringComparison.OrdinalIgnoreCase))
                     {
-                        throw new InvalidOperationException($"Falha na verificação de integridade: {integrity}");
+                        throw new InvalidOperationException(Strings.Vault_MigrationIntegrityFailed);
                     }
                 }
 
@@ -135,14 +137,14 @@ public static class VaultSchemaMigrator
                     using var reader = fkCmd.ExecuteReader();
                     if (reader.Read())
                     {
-                        throw new InvalidOperationException("Falha na verificação de chaves estrangeiras após migração.");
+                        throw new InvalidOperationException(Strings.Vault_MigrationForeignKeyFailed);
                     }
                 }
 
                 var (postPeopleCount, postObligationSum) = ReadVerificationMetrics(workConn);
                 if (postPeopleCount != prePeopleCount || postObligationSum != preObligationSum)
                 {
-                    throw new InvalidOperationException("Divergência de contagens ou totais financeiros detectada durante a verificação da migração.");
+                    throw new InvalidOperationException(Strings.Vault_MigrationMetricsMismatch);
                 }
             }
 
@@ -178,6 +180,7 @@ public static class VaultSchemaMigrator
         }
         catch (Exception ex)
         {
+            AppDiagnosticLog.Default.RecordException(nameof(VaultSchemaMigrator), "MigrateIfNeeded", ex);
             SqliteConnection.ClearAllPools();
             try
             {
@@ -191,7 +194,7 @@ public static class VaultSchemaMigrator
                 // Preserve original files above all else
             }
 
-            return Result<VaultMetadata>.Fail($"Falha na migração do cofre. Os arquivos originais foram preservados: {ex.Message}");
+            return Result<VaultMetadata>.Fail(ErrorSanitizer.ToUserSafeMessage(ex, Strings.Vault_MigrationFailedGeneric));
         }
     }
 

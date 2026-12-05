@@ -115,7 +115,7 @@ public interface IGoogleSyncPort
         CancellationToken cancellationToken = default);
 
     Task DeleteContactAsync(string accessToken, string resourceName, CancellationToken cancellationToken = default) =>
-        throw new NotSupportedException("Este adaptador não oferece exclusão segura de contatos.");
+        throw new NotSupportedException(MeridianDesk.Core.Resources.Strings.Core_AdapterNoContactDelete);
 
     Task<IReadOnlyList<RemoteCalendarInfo>> ListCalendarsAsync(string accessToken, CancellationToken cancellationToken = default);
 
@@ -149,7 +149,7 @@ public interface IGoogleSyncPort
 
     Task DeleteEventIfMatchAsync(string accessToken, string externalCalendarId, string externalEventId, string expectedETag,
         CancellationToken cancellationToken = default) =>
-        throw new NotSupportedException("Este adaptador não oferece exclusão condicional de eventos.");
+        throw new NotSupportedException(MeridianDesk.Core.Resources.Strings.Core_AdapterNoEventConditionalDelete);
 
     Task<IReadOnlyList<RemoteTaskListInfo>> ListTaskListsAsync(string accessToken, CancellationToken cancellationToken = default);
 

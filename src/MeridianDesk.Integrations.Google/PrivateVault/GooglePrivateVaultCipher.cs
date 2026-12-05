@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
+using MeridianDesk.Core.Resources;
 
 namespace MeridianDesk.Integrations.Google;
 
@@ -18,7 +19,7 @@ public static class GooglePrivateVaultCipher
     public static byte[] Encrypt(string stableGoogleAccountId, ReadOnlySpan<byte> accountKey, ReadOnlySpan<byte> plaintext)
     {
         if (accountKey.Length != KeyLength)
-            throw new ArgumentException("A chave privada deve ter 256 bits.", nameof(accountKey));
+            throw new ArgumentException(Strings.PrivateVault_KeyLength, nameof(accountKey));
         var nonce = RandomNumberGenerator.GetBytes(NonceLength);
         var ciphertext = new byte[plaintext.Length];
         var tag = new byte[TagLength];
@@ -36,9 +37,9 @@ public static class GooglePrivateVaultCipher
     public static byte[] Decrypt(string stableGoogleAccountId, ReadOnlySpan<byte> accountKey, ReadOnlySpan<byte> envelope)
     {
         if (accountKey.Length != KeyLength)
-            throw new ArgumentException("A chave privada deve ter 256 bits.", nameof(accountKey));
+            throw new ArgumentException(Strings.PrivateVault_KeyLength, nameof(accountKey));
         if (envelope.Length < Prefix.Length + NonceLength + TagLength || !envelope[..Prefix.Length].SequenceEqual(Prefix))
-            throw new CryptographicException("Formato do arquivo privado do Meridian inválido.");
+            throw new CryptographicException(Strings.PrivateVault_InvalidFileFormat);
         var nonce = envelope.Slice(Prefix.Length, NonceLength);
         var tag = envelope.Slice(Prefix.Length + NonceLength, TagLength);
         var ciphertext = envelope[(Prefix.Length + NonceLength + TagLength)..];
@@ -54,14 +55,14 @@ public static class GooglePrivateVaultCipher
     public static byte[] DeserializeRecoveryMaterial(string expectedGoogleAccountId, ReadOnlySpan<byte> json)
     {
         var recovery = System.Text.Json.JsonSerializer.Deserialize<RecoveryMaterial>(json)
-            ?? throw new CryptographicException("Material de recuperação do arquivo Meridian inválido.");
+            ?? throw new CryptographicException(Strings.PrivateVault_InvalidRecoveryMaterial);
         if (recovery.Version != 1 || !string.Equals(recovery.GoogleAccountId, expectedGoogleAccountId, StringComparison.Ordinal))
-            throw new CryptographicException("O material de recuperação pertence a outra conta ou versão.");
+            throw new CryptographicException(Strings.PrivateVault_WrongAccountOrVersion);
         var key = Convert.FromBase64String(recovery.KeyBase64);
         if (key.Length != KeyLength)
         {
             CryptographicOperations.ZeroMemory(key);
-            throw new CryptographicException("Tamanho da chave de recuperação inválido.");
+            throw new CryptographicException(Strings.PrivateVault_InvalidRecoveryKeySize);
         }
         return key;
     }
@@ -69,7 +70,7 @@ public static class GooglePrivateVaultCipher
     private static byte[] BuildAad(string stableGoogleAccountId)
     {
         if (string.IsNullOrWhiteSpace(stableGoogleAccountId))
-            throw new ArgumentException("Identificador Google estável obrigatório.", nameof(stableGoogleAccountId));
+            throw new ArgumentException(Strings.PrivateVault_StableGoogleIdRequired, nameof(stableGoogleAccountId));
         return Encoding.UTF8.GetBytes($"meridian-private-vault:v1:{stableGoogleAccountId}");
     }
 

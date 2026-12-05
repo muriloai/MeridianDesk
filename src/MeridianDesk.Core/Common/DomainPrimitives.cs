@@ -1,4 +1,5 @@
 using System.Globalization;
+using MeridianDesk.Core.Resources;
 
 namespace MeridianDesk.Core.Common;
 
@@ -16,7 +17,7 @@ public static class DomainPrimitives
     {
         if (installmentCount <= 0)
         {
-            throw new ArgumentOutOfRangeException(nameof(installmentCount), "Installment count must be positive.");
+            throw new ArgumentOutOfRangeException(nameof(installmentCount), Strings.Core_InstallmentCountPositive);
         }
 
         var baseCents = totalCents / installmentCount;

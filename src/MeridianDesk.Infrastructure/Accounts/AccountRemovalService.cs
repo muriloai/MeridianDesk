@@ -1,6 +1,7 @@
 using MeridianDesk.Core.Focus;
 using MeridianDesk.Core.People;
 using MeridianDesk.Core.Ports;
+using MeridianDesk.Core.Resources;
 using MeridianDesk.Core.Sync;
 using MeridianDesk.Infrastructure.Focus;
 using MeridianDesk.Infrastructure.Persistence;
@@ -40,12 +41,12 @@ public sealed class AccountRemovalService(
         }
         if (report is null)
         {
-            return new AccountRemovalResult(false, false, null, "Conta conectada não encontrada.");
+            return new AccountRemovalResult(false, false, null, Strings.Infra_ConnectedAccountNotFound);
         }
         if (approvedReport is not null && report != approvedReport)
         {
             return new AccountRemovalResult(false, true, report,
-                "O estado ou as pendências da conta mudaram desde a revisão. Confira o impacto atualizado antes de remover.");
+                Strings.Infra_AccountRemovalStateChangedReview);
         }
         if (report.PendingCount > 0 && !discardPending)
         {
@@ -53,22 +54,22 @@ public sealed class AccountRemovalService(
                 false,
                 true,
                 report,
-                $"Há {report.PendingCount} alteração(ões) local(is) sem confirmação na nuvem. Revise ou confirme o descarte para remover esta conta do cofre.");
+                Strings.Format(Strings.Infra_AccountRemovalPendingCount, report.PendingCount));
         }
 
         await using var focusLease = await focusRemovalGuard.QuiesceOwnerAsync(accountId, cancellationToken);
         using var db = vaultSession.CreateDbContext();
         report = await BuildReportAsync(db, accountId, cancellationToken);
         if (report is null)
-            return new AccountRemovalResult(false, false, null, "Conta conectada não encontrada.");
+            return new AccountRemovalResult(false, false, null, Strings.Infra_ConnectedAccountNotFound);
         if (approvedReport is not null && report != approvedReport)
         {
             return new AccountRemovalResult(false, true, report,
-                "O estado ou as pendências da conta mudaram antes da confirmação final. Confira o impacto atualizado antes de remover.");
+                Strings.Infra_AccountRemovalStateChangedConfirm);
         }
         if (report.PendingCount > 0 && !discardPending)
         {
-            return new AccountRemovalResult(false, true, report, "Surgiram pendências durante a remoção. Revise o relatório antes de confirmar o descarte.");
+            return new AccountRemovalResult(false, true, report, Strings.Infra_AccountRemovalNewPending);
         }
 
         // All writes, including account credentials and cached records, commit together. There is no
@@ -160,7 +161,7 @@ public sealed class AccountRemovalService(
         await db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         focusLease.MarkCommitted();
-        return new AccountRemovalResult(true, false, report, "Conta e dados locais removidos. Nenhuma alteração foi feita no provedor externo.");
+        return new AccountRemovalResult(true, false, report, Strings.Infra_AccountAndLocalDataRemoved);
     }
 
     private async Task<AccountRemovalReport?> BuildReportAsync(

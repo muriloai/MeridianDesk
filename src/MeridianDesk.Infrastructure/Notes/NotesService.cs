@@ -95,7 +95,7 @@ public sealed class NotesService(
             }
             await accounts.DisposeAsync();
         }
-        throw new InvalidOperationException("A nota ou o grupo mudou durante a operação. Reabra o registro e tente novamente.");
+        throw new MeridianDesk.Core.Common.UserSafeException(MeridianDesk.Core.Resources.Strings.Notes_NoteOrGroupChanged);
     }
 
     private async Task<IAsyncDisposable> AcquireNoteGroupMutationAsync(Guid groupId, CancellationToken cancellationToken)
@@ -132,7 +132,7 @@ public sealed class NotesService(
             }
             await accounts.DisposeAsync();
         }
-        throw new InvalidOperationException("O grupo de notas mudou durante a operação. Reabra a área e tente novamente.");
+        throw new MeridianDesk.Core.Common.UserSafeException(MeridianDesk.Core.Resources.Strings.Notes_GroupChanged);
     }
 
     private sealed class MutationLease(IAsyncDisposable accounts, IAsyncDisposable records) : IAsyncDisposable
@@ -176,7 +176,7 @@ public sealed class NotesService(
         {
             var group = await db.NoteGroups.InContext(Scope).FirstOrDefaultAsync(g => g.Id == groupId, cancellationToken);
             if (group is null || group.OwnerAccountId != ownerId)
-                throw new InvalidOperationException("O grupo selecionado pertence a outro dono ou não está disponível neste contexto.");
+                throw new MeridianDesk.Core.Common.UserSafeException(MeridianDesk.Core.Resources.Strings.Notes_GroupBelongsToOtherOwner);
         }
         var maxOrder = await db.Notes.InContext(Scope)
             .Where(n => n.GroupId == groupId)
@@ -209,9 +209,9 @@ public sealed class NotesService(
         using var db = vaultSession.CreateDbContext();
         var note = await db.Notes.InContext(Scope).FirstOrDefaultAsync(n => n.Id == noteId, cancellationToken);
         if (note is null)
-            throw new InvalidOperationException("Esta nota não está mais disponível. Atualize a lista antes de tentar salvar novamente.");
+            throw new MeridianDesk.Core.Common.UserSafeException(MeridianDesk.Core.Resources.Strings.Notes_NoLongerAvailable);
         if (expectedUpdatedAtUtc.HasValue && note.UpdatedAtUtc != expectedUpdatedAtUtc.Value)
-            throw new InvalidOperationException("Esta nota foi alterada desde que foi carregada. Suas alterações continuam no formulário; atualize a nota e reaplique o que deseja manter.");
+            throw new MeridianDesk.Core.Common.UserSafeException(MeridianDesk.Core.Resources.Strings.Notes_ChangedSinceLoaded);
 
         note.Title = title.Trim();
         note.Body = body;
@@ -237,7 +237,7 @@ public sealed class NotesService(
         {
             var targetGroup = await db.NoteGroups.InContext(Scope).FirstOrDefaultAsync(g => g.Id == targetGroupId, cancellationToken);
             if (targetGroup is null || targetGroup.OwnerAccountId != note.OwnerAccountId)
-                throw new InvalidOperationException("Não é possível mover a nota para um grupo de outro dono.");
+                throw new MeridianDesk.Core.Common.UserSafeException(MeridianDesk.Core.Resources.Strings.Notes_CannotMoveToOtherOwnerGroup);
         }
 
         var siblings = (await db.Notes.InContext(Scope)
@@ -292,7 +292,7 @@ public sealed class NotesService(
         var note = await db.Notes.InContext(Scope).FirstOrDefaultAsync(n => n.Id == noteId, cancellationToken);
         if (note is null)
         {
-            return Core.Common.Result.Fail("Nota não encontrada.");
+            return Core.Common.Result.Fail(MeridianDesk.Core.Resources.Strings.Notes_NotFound);
         }
 
         db.Notes.Remove(note);
@@ -307,7 +307,7 @@ public sealed class NotesService(
         var group = await db.NoteGroups.InContext(Scope).FirstOrDefaultAsync(g => g.Id == groupId, cancellationToken);
         if (group is null)
         {
-            return Core.Common.Result.Fail("Grupo não encontrado.");
+            return Core.Common.Result.Fail(MeridianDesk.Core.Resources.Strings.Notes_GroupNotFound);
         }
 
         var noteCount = await db.Notes.InContext(Scope)
@@ -315,7 +315,7 @@ public sealed class NotesService(
         if (noteCount > 0)
         {
             return Core.Common.Result.Fail(
-                $"O grupo '{group.Name}' possui {noteCount} nota(s) vinculada(s). Mova ou exclua as notas antes de apagar o grupo.");
+                MeridianDesk.Core.Resources.Strings.Format(MeridianDesk.Core.Resources.Strings.Notes_GroupHasNotesDeleteBlocked, group.Name, noteCount));
         }
 
         db.NoteGroups.Remove(group);

@@ -16,7 +16,7 @@ public static class MetaExportImporter
     {
         if (!File.Exists(path))
         {
-            throw new FileNotFoundException("Arquivo de exportação Meta não encontrado.", path);
+            throw new FileNotFoundException(MeridianDesk.Core.Resources.Strings.Import_MetaFileNotFound, path);
         }
 
         var ext = Path.GetExtension(path).ToLowerInvariant();
@@ -32,7 +32,7 @@ public static class MetaExportImporter
         }
 
         return new MetaParseResult(
-            "Formato não suportado",
+            MeridianDesk.Core.Resources.Strings.Import_UnsupportedFormat,
             [],
             [Path.GetFileName(path)],
             []);
@@ -64,7 +64,7 @@ public static class MetaExportImporter
         }
 
         return new MetaParseResult(
-            "Exportação ZIP Meta",
+            MeridianDesk.Core.Resources.Strings.Import_MetaZip,
             recognizedFields.OrderBy(x => x).ToList(),
             incompatible,
             candidates);
@@ -77,15 +77,15 @@ public static class MetaExportImporter
         var fields = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var incompatible = new List<string>();
         var candidates = new List<ImportedContactCandidate>();
-        var format = "JSON Meta";
+        var format = MeridianDesk.Core.Resources.Strings.Import_MetaJson;
 
         if (root.ValueKind == JsonValueKind.Object)
         {
             if (root.TryGetProperty("friends_v2", out var friendsEl) && friendsEl.ValueKind == JsonValueKind.Array)
             {
-                format = "Facebook Amigos (friends_v2)";
-                fields.Add("Nome");
-                fields.Add("Perfil Facebook");
+                format = MeridianDesk.Core.Resources.Strings.Import_FacebookFriends;
+                fields.Add(MeridianDesk.Core.Resources.Strings.Core_FieldName);
+                fields.Add(MeridianDesk.Core.Resources.Strings.Import_FacebookProfile);
                 foreach (var item in friendsEl.EnumerateArray())
                 {
                     var name = item.TryGetProperty("name", out var n) ? n.GetString() : null;
@@ -107,7 +107,7 @@ public static class MetaExportImporter
             }
             else if (root.TryGetProperty("address_book_v2", out var abEl) || root.TryGetProperty("address_book", out abEl))
             {
-                format = "Meta Agenda de Contatos";
+                format = MeridianDesk.Core.Resources.Strings.Import_MetaAddressBook;
                 if (abEl.TryGetProperty("address_book", out var inner))
                     abEl = inner;
                 if (abEl.ValueKind == JsonValueKind.Array)
@@ -117,7 +117,7 @@ public static class MetaExportImporter
                         var name = item.TryGetProperty("name", out var n) ? n.GetString() : null;
                         if (string.IsNullOrWhiteSpace(name))
                             continue;
-                        fields.Add("Nome");
+                        fields.Add(MeridianDesk.Core.Resources.Strings.Core_FieldName);
 
                         var phones = new List<(string, string)>();
                         var emails = new List<(string, string)>();
@@ -156,7 +156,7 @@ public static class MetaExportImporter
             else if (root.TryGetProperty("relationships_following", out var igFollowing) ||
                      root.TryGetProperty("relationships_followers", out igFollowing))
             {
-                format = "Instagram Conexoes";
+                format = MeridianDesk.Core.Resources.Strings.Import_InstagramConnections;
                 ParseInstagramList(igFollowing, externalAccountId, fields, candidates);
             }
             else
@@ -166,7 +166,7 @@ public static class MetaExportImporter
         }
         else if (root.ValueKind == JsonValueKind.Array)
         {
-            format = "Instagram Lista";
+            format = MeridianDesk.Core.Resources.Strings.Import_InstagramList;
             ParseInstagramList(root, externalAccountId, fields, candidates);
             if (candidates.Count == 0)
             {
@@ -205,8 +205,8 @@ public static class MetaExportImporter
                 if (string.IsNullOrWhiteSpace(name))
                     continue;
 
-                fields.Add("Nome");
-                fields.Add("Perfil Instagram");
+                fields.Add(MeridianDesk.Core.Resources.Strings.Core_FieldName);
+                fields.Add(MeridianDesk.Core.Resources.Strings.Import_InstagramProfile);
                 candidates.Add(new ImportedContactCandidate(
                     ContactSourceKind.MetaInstagram,
                     externalAccountId,

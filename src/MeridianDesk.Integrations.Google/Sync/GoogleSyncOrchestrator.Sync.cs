@@ -6,6 +6,7 @@ using MeridianDesk.Core.Alerts;
 using MeridianDesk.Core.Common;
 using MeridianDesk.Core.People;
 using MeridianDesk.Core.Ports;
+using MeridianDesk.Core.Resources;
 using MeridianDesk.Core.Schedule;
 using MeridianDesk.Core.Sync;
 using MeridianDesk.Core.Vault;
@@ -103,12 +104,12 @@ public sealed partial class GoogleSyncOrchestrator
     public async Task<PrivateVaultConflictPreview> GetPrivateVaultConflictPreviewAsync(Guid accountId, CancellationToken cancellationToken = default)
     {
         if (privateVaultSync is null)
-            throw new InvalidOperationException("A auditoria do cofre privado não está disponível.");
+            throw new UserSafeInvalidOperationException(Strings.Sync_PrivateVaultAuditUnavailable);
         await using var accountOperation = await _operationCoordinator
             .AcquireAsync([accountId], cancellationToken);
         using var db = vaultSession.CreateDbContext();
         var account = await db.ConnectedAccounts.FirstOrDefaultAsync(item => item.Id == accountId, cancellationToken)
-            ?? throw new InvalidOperationException("Conta Google não encontrada.");
+            ?? throw new UserSafeInvalidOperationException(Strings.PrivateVault_GoogleAccountNotFound);
         var accessToken = await EnsureValidAccessTokenAsync(account, cancellationToken);
         return await privateVaultSync.GetMultiHeadConflictPreviewAsync(db, account, accessToken, cancellationToken);
     }
@@ -127,12 +128,12 @@ public sealed partial class GoogleSyncOrchestrator
     public async Task<PrivateVaultStatus> GetPrivateVaultStatusAsync(Guid accountId, CancellationToken cancellationToken = default)
     {
         if (privateVaultSync is null)
-            throw new InvalidOperationException("O estado do cofre privado não está disponível.");
+            throw new UserSafeInvalidOperationException(Strings.Sync_PrivateVaultStateUnavailable);
         await using var accountOperation = await _operationCoordinator
             .AcquireAsync([accountId], cancellationToken);
         using var db = vaultSession.CreateDbContext();
         var account = await db.ConnectedAccounts.FirstOrDefaultAsync(item => item.Id == accountId, cancellationToken)
-            ?? throw new InvalidOperationException("Conta Google não encontrada.");
+            ?? throw new UserSafeInvalidOperationException(Strings.PrivateVault_GoogleAccountNotFound);
         if (!account.EnableMeridianDataBackup || !account.GrantedScopes.Contains("drive.appdata", StringComparison.OrdinalIgnoreCase))
             return await privateVaultSync.GetStatusAsync(db, account, string.Empty, cancellationToken);
         var accessToken = await EnsureValidAccessTokenAsync(account, cancellationToken);
@@ -142,18 +143,18 @@ public sealed partial class GoogleSyncOrchestrator
     public async Task<PrivateVaultSyncResult> SyncPrivateVaultNowAsync(Guid accountId, CancellationToken cancellationToken = default)
     {
         if (privateVaultSync is null)
-            throw new InvalidOperationException("A sincronização da cópia privada não está disponível.");
+            throw new UserSafeInvalidOperationException(Strings.Sync_PrivateVaultSyncUnavailable);
         await using var accountOperation = await _operationCoordinator.AcquireAsync([accountId], cancellationToken);
         using var db = vaultSession.CreateDbContext();
         var account = await db.ConnectedAccounts.FirstOrDefaultAsync(item => item.Id == accountId, cancellationToken)
-            ?? throw new InvalidOperationException("Conta Google não encontrada.");
+            ?? throw new UserSafeInvalidOperationException(Strings.PrivateVault_GoogleAccountNotFound);
         if (!account.EnableMeridianDataBackup)
-            return new PrivateVaultSyncResult(0, 0, [], "A cópia privada está desativada nesta conta.");
+            return new PrivateVaultSyncResult(0, 0, [], Strings.Sync_PrivateVaultDisabledOnAccount);
         if (await db.RecordTransferOperations.AnyAsync(operation =>
                 (operation.SourceAccountId == accountId || operation.DestinationAccountId == accountId) &&
                 operation.State != TransferOperationState.Completed && operation.State != TransferOperationState.Cancelled,
                 cancellationToken))
-            return new PrivateVaultSyncResult(0, 0, [], "Conclua ou cancele as transferências pendentes antes de atualizar a cópia privada.");
+            return new PrivateVaultSyncResult(0, 0, [], Strings.Sync_CompleteTransfersBeforePrivateVault);
         var accessToken = await EnsureValidAccessTokenAsync(account, cancellationToken);
         return await privateVaultSync.SyncAsync(db, account, accessToken, allowUpload: true, cancellationToken);
     }
@@ -162,17 +163,17 @@ public sealed partial class GoogleSyncOrchestrator
         Guid accountId, IReadOnlyDictionary<string, string> selections, CancellationToken cancellationToken = default)
     {
         if (privateVaultSync is null)
-            throw new InvalidOperationException("A resolução do cofre privado não está disponível.");
+            throw new UserSafeInvalidOperationException(Strings.Sync_PrivateVaultResolveUnavailable);
         await using var accountOperation = await _operationCoordinator
             .AcquireAsync([accountId], cancellationToken);
         using var db = vaultSession.CreateDbContext();
         var account = await db.ConnectedAccounts.FirstOrDefaultAsync(item => item.Id == accountId, cancellationToken)
-            ?? throw new InvalidOperationException("Conta Google não encontrada.");
+            ?? throw new UserSafeInvalidOperationException(Strings.PrivateVault_GoogleAccountNotFound);
         if (await db.RecordTransferOperations.AnyAsync(operation =>
                 (operation.SourceAccountId == accountId || operation.DestinationAccountId == accountId) &&
                 operation.State != TransferOperationState.Completed && operation.State != TransferOperationState.Cancelled,
                 cancellationToken))
-            throw new InvalidOperationException("Resolva a transferência de dono pendente antes dos conflitos da cópia privada.");
+            throw new UserSafeInvalidOperationException(Strings.Sync_ResolveTransferBeforePrivateConflicts);
         var accessToken = await EnsureValidAccessTokenAsync(account, cancellationToken);
         return await privateVaultSync.ResolveMultiHeadConflictsAsync(db, account, accessToken, selections, cancellationToken);
     }
@@ -206,7 +207,7 @@ public sealed partial class GoogleSyncOrchestrator
         var account = await db.ConnectedAccounts.FirstOrDefaultAsync(a => a.Id == accountId, cancellationToken);
         if (account is null)
         {
-            return new AccountSyncReport(accountId, "", 0, 0, 0, 0, 0, AccountStatus.Revoked, "Conta não encontrada.");
+            return new AccountSyncReport(accountId, "", 0, 0, 0, 0, 0, AccountStatus.Revoked, Strings.Sync_AccountNotFound);
         }
 
         var outboxCount = 0;
@@ -243,13 +244,13 @@ public sealed partial class GoogleSyncOrchestrator
         if (domainFilter.HasValue && !selectedDomainIsEnabled)
         {
             return new AccountSyncReport(account.Id, account.Email, 0, 0, 0, 0, 0, AccountStatus.Active,
-                $"A sincronização de {domainFilter.Value} está desabilitada para esta conta.");
+                Strings.Format(Strings.Sync_DomainDisabledForAccount, domainFilter.Value));
         }
 
         if (!isContactsEnabledForAccount && !isCalendarEnabledForAccount && !isTasksEnabledForAccount && !isPrivateBackupEnabledForAccount)
         {
             return new AccountSyncReport(account.Id, account.Email, 0, 0, 0, 0, 0, AccountStatus.Active,
-                "Nenhum serviço Google está habilitado para sincronização nesta conta.");
+                Strings.Sync_NoGoogleServicesEnabled);
         }
 
         try
@@ -442,7 +443,7 @@ public sealed partial class GoogleSyncOrchestrator
             }
             else if (activeTransferOperations.Count > 0)
             {
-                privateVaultResult = new PrivateVaultSyncResult(0, 0, [], "Leitura do cofre privado pausada enquanto há transferência de dono pendente.");
+                privateVaultResult = new PrivateVaultSyncResult(0, 0, [], Strings.Sync_PrivateVaultPausedPendingTransfer);
             }
 
             await ApplyPendingDeletionMarkersAsync(db, account.Id, cancellationToken);
@@ -459,7 +460,7 @@ public sealed partial class GoogleSyncOrchestrator
                 account.LastError = null;
                 account.LastSyncOutcome = SyncOutcomeKind.BlockedByConflict;
                 account.LastSyncSummary =
-                    $"Sincronização bloqueada: {effectiveConflicts} conflito(s) pendente(s) entre cofre local e nuvem Google.";
+                    Strings.Format(Strings.Sync_BlockedPendingConflicts, effectiveConflicts);
                 await db.SaveChangesAsync(cancellationToken);
 
                 return new AccountSyncReport(
@@ -477,7 +478,7 @@ public sealed partial class GoogleSyncOrchestrator
                 account.LastSyncAtUtc = now;
                 account.LastSyncOutcome = SyncOutcomeKind.BlockedByConflict;
                 account.LastError = null;
-                account.LastSyncSummary = $"Entrada concluída; saída bloqueada por {pendingTransfers} transferência(s) de dono pendente(s). Resolva a transferência na Auditoria.";
+                account.LastSyncSummary = Strings.Format(Strings.Sync_PullDonePushBlockedTransfers, pendingTransfers);
                 await db.SaveChangesAsync(cancellationToken);
                 return new AccountSyncReport(account.Id, account.Email, 0, contactsCount, eventsCount, tasksCount, 0,
                     AccountStatus.Active, null, BlockedByConflicts: true,
@@ -493,7 +494,7 @@ public sealed partial class GoogleSyncOrchestrator
                 account.LastError = null;
                 account.LastSyncOutcome = SyncOutcomeKind.Success;
                 account.LastSyncSummary =
-                    $"Verificação na nuvem concluída em {now.ToLocalTime():dd/MM/yyyy HH:mm} (sem conflitos).";
+                    Strings.Format(Strings.Sync_CloudCheckDoneNoConflicts, now.ToLocalTime());
                 await db.SaveChangesAsync(cancellationToken);
 
                 return new AccountSyncReport(
@@ -510,7 +511,7 @@ public sealed partial class GoogleSyncOrchestrator
                 {
                     account.LastSyncAtUtc = now;
                     account.LastSyncOutcome = SyncOutcomeKind.BlockedByConflict;
-                    account.LastSyncSummary = $"Sincronização bloqueada: {privateVaultResult.Conflicts.Count} conflito(s) no cofre Meridian privado.";
+                    account.LastSyncSummary = Strings.Format(Strings.Sync_BlockedPrivateVaultConflicts, privateVaultResult.Conflicts.Count);
                     await db.SaveChangesAsync(cancellationToken);
                     return new AccountSyncReport(
                         account.Id, account.Email, 0, contactsCount, eventsCount, tasksCount, privateVaultResult.Conflicts.Count,
@@ -547,7 +548,7 @@ public sealed partial class GoogleSyncOrchestrator
                 catch (TimeoutException)
                 {
                     item.Status = OutboxStatus.AmbiguousNeedsReview;
-                    item.LastError = "Resposta de criação ou envio perdida. Revise antes de repetir.";
+                    item.LastError = Strings.Sync_OutboxTimeoutReview;
                     item.UpdatedAtUtc = now;
                 }
                 catch (Exception ex)
@@ -579,7 +580,7 @@ public sealed partial class GoogleSyncOrchestrator
             account.LastError = null;
             account.LastSyncOutcome = SyncOutcomeKind.Success;
             account.LastSyncSummary =
-                $"Sucesso em {now.ToLocalTime():dd/MM/yyyy HH:mm} · {outboxCount} enviado(s), {contactsCount + eventsCount + tasksCount} verificado(s).";
+                Strings.Format(Strings.Sync_SuccessSummary, now.ToLocalTime(), outboxCount, contactsCount + eventsCount + tasksCount);
             await db.SaveChangesAsync(cancellationToken);
 
             return new AccountSyncReport(
@@ -590,8 +591,9 @@ public sealed partial class GoogleSyncOrchestrator
         }
         catch (HttpRequestException ex) when (ex.StatusCode == HttpStatusCode.Unauthorized)
         {
+            AppDiagnosticLog.Default.RecordException("GoogleSync", "SyncAccountAsync.Unauthorized", ex, account.Id.ToString("N"));
             account.Status = AccountStatus.Revoked;
-            account.LastError = "Credencial revogada ou expirada. Reautorize a conta.";
+            account.LastError = Strings.Error_Unauthorized;
             account.LastSyncOutcome = SyncOutcomeKind.Failed;
             account.LastSyncSummary = account.LastError;
             await db.SaveChangesAsync(cancellationToken);
@@ -601,8 +603,9 @@ public sealed partial class GoogleSyncOrchestrator
         }
         catch (HttpRequestException ex) when (ex.StatusCode == (HttpStatusCode)429)
         {
+            AppDiagnosticLog.Default.RecordException("GoogleSync", "SyncAccountAsync.RateLimited", ex, account.Id.ToString("N"));
             account.Status = AccountStatus.RateLimited;
-            account.LastError = "Limite de requisições da API Google atingido para esta conta.";
+            account.LastError = Strings.Error_RateLimited;
             account.LastSyncOutcome = SyncOutcomeKind.Failed;
             account.LastSyncSummary = account.LastError;
             await db.SaveChangesAsync(cancellationToken);
@@ -612,13 +615,22 @@ public sealed partial class GoogleSyncOrchestrator
         }
         catch (Exception ex)
         {
-            account.LastError = ex.Message;
+            AppDiagnosticLog.Default.RecordException("GoogleSync", "SyncAccountAsync", ex, account.Id.ToString("N"));
+            var safeError = ErrorSanitizer.ToUserSafeMessage(
+                ex,
+                Strings.Error_SyncFailedGeneric,
+                Strings.Error_Cancelled,
+                Strings.Error_Unauthorized,
+                Strings.Error_Forbidden,
+                Strings.Error_NotFound,
+                Strings.Error_RateLimited);
+            account.LastError = safeError;
             account.LastSyncOutcome = SyncOutcomeKind.Failed;
-            account.LastSyncSummary = $"Falha: {ex.Message}";
+            account.LastSyncSummary = Strings.Format(Strings.Sync_FailedPrefix, safeError);
             await db.SaveChangesAsync(cancellationToken);
             return new AccountSyncReport(
                 account.Id, account.Email, outboxCount, contactsCount, eventsCount, tasksCount, newlyFlaggedConflicts,
-                account.Status, ex.Message);
+                account.Status, safeError);
         }
     }
 
@@ -636,12 +648,12 @@ public sealed partial class GoogleSyncOrchestrator
         var account = await db.ConnectedAccounts.FirstOrDefaultAsync(a => a.Id == accountId, cancellationToken);
         if (account is null)
         {
-            return new AccountSyncReport(accountId, "", 0, 0, 0, 0, 0, AccountStatus.Revoked, "Conta não encontrada.");
+            return new AccountSyncReport(accountId, "", 0, 0, 0, 0, 0, AccountStatus.Revoked, Strings.Sync_AccountNotFound);
         }
         if (!account.EnableContactsSync)
         {
             return new AccountSyncReport(account.Id, account.Email, 0, 0, 0, 0, 0, account.Status,
-                "A sincronização de contatos está desabilitada para esta conta.");
+                Strings.Sync_ContactsDisabled);
         }
 
         var pushed = 0;
@@ -701,7 +713,7 @@ public sealed partial class GoogleSyncOrchestrator
             {
                 account.LastSyncAtUtc = now;
                 account.LastSyncOutcome = SyncOutcomeKind.BlockedByConflict;
-                account.LastSyncSummary = $"Envio bloqueado: {openContactConflicts} contato(s) em conflito.";
+                account.LastSyncSummary = Strings.Format(Strings.Sync_PushBlockedContactConflicts, openContactConflicts);
                 await db.SaveChangesAsync(cancellationToken);
                 return new AccountSyncReport(
                     account.Id, account.Email, 0, pulled, 0, 0, Math.Max(conflicts, openContactConflicts),
@@ -755,8 +767,8 @@ public sealed partial class GoogleSyncOrchestrator
             account.LastError = null;
             account.LastSyncOutcome = conflicts > 0 ? SyncOutcomeKind.BlockedByConflict : SyncOutcomeKind.Success;
             account.LastSyncSummary = conflicts > 0
-                ? $"Concluído com {conflicts} conflito(s) pendente(s)."
-                : $"Contatos sincronizados em {now.ToLocalTime():dd/MM/yyyy HH:mm} ({pushed} enviado(s), {pulled} recebido(s)).";
+                ? Strings.Format(Strings.Sync_CompletedWithConflicts, conflicts)
+                : Strings.Format(Strings.Sync_ContactsSyncedSummary, now.ToLocalTime(), pushed, pulled);
             await db.SaveChangesAsync(cancellationToken);
 
             return new AccountSyncReport(
@@ -765,8 +777,9 @@ public sealed partial class GoogleSyncOrchestrator
         }
         catch (HttpRequestException ex) when (ex.StatusCode == HttpStatusCode.Unauthorized)
         {
+            AppDiagnosticLog.Default.RecordException("GoogleSync", "SyncContactsAsync.Unauthorized", ex, account.Id.ToString("N"));
             account.Status = AccountStatus.Revoked;
-            account.LastError = "Credencial revogada ou expirada. Reautorize a conta.";
+            account.LastError = Strings.Error_Unauthorized;
             account.LastSyncOutcome = SyncOutcomeKind.Failed;
             account.LastSyncSummary = account.LastError;
             await db.SaveChangesAsync(cancellationToken);
@@ -774,8 +787,9 @@ public sealed partial class GoogleSyncOrchestrator
         }
         catch (HttpRequestException ex) when (ex.StatusCode == (HttpStatusCode)429)
         {
+            AppDiagnosticLog.Default.RecordException("GoogleSync", "SyncContactsAsync.RateLimited", ex, account.Id.ToString("N"));
             account.Status = AccountStatus.RateLimited;
-            account.LastError = "Limite de requisições da API Google atingido para esta conta.";
+            account.LastError = Strings.Error_RateLimited;
             account.LastSyncOutcome = SyncOutcomeKind.Failed;
             account.LastSyncSummary = account.LastError;
             await db.SaveChangesAsync(cancellationToken);
@@ -783,11 +797,20 @@ public sealed partial class GoogleSyncOrchestrator
         }
         catch (Exception ex)
         {
-            account.LastError = ex.Message;
+            AppDiagnosticLog.Default.RecordException("GoogleSync", "SyncContactsAsync", ex, account.Id.ToString("N"));
+            var safeError = ErrorSanitizer.ToUserSafeMessage(
+                ex,
+                Strings.Error_SyncFailedGeneric,
+                Strings.Error_Cancelled,
+                Strings.Error_Unauthorized,
+                Strings.Error_Forbidden,
+                Strings.Error_NotFound,
+                Strings.Error_RateLimited);
+            account.LastError = safeError;
             account.LastSyncOutcome = SyncOutcomeKind.Failed;
-            account.LastSyncSummary = $"Falha: {ex.Message}";
+            account.LastSyncSummary = Strings.Format(Strings.Sync_FailedPrefix, safeError);
             await db.SaveChangesAsync(cancellationToken);
-            return new AccountSyncReport(account.Id, account.Email, pushed, pulled, 0, 0, conflicts, account.Status, ex.Message);
+            return new AccountSyncReport(account.Id, account.Email, pushed, pulled, 0, 0, conflicts, account.Status, safeError);
         }
     }
 
@@ -937,7 +960,7 @@ public sealed partial class GoogleSyncOrchestrator
         CancellationToken cancellationToken)
     {
         if (person.OwnerAccountId != account.Id)
-            throw new InvalidOperationException("O contato não pertence à conta Google de destino; envio bloqueado para evitar promover dados Local ou cruzar contas.");
+            throw new UserSafeInvalidOperationException(Strings.Sync_ContactWrongOwnerBlocked);
         var accIdStr = account.Id.ToString();
         var payload = new RemoteContactPayload(
             prov?.ExternalRecordId ?? "",
@@ -1030,7 +1053,7 @@ public sealed partial class GoogleSyncOrchestrator
         CancellationToken cancellationToken)
     {
         if (ev.OwnerAccountId != account.Id)
-            throw new InvalidOperationException("O compromisso não pertence à conta Google de destino; envio bloqueado.");
+            throw new UserSafeInvalidOperationException(Strings.Sync_EventWrongOwnerBlocked);
         CalendarSource? cal = null;
         if (ev.CalendarSourceId.HasValue)
         {
@@ -1039,10 +1062,10 @@ public sealed partial class GoogleSyncOrchestrator
         cal ??= await db.CalendarSources.FirstOrDefaultAsync(c => c.ConnectedAccountId == account.Id && !c.IsReadOnly, cancellationToken);
         if (cal is null || cal.IsReadOnly)
         {
-            throw new InvalidOperationException("Nenhuma agenda Google com permissão de escrita encontrada para esta conta.");
+            throw new UserSafeInvalidOperationException(Strings.Sync_NoWritableCalendar);
         }
         if (cal.ConnectedAccountId != account.Id)
-            throw new InvalidOperationException("A agenda selecionada pertence a outra conta Google; envio bloqueado.");
+            throw new UserSafeInvalidOperationException(Strings.Sync_CalendarWrongOwnerBlocked);
 
         ev.CalendarSourceId = cal.Id;
         var (extId, etag) = await syncPort.UpsertEventAsync(
@@ -1108,7 +1131,7 @@ public sealed partial class GoogleSyncOrchestrator
         CancellationToken cancellationToken)
     {
         if (task.OwnerAccountId != account.Id)
-            throw new InvalidOperationException("A tarefa não pertence à conta Google de destino; envio bloqueado.");
+            throw new UserSafeInvalidOperationException(Strings.Sync_TaskWrongOwnerBlocked);
         TaskListSource? list = null;
         if (task.TaskListSourceId.HasValue)
         {
@@ -1117,10 +1140,10 @@ public sealed partial class GoogleSyncOrchestrator
         list ??= await db.TaskListSources.FirstOrDefaultAsync(l => l.ConnectedAccountId == account.Id, cancellationToken);
         if (list is null)
         {
-            throw new InvalidOperationException("Nenhuma lista do Google Tasks encontrada para esta conta.");
+            throw new UserSafeInvalidOperationException(Strings.Sync_NoTaskListFound);
         }
         if (list.ConnectedAccountId != account.Id)
-            throw new InvalidOperationException("A lista selecionada pertence a outra conta Google; envio bloqueado.");
+            throw new UserSafeInvalidOperationException(Strings.Sync_TaskListWrongOwnerBlocked);
 
         task.TaskListSourceId = list.Id;
         var (extId, etag) = await syncPort.UpsertTaskAsync(
@@ -1206,7 +1229,7 @@ public sealed partial class GoogleSyncOrchestrator
                     { item.Status = OutboxStatus.Completed; return; }
                     var cal = await db.CalendarSources.FirstAsync(c => c.Id == ev.CalendarSourceId, cancellationToken);
                     if (cal.IsReadOnly)
-                    { item.Status = OutboxStatus.Failed; item.LastError = "Agenda somente leitura."; return; }
+                    { item.Status = OutboxStatus.Failed; item.LastError = Strings.Sync_CalendarReadOnly; return; }
 
                     await PushSingleEventAsync(db, account, accessToken, ev, now, cancellationToken);
                     item.Status = OutboxStatus.Completed;
@@ -1216,7 +1239,7 @@ public sealed partial class GoogleSyncOrchestrator
             case OutboxOperationKind.DeleteEvent:
                 {
                     item.Status = OutboxStatus.AmbiguousNeedsReview;
-                    item.LastError = "Exclusão antiga sem prévia/versionamento foi bloqueada. Confira o registro pela Auditoria antes de agir.";
+                    item.LastError = Strings.Sync_LegacyDeletionBlocked;
                     item.UpdatedAtUtc = now;
                     break;
                 }
@@ -1234,7 +1257,7 @@ public sealed partial class GoogleSyncOrchestrator
             case OutboxOperationKind.DeleteTask:
                 {
                     item.Status = OutboxStatus.AmbiguousNeedsReview;
-                    item.LastError = "Exclusão antiga sem prévia/versionamento foi bloqueada. Confira o registro pela Auditoria antes de agir.";
+                    item.LastError = Strings.Sync_LegacyDeletionBlocked;
                     item.UpdatedAtUtc = now;
                     break;
                 }

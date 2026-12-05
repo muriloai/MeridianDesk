@@ -2316,7 +2316,8 @@ public partial class MainViewModel
         _vaultSession.UpdatePaths(updated);
         VaultDirectoryDisplay = updated.DataDirectory;
         VaultExists = updated.VaultExists();
-        StatusMessage = "Pasta do cofre atualizada.";
+        IsLoginVaultPathRevealed = false;
+        StatusMessage = MeridianDesk.Core.Resources.Strings.Mod_VaultFolderUpdated;
         return Result.Ok();
     }
 

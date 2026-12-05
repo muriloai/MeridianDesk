@@ -3,6 +3,7 @@ using System.Text.Json;
 using MeridianDesk.Core.Common;
 using MeridianDesk.Core.People;
 using MeridianDesk.Core.Ports;
+using MeridianDesk.Core.Resources;
 using MeridianDesk.Core.Schedule;
 
 namespace MeridianDesk.Core.Sync;
@@ -54,19 +55,19 @@ public sealed record ContactAuditSnapshot(
                 .Where(p => !string.IsNullOrWhiteSpace(p.NormalizedE164 ?? p.RawNumber))
                 .Select(p => new AuditLabeledValue(
                     PhoneNormalizer.FormatBrDisplay(p.NormalizedE164 ?? p.RawNumber, p.Label),
-                    string.IsNullOrWhiteSpace(p.Label) ? "Celular" : p.Label.Trim()))
+                    string.IsNullOrWhiteSpace(p.Label) ? Strings.Core_DefaultPhoneMobile : p.Label.Trim()))
                 .ToList(),
             person.Emails
                 .Where(e => !string.IsNullOrWhiteSpace(e.Email))
                 .Select(e => new AuditLabeledValue(
                     e.Email.Trim(),
-                    string.IsNullOrWhiteSpace(e.Label) ? "Pessoal" : e.Label.Trim()))
+                    string.IsNullOrWhiteSpace(e.Label) ? Strings.Core_DefaultEmailPersonal : e.Label.Trim()))
                 .ToList(),
             person.Addresses
                 .Where(a => !string.IsNullOrWhiteSpace(a.AddressText))
                 .Select(a => new AuditLabeledValue(
                     a.AddressText.Trim(),
-                    string.IsNullOrWhiteSpace(a.Label) ? "Casa" : a.Label.Trim()))
+                    string.IsNullOrWhiteSpace(a.Label) ? Strings.Core_DefaultAddressHome : a.Label.Trim()))
                 .ToList(),
             string.IsNullOrWhiteSpace(person.Notes) ? null : person.Notes.Trim());
 
@@ -82,7 +83,7 @@ public sealed record ContactAuditSnapshot(
                 .Select(p =>
                 {
                     var (norm, _) = PhoneNormalizer.Normalize(p.Number);
-                    var lbl = string.IsNullOrWhiteSpace(p.Label) ? "Celular" : p.Label.Trim();
+                    var lbl = string.IsNullOrWhiteSpace(p.Label) ? Strings.Core_DefaultPhoneMobile : p.Label.Trim();
                     return new AuditLabeledValue(PhoneNormalizer.FormatBrDisplay(norm ?? p.Number, lbl), lbl);
                 })
                 .ToList(),
@@ -90,13 +91,13 @@ public sealed record ContactAuditSnapshot(
                 .Where(e => !string.IsNullOrWhiteSpace(e.Email))
                 .Select(e => new AuditLabeledValue(
                     e.Email.Trim(),
-                    string.IsNullOrWhiteSpace(e.Label) ? "Pessoal" : e.Label.Trim()))
+                    string.IsNullOrWhiteSpace(e.Label) ? Strings.Core_DefaultEmailPersonal : e.Label.Trim()))
                 .ToList(),
             remote.Addresses
                 .Where(a => !string.IsNullOrWhiteSpace(a.Address))
                 .Select(a => new AuditLabeledValue(
                     a.Address.Trim(),
-                    string.IsNullOrWhiteSpace(a.Label) ? "Casa" : a.Label.Trim()))
+                    string.IsNullOrWhiteSpace(a.Label) ? Strings.Core_DefaultAddressHome : a.Label.Trim()))
                 .ToList(),
             string.IsNullOrWhiteSpace(remote.Notes) ? null : remote.Notes.Trim());
 
@@ -119,7 +120,7 @@ public sealed record ContactAuditSnapshot(
     public static string FormatBirthday(int? day, int? month, int? year)
     {
         if (!day.HasValue || !month.HasValue)
-            return "(vazio)";
+            return Strings.Common_EmptyParen;
         return year.HasValue
             ? $"{day.Value:D2}/{month.Value:D2}/{year.Value:D4}"
             : $"{day.Value:D2}/{month.Value:D2}";
@@ -128,7 +129,7 @@ public sealed record ContactAuditSnapshot(
     public static string FormatList(IReadOnlyList<AuditLabeledValue>? items)
     {
         if (items is null || items.Count == 0)
-            return "(vazio)";
+            return Strings.Common_EmptyParen;
         return string.Join("; ", items.Select(i => $"{i.Value} ({i.Label})"));
     }
 
@@ -138,38 +139,38 @@ public sealed record ContactAuditSnapshot(
         ContactAuditSnapshot? remoteSnap)
     {
         var list = new List<SyncFieldDiff>(7);
-        AddDiff(list, "Nome",
-            baseSnap is null ? "(novo registro)" : DisplayText(baseSnap.FullName),
+        AddDiff(list, Strings.Core_FieldName,
+            baseSnap is null ? Strings.Common_NewRecordParen : DisplayText(baseSnap.FullName),
             DisplayText(localSnap.FullName),
             remoteSnap is null ? null : DisplayText(remoteSnap.FullName));
 
-        AddDiff(list, "Apelido",
-            baseSnap is null ? "(vazio)" : DisplayText(baseSnap.Nickname),
+        AddDiff(list, Strings.Core_FieldNickname,
+            baseSnap is null ? Strings.Common_EmptyParen : DisplayText(baseSnap.Nickname),
             DisplayText(localSnap.Nickname),
             remoteSnap is null ? null : DisplayText(remoteSnap.Nickname));
 
-        AddDiff(list, "Aniversário",
-            baseSnap is null ? "(vazio)" : FormatBirthday(baseSnap.BirthdayDay, baseSnap.BirthdayMonth, baseSnap.BirthdayYear),
+        AddDiff(list, Strings.Core_FieldBirthday,
+            baseSnap is null ? Strings.Common_EmptyParen : FormatBirthday(baseSnap.BirthdayDay, baseSnap.BirthdayMonth, baseSnap.BirthdayYear),
             FormatBirthday(localSnap.BirthdayDay, localSnap.BirthdayMonth, localSnap.BirthdayYear),
             remoteSnap is null ? null : FormatBirthday(remoteSnap.BirthdayDay, remoteSnap.BirthdayMonth, remoteSnap.BirthdayYear));
 
-        AddDiff(list, "Telefones",
-            baseSnap is null ? "(vazio)" : FormatList(baseSnap.Phones),
+        AddDiff(list, Strings.Core_FieldPhones,
+            baseSnap is null ? Strings.Common_EmptyParen : FormatList(baseSnap.Phones),
             FormatList(localSnap.Phones),
             remoteSnap is null ? null : FormatList(remoteSnap.Phones));
 
-        AddDiff(list, "E-mails",
-            baseSnap is null ? "(vazio)" : FormatList(baseSnap.Emails),
+        AddDiff(list, Strings.Core_FieldEmails,
+            baseSnap is null ? Strings.Common_EmptyParen : FormatList(baseSnap.Emails),
             FormatList(localSnap.Emails),
             remoteSnap is null ? null : FormatList(remoteSnap.Emails));
 
-        AddDiff(list, "Endereços",
-            baseSnap is null ? "(vazio)" : FormatList(baseSnap.Addresses),
+        AddDiff(list, Strings.Core_FieldAddresses,
+            baseSnap is null ? Strings.Common_EmptyParen : FormatList(baseSnap.Addresses),
             FormatList(localSnap.Addresses),
             remoteSnap is null ? null : FormatList(remoteSnap.Addresses));
 
-        AddDiff(list, "Observações",
-            baseSnap is null ? "(vazio)" : DisplayText(baseSnap.Notes),
+        AddDiff(list, Strings.Core_FieldNotes,
+            baseSnap is null ? Strings.Common_EmptyParen : DisplayText(baseSnap.Notes),
             DisplayText(localSnap.Notes),
             remoteSnap is null ? null : DisplayText(remoteSnap.Notes));
 
@@ -177,7 +178,7 @@ public sealed record ContactAuditSnapshot(
     }
 
     private static string DisplayText(string? value) =>
-        string.IsNullOrWhiteSpace(value) ? "(vazio)" : value.Trim();
+        string.IsNullOrWhiteSpace(value) ? Strings.Common_EmptyParen : value.Trim();
 
     internal static void AddDiff(
         List<SyncFieldDiff> target,
@@ -259,11 +260,11 @@ public sealed record EventAuditSnapshot(
     {
         if (IsAllDay && AllDayStartDate.HasValue)
         {
-            return $"{AllDayStartDate.Value:dd/MM/yyyy} (Dia inteiro)";
+            return Strings.Format(Strings.Core_AllDayParen, AllDayStartDate.Value);
         }
         var s = StartAtUtc.ToLocalTime();
         var e = EndAtUtc.ToLocalTime();
-        return $"{s:dd/MM/yyyy HH:mm} até {e:HH:mm}";
+        return Strings.Format(Strings.Core_EventWindowFormat, s, e);
     }
 
     public static IReadOnlyList<SyncFieldDiff> ComputeDiffs(
@@ -272,38 +273,38 @@ public sealed record EventAuditSnapshot(
         EventAuditSnapshot? remoteSnap)
     {
         var list = new List<SyncFieldDiff>(4);
-        ContactAuditSnapshot.AddDiff(list, "Título",
-            baseSnap is null ? "(novo registro)" : Txt(baseSnap.Title),
+        ContactAuditSnapshot.AddDiff(list, Strings.Core_FieldTitle,
+            baseSnap is null ? Strings.Common_NewRecordParen : Txt(baseSnap.Title),
             Txt(localSnap.Title),
             remoteSnap is null ? null : Txt(remoteSnap.Title));
 
-        ContactAuditSnapshot.AddDiff(list, "Data e horário",
-            baseSnap is null ? "(vazio)" : baseSnap.FormatScheduleWindow(),
+        ContactAuditSnapshot.AddDiff(list, Strings.Core_FieldDateTime,
+            baseSnap is null ? Strings.Common_EmptyParen : baseSnap.FormatScheduleWindow(),
             localSnap.FormatScheduleWindow(),
             remoteSnap?.FormatScheduleWindow());
 
-        ContactAuditSnapshot.AddDiff(list, "Local",
-            baseSnap is null ? "(vazio)" : Txt(baseSnap.Location),
+        ContactAuditSnapshot.AddDiff(list, Strings.Core_FieldLocation,
+            baseSnap is null ? Strings.Common_EmptyParen : Txt(baseSnap.Location),
             Txt(localSnap.Location),
             remoteSnap is null ? null : Txt(remoteSnap.Location));
 
-        ContactAuditSnapshot.AddDiff(list, "Descrição",
-            baseSnap is null ? "(vazio)" : Txt(baseSnap.Description),
+        ContactAuditSnapshot.AddDiff(list, Strings.Core_FieldDescription,
+            baseSnap is null ? Strings.Common_EmptyParen : Txt(baseSnap.Description),
             Txt(localSnap.Description),
             remoteSnap is null ? null : Txt(remoteSnap.Description));
 
         if (remoteSnap is not null && remoteSnap.IsCancelled != localSnap.IsCancelled)
         {
-            ContactAuditSnapshot.AddDiff(list, "Situação",
-                baseSnap?.IsCancelled == true ? "Cancelado" : "Ativo",
-                localSnap.IsCancelled ? "Cancelado" : "Ativo",
-                remoteSnap.IsCancelled ? "Cancelado na nuvem" : "Ativo na nuvem");
+            ContactAuditSnapshot.AddDiff(list, Strings.Core_FieldStatus,
+                baseSnap?.IsCancelled == true ? Strings.Common_Cancelled : Strings.Common_Active,
+                localSnap.IsCancelled ? Strings.Common_Cancelled : Strings.Common_Active,
+                remoteSnap.IsCancelled ? Strings.Core_CancelledInCloud : Strings.Core_ActiveInCloud);
         }
 
         return list;
     }
 
-    private static string Txt(string? v) => string.IsNullOrWhiteSpace(v) ? "(vazio)" : v.Trim();
+    private static string Txt(string? v) => string.IsNullOrWhiteSpace(v) ? Strings.Common_EmptyParen : v.Trim();
 }
 
 public sealed record TaskAuditSnapshot(
@@ -343,23 +344,23 @@ public sealed record TaskAuditSnapshot(
         TaskAuditSnapshot? remoteSnap)
     {
         var list = new List<SyncFieldDiff>(4);
-        ContactAuditSnapshot.AddDiff(list, "Título",
-            baseSnap is null ? "(novo registro)" : Txt(baseSnap.Title),
+        ContactAuditSnapshot.AddDiff(list, Strings.Core_FieldTitle,
+            baseSnap is null ? Strings.Common_NewRecordParen : Txt(baseSnap.Title),
             Txt(localSnap.Title),
             remoteSnap is null ? null : Txt(remoteSnap.Title));
 
-        ContactAuditSnapshot.AddDiff(list, "Prazo",
-            baseSnap is null ? "(vazio)" : FormatDue(baseSnap.DueDate),
+        ContactAuditSnapshot.AddDiff(list, Strings.Core_FieldDueDate,
+            baseSnap is null ? Strings.Common_EmptyParen : FormatDue(baseSnap.DueDate),
             FormatDue(localSnap.DueDate),
             remoteSnap is null ? null : FormatDue(remoteSnap.DueDate));
 
-        ContactAuditSnapshot.AddDiff(list, "Status",
-            baseSnap is null ? "(novo)" : (baseSnap.IsCompleted ? "Concluída" : "Pendente"),
-            localSnap.IsCompleted ? "Concluída" : "Pendente",
-            remoteSnap is null ? null : (remoteSnap.IsCompleted ? "Concluída" : "Pendente"));
+        ContactAuditSnapshot.AddDiff(list, Strings.Core_FieldTaskStatus,
+            baseSnap is null ? Strings.Common_NewParen : (baseSnap.IsCompleted ? Strings.Core_Completed : Strings.Core_Pending),
+            localSnap.IsCompleted ? Strings.Core_Completed : Strings.Core_Pending,
+            remoteSnap is null ? null : (remoteSnap.IsCompleted ? Strings.Core_Completed : Strings.Core_Pending));
 
-        ContactAuditSnapshot.AddDiff(list, "Observações",
-            baseSnap is null ? "(vazio)" : Txt(baseSnap.Notes),
+        ContactAuditSnapshot.AddDiff(list, Strings.Core_FieldNotes,
+            baseSnap is null ? Strings.Common_EmptyParen : Txt(baseSnap.Notes),
             Txt(localSnap.Notes),
             remoteSnap is null ? null : Txt(remoteSnap.Notes));
 
@@ -367,9 +368,9 @@ public sealed record TaskAuditSnapshot(
     }
 
     private static string FormatDue(DateOnly? d) =>
-        d.HasValue ? d.Value.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture) : "(sem prazo)";
+        d.HasValue ? d.Value.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture) : Strings.Core_NoDueDateParen;
 
-    private static string Txt(string? v) => string.IsNullOrWhiteSpace(v) ? "(vazio)" : v.Trim();
+    private static string Txt(string? v) => string.IsNullOrWhiteSpace(v) ? Strings.Common_EmptyParen : v.Trim();
 }
 
 public sealed record SyncFieldDiff(

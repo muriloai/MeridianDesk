@@ -66,7 +66,7 @@ public sealed class PersonPhone
     public Guid PersonId { get; set; }
     public string RawNumber { get; set; } = string.Empty;
     public string? NormalizedE164 { get; set; }
-    public string Label { get; set; } = "Celular";
+    public string Label { get; set; } = MeridianDesk.Core.Resources.Strings.Core_DefaultPhoneMobile;
     public bool IsWhatsApp { get; set; }
     public bool NeedsRegionCorrection { get; set; }
 }
@@ -77,7 +77,7 @@ public sealed class PersonEmail
     public Guid PersonId { get; set; }
     public string Email { get; set; } = string.Empty;
     public string NormalizedEmail { get; set; } = string.Empty;
-    public string Label { get; set; } = "Pessoal";
+    public string Label { get; set; } = MeridianDesk.Core.Resources.Strings.Core_DefaultEmailPersonal;
 }
 
 public sealed class PersonAddress
@@ -85,7 +85,7 @@ public sealed class PersonAddress
     public Guid Id { get; set; }
     public Guid PersonId { get; set; }
     public string AddressText { get; set; } = string.Empty;
-    public string Label { get; set; } = "Casa";
+    public string Label { get; set; } = MeridianDesk.Core.Resources.Strings.Core_DefaultAddressHome;
 }
 
 public sealed class PersonSocialProfile

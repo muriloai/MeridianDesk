@@ -118,13 +118,14 @@ public sealed class TodayQueryService(IVaultSession vaultSession, TimeProvider t
                     continue;
                 }
 
+                var culture = MeridianDesk.Core.Resources.Strings.Culture ?? System.Globalization.CultureInfo.CurrentUICulture;
                 var badge = date == today
-                    ? "Hoje"
+                    ? MeridianDesk.Core.Resources.Strings.Common_Today
                     : date == yesterday
-                        ? "Ontem"
+                        ? MeridianDesk.Core.Resources.Strings.Common_Yesterday
                         : date == tomorrow
-                            ? "Amanhã"
-                            : date.ToString("ddd dd/MM", DomainPrimitives.PtBrCulture);
+                            ? MeridianDesk.Core.Resources.Strings.Common_Tomorrow
+                            : date.ToString("ddd dd/MM", culture);
 
                 alertBySource.TryGetValue((AlertSourceKind.Birthday, person.Id), out var alertId);
                 birthdays.Add(new TodayBirthdayCard(
@@ -159,7 +160,7 @@ public sealed class TodayQueryService(IVaultSession vaultSession, TimeProvider t
 
             alertBySource.TryGetValue((AlertSourceKind.Event, ev.Id), out var alertId);
             var sub = ev.IsAllDay
-                ? "Dia inteiro"
+                ? MeridianDesk.Core.Resources.Strings.Alert_AllDay
                 : TimeZoneInfo.ConvertTime(ev.StartAtUtc, tz).ToString("HH:mm");
 
             attentionItems.Add(new TodayAttentionItem(
@@ -180,7 +181,9 @@ public sealed class TodayQueryService(IVaultSession vaultSession, TimeProvider t
             var listPart = !string.IsNullOrWhiteSpace(t.ListName) ? $" · {t.ListName}" : string.Empty;
             attentionItems.Add(new TodayAttentionItem(
                 t.Id, t.TaskListSourceId, AlertSourceKind.Task, t.Title,
-                (d < today ? $"Atrasada ({d:dd/MM})" : $"Prazo {d:dd/MM}") + timePart + listPart,
+                (d < today
+                    ? MeridianDesk.Core.Resources.Strings.Format(MeridianDesk.Core.Resources.Strings.Today_OverdueDateFormat, d)
+                    : MeridianDesk.Core.Resources.Strings.Format(MeridianDesk.Core.Resources.Strings.Today_DueDateFormat, d)) + timePart + listPart,
                 d, d <= today, d < today, alertId == Guid.Empty ? null : alertId, t.OwnerAccountId));
         }
 
@@ -205,7 +208,8 @@ public sealed class TodayQueryService(IVaultSession vaultSession, TimeProvider t
 
             alertBySource.TryGetValue((AlertSourceKind.Subscription, s.Id), out var alertId);
             attentionItems.Add(new TodayAttentionItem(
-                s.Id, null, AlertSourceKind.Subscription, $"Renovação: {s.ServiceName}",
+                s.Id, null, AlertSourceKind.Subscription,
+                MeridianDesk.Core.Resources.Strings.Format(MeridianDesk.Core.Resources.Strings.Today_RenewalFormat, s.ServiceName),
                 $"{DomainPrimitives.FormatBrl(s.InformativeAmountCents)} ({s.PaidBy})",
                 s.NextRenewalDate, s.NextRenewalDate == today, false, alertId == Guid.Empty ? null : alertId, s.OwnerAccountId));
         }

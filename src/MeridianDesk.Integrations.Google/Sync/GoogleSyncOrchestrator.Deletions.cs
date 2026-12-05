@@ -6,6 +6,7 @@ using MeridianDesk.Core.Alerts;
 using MeridianDesk.Core.Common;
 using MeridianDesk.Core.People;
 using MeridianDesk.Core.Ports;
+using MeridianDesk.Core.Resources;
 using MeridianDesk.Core.Schedule;
 using MeridianDesk.Core.Sync;
 using MeridianDesk.Core.Vault;
@@ -71,7 +72,7 @@ public sealed partial class GoogleSyncOrchestrator
                  operation.ContainerExternalId != details.ContainerExternalId)
         {
             operation.State = GoogleRecordDeletionState.BlockedByTransfer;
-            operation.LastError = "A identidade ou o dono do registro mudou durante a solicitação. Revise a transferência antes de excluir.";
+            operation.LastError = Strings.Del_IdentityChangedReviewTransfer;
             operation.UpdatedAtUtc = timeProvider.GetUtcNow();
             await ApplyDeletionMarkerAsync(db, operation, cancellationToken);
             await db.SaveChangesAsync(cancellationToken);
@@ -83,7 +84,7 @@ public sealed partial class GoogleSyncOrchestrator
         if (activeTransfer)
         {
             operation.State = GoogleRecordDeletionState.BlockedByTransfer;
-            operation.LastError = "Este registro está em transferência de dono. Conclua ou cancele a transferência antes de solicitar a exclusão.";
+            operation.LastError = Strings.Del_TransferInProgress;
             operation.UpdatedAtUtc = timeProvider.GetUtcNow();
             await ApplyDeletionMarkerAsync(db, operation, cancellationToken);
             await db.SaveChangesAsync(cancellationToken);
@@ -111,10 +112,10 @@ public sealed partial class GoogleSyncOrchestrator
         if (details is null)
         {
             operation.State = GoogleRecordDeletionState.RemoteResultUnknown;
-            operation.LastError = "O registro local não está disponível. Nenhuma nova exclusão foi enviada; revise o histórico e a transferência.";
+            operation.LastError = Strings.Del_LocalUnavailable;
             operation.UpdatedAtUtc = timeProvider.GetUtcNow();
             await db.SaveChangesAsync(cancellationToken);
-            return BuildDeletionReview(operation, "Registro indisponível", [], operation.LastError);
+            return BuildDeletionReview(operation, Strings.Del_RecordUnavailableTitle, [], operation.LastError);
         }
         return await RefreshDeletionReviewCoreAsync(db, operation, details.Title, cancellationToken);
     }
@@ -135,7 +136,7 @@ public sealed partial class GoogleSyncOrchestrator
             return null;
         var details = await FindDeletionRecordAsync(db, operation.RecordKind, operation.RecordId, cancellationToken);
         if (details is null)
-            return BuildDeletionReview(operation, "Registro indisponível", [], "O registro local não foi encontrado; nenhum dado foi excluído.");
+            return BuildDeletionReview(operation, Strings.Del_RecordUnavailableTitle, [], Strings.Del_LocalNotFoundNoDataDeleted);
         var review = await RefreshDeletionReviewCoreAsync(db, operation, details.Title, cancellationToken);
         if (review.IsPending || review.IsComplete || !review.NeedsRestoreConfirmation)
             return review;
@@ -143,11 +144,11 @@ public sealed partial class GoogleSyncOrchestrator
             return review;
 
         await RecordDeletionHistoryAsync(db, operation, details.FullSnapshotJson, ChangeHistoryKind.ConflictDiscarded,
-            "Google (restauração solicitada antes da exclusão)", cancellationToken);
+            Strings.Del_OriginGoogleRestoredBeforeDelete, cancellationToken);
         if (!TryApplyDeletionRemoteSnapshot(db, operation, review, timeProvider.GetUtcNow()))
         {
             operation.State = GoogleRecordDeletionState.PendingConnectivity;
-            operation.LastError = "A versão consultada não pôde ser aplicada ao registro local. Revise novamente na Auditoria.";
+            operation.LastError = Strings.Del_RestoreApplyFailed;
             operation.UpdatedAtUtc = timeProvider.GetUtcNow();
             await db.SaveChangesAsync(cancellationToken);
             return BuildDeletionReview(operation, details.Title, review.Differences, operation.LastError);
@@ -163,7 +164,7 @@ public sealed partial class GoogleSyncOrchestrator
         await ApplyDeletionMarkerAsync(db, operation, cancellationToken);
         await db.SaveChangesAsync(cancellationToken);
         return BuildDeletionReview(operation, refreshedDetails?.Title ?? details.Title, [],
-            "O registro local agora corresponde à versão atual do Google. Confirme separadamente a exclusão definitiva na nuvem.");
+            Strings.Del_LocalMatchesGoogleConfirmCloud);
     }
 
     public async Task<GoogleRecordDeletionReview?> ConfirmRecordDeletionAsync(
@@ -182,7 +183,7 @@ public sealed partial class GoogleSyncOrchestrator
             return null;
         var details = await FindDeletionRecordAsync(db, operation.RecordKind, operation.RecordId, cancellationToken);
         if (details is null)
-            return BuildDeletionReview(operation, "Registro indisponível", [], "O registro local não foi encontrado; nenhum dado foi excluído.");
+            return BuildDeletionReview(operation, Strings.Del_RecordUnavailableTitle, [], Strings.Del_LocalNotFoundNoDataDeleted);
 
         var currentReview = await RefreshDeletionReviewCoreAsync(db, operation, details.Title, cancellationToken);
         if (currentReview.IsPending || currentReview.IsComplete || currentReview.NeedsRestoreConfirmation)
@@ -194,7 +195,7 @@ public sealed partial class GoogleSyncOrchestrator
         if (account is null)
         {
             operation.State = GoogleRecordDeletionState.PendingConnectivity;
-            operation.LastError = "A conta Google foi desconectada. Reconecte-a ou cancele esta solicitação na Auditoria.";
+            operation.LastError = Strings.Del_AccountDisconnected;
             operation.UpdatedAtUtc = timeProvider.GetUtcNow();
             await ApplyDeletionMarkerAsync(db, operation, cancellationToken);
             await db.SaveChangesAsync(cancellationToken);
@@ -210,7 +211,7 @@ public sealed partial class GoogleSyncOrchestrator
         if (!enabled)
         {
             operation.State = GoogleRecordDeletionState.PendingConnectivity;
-            operation.LastError = "A sincronização deste serviço está desabilitada para a conta. Habilite-a para retomar ou cancele a solicitação.";
+            operation.LastError = Strings.Del_ServiceSyncDisabled;
             operation.UpdatedAtUtc = timeProvider.GetUtcNow();
             await ApplyDeletionMarkerAsync(db, operation, cancellationToken);
             await db.SaveChangesAsync(cancellationToken);
@@ -220,7 +221,7 @@ public sealed partial class GoogleSyncOrchestrator
         operation.AttemptCount++;
         operation.State = GoogleRecordDeletionState.RemoteResultUnknown;
         operation.UpdatedAtUtc = timeProvider.GetUtcNow();
-        operation.LastError = "A solicitação remota pode ter sido aceita; a próxima tentativa consultará o estado atual antes de repetir.";
+        operation.LastError = Strings.Del_UncertainResultQueryNext;
         await ApplyDeletionMarkerAsync(db, operation, cancellationToken);
         await db.SaveChangesAsync(cancellationToken);
 
@@ -236,7 +237,7 @@ public sealed partial class GoogleSyncOrchestrator
                     if (string.IsNullOrWhiteSpace(operation.ExpectedRemoteETag))
                     {
                         operation.State = GoogleRecordDeletionState.PendingConnectivity;
-                        operation.LastError = "O Google não forneceu uma versão verificável para este evento. O registro local foi preservado; consulte novamente pela Auditoria.";
+                        operation.LastError = Strings.Del_NoVerifiableEventVersion;
                         operation.UpdatedAtUtc = timeProvider.GetUtcNow();
                         await ApplyDeletionMarkerAsync(db, operation, cancellationToken);
                         await db.SaveChangesAsync(cancellationToken);
@@ -251,25 +252,26 @@ public sealed partial class GoogleSyncOrchestrator
                     break;
                 default:
                     operation.State = GoogleRecordDeletionState.PendingConnectivity;
-                    operation.LastError = "Este tipo de registro não oferece exclusão Google nesta ação.";
+                    operation.LastError = Strings.Del_RecordTypeUnsupported;
                     await ApplyDeletionMarkerAsync(db, operation, cancellationToken);
                     await db.SaveChangesAsync(cancellationToken);
                     return BuildDeletionReview(operation, details.Title, [], operation.LastError);
             }
-            await FinalizeRemoteRecordDeletionAsync(db, operation, details.FullSnapshotJson, "Meridian → Google", cancellationToken);
-            return BuildDeletionReview(operation, details.Title, [], "O registro foi removido no Google e no Meridian. A versão anterior está no Histórico.");
+            await FinalizeRemoteRecordDeletionAsync(db, operation, details.FullSnapshotJson, Strings.Del_OriginMeridianToGoogle, cancellationToken);
+            return BuildDeletionReview(operation, details.Title, [], Strings.Del_RemovedBothSavedHistory);
         }
         catch (HttpRequestException ex) when (ex.StatusCode == HttpStatusCode.PreconditionFailed)
         {
-            operation.LastError = "O Google informou que o evento mudou entre a conferência e a exclusão. Revise a nova versão.";
+            operation.LastError = Strings.Del_EventChangedBetweenCheckAndDelete;
             await db.SaveChangesAsync(cancellationToken);
             return await RefreshDeletionReviewCoreAsync(db, operation, details.Title, cancellationToken);
         }
         catch (Exception ex) when (ex is HttpRequestException or TimeoutException or IOException ||
                                    (ex is TaskCanceledException && !cancellationToken.IsCancellationRequested))
         {
+            AppDiagnosticLog.Default.RecordException("GoogleDeletions", "ConfirmDeletion.Transient", ex, operation.Id.ToString("N"));
             operation.State = GoogleRecordDeletionState.RemoteResultUnknown;
-            operation.LastError = "Não foi possível confirmar o resultado remoto. O registro local foi preservado; retome na Auditoria para consultar antes de tentar novamente.";
+            operation.LastError = Strings.Del_CouldNotConfirmRemote;
             operation.UpdatedAtUtc = timeProvider.GetUtcNow();
             await ApplyDeletionMarkerAsync(db, operation, cancellationToken);
             await db.SaveChangesAsync(cancellationToken);
@@ -277,6 +279,7 @@ public sealed partial class GoogleSyncOrchestrator
         }
         catch (Exception ex)
         {
+            AppDiagnosticLog.Default.RecordException("GoogleDeletions", "ConfirmDeletion", ex, operation.Id.ToString("N"));
             await _diagnosticLog.TryWriteAsync(new RecordTransferOperation
             {
                 Id = operation.Id,
@@ -285,7 +288,7 @@ public sealed partial class GoogleSyncOrchestrator
                 SourceAccountId = operation.ConnectedAccountId
             }, "exclusao-google", ex, cancellationToken);
             operation.State = GoogleRecordDeletionState.RemoteResultUnknown;
-            operation.LastError = $"Falha inesperada ao confirmar a exclusão. O registro local foi preservado e o resultado será consultado antes de nova tentativa. Diagnóstico: {_diagnosticLog.PathName}";
+            operation.LastError = Strings.Format(Strings.Del_UnexpectedFailureConfirming, _diagnosticLog.PathName);
             operation.UpdatedAtUtc = timeProvider.GetUtcNow();
             await ApplyDeletionMarkerAsync(db, operation, cancellationToken);
             await db.SaveChangesAsync(cancellationToken);
@@ -308,7 +311,7 @@ public sealed partial class GoogleSyncOrchestrator
         if (operation is null || operation.State is GoogleRecordDeletionState.Completed or GoogleRecordDeletionState.Cancelled)
             return;
         if (operation.State == GoogleRecordDeletionState.RemoteResultUnknown)
-            throw new InvalidOperationException("Consulte a origem no Google antes de cancelar uma exclusão com resultado remoto incerto.");
+            throw new UserSafeInvalidOperationException(Strings.Del_QueryBeforeCancelUncertain);
         await RestoreDeletionMarkerAsync(db, operation, cancellationToken);
         operation.State = GoogleRecordDeletionState.Cancelled;
         operation.UpdatedAtUtc = timeProvider.GetUtcNow();
@@ -335,7 +338,7 @@ public sealed partial class GoogleSyncOrchestrator
             operation.OriginalSyncState == SyncState.NeedsAttention;
         var state = requiresAttention ? SyncState.NeedsAttention : SyncState.Pending;
         var summary = requiresAttention
-            ? operation.LastError ?? "Exclusão Google aguardando revisão na Auditoria."
+            ? operation.LastError ?? Strings.Del_AwaitingAuditReview
             : operation.OriginalConflictSummary;
 
         switch (operation.RecordKind)
@@ -466,7 +469,7 @@ public sealed partial class GoogleSyncOrchestrator
         if (transferPending)
         {
             operation.State = GoogleRecordDeletionState.BlockedByTransfer;
-            operation.LastError = "Este registro está em transferência. Resolva a operação na Auditoria antes de continuar a exclusão.";
+            operation.LastError = Strings.Del_InTransferResolveAudit;
             operation.UpdatedAtUtc = now;
             await ApplyDeletionMarkerAsync(db, operation, cancellationToken);
             await db.SaveChangesAsync(cancellationToken);
@@ -477,7 +480,7 @@ public sealed partial class GoogleSyncOrchestrator
         if (details is null)
         {
             operation.State = GoogleRecordDeletionState.RemoteResultUnknown;
-            operation.LastError = "O registro local desapareceu antes da conclusão. Nenhuma nova requisição de exclusão foi enviada.";
+            operation.LastError = Strings.Del_LocalDisappeared;
             operation.UpdatedAtUtc = now;
             await db.SaveChangesAsync(cancellationToken);
             return BuildDeletionReview(operation, title, [], operation.LastError);
@@ -487,7 +490,7 @@ public sealed partial class GoogleSyncOrchestrator
         if (account is null)
         {
             operation.State = GoogleRecordDeletionState.PendingConnectivity;
-            operation.LastError = "A conta Google não está conectada neste cofre. Reconecte-a ou cancele a solicitação.";
+            operation.LastError = Strings.Del_AccountNotConnectedInVault;
             operation.UpdatedAtUtc = now;
             await ApplyDeletionMarkerAsync(db, operation, cancellationToken);
             await db.SaveChangesAsync(cancellationToken);
@@ -503,7 +506,7 @@ public sealed partial class GoogleSyncOrchestrator
         if (!serviceEnabled)
         {
             operation.State = GoogleRecordDeletionState.PendingConnectivity;
-            operation.LastError = "A sincronização deste serviço está desabilitada ou sem autorização. Habilite o serviço para retomar ou cancele a solicitação.";
+            operation.LastError = Strings.Del_ServiceDisabledOrUnauthorized;
             operation.UpdatedAtUtc = now;
             await ApplyDeletionMarkerAsync(db, operation, cancellationToken);
             await db.SaveChangesAsync(cancellationToken);
@@ -520,8 +523,9 @@ public sealed partial class GoogleSyncOrchestrator
                                    ex is InvalidOperationException ||
                                    (ex is TaskCanceledException && !cancellationToken.IsCancellationRequested))
         {
+            AppDiagnosticLog.Default.RecordException("GoogleDeletions", "RefreshReview.Transient", ex, operation.Id.ToString("N"));
             operation.State = GoogleRecordDeletionState.PendingConnectivity;
-            operation.LastError = "Não foi possível consultar o Google. O registro local foi preservado; tente novamente pela Auditoria quando a conexão e as credenciais estiverem disponíveis.";
+            operation.LastError = Strings.Del_CouldNotQueryGoogle;
             operation.UpdatedAtUtc = now;
             await ApplyDeletionMarkerAsync(db, operation, cancellationToken);
             await db.SaveChangesAsync(cancellationToken);
@@ -529,6 +533,7 @@ public sealed partial class GoogleSyncOrchestrator
         }
         catch (Exception ex)
         {
+            AppDiagnosticLog.Default.RecordException("GoogleDeletions", "RefreshReview", ex, operation.Id.ToString("N"));
             await _diagnosticLog.TryWriteAsync(new RecordTransferOperation
             {
                 Id = operation.Id,
@@ -537,7 +542,7 @@ public sealed partial class GoogleSyncOrchestrator
                 SourceAccountId = operation.ConnectedAccountId
             }, "revisao-exclusao-google", ex, cancellationToken);
             operation.State = GoogleRecordDeletionState.PendingConnectivity;
-            operation.LastError = $"Falha inesperada ao revisar a exclusão. Nenhum dado foi removido; tente novamente pela Auditoria. Diagnóstico: {_diagnosticLog.PathName}";
+            operation.LastError = Strings.Format(Strings.Del_UnexpectedFailureReviewing, _diagnosticLog.PathName);
             operation.UpdatedAtUtc = now;
             await ApplyDeletionMarkerAsync(db, operation, cancellationToken);
             await db.SaveChangesAsync(cancellationToken);
@@ -547,10 +552,10 @@ public sealed partial class GoogleSyncOrchestrator
         if (remote is null)
         {
             var origin = operation.State == GoogleRecordDeletionState.RemoteResultUnknown
-                ? "Google (resultado confirmado após tentativa do Meridian)"
-                : "Google (removido no Google)";
+                ? Strings.Del_OriginConfirmedAfterAttempt
+                : Strings.Del_OriginRemovedOnGoogle;
             await FinalizeRemoteRecordDeletionAsync(db, operation, details.FullSnapshotJson, origin, cancellationToken);
-            return BuildDeletionReview(operation, details.Title, [], "O registro já não existe no Google. A cópia local foi removida e registrada no Histórico como alteração originada no Google.");
+            return BuildDeletionReview(operation, details.Title, [], Strings.Del_AlreadyMissingOnGoogle);
         }
 
         var differences = ComputeDeletionDifferences(operation, details.LocalSnapshotJson, remote.Json);
@@ -567,8 +572,8 @@ public sealed partial class GoogleSyncOrchestrator
         await ApplyDeletionMarkerAsync(db, operation, cancellationToken);
         await db.SaveChangesAsync(cancellationToken);
         var message = localDiffersFromRemote
-            ? "A versão local diverge do Google. Confira os campos que serão descartados e aceite a restauração antes de confirmar a exclusão."
-            : "A versão local corresponde à versão consultada no Google. Confirme a exclusão definitiva na nuvem.";
+            ? Strings.Del_LocalDivergesAcceptRestore
+            : Strings.Del_LocalMatchesConfirmCloud;
         return BuildDeletionReview(operation, details.Title, differences, message);
     }
 
@@ -790,18 +795,18 @@ public sealed partial class GoogleSyncOrchestrator
     private static GoogleRecordDeletionReview BuildTransferBlockedDeletionReview(
         TransferRecordKind kind, Guid recordId, RecordTransferOperation transfer) =>
         new(Guid.Empty, kind, recordId, transfer.SourceAccountId ?? transfer.DestinationAccountId ?? Guid.Empty,
-            "Registro em transferência", GoogleRecordDeletionState.BlockedByTransfer, string.Empty, [],
-            "O dono deste registro está mudando. Resolva a transferência na Auditoria e solicite a exclusão novamente; nenhum dado foi alterado.");
+            Strings.Del_RecordInTransferTitle, GoogleRecordDeletionState.BlockedByTransfer, string.Empty, [],
+            Strings.Del_RecordInTransferBody);
 
     private static string GetDeletionOperationTitle(GoogleRecordDeletionOperation operation)
     {
         var json = operation.ExpectedRemoteSnapshotJson ?? operation.LocalSnapshotJson;
         return operation.RecordKind switch
         {
-            TransferRecordKind.Contact => ContactAuditSnapshot.TryDeserialize(json)?.FullName ?? "Contato Google",
-            TransferRecordKind.Event => EventAuditSnapshot.TryDeserialize(json)?.Title ?? "Evento Google",
-            TransferRecordKind.Task => TaskAuditSnapshot.TryDeserialize(json)?.Title ?? "Tarefa Google",
-            _ => "Registro Google"
+            TransferRecordKind.Contact => ContactAuditSnapshot.TryDeserialize(json)?.FullName ?? Strings.Del_KindGoogleContact,
+            TransferRecordKind.Event => EventAuditSnapshot.TryDeserialize(json)?.Title ?? Strings.Del_KindGoogleEvent,
+            TransferRecordKind.Task => TaskAuditSnapshot.TryDeserialize(json)?.Title ?? Strings.Del_KindGoogleTask,
+            _ => Strings.Del_KindGoogleRecord
         };
     }
 }

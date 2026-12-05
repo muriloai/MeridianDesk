@@ -153,22 +153,30 @@ public static class PhoneNormalizer
         return true;
     }
 
+    public static bool IsMobileLabel(string? label) =>
+        string.Equals(label, "Celular", StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(label, "Mobile", StringComparison.OrdinalIgnoreCase);
+
+    public static bool IsLandlineLabel(string? label) =>
+        string.Equals(label, "Fixo", StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(label, "Landline", StringComparison.OrdinalIgnoreCase);
+
     public static Result<Uri> TryBuildWhatsAppUri(PersonPhone phone)
     {
         if (!phone.IsWhatsApp)
         {
-            return Result<Uri>.Fail("Este telefone não está marcado para receber WhatsApp.");
+            return Result<Uri>.Fail(MeridianDesk.Core.Resources.Strings.Core_WhatsAppNotEnabled);
         }
 
         if (phone.NeedsRegionCorrection || string.IsNullOrWhiteSpace(phone.NormalizedE164))
         {
-            return Result<Uri>.Fail("Complete o código do país e o código regional do número antes de abrir o WhatsApp.");
+            return Result<Uri>.Fail(MeridianDesk.Core.Resources.Strings.Core_WhatsAppMissingRegion);
         }
 
         var digits = ExtractDigits(phone.NormalizedE164);
         if (digits.Length < 10)
         {
-            return Result<Uri>.Fail("Número internacional incompleto para WhatsApp.");
+            return Result<Uri>.Fail(MeridianDesk.Core.Resources.Strings.Core_WhatsAppIncompleteIntl);
         }
 
         return Result<Uri>.Ok(new Uri($"https://wa.me/{digits}"));
@@ -183,7 +191,7 @@ public static class PhoneNormalizer
 
         var trimmed = rawNumber.Trim();
         var digits = ExtractDigits(trimmed);
-        if (string.Equals(label, "Fixo", StringComparison.OrdinalIgnoreCase))
+        if (IsLandlineLabel(label))
         {
             if (digits.Length == 10)
             {

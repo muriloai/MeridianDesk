@@ -1,9 +1,11 @@
 using System.IO.Compression;
 using System.Security.Cryptography;
 using MeridianDesk.Core.Common;
+using MeridianDesk.Core.Resources;
 using MeridianDesk.Core.Settings;
 using MeridianDesk.Core.Vault;
 using MeridianDesk.Infrastructure.Persistence;
+using MeridianDesk.Infrastructure.Sync;
 using Microsoft.Data.Sqlite;
 
 namespace MeridianDesk.Infrastructure.Vault;
@@ -51,7 +53,7 @@ public sealed class VaultSessionService(TimeProvider timeProvider, VaultPaths? i
         {
             if (IsVaultOpened)
             {
-                throw new InvalidOperationException("Não é possível alterar a pasta do cofre enquanto ele estiver aberto.");
+                throw new UserSafeException(Strings.Vault_CannotChangeFolderWhileOpen);
             }
             Paths = newPaths;
         }
@@ -64,7 +66,7 @@ public sealed class VaultSessionService(TimeProvider timeProvider, VaultPaths? i
         {
             if (_masterKey is null)
             {
-                throw new InvalidOperationException("O cofre não está aberto.");
+                throw new UserSafeException(Strings.Vault_NotOpen);
             }
             return SqlCipherConnectionFactory.CreateDbContext(Paths.DatabasePath, _masterKey);
         }
@@ -76,7 +78,7 @@ public sealed class VaultSessionService(TimeProvider timeProvider, VaultPaths? i
         {
             if (_masterKey is null)
             {
-                throw new InvalidOperationException("O cofre não está aberto.");
+                throw new UserSafeException(Strings.Vault_NotOpen);
             }
             return VaultCrypto.ProtectSecret(_masterKey, plaintext, purpose);
         }
@@ -93,7 +95,7 @@ public sealed class VaultSessionService(TimeProvider timeProvider, VaultPaths? i
         {
             if (_masterKey is null)
             {
-                throw new InvalidOperationException("O cofre não está aberto.");
+                throw new UserSafeException(Strings.Vault_NotOpen);
             }
             return VaultCrypto.TryUnprotectSecret(_masterKey, protectedValue, purpose);
         }
@@ -106,17 +108,17 @@ public sealed class VaultSessionService(TimeProvider timeProvider, VaultPaths? i
     {
         if (string.IsNullOrWhiteSpace(password) || password.Length < 6)
         {
-            return Result<string>.Fail("A senha deve ter pelo menos 6 caracteres.");
+            return Result<string>.Fail(Strings.Vault_PasswordMinLength);
         }
 
         if (Paths.VaultExists())
         {
-            return Result<string>.Fail("Já existe um cofre nesta pasta. Desbloqueie o cofre existente ou escolha outro local.");
+            return Result<string>.Fail(Strings.Vault_AlreadyExistsInSelectedFolder);
         }
 
         if (!VaultPaths.CanWriteToDirectory(Paths.DataDirectory))
         {
-            return Result<string>.Fail("Sem permissão de escrita na pasta selecionada para o cofre.");
+            return Result<string>.Fail(Strings.Vault_NoWritePermissionSelected);
         }
 
         Directory.CreateDirectory(Paths.DataDirectory);
@@ -124,7 +126,7 @@ public sealed class VaultSessionService(TimeProvider timeProvider, VaultPaths? i
 
         if (!TryAcquireLock())
         {
-            return Result<string>.Fail("Outro processo já está usando este cofre.");
+            return Result<string>.Fail(Strings.Vault_InUseByAnotherProcess);
         }
 
         var masterKey = VaultCrypto.GenerateMasterKey();
@@ -167,9 +169,10 @@ public sealed class VaultSessionService(TimeProvider timeProvider, VaultPaths? i
         }
         catch (Exception ex)
         {
+            AppDiagnosticLog.Default.RecordException(nameof(VaultSessionService), "CreateVaultAsync", ex);
             CryptographicOperations.ZeroMemory(masterKey);
             ReleaseLock();
-            return Result<string>.Fail($"Não foi possível criar o cofre: {ex.Message}");
+            return Result<string>.Fail(ErrorSanitizer.ToUserSafeMessage(ex, Strings.Vault_CreateFailed, Strings.Error_Cancelled));
         }
     }
 
@@ -177,7 +180,7 @@ public sealed class VaultSessionService(TimeProvider timeProvider, VaultPaths? i
     {
         if (!Paths.VaultExists())
         {
-            return Result.Fail("Nenhum cofre encontrado na pasta configurada.");
+            return Result.Fail(Strings.Vault_NoneFoundInSelectedFolder);
         }
 
         if (IsVaultOpened)
@@ -187,7 +190,7 @@ public sealed class VaultSessionService(TimeProvider timeProvider, VaultPaths? i
 
         if (!TryAcquireLock())
         {
-            return Result.Fail("Este cofre já está aberto em outro processo ou janela.");
+            return Result.Fail(Strings.Vault_AlreadyOpenElsewhere);
         }
 
         try
@@ -197,21 +200,21 @@ public sealed class VaultSessionService(TimeProvider timeProvider, VaultPaths? i
             if (metadata is null)
             {
                 ReleaseLock();
-                return Result.Fail("Metadados do cofre inválidos ou corrompidos.");
+                return Result.Fail(Strings.Vault_InvalidOrCorruptedMetadata);
             }
 
             var masterKey = VaultCrypto.TryUnprotectWithPassword(metadata, password);
             if (masterKey is null)
             {
                 ReleaseLock();
-                return Result.Fail("Senha incorreta.");
+                return Result.Fail(Strings.Vault_IncorrectPassword);
             }
 
             if (!VerifyDatabaseCanOpen(Paths.DatabasePath, masterKey))
             {
                 CryptographicOperations.ZeroMemory(masterKey);
                 ReleaseLock();
-                return Result.Fail("Não foi possível abrir o arquivo do cofre. Os arquivos originais foram preservados.");
+                return Result.Fail(Strings.Vault_CannotOpenSelectedFile);
             }
 
             var migrationResult = VaultSchemaMigrator.MigrateIfNeeded(Paths, metadata, masterKey, timeProvider);
@@ -219,7 +222,7 @@ public sealed class VaultSessionService(TimeProvider timeProvider, VaultPaths? i
             {
                 CryptographicOperations.ZeroMemory(masterKey);
                 ReleaseLock();
-                return Result.Fail(migrationResult.ErrorMessage ?? "Falha na migração do cofre.");
+                return Result.Fail(migrationResult.ErrorMessage ?? Strings.Vault_MigrationFailedGeneric);
             }
 
             lock (_sync)
@@ -235,8 +238,9 @@ public sealed class VaultSessionService(TimeProvider timeProvider, VaultPaths? i
         }
         catch (Exception ex)
         {
+            AppDiagnosticLog.Default.RecordException(nameof(VaultSessionService), "UnlockWithPasswordAsync", ex);
             ReleaseLock();
-            return Result.Fail($"Erro ao desbloquear o cofre: {ex.Message}");
+            return Result.Fail(ErrorSanitizer.ToUserSafeMessage(ex, Strings.Vault_UnlockFailed, Strings.Error_Cancelled));
         }
     }
 
@@ -248,12 +252,12 @@ public sealed class VaultSessionService(TimeProvider timeProvider, VaultPaths? i
     {
         if (string.IsNullOrWhiteSpace(newPassword) || newPassword.Length < 6)
         {
-            return Result.Fail("A nova senha deve ter pelo menos 6 caracteres.");
+            return Result.Fail(Strings.Vault_NewPasswordMinLength);
         }
 
         if (!Paths.VaultExists())
         {
-            return Result.Fail("Nenhum cofre encontrado na pasta configurada.");
+            return Result.Fail(Strings.Vault_NoneFoundInSelectedFolder);
         }
 
         var acquiredHere = false;
@@ -261,7 +265,7 @@ public sealed class VaultSessionService(TimeProvider timeProvider, VaultPaths? i
         {
             if (!TryAcquireLock())
             {
-                return Result.Fail("Este cofre já está aberto em outro processo.");
+                return Result.Fail(Strings.Vault_AlreadyOpenElsewhere);
             }
             acquiredHere = true;
         }
@@ -274,7 +278,7 @@ public sealed class VaultSessionService(TimeProvider timeProvider, VaultPaths? i
             {
                 if (acquiredHere)
                     ReleaseLock();
-                return Result.Fail("Metadados do cofre inválidos.");
+                return Result.Fail(Strings.Vault_InvalidOrCorruptedMetadata);
             }
 
             var masterKey = VaultCrypto.TryUnprotectWithRecoveryKey(metadata, recoveryKey);
@@ -282,7 +286,7 @@ public sealed class VaultSessionService(TimeProvider timeProvider, VaultPaths? i
             {
                 if (acquiredHere)
                     ReleaseLock();
-                return Result.Fail("Chave de recuperação inválida.");
+                return Result.Fail(Strings.Vault_InvalidRecoveryKey);
             }
 
             if (!VerifyDatabaseCanOpen(Paths.DatabasePath, masterKey))
@@ -290,7 +294,7 @@ public sealed class VaultSessionService(TimeProvider timeProvider, VaultPaths? i
                 CryptographicOperations.ZeroMemory(masterKey);
                 if (acquiredHere)
                     ReleaseLock();
-                return Result.Fail("Falha ao verificar integridade do banco com a chave de recuperação.");
+                return Result.Fail(Strings.Vault_VerifyRecoveryIntegrityFailed);
             }
 
             var migrationResult = VaultSchemaMigrator.MigrateIfNeeded(Paths, metadata, masterKey, timeProvider);
@@ -299,7 +303,7 @@ public sealed class VaultSessionService(TimeProvider timeProvider, VaultPaths? i
                 CryptographicOperations.ZeroMemory(masterKey);
                 if (acquiredHere)
                     ReleaseLock();
-                return Result.Fail(migrationResult.ErrorMessage ?? "Falha na migração.");
+                return Result.Fail(migrationResult.ErrorMessage ?? Strings.Vault_MigrationFailedGeneric);
             }
 
             var rewrapped = VaultCrypto.RewrapPassword(
@@ -328,9 +332,10 @@ public sealed class VaultSessionService(TimeProvider timeProvider, VaultPaths? i
         }
         catch (Exception ex)
         {
+            AppDiagnosticLog.Default.RecordException(nameof(VaultSessionService), "UnlockWithRecoveryKeyAsync", ex);
             if (acquiredHere)
                 ReleaseLock();
-            return Result.Fail($"Erro na recuperação do cofre: {ex.Message}");
+            return Result.Fail(ErrorSanitizer.ToUserSafeMessage(ex, Strings.Vault_RecoveryFailed, Strings.Error_Cancelled));
         }
     }
 
@@ -342,18 +347,18 @@ public sealed class VaultSessionService(TimeProvider timeProvider, VaultPaths? i
     {
         if (string.IsNullOrWhiteSpace(newPassword) || newPassword.Length < 6)
         {
-            return Result.Fail("A nova senha deve ter pelo menos 6 caracteres.");
+            return Result.Fail(Strings.Vault_NewPasswordMinLength);
         }
 
         if (CurrentMetadata is null || _masterKey is null)
         {
-            return Result.Fail("O cofre precisa estar aberto para trocar a senha.");
+            return Result.Fail(Strings.Vault_MustBeOpenToChangePassword);
         }
 
         var check = await Task.Run(() => VaultCrypto.TryUnprotectWithPassword(CurrentMetadata, currentPassword), cancellationToken);
         if (check is null)
         {
-            return Result.Fail("Senha atual incorreta.");
+            return Result.Fail(Strings.Vault_IncorrectCurrentPassword);
         }
         CryptographicOperations.ZeroMemory(check);
 
@@ -386,13 +391,13 @@ public sealed class VaultSessionService(TimeProvider timeProvider, VaultPaths? i
     {
         if (CurrentMetadata is null)
         {
-            return Result.Fail("O cofre não está inicializado.");
+            return Result.Fail(Strings.Vault_NotInitialized);
         }
 
         var verified = await Task.Run(() => VaultCrypto.TryUnprotectWithPassword(CurrentMetadata, password), cancellationToken);
         if (verified is null)
         {
-            return Result.Fail("Senha incorreta.");
+            return Result.Fail(Strings.Vault_IncorrectPassword);
         }
 
         CryptographicOperations.ZeroMemory(verified);
@@ -407,7 +412,7 @@ public sealed class VaultSessionService(TimeProvider timeProvider, VaultPaths? i
     {
         if (!IsVaultOpened || _masterKey is null)
         {
-            return Result<string>.Fail("O cofre precisa estar aberto para gerar backup.");
+            return Result<string>.Fail(Strings.Vault_MustBeOpenForBackup);
         }
 
         var targetDir = string.IsNullOrWhiteSpace(destinationDirectory)
@@ -416,7 +421,7 @@ public sealed class VaultSessionService(TimeProvider timeProvider, VaultPaths? i
 
         if (!VaultPaths.CanWriteToDirectory(targetDir))
         {
-            return Result<string>.Fail("Sem permissão de escrita no destino de backup.");
+            return Result<string>.Fail(Strings.Vault_NoWritePermissionBackup);
         }
 
         var stamp = timeProvider.GetUtcNow().ToString("yyyyMMdd-HHmmss");
@@ -450,7 +455,8 @@ public sealed class VaultSessionService(TimeProvider timeProvider, VaultPaths? i
         }
         catch (Exception ex)
         {
-            return Result<string>.Fail($"Falha ao criar backup: {ex.Message}");
+            AppDiagnosticLog.Default.RecordException(nameof(VaultSessionService), "CreateEncryptedBackupAsync", ex);
+            return Result<string>.Fail(ErrorSanitizer.ToUserSafeMessage(ex, Strings.Vault_BackupCreateFailed, Strings.Error_Cancelled));
         }
         finally
         {
@@ -469,17 +475,17 @@ public sealed class VaultSessionService(TimeProvider timeProvider, VaultPaths? i
     {
         if (!File.Exists(backupZipPath))
         {
-            return Result.Fail("Arquivo de backup não encontrado.");
+            return Result.Fail(Strings.Vault_BackupFileNotFound);
         }
 
         if (!VaultPaths.CanWriteToDirectory(targetPaths.DataDirectory))
         {
-            return Result.Fail("Sem permissão de escrita na pasta de destino.");
+            return Result.Fail(Strings.Vault_NoWritePermissionDestination);
         }
 
         if (targetPaths.VaultExists())
         {
-            return Result.Fail("A pasta de destino já contém um cofre. Escolha uma pasta vazia.");
+            return Result.Fail(Strings.Vault_DestinationAlreadyHasVault);
         }
 
         try
@@ -488,9 +494,9 @@ public sealed class VaultSessionService(TimeProvider timeProvider, VaultPaths? i
             {
                 using var archive = ZipFile.OpenRead(backupZipPath);
                 var dbEntry = archive.GetEntry("vault.db")
-                    ?? throw new InvalidDataException("Backup inválido: vault.db ausente.");
+                    ?? throw new UserSafeException(Strings.Vault_InvalidBackupMissingDb);
                 var metaEntry = archive.GetEntry("vault.meta.json")
-                    ?? throw new InvalidDataException("Backup inválido: vault.meta.json ausente.");
+                    ?? throw new UserSafeException(Strings.Vault_InvalidBackupMissingMeta);
 
                 Directory.CreateDirectory(targetPaths.DataDirectory);
                 Directory.CreateDirectory(targetPaths.BackupDirectory);
@@ -503,7 +509,8 @@ public sealed class VaultSessionService(TimeProvider timeProvider, VaultPaths? i
         }
         catch (Exception ex)
         {
-            return Result.Fail($"Não foi possível restaurar o backup: {ex.Message}");
+            AppDiagnosticLog.Default.RecordException(nameof(VaultSessionService), "RestoreBackupAsync", ex);
+            return Result.Fail(ErrorSanitizer.ToUserSafeMessage(ex, Strings.Vault_BackupRestoreFailed, Strings.Error_Cancelled));
         }
     }
 
