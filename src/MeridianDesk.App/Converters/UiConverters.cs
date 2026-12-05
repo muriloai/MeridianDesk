@@ -10,6 +10,7 @@ using MeridianDesk.Core.Common;
 using MeridianDesk.Core.Finance;
 using MeridianDesk.Core.Notes;
 using MeridianDesk.Core.People;
+using MeridianDesk.Core.Resources;
 using MeridianDesk.Core.Schedule;
 using MeridianDesk.Core.Subscriptions;
 using MeridianDesk.Core.Sync;
@@ -223,7 +224,7 @@ public sealed class PersonSummaryConverter : IValueConverter
 
         if (p.BirthdayDay.HasValue && p.BirthdayMonth.HasValue)
         {
-            segments.Add($"Aniv. {p.BirthdayDay.Value:D2}/{p.BirthdayMonth.Value:D2}");
+            segments.Add(Strings.Format(Strings.Conv_BirthdayShortFormat, p.BirthdayDay.Value, p.BirthdayMonth.Value));
         }
 
         return segments.Count > 0 ? string.Join("  •  ", segments) : string.Empty;
@@ -287,10 +288,10 @@ public sealed class AccountKindLabelConverter : IValueConverter
     public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture) =>
         value switch
         {
-            PaymentAccountKind.CreditCard => "Cartão de Crédito",
-            PaymentAccountKind.CompanyDirect => "Cobrança Direta",
-            PaymentAccountKind.StandaloneAccount => "Conta Avulsa",
-            _ => "Conta"
+            PaymentAccountKind.CreditCard => Strings.Conv_AccountKindCreditCard,
+            PaymentAccountKind.CompanyDirect => Strings.Conv_AccountKindCompanyDirect,
+            PaymentAccountKind.StandaloneAccount => Strings.Conv_AccountKindStandalone,
+            _ => Strings.Conv_AccountKindDefault
         };
 
     public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
@@ -313,10 +314,10 @@ public sealed class ObligationMetaConverter : IValueConverter
         }
 
         parts.Add(ob.TotalInstallments > 1
-            ? $"Parcela {ob.InstallmentNumber}/{ob.TotalInstallments}"
-            : "Cota única");
+            ? Strings.Format(Strings.Conv_InstallmentOfFormat, ob.InstallmentNumber, ob.TotalInstallments)
+            : Strings.Conv_SingleInstallment);
 
-        parts.Add($"Vencimento {ob.DueDate:dd/MM/yyyy}");
+        parts.Add(Strings.Format(Strings.Conv_DueDatePrefixFormat, ob.DueDate));
         return string.Join("  •  ", parts);
     }
 
@@ -335,12 +336,12 @@ public sealed class ScheduleEventTimeConverter : IValueConverter
 
         if (ev.IsAllDay && ev.AllDayStartDate.HasValue)
         {
-            return $"{ev.AllDayStartDate.Value:dd/MM/yyyy}  •  Dia inteiro";
+            return Strings.Format(Strings.Conv_EventAllDayFormat, ev.AllDayStartDate.Value);
         }
 
         var startLocal = ev.StartAtUtc.ToLocalTime();
         var endLocal = ev.EndAtUtc.ToLocalTime();
-        return $"{startLocal:dd/MM/yyyy}  •  {startLocal:HH:mm} às {endLocal:HH:mm}";
+        return Strings.Format(Strings.Conv_EventTimeRangeFormat, startLocal, endLocal);
     }
 
     public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
@@ -358,7 +359,7 @@ public sealed class ScheduleEventHourRangeConverter : IValueConverter
 
         if (ev.IsAllDay)
         {
-            return "Dia inteiro";
+            return Strings.Core_AllDayParen.Trim('(', ')');
         }
 
         var startLocal = ev.StartAtUtc.ToLocalTime();
@@ -375,12 +376,12 @@ public sealed class AlertSourceBadgeConverter : IValueConverter
     public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture) =>
         value switch
         {
-            AlertSourceKind.Birthday => "Aniversário",
-            AlertSourceKind.Event => "Compromisso",
-            AlertSourceKind.Task => "Tarefa",
-            AlertSourceKind.FinanceObligation => "Financeiro",
-            AlertSourceKind.Subscription => "Assinatura",
-            _ => "Geral"
+            AlertSourceKind.Birthday => Strings.Conv_AlertKindBirthday,
+            AlertSourceKind.Event => Strings.Conv_AlertKindEvent,
+            AlertSourceKind.Task => Strings.Conv_AlertKindTask,
+            AlertSourceKind.FinanceObligation => Strings.Conv_AlertKindFinance,
+            AlertSourceKind.Subscription => Strings.Conv_AlertKindSubscription,
+            _ => Strings.Conv_AlertKindGeneral
         };
 
     public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
@@ -505,7 +506,7 @@ public sealed class InitialLetterGroupConverter : IValueConverter
 public sealed class TaskStatusGroupConverter : IValueConverter
 {
     public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture) =>
-        value is true ? "Concluídas" : "Pendentes";
+        value is true ? Strings.Conv_TaskGroupCompleted : Strings.Conv_TaskGroupPending;
 
     public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
         Binding.DoNothing;
@@ -514,7 +515,7 @@ public sealed class TaskStatusGroupConverter : IValueConverter
 public sealed class TaskToggleLabelConverter : IValueConverter
 {
     public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture) =>
-        value is true ? "Reabrir" : "Concluir";
+        value is true ? Strings.Conv_TaskToggleReopen : Strings.Conv_TaskToggleComplete;
 
     public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
         Binding.DoNothing;
@@ -527,16 +528,17 @@ public sealed class EventDateGroupConverter : IValueConverter
         if (value is DateTimeOffset dto)
         {
             var localDate = dto.ToLocalTime().Date;
-            var dayName = DomainPrimitives.PtBrCulture.DateTimeFormat.GetDayName(localDate.DayOfWeek);
+            var uiCulture = Strings.Culture ?? CultureInfo.CurrentUICulture;
+            var dayName = uiCulture.DateTimeFormat.GetDayName(localDate.DayOfWeek);
             if (!string.IsNullOrEmpty(dayName))
             {
-                dayName = char.ToUpper(dayName[0], DomainPrimitives.PtBrCulture) + dayName[1..];
+                dayName = char.ToUpper(dayName[0], uiCulture) + dayName[1..];
             }
 
-            return $"{localDate:dd/MM/yyyy}  •  {dayName}";
+            return Strings.Format(Strings.Conv_EventDateGroupFormat, localDate, dayName);
         }
 
-        return "Agenda";
+        return Strings.Conv_EventGroupFallback;
     }
 
     public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
@@ -546,7 +548,7 @@ public sealed class EventDateGroupConverter : IValueConverter
 public sealed class SubscriptionPayerGroupConverter : IValueConverter
 {
     public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture) =>
-        value is true ? "Pagas por mim" : "Pagas por terceiros";
+        value is true ? Strings.Conv_SubGroupPaidBySelf : Strings.Conv_SubGroupPaidByThirdParty;
 
     public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
         Binding.DoNothing;
@@ -562,18 +564,18 @@ public sealed class SubscriptionModalityLabelConverter : IValueConverter
         return (sub.PeriodUnit, Math.Max(1, sub.PeriodInterval)) switch
         {
             (RecurrenceUnit.Days, 7) => "Semanal",
-            (RecurrenceUnit.Days, 15) => "Quinzenal",
-            (RecurrenceUnit.Days, 1) => "Diária",
-            (RecurrenceUnit.Days, var d) => $"A cada {d} dias",
-            (RecurrenceUnit.Months, 1) => "Mensal",
-            (RecurrenceUnit.Months, 2) => "Bimestral",
-            (RecurrenceUnit.Months, 3) => "Trimestral",
-            (RecurrenceUnit.Months, 6) => "Semestral",
-            (RecurrenceUnit.Months, 12) => "Anual",
-            (RecurrenceUnit.Months, var m) => $"A cada {m} meses",
-            (RecurrenceUnit.Years, 1) => "Anual",
-            (RecurrenceUnit.Years, var y) => $"A cada {y} anos",
-            _ => "Mensal"
+            (RecurrenceUnit.Days, 15) => Strings.Conv_SubCycleBiweekly,
+            (RecurrenceUnit.Days, 1) => Strings.Conv_SubCycleDaily,
+            (RecurrenceUnit.Days, var d) => Strings.Format(Strings.Conv_SubCycleEveryNDays, d),
+            (RecurrenceUnit.Months, 1) => Strings.Conv_SubCycleMonthly,
+            (RecurrenceUnit.Months, 2) => Strings.Conv_SubCycleBimonthly,
+            (RecurrenceUnit.Months, 3) => Strings.Conv_SubCycleQuarterly,
+            (RecurrenceUnit.Months, 6) => Strings.Conv_SubCycleSemiannual,
+            (RecurrenceUnit.Months, 12) => Strings.Conv_SubCycleAnnual,
+            (RecurrenceUnit.Months, var m) => Strings.Format(Strings.Conv_SubCycleEveryNMonths, m),
+            (RecurrenceUnit.Years, 1) => Strings.Conv_SubCycleAnnual,
+            (RecurrenceUnit.Years, var y) => Strings.Format(Strings.Conv_SubCycleEveryNYears, y),
+            _ => Strings.Conv_SubCycleMonthly
         };
     }
 
@@ -588,8 +590,8 @@ public sealed class SubscriptionPayerTooltipConverter : IValueConverter
         if (value is not SubscriptionItem sub)
             return string.Empty;
         return sub.IsPaidBySelf
-            ? "Pago por mim (Eu)"
-            : $"Pago por terceiro: {sub.PaidBy}";
+            ? Strings.Conv_SubTooltipSelf
+            : Strings.Format(Strings.Conv_SubTooltipThirdParty, sub.PaidBy);
     }
 
     public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
@@ -601,10 +603,10 @@ public sealed class ContactSourceLabelConverter : IValueConverter
     public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture) =>
         value switch
         {
-            ContactSourceKind.GooglePeople => "Google Contatos",
+            ContactSourceKind.GooglePeople => Strings.Conv_ContactSourceGoogle,
             ContactSourceKind.MetaFacebook => "Facebook",
             ContactSourceKind.MetaInstagram => "Instagram",
-            _ => "Cofre local"
+            _ => Strings.Common_LocalVault
         };
 
     public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
@@ -616,9 +618,9 @@ public sealed class ContactSyncStateLabelConverter : IValueConverter
     public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture) =>
         value switch
         {
-            Core.People.SyncState.Synced => "Sincronizado",
-            Core.People.SyncState.NeedsAttention => "Conflito / Atenção",
-            _ => "Pendente de envio"
+            Core.People.SyncState.Synced => Strings.Conv_SyncStateSynced,
+            Core.People.SyncState.NeedsAttention => Strings.Conv_SyncStateConflict,
+            _ => Strings.Conv_SyncStatePendingPush
         };
 
     public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
@@ -649,17 +651,17 @@ public sealed class PendingRecordStatusLabelConverter : IMultiValueConverter
     {
         if (values.Length >= 2 && values[0] is Guid idOnly)
             return idOnly != Guid.Empty && values[1] is IReadOnlySet<Guid> setOnly && setOnly.Contains(idOnly)
-                ? "Transferência pendente" : string.Empty;
+                ? Strings.Conv_PendingTransferLabel : string.Empty;
         var syncState = values.Length > 0 && values[0] is SyncState state ? state : SyncState.Synced;
         var recordId = values.Length > 1 && values[1] is Guid id ? id : Guid.Empty;
         var pendingTransfers = values.Length > 2 ? values[2] as IReadOnlySet<Guid> : null;
         if (recordId != Guid.Empty && pendingTransfers?.Contains(recordId) == true)
-            return "Transferência pendente";
+            return Strings.Conv_PendingTransferLabel;
         return syncState switch
         {
-            SyncState.Synced => "Sincronizado",
-            SyncState.NeedsAttention => "Conflito / Atenção",
-            _ => "Pendente de envio"
+            SyncState.Synced => Strings.Conv_SyncStateSynced,
+            SyncState.NeedsAttention => Strings.Conv_SyncStateConflict,
+            _ => Strings.Conv_SyncStatePendingPush
         };
     }
 
@@ -743,11 +745,11 @@ public sealed class AlertSourceGroupConverter : IValueConverter
     public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture) =>
         value switch
         {
-            AlertSourceKind.FinanceObligation => "Financeiro",
-            AlertSourceKind.Birthday => "Aniversários",
-            AlertSourceKind.Event or AlertSourceKind.Task => "Agenda e Tarefas",
-            AlertSourceKind.Subscription => "Assinaturas",
-            _ => "Outros"
+            AlertSourceKind.FinanceObligation => Strings.Conv_AlertGroupFinance,
+            AlertSourceKind.Birthday => Strings.Conv_AlertGroupBirthdays,
+            AlertSourceKind.Event or AlertSourceKind.Task => Strings.Conv_AlertGroupScheduleTasks,
+            AlertSourceKind.Subscription => Strings.Conv_AlertGroupSubscriptions,
+            _ => Strings.Conv_AlertGroupOther
         };
 
     public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
@@ -845,13 +847,13 @@ public sealed class TaskMetaSummaryConverter : IValueConverter
             var dateStr = task.DueDate.Value.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture);
             if (task.LocalReminderTime.HasValue)
             {
-                dateStr += $" às {task.LocalReminderTime.Value:HH:mm}";
+                dateStr += Strings.Format(Strings.Conv_TaskAtTimeFormat, task.LocalReminderTime.Value);
             }
             parts.Add(dateStr);
         }
         else
         {
-            parts.Add("Sem prazo");
+            parts.Add(Strings.Conv_TaskNoDueDate);
         }
 
         if (task.Recurrence != TaskRecurrenceKind.None)
@@ -863,7 +865,7 @@ public sealed class TaskMetaSummaryConverter : IValueConverter
         if (subtasks.Count > 0)
         {
             var done = subtasks.Count(s => s.IsDone);
-            parts.Add($"{done}/{subtasks.Count} subtarefas");
+            parts.Add(Strings.Format(Strings.Conv_TaskSubtasksCountFormat, done, subtasks.Count));
         }
 
         return string.Join("  ·  ", parts);
@@ -876,7 +878,7 @@ public sealed class TaskMetaSummaryConverter : IValueConverter
 public sealed class MuteBirthdayButtonLabelConverter : IValueConverter
 {
     public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture) =>
-        value is true ? "Reativar aniversário" : "Silenciar aniversário";
+        value is true ? Strings.Conv_UnmuteBirthdayButton : Strings.Conv_MuteBirthdayButton;
 
     public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
         Binding.DoNothing;
@@ -949,10 +951,10 @@ public sealed class AccountSyncOutcomeLabelConverter : IValueConverter
     public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture) =>
         value switch
         {
-            SyncOutcomeKind.Success => "Sincronizado OK",
-            SyncOutcomeKind.BlockedByConflict => "Bloqueado por conflito",
-            SyncOutcomeKind.Failed => "Falha na sincronização",
-            _ => "Aguardando sync manual"
+            SyncOutcomeKind.Success => Strings.Conv_AccountSyncSuccess,
+            SyncOutcomeKind.BlockedByConflict => Strings.Conv_AccountSyncBlocked,
+            SyncOutcomeKind.Failed => Strings.Conv_AccountSyncFailed,
+            _ => Strings.Conv_AccountSyncNever
         };
 
     public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
@@ -1077,11 +1079,11 @@ public sealed class SubscriptionRenewalBadgeConverter : IValueConverter
         var diff = sub.NextRenewalDate.DayNumber - today.DayNumber;
         return diff switch
         {
-            < 0 => $"Vencida há {-diff}d",
-            0 => "Renova hoje",
-            1 => "Renova amanhã",
-            <= 7 => $"Em {diff} dias",
-            <= 30 => $"Em {diff}d",
+            < 0 => Strings.Format(Strings.Conv_SubOverdueDaysFormat, -diff),
+            0 => Strings.Conv_SubRenewsToday,
+            1 => Strings.Conv_SubRenewsTomorrow,
+            <= 7 => Strings.Format(Strings.Conv_SubInNDaysLongFormat, diff),
+            <= 30 => Strings.Format(Strings.Conv_SubInNDaysShortFormat, diff),
             _ => string.Empty
         };
     }

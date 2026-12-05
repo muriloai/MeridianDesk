@@ -1,4 +1,6 @@
+using MeridianDesk.Core.Common;
 using MeridianDesk.Infrastructure.Alerts;
+using MeridianDesk.Infrastructure.Sync;
 using MeridianDesk.Infrastructure.Vault;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -37,7 +39,12 @@ public sealed class VaultBackgroundWorker(
             }
             catch (Exception ex)
             {
-                logger.LogWarning(ex, "Erro no ciclo em segundo plano.");
+                AppDiagnosticLog.Default.RecordException("BackgroundWorker", "AlertReconcileCycle", ex);
+#if DEBUG
+                logger.LogWarning(ex, "Background alert cycle failed.");
+#else
+                logger.LogWarning("Background alert cycle failed ({ExceptionType}).", ex.GetType().Name);
+#endif
             }
 
             try

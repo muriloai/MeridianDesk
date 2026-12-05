@@ -2,6 +2,8 @@ using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using MeridianDesk.Core.Alerts;
 using MeridianDesk.Core.Finance;
+using MeridianDesk.Core.People;
+using MeridianDesk.Core.Resources;
 using MeridianDesk.Core.Schedule;
 using MeridianDesk.Core.Contexts;
 using MeridianDesk.Core.Sync;
@@ -54,13 +56,13 @@ public sealed partial class CalendarFilterChoice : ObservableObject
 
 public sealed partial class PersonEmailDraft : ObservableObject
 {
-    [ObservableProperty] private string _label = "Pessoal";
+    [ObservableProperty] private string _label = Strings.Core_DefaultEmailPersonal;
     [ObservableProperty] private string _email = string.Empty;
 }
 
 public sealed partial class PersonAddressDraft : ObservableObject
 {
-    [ObservableProperty] private string _label = "Casa";
+    [ObservableProperty] private string _label = Strings.Core_DefaultAddressHome;
     [ObservableProperty] private string _addressText = string.Empty;
 }
 
@@ -123,17 +125,17 @@ public sealed partial class TodoSubtaskDraft : ObservableObject
 
 public sealed partial class PersonPhoneDraft : ObservableObject
 {
-    [ObservableProperty] private string _label = "Celular";
+    [ObservableProperty] private string _label = Strings.Core_DefaultPhoneMobile;
     [ObservableProperty] private string _number = string.Empty;
     [ObservableProperty] private bool _isWhatsApp = true;
 
     partial void OnLabelChanged(string value)
     {
-        if (string.Equals(value, "Fixo", StringComparison.OrdinalIgnoreCase))
+        if (PhoneNormalizer.IsLandlineLabel(value))
         {
             IsWhatsApp = false;
         }
-        else if (string.Equals(value, "Celular", StringComparison.OrdinalIgnoreCase) && string.IsNullOrWhiteSpace(Number))
+        else if (PhoneNormalizer.IsMobileLabel(value) && string.IsNullOrWhiteSpace(Number))
         {
             IsWhatsApp = true;
         }
@@ -168,7 +170,7 @@ public sealed record CalendarDayCell(
 {
     public IReadOnlyList<ScheduleEvent> VisibleEvents { get; } = Events.Take(2).ToList();
     public bool HasOverflow => OverflowCount > 0;
-    public string OverflowLabel => $"+{OverflowCount} mais";
+    public string OverflowLabel => Strings.Format(Strings.Ui_CalendarOverflowFormat, OverflowCount);
 }
 
 public sealed record FinanceCashFlowDayBar(

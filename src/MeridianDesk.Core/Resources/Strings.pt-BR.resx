@@ -4980,4 +4980,73 @@ Saldo projetado: {3}</value>
   <data name="Audit_FieldRecord" xml:space="preserve">
     <value>Registro</value>
   </data>
+  <data name="Transfer_FieldSubtasks" xml:space="preserve">
+    <value>subtarefas</value>
+  </data>
+  <data name="Dock_NoAccountAvailable" xml:space="preserve">
+    <value>Sem conta disponível</value>
+  </data>
+  <data name="Dock_SelectTaskFallback" xml:space="preserve">
+    <value>Selecionar tarefa</value>
+  </data>
+  <data name="Dock_PreviousTaskFallback" xml:space="preserve">
+    <value>tarefa anterior</value>
+  </data>
+  <data name="MainWin_ContactFallback" xml:space="preserve">
+    <value>o contato</value>
+  </data>
+  <data name="Common_None_Fem" xml:space="preserve">
+    <value>Nenhuma</value>
+  </data>
+  <data name="VM_KindContact" xml:space="preserve">
+    <value>Contato</value>
+  </data>
+  <data name="VM_KindEvent" xml:space="preserve">
+    <value>Evento</value>
+  </data>
+  <data name="VM_KindNote" xml:space="preserve">
+    <value>Nota</value>
+  </data>
+  <data name="VM_ActionCreated" xml:space="preserve">
+    <value>Criado</value>
+  </data>
+  <data name="VM_ActionUpdated" xml:space="preserve">
+    <value>Alterado</value>
+  </data>
+  <data name="VM_ActionRemoved" xml:space="preserve">
+    <value>Removido</value>
+  </data>
+  <data name="VM_ActionRestored" xml:space="preserve">
+    <value>Restaurado</value>
+  </data>
+  <data name="VM_ActionTransferred" xml:space="preserve">
+    <value>Transferido</value>
+  </data>
+  <data name="VM_TransferStateFailed" xml:space="preserve">
+    <value>Falhou</value>
+  </data>
+  <data name="Modal_DiscardButton" xml:space="preserve">
+    <value>Descartar</value>
+  </data>
+  <data name="Common_UnavailableParen" xml:space="preserve">
+    <value>(indisponível)</value>
+  </data>
+  <data name="People_CountFormat" xml:space="preserve">
+    <value>{0} contato(s)</value>
+  </data>
+  <data name="Schedule_TasksCountFormat" xml:space="preserve">
+    <value>{0} tarefa(s)</value>
+  </data>
+  <data name="People_NotInformed" xml:space="preserve">
+    <value>Não informado</value>
+  </data>
+  <data name="People_NoNotes" xml:space="preserve">
+    <value>Nenhuma observação registrada.</value>
+  </data>
+  <data name="Settings_NeverManualSync" xml:space="preserve">
+    <value>Ainda não sincronizada manualmente.</value>
+  </data>
+  <data name="VM_TransferStateValidating" xml:space="preserve">
+    <value>Validando</value>
+  </data>
 </root>

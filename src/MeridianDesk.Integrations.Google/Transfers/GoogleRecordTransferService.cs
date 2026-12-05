@@ -2,9 +2,11 @@ using System.Text.Json;
 using System.Net;
 using System.Security.Cryptography;
 using System.Text;
+using MeridianDesk.Core.Common;
 using MeridianDesk.Core.Finance;
 using MeridianDesk.Core.People;
 using MeridianDesk.Core.Ports;
+using MeridianDesk.Core.Resources;
 using MeridianDesk.Core.Schedule;
 using MeridianDesk.Core.Subscriptions;
 using MeridianDesk.Core.Notes;
@@ -51,21 +53,21 @@ public sealed class GoogleRecordTransferService(
             await using var tx = await db.Database.BeginTransactionAsync(cancellationToken);
             var loaded = await LoadRecordAsync(db, kind, recordId, cancellationToken);
             if (loaded is null)
-                return new TransferActionResult(false, false, null, "Registro não encontrado.");
+                return new TransferActionResult(false, false, null, Strings.Transfer_RecordNotFound);
             if (await db.GoogleRecordDeletionOperations.AnyAsync(item => item.RecordKind == kind && item.RecordId == recordId &&
                     item.State != GoogleRecordDeletionState.Completed && item.State != GoogleRecordDeletionState.Cancelled, cancellationToken))
-                return new TransferActionResult(false, false, null, "Este registro tem uma exclusão Google pendente. Resolva-a na Auditoria antes de transferir o dono.");
+                return new TransferActionResult(false, false, null, Strings.Transfer_PendingDeletionResolveFirst);
             var record = (MeridianDesk.Core.Contexts.IOwnedRecord)loaded;
             if (record.OwnerAccountId == destinationAccountId)
-                return new TransferActionResult(false, false, null, "O registro já pertence ao destino selecionado.");
+                return new TransferActionResult(false, false, null, Strings.Transfer_AlreadyOwnedByDest);
             var containerError = await ValidateDestinationContainerAsync(db, kind, destinationAccountId, destinationContainerId, cancellationToken);
             if (containerError is not null)
                 return new TransferActionResult(false, false, null, containerError);
             if (loaded is ScheduleEvent ev && ev.RecurringEventId is not null)
-                return new TransferActionResult(false, false, null, "Esta primeira versão bloqueia a transferência de eventos recorrentes para preservar a série.");
+                return new TransferActionResult(false, false, null, Strings.Transfer_RecurringEventBlocked);
             if (await db.RecordTransferOperations.AnyAsync(o => o.RecordKind == kind && o.RecordId == recordId &&
                     o.State != TransferOperationState.Completed && o.State != TransferOperationState.Cancelled, cancellationToken))
-                return new TransferActionResult(false, false, null, "Este registro já tem uma transferência pendente. Resolva-a na Auditoria antes de iniciar outra.");
+                return new TransferActionResult(false, false, null, Strings.Transfer_AlreadyPending);
 
             var now = timeProvider.GetUtcNow();
             var sourceOwner = record.OwnerAccountId;
@@ -91,8 +93,8 @@ public sealed class GoogleRecordTransferService(
             await db.SaveChangesAsync(cancellationToken);
             await tx.CommitAsync(cancellationToken);
             var deferredMessage = kind == TransferRecordKind.Finance
-                ? "Transferência registrada. O pacote inclui a compra, todas as obrigações e pagamentos relacionados; a conta de pagamento de destino foi mapeada. A cópia remota continua pendente."
-                : "Transferência registrada no cofre. A cópia de destino e a remoção aplicável da origem continuam pendentes.";
+                ? Strings.Transfer_StagedFinancePending
+                : Strings.Transfer_StagedPending;
             return new TransferActionResult(true, false, operation.Id, deferredMessage);
         }
         catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
@@ -130,14 +132,14 @@ public sealed class GoogleRecordTransferService(
             using (var db = vaultSession.CreateDbContext())
             {
                 operation = await db.RecordTransferOperations.FirstOrDefaultAsync(o => o.Id == operationId, cancellationToken)
-                    ?? throw new InvalidOperationException("Transferência não encontrada.");
+                    ?? throw new UserSafeInvalidOperationException(Strings.Transfer_NotFound);
                 diagnosticOp = operation;
                 if (operation.State == TransferOperationState.Completed)
-                    return new TransferActionResult(true, false, operation.Id, "Transferência já concluída.");
+                    return new TransferActionResult(true, false, operation.Id, Strings.Transfer_AlreadyCompleted);
                 if (operation.State is TransferOperationState.Cancelled or TransferOperationState.Failed)
-                    return new TransferActionResult(false, false, operation.Id, "Esta transferência não pode mais ser concluída.");
+                    return new TransferActionResult(false, false, operation.Id, Strings.Transfer_CannotComplete);
                 var entity = await LoadRecordAsync(db, operation.RecordKind, operation.RecordId, cancellationToken)
-                    ?? throw new InvalidOperationException("O registro local da transferência não foi encontrado.");
+                    ?? throw new InvalidOperationException(Strings.Transfer_LocalRecordNotFound);
                 originalJson = operation.SnapshotJson;
                 destinationJson = await SerializeRecordAsync(db, operation.RecordKind, entity, cancellationToken);
             }
@@ -154,14 +156,14 @@ public sealed class GoogleRecordTransferService(
                 operation = await db.RecordTransferOperations.AsNoTracking().FirstAsync(o => o.Id == operationId, cancellationToken);
                 diagnosticOp = operation;
                 if (operation.State == TransferOperationState.Completed)
-                    return new TransferActionResult(true, false, operation.Id, "Transferência já concluída.");
+                    return new TransferActionResult(true, false, operation.Id, Strings.Transfer_AlreadyCompleted);
                 if (operation.State is TransferOperationState.Cancelled or TransferOperationState.Failed)
-                    return new TransferActionResult(false, false, operation.Id, "Esta transferência não pode mais ser concluída.");
+                    return new TransferActionResult(false, false, operation.Id, Strings.Transfer_CannotComplete);
                 if (await db.GoogleRecordDeletionOperations.AnyAsync(item => item.RecordKind == operation.RecordKind && item.RecordId == operation.RecordId &&
                         item.State != GoogleRecordDeletionState.Completed && item.State != GoogleRecordDeletionState.Cancelled, cancellationToken))
-                    return new TransferActionResult(false, false, operation.Id, "Este registro tem uma exclusão Google pendente. Resolva-a na Auditoria antes de continuar a transferência.");
+                    return new TransferActionResult(false, false, operation.Id, Strings.Transfer_PendingDeletionResolveFirst);
                 var entity = await LoadRecordAsync(db, operation.RecordKind, operation.RecordId, cancellationToken)
-                    ?? throw new InvalidOperationException("O registro local da transferência não foi encontrado.");
+                    ?? throw new InvalidOperationException(Strings.Transfer_LocalRecordNotFound);
                 originalJson = operation.SnapshotJson;
                 destinationJson = await SerializeRecordAsync(db, operation.RecordKind, entity, cancellationToken);
             }
@@ -189,8 +191,8 @@ public sealed class GoogleRecordTransferService(
                     if (current.DestinationCandidatesBeforeApplyJson is null && validation.DestinationCandidateIds is not null)
                         current.DestinationCandidatesBeforeApplyJson = JsonSerializer.Serialize(validation.DestinationCandidateIds, JsonOptions);
                     current.LastError = validation.Message ?? (validation.PossibleDuplicate
-                        ? "Foi encontrada uma possível correspondência no destino; confirme se deseja continuar."
-                        : "Validação remota bloqueou a transferência.");
+                        ? Strings.Transfer_PossibleDestMatchConfirm
+                        : Strings.Transfer_RemoteValidationBlocked);
                     current.UpdatedAtUtc = timeProvider.GetUtcNow();
                     await validationDb.SaveChangesAsync(cancellationToken);
                     return new TransferActionResult(false, validation.PossibleDuplicate, operationId, current.LastError);
@@ -207,7 +209,7 @@ public sealed class GoogleRecordTransferService(
                     current.SourceRemoteVersion = validation.SourceVersion;
                     if (current.DestinationCandidatesBeforeApplyJson is null && validation.DestinationCandidateIds is not null)
                         current.DestinationCandidatesBeforeApplyJson = JsonSerializer.Serialize(validation.DestinationCandidateIds, JsonOptions);
-                    current.LastError = validation.Message ?? "O registro de origem mudou na nuvem. Sincronize e revise antes de tentar a transferência novamente.";
+                    current.LastError = validation.Message ?? Strings.Transfer_SourceChangedInCloud;
                     current.UpdatedAtUtc = timeProvider.GetUtcNow();
                     await conflictDb.SaveChangesAsync(cancellationToken);
                     return new TransferActionResult(false, false, operationId, current.LastError);
@@ -232,7 +234,7 @@ public sealed class GoogleRecordTransferService(
                     var current = await conflictDb.RecordTransferOperations.FirstAsync(o => o.Id == operationId, cancellationToken);
                     current.State = TransferOperationState.Conflict;
                     current.SourceRemoteVersion = revalidation.SourceVersion;
-                    current.LastError = revalidation.Message ?? "A origem mudou após a cópia ao destino; revise antes de remover a origem.";
+                    current.LastError = revalidation.Message ?? Strings.Transfer_SourceChangedAfterCopy;
                     current.UpdatedAtUtc = timeProvider.GetUtcNow();
                     await conflictDb.SaveChangesAsync(cancellationToken);
                     return new TransferActionResult(false, false, operationId, current.LastError);
@@ -269,7 +271,7 @@ public sealed class GoogleRecordTransferService(
                         failed.LastError = failure;
                         failed.UpdatedAtUtc = timeProvider.GetUtcNow();
                         await failedDb.SaveChangesAsync(cancellationToken);
-                        return new TransferActionResult(false, false, operationId, "As alterações mais recentes ainda não chegaram ao destino. A origem permanece preservada.");
+                        return new TransferActionResult(false, false, operationId, Strings.Transfer_LatestChangesNotYetAtDest);
                     }
                 }
             }
@@ -315,7 +317,7 @@ public sealed class GoogleRecordTransferService(
             using (var freshnessDb = vaultSession.CreateDbContext())
             {
                 var currentEntity = await LoadRecordAsync(freshnessDb, operation.RecordKind, operation.RecordId, cancellationToken)
-                    ?? throw new InvalidOperationException("O registro local da transferência não foi encontrado.");
+                    ?? throw new InvalidOperationException(Strings.Transfer_LocalRecordNotFound);
                 var latestJson = await SerializeRecordAsync(freshnessDb, operation.RecordKind, currentEntity, cancellationToken);
                 var stagedJson = operation.DestinationSnapshotJson ?? operation.SnapshotJson;
                 if (!string.Equals(ComparableContent(operation.RecordKind, latestJson),
@@ -333,7 +335,7 @@ public sealed class GoogleRecordTransferService(
                         var refreshedEntity = await LoadRecordAsync(refreshedDb, current.RecordKind, current.RecordId, cancellationToken);
                         if (refreshedEntity is not null)
                             current.DestinationBundleJson = await SerializePrivateBundleAsync(refreshedDb, current, refreshedEntity, cancellationToken);
-                        current.LastError = "O registro foi alterado durante a transferência. A versão atual chegou ao destino; confirme novamente para concluir a remoção da origem.";
+                        current.LastError = Strings.Transfer_ChangedDuringTransferConfirmAgain;
                         current.UpdatedAtUtc = timeProvider.GetUtcNow();
                         await refreshedDb.SaveChangesAsync(cancellationToken);
                         return new TransferActionResult(false, false, operationId, current.LastError);
@@ -386,13 +388,13 @@ public sealed class GoogleRecordTransferService(
                 await using var tx = await finalDb.Database.BeginTransactionAsync(cancellationToken);
                 var finalOperation = await finalDb.RecordTransferOperations.FirstAsync(o => o.Id == operationId, cancellationToken);
                 var entity = await LoadRecordAsync(finalDb, finalOperation.RecordKind, finalOperation.RecordId, cancellationToken)
-                    ?? throw new InvalidOperationException("Registro desapareceu antes de finalizar a transferência.");
+                    ?? throw new UserSafeInvalidOperationException(Strings.Transfer_DisappearedBeforeFinalize);
                 var latestJson = await SerializeRecordAsync(finalDb, finalOperation.RecordKind, entity, cancellationToken);
                 if (!string.Equals(ComparableContent(finalOperation.RecordKind, latestJson),
                                    ComparableContent(finalOperation.RecordKind, finalOperation.DestinationSnapshotJson ?? finalOperation.SnapshotJson), StringComparison.Ordinal))
                 {
                     finalOperation.State = TransferOperationState.DestinationApplied;
-                    finalOperation.LastError = "O registro mudou durante a finalização. A origem já foi removida; atualize o destino antes de concluir.";
+                    finalOperation.LastError = Strings.Transfer_ChangedDuringFinalization;
                     finalOperation.UpdatedAtUtc = timeProvider.GetUtcNow();
                     await finalDb.SaveChangesAsync(cancellationToken);
                     await tx.CommitAsync(cancellationToken);
@@ -407,8 +409,8 @@ public sealed class GoogleRecordTransferService(
                 await tx.CommitAsync(cancellationToken);
             }
             var completionMessage = operation.RecordKind == TransferRecordKind.Finance
-                ? "Pacote financeiro transferido: conta de pagamento mapeada, compra, obrigações relacionadas e pagamentos."
-                : "Transferência concluída. O destino foi confirmado e as referências de dono foram atualizadas conforme as opções de sincronização.";
+                ? Strings.Transfer_CompletedFinance
+                : Strings.Transfer_CompletedStandard;
             return new TransferActionResult(true, false, operationId, completionMessage);
         }
         catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
@@ -448,7 +450,7 @@ public sealed class GoogleRecordTransferService(
                     return lease;
                 await lease.DisposeAsync();
             }
-            throw new InvalidOperationException("A nota ou o grupo mudou durante a transferência. Reabra a operação e tente novamente.");
+            throw new UserSafeInvalidOperationException(Strings.Transfer_NoteOrGroupChanged);
         }
         if (kind != TransferRecordKind.Finance)
             return await _mutationCoordinator.AcquireAsync(kind, recordId, cancellationToken);
@@ -499,7 +501,7 @@ public sealed class GoogleRecordTransferService(
                 return lease;
             await lease.DisposeAsync();
         }
-        throw new InvalidOperationException("O pacote financeiro mudou durante a transferência. Reabra a operação e tente novamente.");
+        throw new UserSafeInvalidOperationException(Strings.Transfer_FinanceBundleChanged);
     }
 
     private async Task<Guid?> GetOwnerAsync(TransferRecordKind kind, Guid recordId, CancellationToken cancellationToken)
@@ -532,31 +534,39 @@ public sealed class GoogleRecordTransferService(
 
     private static bool SourceDeleteRejectedWithoutMutation(Exception exception) =>
         exception is HttpRequestException { StatusCode: HttpStatusCode.PreconditionFailed } ||
-        exception is InvalidOperationException &&
-        (exception.Message.Contains("origem do pacote privado mudou", StringComparison.OrdinalIgnoreCase) ||
-         exception.Message.Contains("registro privado de origem não está confirmado", StringComparison.OrdinalIgnoreCase) ||
-         exception.Message.Contains("origem mudou", StringComparison.OrdinalIgnoreCase) ||
-         exception.Message.Contains("contato de origem contém campos", StringComparison.OrdinalIgnoreCase) ||
-         exception.Message.Contains("evento de origem mudou", StringComparison.OrdinalIgnoreCase) ||
-         exception.Message.Contains("versão base para exclusão condicional", StringComparison.OrdinalIgnoreCase));
+        (exception is IUserSafeError safe && safe.SourceRejectedWithoutMutation);
+
+    private static string LocalizeTransferStage(string stage) => stage switch
+    {
+        "iniciar-transferencia-local" => Strings.Transfer_Stage_StartLocal,
+        "atualizar-destino" => Strings.Transfer_Stage_UpdateDest,
+        "criar-destino" => Strings.Transfer_Stage_CreateDest,
+        "atualizar-destino-antes-da-origem" => Strings.Transfer_Stage_UpdateDestBeforeSource,
+        "remover-origem" => Strings.Transfer_Stage_RemoveSource,
+        "concluir-transferencia" => Strings.Transfer_Stage_Finalize,
+        "reverter-destino" => Strings.Transfer_Stage_RevertDest,
+        "cancelar-transferencia" => Strings.Transfer_Stage_Cancel,
+        "preparar-transferencia-online" => Strings.Transfer_Stage_PrepareOnline,
+        _ => Strings.Transfer_Stage_Default
+    };
 
     private async Task<string> DescribeFailureAsync(RecordTransferOperation operation, string stage, Exception exception, CancellationToken cancellationToken)
     {
         if (cancellationToken.IsCancellationRequested)
-            return "A operação foi interrompida. O diário foi preservado para conferência e retomada segura.";
+            return Strings.Transfer_OperationInterrupted;
         if (exception is HttpRequestException { StatusCode: HttpStatusCode.PreconditionFailed })
-            return "O evento de origem mudou entre a validação e a remoção. Resolva a sincronização na Auditoria antes de tentar novamente.";
+            return Strings.Transfer_EventChangedBetweenValidationAndDelete;
         if (exception is HttpRequestException or TaskCanceledException)
-            return $"Falha de rede ou credencial ao {stage}. A origem foi preservada; corrija o acesso e tente novamente pela Auditoria.";
-        if (exception is NotSupportedException || exception is InvalidOperationException &&
-            (exception.Message.Contains("origem mudou", StringComparison.OrdinalIgnoreCase) ||
-             exception.Message.Contains("condicional", StringComparison.OrdinalIgnoreCase) ||
-             exception.Message.Contains("ambíguo", StringComparison.OrdinalIgnoreCase) ||
-             exception.Message.Contains("recorrente", StringComparison.OrdinalIgnoreCase)))
+        {
+            AppDiagnosticLog.Default.RecordException("GoogleTransfer", stage, exception, operation.Id.ToString("N"));
+            return Strings.Format(Strings.Transfer_NetworkOrCredentialFailure, LocalizeTransferStage(stage));
+        }
+        if (exception is NotSupportedException || exception is IUserSafeError)
             return exception.Message;
 
+        AppDiagnosticLog.Default.RecordException("GoogleTransfer", stage, exception, operation.Id.ToString("N"));
         await _diagnosticLog.TryWriteAsync(operation, stage, exception, cancellationToken);
-        return $"Falha inesperada na transferência {operation.Id:N}. O diário foi preservado. Consulte o log em {_diagnosticLog.PathName}.";
+        return Strings.Format(Strings.Transfer_UnexpectedFailureLog, operation.Id.ToString("N"), _diagnosticLog.PathName);
     }
 
     private async Task<TransferActionResult> SaveTransferFailureAsync(
@@ -590,7 +600,7 @@ public sealed class GoogleRecordTransferService(
         using var db = vaultSession.CreateDbContext();
         var operation = await db.RecordTransferOperations.FirstAsync(o => o.Id == operationId, cancellationToken);
         var current = await LoadRecordAsync(db, operation.RecordKind, operation.RecordId, cancellationToken)
-            ?? throw new InvalidOperationException("O registro local da transferência não foi encontrado.");
+            ?? throw new UserSafeInvalidOperationException(Strings.Transfer_LocalRecordNotFound);
         var currentJson = await SerializeRecordAsync(db, operation.RecordKind, current, cancellationToken);
         var originalPreview = operation.SnapshotJson;
         var currentPreview = currentJson;
@@ -647,18 +657,18 @@ public sealed class GoogleRecordTransferService(
                 cancellationHeader.RecordKind, cancellationHeader.RecordId, cancellationHeader.SnapshotJson, cancellationHeader.DestinationContainerId, cancellationToken);
             var preview = await CreateCancellationPreviewAsync(operationId, cancellationToken);
             if (preview.LocalEditsWouldBeDiscarded && !discardEditedDestinationData)
-                return new TransferActionResult(false, true, operationId, "A transferência tem alterações no destino local. Revise a prévia e confirme o descarte dessas alterações.");
+                return new TransferActionResult(false, true, operationId, Strings.Transfer_LocalChangesDiscardConfirm);
             if (preview.LocalEditsWouldBeDiscarded && !string.Equals(expectedPreviewFingerprint, preview.Fingerprint, StringComparison.Ordinal))
-                return new TransferActionResult(false, true, operationId, "O registro mudou depois da prévia. Atualize a prévia e confirme o descarte da versão atual.");
+                return new TransferActionResult(false, true, operationId, Strings.Transfer_ChangedAfterPreview);
             if (preview.State is not (TransferOperationState.Deferred or TransferOperationState.Conflict or TransferOperationState.ReadyToApply or TransferOperationState.DestinationApplied))
-                return new TransferActionResult(false, false, operationId, "Esta transferência não pode ser cancelada no estado atual.");
+                return new TransferActionResult(false, false, operationId, Strings.Transfer_CannotCancelInCurrentState);
 
             var cancellationOperation = await LoadOperationAsync(operationId, cancellationToken);
             diagnosticOp = cancellationOperation;
             if (cancellationOperation.SourceDeleteConfirmed || cancellationOperation.SourceDeleteAttemptedAtUtc.HasValue)
-                return new TransferActionResult(false, false, operationId, "A remoção da origem já foi confirmada ou pode ter sido efetivada sem resposta. Retome a operação pela Auditoria antes de cancelar.");
+                return new TransferActionResult(false, false, operationId, Strings.Transfer_SourceRemovalUncertain);
             if (cancellationOperation.DestinationApplyAttemptedAtUtc is not null && cancellationOperation.DestinationRemoteRecordId is null)
-                return new TransferActionResult(false, false, operationId, "A resposta da criação no destino pode ter sido perdida. Reconcilie a tentativa na Auditoria antes de cancelar para evitar deixar uma cópia remota órfã.");
+                return new TransferActionResult(false, false, operationId, Strings.Transfer_DestCreationUncertain);
 
             if (preview.State == TransferOperationState.DestinationApplied)
             {
@@ -678,7 +688,7 @@ public sealed class GoogleRecordTransferService(
             var operation = await db.RecordTransferOperations.FirstAsync(o => o.Id == operationId, cancellationToken);
             var restored = await RestoreRecordAsync(db, operation.RecordKind, operation.SnapshotJson, cancellationToken);
             if (restored is null)
-                return new TransferActionResult(false, false, operationId, "A cópia original não pôde ser restaurada; transferência preservada para auditoria.");
+                return new TransferActionResult(false, false, operationId, Strings.Transfer_OriginalRestoreFailed);
             if (operation.RecordKind == TransferRecordKind.Finance && operation.SourceBundleJson is not null)
                 await RestoreFinanceBundleAsync(db, operation.SourceBundleJson, cancellationToken);
             if (operation.RecordKind == TransferRecordKind.Subscription && operation.SourceBundleJson is not null)
@@ -689,7 +699,7 @@ public sealed class GoogleRecordTransferService(
             operation.LastError = null;
             await db.SaveChangesAsync(cancellationToken);
             await tx.CommitAsync(cancellationToken);
-            return new TransferActionResult(true, false, operationId, "Transferência cancelada; o registro original foi restaurado e as alterações do destino foram descartadas.");
+            return new TransferActionResult(true, false, operationId, Strings.Transfer_CancelledOriginalRestored);
         }
         catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
         {
@@ -717,18 +727,18 @@ public sealed class GoogleRecordTransferService(
             await using var tx = await db.Database.BeginTransactionAsync(cancellationToken);
             var loaded = await LoadRecordAsync(db, kind, recordId, cancellationToken);
             if (loaded is null)
-                return new TransferActionResult(false, false, null, "Registro não encontrado.");
+                return new TransferActionResult(false, false, null, Strings.Transfer_RecordNotFound);
             if (await db.GoogleRecordDeletionOperations.AnyAsync(item => item.RecordKind == kind && item.RecordId == recordId &&
                     item.State != GoogleRecordDeletionState.Completed && item.State != GoogleRecordDeletionState.Cancelled, cancellationToken))
-                return new TransferActionResult(false, false, null, "Este registro tem uma exclusão Google pendente. Resolva-a na Auditoria antes de transferir o dono.");
+                return new TransferActionResult(false, false, null, Strings.Transfer_PendingDeletionResolveFirst);
             var record = (MeridianDesk.Core.Contexts.IOwnedRecord)loaded;
             if (record.OwnerAccountId == destinationAccountId)
-                return new TransferActionResult(false, false, null, "O registro já pertence ao destino selecionado.");
+                return new TransferActionResult(false, false, null, Strings.Transfer_AlreadyOwnedByDest);
             var containerError = await ValidateDestinationContainerAsync(db, kind, destinationAccountId, destinationContainerId, cancellationToken);
             if (containerError is not null)
                 return new TransferActionResult(false, false, null, containerError);
             if (loaded is ScheduleEvent ev && ev.RecurringEventId is not null)
-                return new TransferActionResult(false, false, null, "Esta primeira versão bloqueia a transferência de eventos recorrentes para preservar a série.");
+                return new TransferActionResult(false, false, null, Strings.Transfer_RecurringEventBlocked);
 
             var now = timeProvider.GetUtcNow();
             var operation = new RecordTransferOperation
@@ -748,7 +758,7 @@ public sealed class GoogleRecordTransferService(
             db.RecordTransferOperations.Add(operation);
             await db.SaveChangesAsync(cancellationToken);
             await tx.CommitAsync(cancellationToken);
-            return new TransferActionResult(true, false, operation.Id, "Transferência online preparada; o serviço validará a origem e o destino antes de efetuar alterações remotas.");
+            return new TransferActionResult(true, false, operation.Id, Strings.Transfer_OnlinePrepared);
         }
         catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
         {
@@ -853,35 +863,35 @@ public sealed class GoogleRecordTransferService(
         if (kind == TransferRecordKind.Note)
         {
             if (destinationContainerId is null)
-                return "Selecione um agrupamento de destino para a nota.";
+                return Strings.Transfer_SelectDestNoteGroup;
             return await db.NoteGroups.AnyAsync(g => g.Id == destinationContainerId && g.OwnerAccountId == destinationAccountId, cancellationToken)
-                ? null : "Agrupamento de destino não pertence ao dono selecionado.";
+                ? null : Strings.Transfer_DestGroupWrongOwner;
         }
         if (kind == TransferRecordKind.Finance)
         {
             if (destinationContainerId is null)
-                return "Selecione a conta de pagamento de destino para remapear o conjunto financeiro.";
+                return Strings.Transfer_SelectDestPaymentAccountForFinance;
             return await db.PaymentAccounts.AnyAsync(p => p.Id == destinationContainerId && p.OwnerAccountId == destinationAccountId, cancellationToken)
-                ? null : "A conta de pagamento selecionada não pertence ao dono de destino.";
+                ? null : Strings.Transfer_DestPaymentAccountNotOwned;
         }
         if (kind == TransferRecordKind.Event)
         {
             if (destinationContainerId is null)
-                return "Selecione uma agenda do destino antes de transferir o evento.";
+                return Strings.Transfer_SelectDestCalendar;
             return await db.CalendarSources.AnyAsync(c => c.Id == destinationContainerId && c.ConnectedAccountId == destinationAccountId && !c.IsReadOnly, cancellationToken)
-                ? null : "Agenda de destino não pertence ao dono selecionado, está indisponível ou somente leitura.";
+                ? null : Strings.Transfer_DestCalendarInvalid;
         }
         if (kind == TransferRecordKind.Task)
         {
             if (destinationContainerId is null)
-                return "Selecione uma lista de tarefas do destino antes de transferir.";
+                return Strings.Transfer_SelectDestTaskList;
             return await db.TaskListSources.AnyAsync(l => l.Id == destinationContainerId && l.ConnectedAccountId == destinationAccountId, cancellationToken)
-                ? null : "Lista de destino não pertence ao dono selecionado.";
+                ? null : Strings.Transfer_DestTaskListInvalid;
         }
         if (destinationAccountId is null)
-            return destinationContainerId is null ? null : "Destino Local não aceita contêiner para este tipo de registro.";
+            return destinationContainerId is null ? null : Strings.Transfer_LocalDestNoContainer;
         return await db.ConnectedAccounts.AnyAsync(a => a.Id == destinationAccountId, cancellationToken)
-            ? null : "Conta de destino não está conectada.";
+            ? null : Strings.Transfer_DestAccountNotConnectedShort;
     }
 
     private async Task ChangeOwnerAsync(
@@ -925,7 +935,7 @@ public sealed class GoogleRecordTransferService(
         if (entity is FinancialObligation obligation)
         {
             if (destinationContainerId is not Guid destinationPaymentAccountId)
-                throw new InvalidOperationException("A transferência financeira exige uma conta de pagamento de destino.");
+                throw new UserSafeInvalidOperationException(Strings.Transfer_FinanceRequiresPaymentAccount);
             var purchase = await db.Purchases.FirstAsync(p => p.Id == obligation.PurchaseId, cancellationToken);
             purchase.OwnerAccountId = destinationAccountId;
             purchase.PaymentAccountId = destinationPaymentAccountId;
@@ -1107,7 +1117,7 @@ public sealed class GoogleRecordTransferService(
     private static async Task RestoreFinanceBundleAsync(MeridianDeskDbContext db, string bundleJson, CancellationToken cancellationToken)
     {
         var bundle = JsonSerializer.Deserialize<PrivateTransferBundle>(bundleJson, JsonOptions)
-            ?? throw new InvalidDataException("Snapshot financeiro da transferência inválido.");
+            ?? throw new InvalidDataException(Strings.Transfer_InvalidFinanceSnapshotSimple);
         foreach (var (key, json) in bundle.Records)
         {
             var separator = key.IndexOf('/');
@@ -1134,7 +1144,7 @@ public sealed class GoogleRecordTransferService(
     private static async Task RestoreSubscriptionHistoryAsync(MeridianDeskDbContext db, string bundleJson, CancellationToken cancellationToken)
     {
         var bundle = JsonSerializer.Deserialize<PrivateTransferBundle>(bundleJson, JsonOptions)
-            ?? throw new InvalidDataException("Snapshot do histórico de assinatura inválido.");
+            ?? throw new InvalidDataException(Strings.Transfer_InvalidSubHistorySnapshot);
         foreach (var (key, json) in bundle.Records.Where(pair => pair.Key.StartsWith("SubscriptionNote/", StringComparison.Ordinal)))
         {
             var separator = key.IndexOf('/');

@@ -4,6 +4,8 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using MeridianDesk.Core.Common;
+using MeridianDesk.Core.People;
+using MeridianDesk.Core.Resources;
 
 namespace MeridianDesk.App.Converters;
 
@@ -38,7 +40,7 @@ public static class MaskAssist
             "PhoneType",
             typeof(string),
             typeof(MaskAssist),
-            new PropertyMetadata("Celular", OnPhoneTypeChanged));
+            new PropertyMetadata(Strings.Core_DefaultPhoneMobile, OnPhoneTypeChanged));
 
     public static InputMaskKind GetMask(DependencyObject obj) => (InputMaskKind)obj.GetValue(MaskProperty);
     public static void SetMask(DependencyObject obj, InputMaskKind value) => obj.SetValue(MaskProperty, value);
@@ -159,7 +161,7 @@ public static class MaskAssist
         else if (mask == InputMaskKind.Phone)
         {
             var phoneType = GetPhoneType(tb);
-            if (string.Equals(phoneType, "Celular", StringComparison.OrdinalIgnoreCase))
+            if (PhoneNormalizer.IsMobileLabel(phoneType))
             {
                 if (e.Text.Any(ch => !char.IsDigit(ch) && ch != '+'))
                 {
@@ -285,8 +287,8 @@ public static class MaskAssist
         if (string.IsNullOrEmpty(trimmed))
             return string.Empty;
 
-        var isMobile = string.Equals(phoneType, "Celular", StringComparison.OrdinalIgnoreCase);
-        var isLandline = string.Equals(phoneType, "Fixo", StringComparison.OrdinalIgnoreCase);
+        var isMobile = PhoneNormalizer.IsMobileLabel(phoneType);
+        var isLandline = PhoneNormalizer.IsLandlineLabel(phoneType);
 
         if (!isMobile && !isLandline)
         {

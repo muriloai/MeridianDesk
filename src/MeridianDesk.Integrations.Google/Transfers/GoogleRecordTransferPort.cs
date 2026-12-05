@@ -97,13 +97,13 @@ public sealed class GoogleRecordTransferPort(
             {
                 var unsupportedFields = new List<string>();
                 if (task.LocalReminderTime.HasValue)
-                    unsupportedFields.Add("lembrete local");
+                    unsupportedFields.Add(Strings.Transfer_FieldLocalReminder);
                 if (task.IsStarred)
-                    unsupportedFields.Add("destaque (estrela)");
+                    unsupportedFields.Add(Strings.Transfer_FieldStarred);
                 if (task.Recurrence != TaskRecurrenceKind.None)
-                    unsupportedFields.Add("recorrência");
+                    unsupportedFields.Add(Strings.Transfer_FieldRecurrence);
                 if (!string.IsNullOrWhiteSpace(task.SubtasksJson))
-                    unsupportedFields.Add("subtarefas");
+                    unsupportedFields.Add(Strings.Transfer_FieldSubtasks);
                 if (unsupportedFields.Count > 0)
                     return new(false, false, false,
                         Strings.Format(Strings.Transfer_TaskMeridianFieldsBlocked, string.Join(", ", unsupportedFields)));
@@ -131,18 +131,18 @@ public sealed class GoogleRecordTransferPort(
                 ? await listDb.TaskListSources.FirstOrDefaultAsync(l => l.Id == destinationListId, cancellationToken) : null;
             if (sourceList is not null && destinationList is not null &&
                 string.Equals(sourceList.ExternalTaskListId, destinationList.ExternalTaskListId, StringComparison.Ordinal))
-                return new(false, false, false, "Origem e destino apontam para a mesma lista compartilhada. A exclusão poderia remover também a tarefa visível no destino.");
+                return new(false, false, false, Strings.Transfer_SameSharedTaskList);
         }
         var sourceVersion = await ValidateSourceAsync(operation, source, sourceToken, originalRecordJson, cancellationToken);
         if (sourceVersion.Changed)
-            return new(false, true, false, "A versão original mudou no Google. Resolva a sincronização de entrada na Auditoria antes de continuar.", sourceVersion.Version);
+            return new(false, true, false, Strings.Transfer_OriginalChangedOnGoogle, sourceVersion.Version);
         var candidates = destination is null
             ? Array.Empty<string>()
             : await FindDestinationCandidatesAsync(operation, destination, destinationToken!, destinationRecordJson, cancellationToken);
         var markerMatch = candidates.Any(c => c.StartsWith("marker:", StringComparison.Ordinal));
         var possible = candidates.Length > 0 && !markerMatch;
         if (possible && !proceedDespitePossibleDuplicate)
-            return new(true, false, true, "Há possíveis registros semelhantes no destino. Revise antes de prosseguir.", sourceVersion.Version, candidates);
+            return new(true, false, true, Strings.Transfer_PossibleDestMatches, sourceVersion.Version, candidates);
         return new(true, false, false, null, sourceVersion.Version, candidates);
     }
 
@@ -522,14 +522,14 @@ public sealed class GoogleRecordTransferPort(
                 {
                     kind = "Note";
                     var item = JsonSerializer.Deserialize<NoteItem>(recordJson, JsonOptions)
-                        ?? throw new InvalidDataException("Snapshot de nota inválido.");
+                        ?? throw new InvalidDataException(Strings.Transfer_InvalidNoteSnapshot);
                     item.GroupId = operation.DestinationContainerId;
                     records[$"NoteItem/{item.Id:D}"] = JsonSerializer.Serialize(item, JsonOptions);
                     if (item.GroupId is Guid groupId)
                     {
                         var group = await db.NoteGroups.AsNoTracking().FirstOrDefaultAsync(g => g.Id == groupId, ct);
                         if (group is null || group.OwnerAccountId != operation.DestinationAccountId)
-                            throw new InvalidOperationException("O agrupamento de destino não pertence ao dono selecionado.");
+                            throw new UserSafeInvalidOperationException(Strings.Transfer_DestGroupWrongOwner);
                         records[$"NoteGroup/{group.Id:D}"] = JsonSerializer.Serialize(group, JsonOptions);
                     }
                     break;

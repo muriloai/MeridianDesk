@@ -2,6 +2,7 @@ using System.Windows;
 using System.Windows.Input;
 using System.Windows.Threading;
 using MeridianDesk.Core.Alerts;
+using MeridianDesk.Core.Resources;
 
 namespace MeridianDesk.App;
 
@@ -17,9 +18,9 @@ public partial class FloatingBannerWindow : Window
         _alert = alert;
         _onClicked = onClicked;
 
-        TitleText.Text = genericMode ? "Meridian Desk" : alert.Title;
+        TitleText.Text = genericMode ? Strings.App_Name : alert.Title;
         BodyText.Text = genericMode
-            ? "Você tem um aviso pendente. Clique para abrir."
+            ? Strings.Banner_GenericBody
             : (alert.Subtitle ?? alert.Title);
 
         var workArea = SystemParameters.WorkArea;

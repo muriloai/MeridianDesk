@@ -1656,4 +1656,27 @@ public static class Strings
     public static string Transfer_Stage_PrepareOnline => Get();
     public static string Transfer_Stage_Default => Get();
     public static string Audit_FieldRecord => Get();
+    public static string Transfer_FieldSubtasks => Get();
+    public static string Dock_NoAccountAvailable => Get();
+    public static string Dock_SelectTaskFallback => Get();
+    public static string Dock_PreviousTaskFallback => Get();
+    public static string MainWin_ContactFallback => Get();
+    public static string Common_None_Fem => Get();
+    public static string VM_KindContact => Get();
+    public static string VM_KindEvent => Get();
+    public static string VM_KindNote => Get();
+    public static string VM_ActionCreated => Get();
+    public static string VM_ActionUpdated => Get();
+    public static string VM_ActionRemoved => Get();
+    public static string VM_ActionRestored => Get();
+    public static string VM_ActionTransferred => Get();
+    public static string VM_TransferStateFailed => Get();
+    public static string Modal_DiscardButton => Get();
+    public static string Common_UnavailableParen => Get();
+    public static string People_CountFormat => Get();
+    public static string Schedule_TasksCountFormat => Get();
+    public static string People_NotInformed => Get();
+    public static string People_NoNotes => Get();
+    public static string Settings_NeverManualSync => Get();
+    public static string VM_TransferStateValidating => Get();
 }

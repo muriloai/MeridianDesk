@@ -7,7 +7,9 @@ using System.Windows.Input;
 using System.Windows.Media.Animation;
 using MeridianDesk.App.ViewModels;
 using MeridianDesk.Core.Common;
+using MeridianDesk.Core.Resources;
 using MeridianDesk.Infrastructure.Finance;
+using MeridianDesk.Infrastructure.Sync;
 
 namespace MeridianDesk.App;
 
@@ -104,7 +106,7 @@ public partial class MainWindow : Window
         if (_vm.SelectedChangeHistoryItem is null)
             return;
         Clipboard.SetText(_vm.SelectedChangeHistoryItem.SnapshotText);
-        _vm.StatusMessage = "Dados do histórico copiados.";
+        _vm.StatusMessage = Strings.MainWin_HistoryCopied;
     }
 
     private void OnCopyTransferCurrentDataClick(object sender, RoutedEventArgs e)
@@ -112,7 +114,7 @@ public partial class MainWindow : Window
         if (sender is not FrameworkElement { DataContext: MeridianDesk.App.ViewModels.TransferOperationDisplayItem item } || string.IsNullOrWhiteSpace(item.CurrentRecordJson))
             return;
         Clipboard.SetText(item.CurrentRecordJson);
-        _vm.StatusMessage = "Dados atuais da transferência copiados. Revise antes de restaurar a origem.";
+        _vm.StatusMessage = Strings.MainWin_TransferCurrentCopied;
     }
 
     private void OnVmPropertyChanged(object? sender, PropertyChangedEventArgs e)
@@ -134,7 +136,7 @@ public partial class MainWindow : Window
     private void TriggerStatusGhostToast(string? message)
     {
         if (string.IsNullOrWhiteSpace(message) ||
-            string.Equals(message, "Pronto.", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(message, Strings.Common_Ready, StringComparison.OrdinalIgnoreCase) ||
             StatusGhostBorder is null ||
             StatusGhostText is null ||
             StatusGhostTranslate is null)
@@ -281,7 +283,7 @@ public partial class MainWindow : Window
     {
         var dialog = new System.Windows.Forms.FolderBrowserDialog
         {
-            Description = "Escolha a pasta para os dados do cofre"
+            Description = Strings.Login_ChooseVaultFolderPrompt
         };
         if (dialog.ShowDialog() == System.Windows.Forms.DialogResult.OK)
         {
@@ -293,7 +295,7 @@ public partial class MainWindow : Window
     {
         var dialog = new Microsoft.Win32.OpenFileDialog
         {
-            Filter = "Backup Meridian Desk (*.mdvault.zip;*.zip)|*.mdvault.zip;*.zip"
+            Filter = Strings.Login_BackupFileFilter
         };
         if (dialog.ShowDialog() == true)
         {
@@ -306,7 +308,7 @@ public partial class MainWindow : Window
         if (!string.IsNullOrWhiteSpace(_vm.PendingRecoveryKey))
         {
             System.Windows.Clipboard.SetText(_vm.PendingRecoveryKey);
-            _vm.StatusMessage = "Chave de recuperação copiada para a área de transferência.";
+            _vm.StatusMessage = Strings.Login_RecoveryKeyCopied;
         }
     }
 
@@ -373,7 +375,7 @@ public partial class MainWindow : Window
         if (!string.IsNullOrWhiteSpace(_vm.VaultDirectoryDisplay))
         {
             System.Windows.Clipboard.SetText(_vm.VaultDirectoryDisplay);
-            _vm.StatusMessage = "Caminho do cofre copiado para a área de transferência.";
+            _vm.StatusMessage = Strings.Login_VaultPathCopied;
         }
     }
 
@@ -415,7 +417,7 @@ public partial class MainWindow : Window
 
     private async void OnImportMetaClick(object sender, RoutedEventArgs e) => await RunButtonActionAsync(sender, "import:meta", async () =>
     {
-        var dialog = new Microsoft.Win32.OpenFileDialog { Filter = "Exportação Meta (*.json;*.zip)|*.json;*.zip" };
+        var dialog = new Microsoft.Win32.OpenFileDialog { Filter = Strings.MainWin_MetaFilter };
         if (dialog.ShowDialog() == true)
         {
             await _vm.EvaluateMetaImportForReviewAsync(dialog.FileName);
@@ -447,7 +449,7 @@ public partial class MainWindow : Window
 
     private async void OnImportGoogleOAuthJsonClick(object sender, RoutedEventArgs e) => await RunButtonActionAsync(sender, "google:import-json", async () =>
     {
-        var dialog = new Microsoft.Win32.OpenFileDialog { Filter = "JSON OAuth Google (*.json)|*.json" };
+        var dialog = new Microsoft.Win32.OpenFileDialog { Filter = Strings.MainWin_GoogleOAuthFilter };
         if (dialog.ShowDialog() == true)
         {
             ClearOAuthDraftBoxes();
@@ -474,11 +476,12 @@ public partial class MainWindow : Window
         {
             var uri = res.Value!.ToString();
             await Task.Run(() => Process.Start(new ProcessStartInfo { FileName = uri, UseShellExecute = true }));
-            _vm.StatusMessage = $"WhatsApp aberto para {_vm.SelectedPerson?.FullName ?? "o contato"}.";
+            _vm.StatusMessage = Strings.Format(Strings.MainWin_WhatsAppOpenedFor, _vm.SelectedPerson?.FullName ?? Strings.MainWin_ContactFallback);
         }
         catch (Exception ex)
         {
-            _vm.StatusMessage = $"Erro ao abrir WhatsApp: {ex.Message}";
+            AppDiagnosticLog.Default.RecordException("MainWindow", "OpenWhatsApp", ex);
+            _vm.StatusMessage = Strings.Error_OpenWhatsAppFailed;
         }
         finally
         {
@@ -493,7 +496,7 @@ public partial class MainWindow : Window
         var value = fe.Tag?.ToString();
         if (string.IsNullOrWhiteSpace(value))
         {
-            _vm.StatusMessage = "Nada para copiar neste campo.";
+            _vm.StatusMessage = Strings.Common_NothingToCopy;
             return;
         }
 
@@ -501,11 +504,12 @@ public partial class MainWindow : Window
         {
             System.Windows.Clipboard.SetText(value);
             var preview = value.Length > 36 ? value[..36] + "..." : value;
-            _vm.StatusMessage = $"Copiado: {preview}";
+            _vm.StatusMessage = Strings.Format(Strings.Common_CopiedPreview, preview);
         }
         catch (Exception ex)
         {
-            _vm.StatusMessage = $"Falha ao copiar: {ex.Message}";
+            AppDiagnosticLog.Default.RecordException("MainWindow", "CopyTextTag", ex);
+            _vm.StatusMessage = Strings.Error_CopyClipboardFailed;
         }
     }
 
@@ -542,7 +546,7 @@ public partial class MainWindow : Window
             return;
         var dialog = new Microsoft.Win32.SaveFileDialog
         {
-            Filter = "CSV (*.csv)|*.csv",
+            Filter = Strings.MainWin_CsvFilter,
             FileName = $"meridian-financeiro-{_vm.SelectedFinanceYear}-{_vm.SelectedFinanceMonth:D2}.csv"
         };
         if (dialog.ShowDialog() == true)
@@ -550,7 +554,7 @@ public partial class MainWindow : Window
             var (csv, json) = await _financeService.ExportPeriodAsync(_vm.SelectedFinanceYear, _vm.SelectedFinanceMonth);
             await File.WriteAllTextAsync(dialog.FileName, csv);
             await File.WriteAllTextAsync(Path.ChangeExtension(dialog.FileName, ".json"), json);
-            _vm.StatusMessage = "Exportações CSV e JSON gravadas (contém dados legíveis).";
+            _vm.StatusMessage = Strings.MainWin_CsvJsonExported;
         }
     });
 

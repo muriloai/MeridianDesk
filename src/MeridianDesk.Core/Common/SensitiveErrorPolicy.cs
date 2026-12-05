@@ -15,7 +15,7 @@ public interface IUserSafeError
 /// <summary>
 /// Exception carrying an already-localized, user-safe domain message that does not contain sensitive data.
 /// </summary>
-public class UserSafeException : Exception, IUserSafeError
+public class UserSafeException : InvalidOperationException, IUserSafeError
 {
     public UserSafeException(string message, Exception? innerException = null)
         : base(message, innerException)

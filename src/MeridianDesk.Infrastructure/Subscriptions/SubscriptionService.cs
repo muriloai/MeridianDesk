@@ -1,6 +1,7 @@
 using MeridianDesk.Core.Common;
 using MeridianDesk.Core.Contexts;
 using MeridianDesk.Core.Finance;
+using MeridianDesk.Core.Resources;
 using MeridianDesk.Core.Subscriptions;
 using MeridianDesk.Core.Sync;
 using MeridianDesk.Infrastructure.Contexts;

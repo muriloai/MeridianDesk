@@ -905,7 +905,7 @@ public sealed class MainViewModelTests
                 http,
                 openBrowser: _ => { },
                 vaultSession: session);
-            var oauthEx = await Assert.ThrowsExactlyAsync<InvalidOperationException>(() =>
+            var oauthEx = await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 oauthAdapter.AuthorizeInteractiveAsync(["openid"]));
             Assert.Contains("credencial OAuth", oauthEx.Message);
         }

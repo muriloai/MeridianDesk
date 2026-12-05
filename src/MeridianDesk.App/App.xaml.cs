@@ -1,8 +1,11 @@
+using System.Globalization;
 using System.Net.Http;
 using System.Windows;
 using MeridianDesk.App.Services;
 using MeridianDesk.App.ViewModels;
+using MeridianDesk.Core.Common;
 using MeridianDesk.Core.Ports;
+using MeridianDesk.Core.Resources;
 using MeridianDesk.Core.Sync;
 using MeridianDesk.Core.Vault;
 using MeridianDesk.Infrastructure.Accounts;
@@ -21,6 +24,7 @@ using MeridianDesk.Integrations.Google;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 
 namespace MeridianDesk.App;
 
@@ -43,12 +47,22 @@ public partial class App : System.Windows.Application
     protected override async void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+        ApplyRequestedUiCulture(e.Args);
+        RegisterGlobalExceptionHandlers();
         SqlCipherInitializer.EnsureInitialized();
 
         _tray = new TrayAndNotificationService();
         _tray.DockReservedHeight = () => _dockWindow?.IsVisible == true ? _dockWindow.Height + 8 : 0;
 
         var builder = Host.CreateApplicationBuilder(e.Args);
+        builder.Logging.ClearProviders();
+#if DEBUG
+        builder.Logging.AddDebug();
+        builder.Logging.SetMinimumLevel(LogLevel.Information);
+#else
+        builder.Logging.SetMinimumLevel(LogLevel.Warning);
+#endif
+        builder.Logging.AddProvider(new AppDiagnosticLoggerProvider(AppDiagnosticLog.Default));
         builder.Services.AddSingleton(TimeProvider.System);
         builder.Services.AddSingleton(_ => VaultPaths.CreateDefault());
         builder.Services.AddSingleton<IVaultSession, VaultSessionService>();
@@ -215,9 +229,11 @@ public partial class App : System.Windows.Application
         }
         catch (Exception ex)
         {
+            AppDiagnosticLog.Default.RecordException("FocusDock", "OpenDock", ex);
             CloseDockNow();
             _focusService?.Revoke();
-            MessageBox.Show(ex.Message, "Dock de foco", MessageBoxButton.OK, MessageBoxImage.Warning);
+            var safeMessage = ErrorSanitizer.ToUserSafeMessage(ex, Strings.Error_DockOperationFailed, Strings.Error_Cancelled);
+            MessageBox.Show(safeMessage, Strings.Dock_Title, MessageBoxButton.OK, MessageBoxImage.Warning);
         }
         finally { _openingDock = false; }
     }
@@ -240,7 +256,12 @@ public partial class App : System.Windows.Application
             _dockWindow.SetHidden(true, snapshot.IsRunning);
             UpdateDockAvailability();
         }
-        catch (Exception ex) { MessageBox.Show(ex.Message, "Dock de foco", MessageBoxButton.OK, MessageBoxImage.Warning); }
+        catch (Exception ex)
+        {
+            AppDiagnosticLog.Default.RecordException("FocusDock", "HideDockAsync", ex);
+            var safeMessage = ErrorSanitizer.ToUserSafeMessage(ex, Strings.Error_DockOperationFailed, Strings.Error_Cancelled);
+            MessageBox.Show(safeMessage, Strings.Dock_Title, MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
     }
 
     private async Task<bool> RequestCloseDockAsync()
@@ -258,11 +279,11 @@ public partial class App : System.Windows.Application
                 if (snapshot.IsRunning || _dockWindow.HasUnsavedDrafts)
                 {
                     var message = snapshot.IsRunning
-                        ? "O cronômetro está contando. Ele será pausado e salvo."
-                        : "O cronômetro está pausado.";
+                        ? Strings.Dock_CloseConfirmRunning
+                        : Strings.Dock_CloseConfirmPaused;
                     if (_dockWindow.HasUnsavedDrafts)
-                        message += " Anotações ainda não salvas serão descartadas.";
-                    if (MessageBox.Show(message + " Fechar o dock?", "Fechar dock de foco",
+                        message += Strings.Dock_CloseConfirmUnsaved;
+                    if (MessageBox.Show(message + Strings.Dock_CloseConfirmQuestion, Strings.Dock_CloseConfirmTitle,
                             MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
                         return false;
                 }
@@ -274,7 +295,9 @@ public partial class App : System.Windows.Application
         }
         catch (Exception ex)
         {
-            MessageBox.Show(ex.Message, "Não foi possível salvar o tempo", MessageBoxButton.OK, MessageBoxImage.Error);
+            AppDiagnosticLog.Default.RecordException("FocusDock", "RequestCloseDockAsync", ex);
+            var safeMessage = ErrorSanitizer.ToUserSafeMessage(ex, Strings.Error_DockSaveTimeFailed, Strings.Error_Cancelled);
+            MessageBox.Show(safeMessage, Strings.Dock_SaveTimeErrorTitle, MessageBoxButton.OK, MessageBoxImage.Error);
             return false;
         }
         finally { _closingDock = false; }
@@ -313,7 +336,9 @@ public partial class App : System.Windows.Application
         }
         catch (Exception ex)
         {
-            MessageBox.Show(ex.Message, "Áreas de trabalho", MessageBoxButton.OK, MessageBoxImage.Warning);
+            AppDiagnosticLog.Default.RecordException("FocusDock", "ChangeDockScope", ex);
+            var safeMessage = ErrorSanitizer.ToUserSafeMessage(ex, Strings.Error_VirtualDesktopSetupFailed, Strings.Error_Cancelled);
+            MessageBox.Show(safeMessage, Strings.Dock_DesktopsTitle, MessageBoxButton.OK, MessageBoxImage.Warning);
             UpdateDockAvailability();
         }
     }
@@ -365,5 +390,62 @@ public partial class App : System.Windows.Application
             await ShutdownApplicationAsync();
         }
         base.OnExit(e);
+    }
+
+    private static void ApplyRequestedUiCulture(string[] args)
+    {
+        for (var i = 0; i < args.Length; i++)
+        {
+            var arg = args[i];
+            if (arg.StartsWith("--lang=", StringComparison.OrdinalIgnoreCase))
+            {
+                TrySetCulture(arg[7..]);
+                return;
+            }
+            if (string.Equals(arg, "--lang", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
+            {
+                TrySetCulture(args[i + 1]);
+                return;
+            }
+        }
+    }
+
+    private static void TrySetCulture(string cultureName)
+    {
+        try
+        {
+            var culture = CultureInfo.GetCultureInfo(cultureName);
+            CultureInfo.DefaultThreadCurrentCulture = culture;
+            CultureInfo.DefaultThreadCurrentUICulture = culture;
+            Thread.CurrentThread.CurrentCulture = culture;
+            Thread.CurrentThread.CurrentUICulture = culture;
+        }
+        catch (CultureNotFoundException)
+        {
+            // Keep OS default UI culture if the CLI flag value is invalid.
+        }
+    }
+
+    private void RegisterGlobalExceptionHandlers()
+    {
+        DispatcherUnhandledException += (_, args) =>
+        {
+            AppDiagnosticLog.Default.RecordException("AppDomain", "DispatcherUnhandledException", args.Exception);
+            var safeBody = ErrorSanitizer.ToUserSafeMessage(args.Exception, Strings.Error_UnexpectedCrashBody, Strings.Error_Cancelled);
+            MessageBox.Show(safeBody, Strings.Error_UnexpectedCrashTitle, MessageBoxButton.OK, MessageBoxImage.Error);
+            args.Handled = true;
+        };
+
+        AppDomain.CurrentDomain.UnhandledException += (_, args) =>
+        {
+            if (args.ExceptionObject is Exception ex)
+                AppDiagnosticLog.Default.RecordException("AppDomain", "UnhandledException", ex);
+        };
+
+        TaskScheduler.UnobservedTaskException += (_, args) =>
+        {
+            AppDiagnosticLog.Default.RecordException("TaskScheduler", "UnobservedTaskException", args.Exception);
+            args.SetObserved();
+        };
     }
 }

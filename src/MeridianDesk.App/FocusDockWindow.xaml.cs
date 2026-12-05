@@ -8,7 +8,9 @@ using System.Windows.Threading;
 using MeridianDesk.App.Services;
 using MeridianDesk.Core.Common;
 using MeridianDesk.Core.Focus;
+using MeridianDesk.Core.Resources;
 using MeridianDesk.Infrastructure.Focus;
+using MeridianDesk.Infrastructure.Sync;
 using Microsoft.Win32;
 
 namespace MeridianDesk.App;
@@ -146,13 +148,13 @@ public partial class FocusDockWindow : Window
         var hwnd = new WindowInteropHelper(this).Handle;
         if (_desktopScope.TrySetVisibleOnAllDesktops(hwnd, _allDesktops, out var error))
         {
-            ScopeStatus.Text = _allDesktops ? "Todas as áreas de trabalho" : "Somente esta área";
+            ScopeStatus.Text = _allDesktops ? Strings.Dock_AllDesktopsCheck : Strings.Dock_OnlyThisDesktopCheck;
             ScopeStatus.ToolTip = null;
             ScopeWarning.Visibility = Visibility.Collapsed;
             IndicatorSurface.BorderBrush = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(73, 211, 193));
             return true;
         }
-        ScopeStatus.Text = "Falha nas áreas de trabalho";
+        ScopeStatus.Text = Strings.Dock_DesktopScopeFailed;
         ScopeStatus.ToolTip = error;
         StatusText.Text = error;
         ScopeWarning.Visibility = Visibility.Visible;
@@ -179,27 +181,27 @@ public partial class FocusDockWindow : Window
                 ? selectedOwner
                 : snapshot.Owners.FirstOrDefault(owner => owner.OwnerAccountId == snapshot.DefaultOwnerAccountId)
                     ?? snapshot.Owners.FirstOrDefault();
-            QueueCount.Text = $"{snapshot.Queue.Count} na fila";
+            QueueCount.Text = Strings.Format(Strings.Dock_InQueueCountFormat, snapshot.Queue.Count);
             var active = snapshot.Queue.FirstOrDefault(t => t.Id == snapshot.ActiveTaskId);
-            ActiveTitle.Text = active is null ? "Escolha uma tarefa" : $"{active.Title} · {active.OwnerLabel}";
-            PlayPauseButton.Content = snapshot.IsRunning ? "Pausar" : "Iniciar";
+            ActiveTitle.Text = active is null ? Strings.Dock_ChooseTask : Strings.Format(Strings.Dock_TaskOwnerTitleFormat, active.Title, active.OwnerLabel);
+            PlayPauseButton.Content = snapshot.IsRunning ? Strings.Dock_PauseButton : Strings.Dock_StartButton;
             PlayPauseButton.IsEnabled = snapshot.Queue.Count > 0;
             DockLockButton.Content = _focus.IsEditingUnlocked ? "🔓" : "🔒";
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(EditingUnlocked)));
-            DockLockButton.ToolTip = _focus.IsEditingUnlocked ? "Bloquear edições do Dock" : "Desbloquear edições com a senha do cofre";
+            DockLockButton.ToolTip = _focus.IsEditingUnlocked ? Strings.Dock_LockEditsTooltip : Strings.Dock_UnlockEditsTooltip;
             var hasOwners = snapshot.Owners.Count > 0;
             CreateButton.IsEnabled = PinButton.IsEnabled = OwnerBox.IsEnabled = _focus.IsEditingUnlocked && hasOwners;
             AvailableBox.IsEnabled = _focus.IsEditingUnlocked;
             UndoButton.IsEnabled = _focus.IsEditingUnlocked;
             EditorPanel.IsEnabled = _focus.IsEditingUnlocked;
             ResumeBanner.Visibility = snapshot.ResumeTaskId is null ? Visibility.Collapsed : Visibility.Visible;
-            ResumeText.Text = $"Retomar: {snapshot.ResumeTaskTitle ?? "tarefa anterior"}";
+            ResumeText.Text = Strings.Format(Strings.Dock_ResumePrefixFormat, snapshot.ResumeTaskTitle ?? Strings.Dock_PreviousTaskFallback);
             UndoBanner.Visibility = snapshot.UndoTaskId is null ? Visibility.Collapsed : Visibility.Visible;
-            UndoText.Text = $"Concluída: {snapshot.UndoTaskTitle}";
+            UndoText.Text = Strings.Format(Strings.Dock_CompletedPrefixFormat, snapshot.UndoTaskTitle ?? string.Empty);
             if (snapshot.Error is not null)
                 StatusText.Text = snapshot.Error;
             else if (!hasOwners)
-                StatusText.Text = "Nenhum contexto ativo. Reative Local ou conecte Google em Configurações.";
+                StatusText.Text = Strings.Dock_NoActiveContextNotice;
             if (_selectedTaskId is Guid selected)
             {
                 var item = snapshot.Queue.FirstOrDefault(t => t.Id == selected);
@@ -281,7 +283,11 @@ public partial class FocusDockWindow : Window
                 await action();
                 await RefreshAsync();
             }
-            catch (Exception ex) { StatusText.Text = ex.Message; }
+            catch (Exception ex)
+            {
+                AppDiagnosticLog.Default.RecordException("FocusDock", actionKey, ex);
+                StatusText.Text = ErrorSanitizer.ToUserSafeMessage(ex, Strings.Error_DockOperationFailed, Strings.Error_Cancelled);
+            }
             finally
             {
                 if (control is not null)
@@ -296,7 +302,7 @@ public partial class FocusDockWindow : Window
         RunCommandAsync("dock:create", async () =>
         {
             if (OwnerBox.SelectedItem is not FocusOwnerChoice owner)
-                throw new InvalidOperationException("Selecione a conta dona da tarefa.");
+                throw new UserSafeInvalidOperationException(Strings.Dock_SelectTaskOwnerPrompt);
             var title = NewTitleBox.Text;
             var cleanTitle = title.Trim();
             if (string.IsNullOrWhiteSpace(cleanTitle))
@@ -366,13 +372,13 @@ public partial class FocusDockWindow : Window
             var next = await _focus.CompleteAsync(id);
             _drafts.Remove(id);
             if (next is not null)
-                StatusText.Text = $"Próxima ocorrência: {next:dd/MM/yyyy}";
+                StatusText.Text = Strings.Format(Strings.Dock_NextOccurrenceFormat, next);
         }, sender);
     }
 
     private bool ConfirmDiscardDraft(Guid id) => !_drafts.ContainsKey(id) ||
-        MessageBox.Show(this, "Há alterações não salvas nesta tarefa. Descartá-las?",
-            "Dock de foco", MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes;
+        MessageBox.Show(this, Strings.Dock_UnsavedChangesConfirm,
+            Strings.Dock_Title, MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes;
 
     private void OnSelectClick(object sender, RoutedEventArgs e)
     {
@@ -459,7 +465,7 @@ public partial class FocusDockWindow : Window
 
             var dialog = new Window
             {
-                Title = "Desbloquear edições do Dock",
+                Title = Strings.Dock_UnlockEditsDialogTitle,
                 Owner = this,
                 WindowStartupLocation = WindowStartupLocation.CenterOwner,
                 SizeToContent = SizeToContent.WidthAndHeight,
@@ -469,7 +475,7 @@ public partial class FocusDockWindow : Window
                 Foreground = System.Windows.Media.Brushes.White
             };
             var panel = new StackPanel { Width = 280 };
-            panel.Children.Add(new TextBlock { Text = "Senha do cofre", Margin = new Thickness(0, 0, 0, 8) });
+            panel.Children.Add(new TextBlock { Text = Strings.Login_VaultPasswordLabel, Margin = new Thickness(0, 0, 0, 8) });
             var password = new PasswordBox { MinHeight = 34, Padding = new Thickness(8, 6, 8, 6) };
             panel.Children.Add(password);
             var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 12, 0, 0) };
@@ -485,7 +491,7 @@ public partial class FocusDockWindow : Window
                 return;
             if (!await _focus.UnlockEditingAsync(password.Password))
             {
-                MessageBox.Show(this, "A senha não confere.", "Dock de foco", MessageBoxButton.OK, MessageBoxImage.Warning);
+                MessageBox.Show(this, Strings.Dock_PasswordMismatch, Strings.Dock_Title, MessageBoxButton.OK, MessageBoxImage.Warning);
             }
         }, sender);
     }

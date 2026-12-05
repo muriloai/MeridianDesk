@@ -11,9 +11,11 @@ using MeridianDesk.Core.Contexts;
 using MeridianDesk.Core.Finance;
 using MeridianDesk.Core.Notes;
 using MeridianDesk.Core.People;
+using MeridianDesk.Core.Resources;
 using MeridianDesk.Core.Schedule;
 using MeridianDesk.Core.Subscriptions;
 using MeridianDesk.Core.Sync;
+using MeridianDesk.Infrastructure.Sync;
 using Microsoft.EntityFrameworkCore;
 
 namespace MeridianDesk.App.ViewModels;
@@ -77,8 +79,8 @@ public partial class MainViewModel
     public ObservableCollection<OwnerContainerChoice> TransferDestinationContainers { get; } = [];
     public IReadOnlyList<TransferModeOption> TransferModeOptions { get; } =
     [
-        new("Online", "Transferir agora (online)"),
-        new("Pendente", "Registrar e sincronizar depois")
+        new("Online", Strings.Modal_TransferOnlineMode),
+        new("Pendente", Strings.Modal_TransferPendingMode)
     ];
 
     partial void OnSelectedTransferDestinationChanged(OwnerChoice? value)
@@ -154,13 +156,13 @@ public partial class MainViewModel
         ModalOwnerLabel = OwnerLabelFor(owned.OwnerAccountId);
         TransferContainerLabel = _transferRecordKind.Value switch
         {
-            TransferRecordKind.Event => "Agenda do destino",
-            TransferRecordKind.Task => "Lista de tarefas do destino",
-            TransferRecordKind.Note => "Agrupamento do destino",
-            TransferRecordKind.Finance => "Conta de pagamento de destino",
-            _ => "Destino"
+            TransferRecordKind.Event => Strings.Modal_DestCalendarLabel,
+            TransferRecordKind.Task => Strings.Modal_DestTaskListLabel,
+            TransferRecordKind.Note => Strings.Modal_DestNoteGroupLabel,
+            TransferRecordKind.Finance => Strings.Modal_DestPaymentAccountLabel,
+            _ => Strings.Common_Preview
         };
-        OpenModal(ActiveModalKind.TransferOwner, "Alterar dono do registro", "Transferir dono");
+        OpenModal(ActiveModalKind.TransferOwner, Strings.Modal_TransferOwnerTitle, Strings.Modal_TransferOwnerConfirm);
         await LoadTransferDestinationContainersAsync(SelectedTransferDestination);
     }
 
@@ -198,14 +200,14 @@ public partial class MainViewModel
     {
         if (_recordTransferService is null || _transferRecordKind is null || _transferRecordId is null || SelectedTransferDestination is null)
         {
-            ModalErrorMessage = "Selecione um destino disponível.";
+            ModalErrorMessage = Strings.Modal_SelectAvailableDest;
             return;
         }
         var destinationAccountId = SelectedTransferDestination.AccountId;
         var destinationContainerId = SelectedTransferContainer?.Id;
         if ((_transferRecordKind is TransferRecordKind.Event or TransferRecordKind.Task or TransferRecordKind.Note or TransferRecordKind.Finance) && !destinationContainerId.HasValue)
         {
-            ModalErrorMessage = "Escolha o destino de agenda, tarefa, notas ou financeiro pertencente ao novo dono.";
+            ModalErrorMessage = Strings.Modal_ChooseDestContainerHint;
             return;
         }
 
@@ -232,7 +234,7 @@ public partial class MainViewModel
             {
                 TransferNeedsDuplicateConfirmation = true;
                 TransferStatusText = result.Message + (result.MatchingHints is { Count: > 0 } ? "\n" + string.Join("\n", result.MatchingHints) : string.Empty);
-                ModalErrorMessage = "Foram encontrados possíveis registros correspondentes. Revise os detalhes antes de prosseguir.";
+                ModalErrorMessage = Strings.Modal_PossibleMatchesFound;
                 TransferProceedDespiteDuplicates = false;
                 return;
             }
@@ -250,7 +252,8 @@ public partial class MainViewModel
         }
         catch (Exception ex)
         {
-            ModalErrorMessage = "Não foi possível concluir a transferência. O registro e o estado da operação foram preservados para auditoria. " + ex.Message;
+            AppDiagnosticLog.Default.RecordException("Transfer", "SubmitTransferOwnerAsync", ex, _transferRecordId?.ToString("N"));
+            ModalErrorMessage = ErrorSanitizer.ToUserSafeMessage(ex, Strings.Error_TransferFailedAuditPreserved, Strings.Error_Cancelled, Strings.Error_Unauthorized, Strings.Error_Forbidden);
         }
     }
 
@@ -361,8 +364,8 @@ public partial class MainViewModel
     [ObservableProperty] private bool _modalPersonExcludeFromGoogleSync;
     public IReadOnlyList<string> PhoneTypeOptions { get; } = ["Celular", "Fixo", "Trabalho", "Outro"];
     public IReadOnlyList<string> EmailTypeOptions { get; } = ["Pessoal", "Trabalho", "Outro"];
-    public IReadOnlyList<string> AddressTypeOptions { get; } = ["Casa", "Trabalho", "Outro"];
-    public IReadOnlyList<string> SocialPlatformOptions { get; } = ["Instagram", "Facebook", "LinkedIn", "X / Twitter", "Site", "Outro"];
+    public IReadOnlyList<string> AddressTypeOptions { get; } = [Strings.Core_DefaultAddressHome, Strings.Form_LabelWork, Strings.Core_DefaultSocialOther];
+    public IReadOnlyList<string> SocialPlatformOptions { get; } = ["Instagram", "Facebook", "LinkedIn", "X / Twitter", "Site", Strings.Core_DefaultSocialOther];
     public ObservableCollection<PersonPhoneDraft> ModalPersonPhones { get; } = [];
     public ObservableCollection<PersonEmailDraft> ModalPersonEmails { get; } = [];
     public ObservableCollection<PersonAddressDraft> ModalPersonAddresses { get; } = [];
@@ -373,7 +376,7 @@ public partial class MainViewModel
     private Guid? _modalTaskEditId;
     private DateTimeOffset? _modalTaskOriginalUpdatedAtUtc;
     [ObservableProperty] private string _modalTaskTitle = string.Empty;
-    [ObservableProperty] private string _modalTaskListName = "Minhas tarefas";
+    [ObservableProperty] private string _modalTaskListName = Strings.Core_MyTasks;
     [ObservableProperty] private string _modalTaskDueDate = string.Empty;
     [ObservableProperty] private string _modalTaskReminderTime = string.Empty;
     [ObservableProperty] private bool _modalTaskIsStarred;
@@ -385,11 +388,11 @@ public partial class MainViewModel
 
     public IReadOnlyList<TaskRecurrenceOption> TaskRecurrenceOptions { get; } =
     [
-        new(TaskRecurrenceKind.None, "Não repete"),
-        new(TaskRecurrenceKind.Daily, "Diária"),
-        new(TaskRecurrenceKind.Weekly, "Semanal"),
-        new(TaskRecurrenceKind.Monthly, "Mensal"),
-        new(TaskRecurrenceKind.Yearly, "Anual")
+        new(TaskRecurrenceKind.None, Strings.Core_RecurrenceNone),
+        new(TaskRecurrenceKind.Daily, Strings.Core_RecurrenceDaily),
+        new(TaskRecurrenceKind.Weekly, Strings.Core_RecurrenceWeekly),
+        new(TaskRecurrenceKind.Monthly, Strings.Core_RecurrenceMonthly),
+        new(TaskRecurrenceKind.Yearly, Strings.Core_RecurrenceYearly)
     ];
 
     // --- Modal: Evento ---
@@ -441,21 +444,21 @@ public partial class MainViewModel
 
     public IReadOnlyList<SubscriptionBillingOption> SubscriptionBillingOptions { get; } =
     [
-        new("Monthly", "Mensal", RecurrenceUnit.Months, 1),
-        new("Weekly", "Semanal (7 dias)", RecurrenceUnit.Days, 7),
-        new("Biweekly", "Quinzenal (15 dias)", RecurrenceUnit.Days, 15),
-        new("Bimonthly", "Bimestral (2 meses)", RecurrenceUnit.Months, 2),
-        new("Quarterly", "Trimestral (3 meses)", RecurrenceUnit.Months, 3),
-        new("Semiannual", "Semestral (6 meses)", RecurrenceUnit.Months, 6),
-        new("Annual", "Anual", RecurrenceUnit.Years, 1),
-        new("Custom", "Personalizada", RecurrenceUnit.Months, 1, IsCustom: true)
+        new("Monthly", Strings.Conv_SubCycleMonthly, RecurrenceUnit.Months, 1),
+        new("Weekly", Strings.Modal_SubBillingWeekly, RecurrenceUnit.Days, 7),
+        new("Biweekly", Strings.Modal_SubBillingBiweekly, RecurrenceUnit.Days, 15),
+        new("Bimonthly", Strings.Modal_SubBillingBimonthly, RecurrenceUnit.Months, 2),
+        new("Quarterly", Strings.Modal_SubBillingQuarterly, RecurrenceUnit.Months, 3),
+        new("Semiannual", Strings.Modal_SubBillingSemiannual, RecurrenceUnit.Months, 6),
+        new("Annual", Strings.Conv_SubCycleAnnual, RecurrenceUnit.Years, 1),
+        new("Custom", Strings.Modal_SubBillingCustom.TrimEnd('.'), RecurrenceUnit.Months, 1, IsCustom: true)
     ];
 
     public IReadOnlyList<RecurrenceUnitOption> RecurrenceUnitOptions { get; } =
     [
-        new(RecurrenceUnit.Days, "Dia(s)"),
-        new(RecurrenceUnit.Months, "Mês(es)"),
-        new(RecurrenceUnit.Years, "Ano(s)")
+        new(RecurrenceUnit.Days, Strings.Modal_UnitDays),
+        new(RecurrenceUnit.Months, Strings.Modal_UnitMonths),
+        new(RecurrenceUnit.Years, Strings.Modal_UnitYears)
     ];
 
     partial void OnModalSubBillingOptionChanged(SubscriptionBillingOption? value)
@@ -523,7 +526,7 @@ public partial class MainViewModel
 
         var dummy = new Purchase
         {
-            Description = "Prévia",
+            Description = Strings.Common_Preview,
             TotalAmountCents = cents,
             PurchaseDate = date,
             PaymentAccountId = ModalPurchaseAccount.Id,
@@ -540,8 +543,8 @@ public partial class MainViewModel
         var first = obs[0];
         var last = obs[^1];
         ModalPurchasePreviewText = modality == PurchaseModality.Installments
-            ? $"{count}x de {DomainPrimitives.FormatBrl(first.AmountCents)} · 1ª vence {first.DueDate:dd/MM/yyyy} · última vence {last.DueDate:dd/MM/yyyy}"
-            : $"Cobrança única de {DomainPrimitives.FormatBrl(first.AmountCents)} em {first.DueDate:dd/MM/yyyy}";
+            ? Strings.Format(Strings.Modal_PurchaseInstallmentPreviewFormat, count, DomainPrimitives.FormatBrl(first.AmountCents), first.DueDate, last.DueDate)
+            : Strings.Format(Strings.Modal_PurchaseSinglePreviewFormat, DomainPrimitives.FormatBrl(first.AmountCents), first.DueDate);
     }
 
     private void RefreshModalAccountPreview()
@@ -556,7 +559,7 @@ public partial class MainViewModel
         _ = int.TryParse(ModalAccountClosingOffset, out var offset);
         var acc = new PaymentAccount
         {
-            Name = "Prévia",
+            Name = Strings.Common_Preview,
             Kind = ModalAccountKind,
             DueDayOfMonth = Math.Clamp(due <= 0 ? 10 : due, 1, 31),
             ClosingRuleKind = ClosingRuleKind.DaysBeforeDueDate,
@@ -564,7 +567,7 @@ public partial class MainViewModel
             ClosingDayBehavior = ClosingDayPurchaseRule.NextCycle
         };
         var cycles = BillingCycleCalculator.PreviewNextCycles(acc, DateOnly.FromDateTime(_timeProvider.GetLocalNow().DateTime), 3);
-        ModalAccountPreviewText = "Próximos ciclos: " + string.Join("  |  ", cycles.Select(c => $"fecha {c.ClosingDate:dd/MM}, vence {c.DueDate:dd/MM}"));
+        ModalAccountPreviewText = Strings.Modal_NextCyclesPrefix + string.Join("  |  ", cycles.Select(c => Strings.Format(Strings.Modal_CycleCloseDueFormat, c.ClosingDate, c.DueDate)));
     }
 
     private void OpenModal(ActiveModalKind kind, string title, string primaryActionText = "Salvar")
@@ -623,9 +626,9 @@ public partial class MainViewModel
             return;
         }
         _discardModalOnConfirm = true;
-        SaveConfirmTitle = "Descartar alterações?";
-        SaveConfirmPrimaryText = "Descartar";
-        PersonSaveConfirmMessage = "Existem alterações neste formulário que ainda não foram salvas. Deseja descartá-las?";
+        SaveConfirmTitle = Strings.Modal_DiscardFormTitle;
+        SaveConfirmPrimaryText = Strings.Modal_DiscardButton;
+        PersonSaveConfirmMessage = Strings.Modal_DiscardFormBody;
         IsPersonSaveConfirmOpen = true;
     }
 
@@ -643,7 +646,7 @@ public partial class MainViewModel
             {
                 return;
             }
-            PersonSaveConfirmMessage = $"Deseja salvar as alterações de '{ModalPersonFullName.Trim()}'?";
+            PersonSaveConfirmMessage = Strings.Format(Strings.Modal_ConfirmPersonSaveBodyFormat, ModalPersonFullName.Trim());
             IsPersonSaveConfirmOpen = true;
             return;
         }
@@ -670,8 +673,8 @@ public partial class MainViewModel
     {
         IsPersonSaveConfirmOpen = false;
         _discardModalOnConfirm = false;
-        SaveConfirmTitle = "Confirmar gravação";
-        SaveConfirmPrimaryText = "Sim";
+        SaveConfirmTitle = Strings.Modal_ConfirmPersonSaveTitle;
+        SaveConfirmPrimaryText = Strings.Common_Yes;
     }
 
     private bool TryValidatePersonModal(out int? bdayDay, out int? bdayMonth, out int? bdayYear)
@@ -682,7 +685,7 @@ public partial class MainViewModel
 
         if (string.IsNullOrWhiteSpace(ModalPersonFullName))
         {
-            ModalErrorMessage = "Informe o nome do contato.";
+            ModalErrorMessage = Strings.Modal_PersonNameRequired;
             return false;
         }
 
@@ -703,7 +706,7 @@ public partial class MainViewModel
             }
             else
             {
-                ModalErrorMessage = "Aniversário inválido. Use DD/MM ou DD/MM/AAAA.";
+                ModalErrorMessage = Strings.Modal_InvalidBirthdayFormat;
                 return false;
             }
         }
@@ -722,9 +725,9 @@ public partial class MainViewModel
             return;
         _modalRemoveAlertId = alert.Id;
         ModalRemoveAlertTitle = alert.Title;
-        ModalRemoveAlertSubtitle = alert.Subtitle ?? $"Data: {alert.OccurrenceDate:dd/MM/yyyy}";
+        ModalRemoveAlertSubtitle = alert.Subtitle ?? Strings.Format(Strings.Modal_AlertDateFormat, alert.OccurrenceDate);
         ModalRemoveAlertReason = string.Empty;
-        OpenModal(ActiveModalKind.ConfirmRemoveAlert, "Confirmar remoção de alerta", "Confirmar remoção");
+        OpenModal(ActiveModalKind.ConfirmRemoveAlert, Strings.Modal_RemoveAlertTitle, Strings.Modal_RemoveAlertConfirm);
     }
 
     public void OpenConfirmActionModal(
@@ -791,7 +794,7 @@ public partial class MainViewModel
         ModalPersonNotes = string.Empty;
         ModalPersonMuteBirthdays = false;
         ModalPersonExcludeFromGoogleSync = false;
-        OpenModal(ActiveModalKind.PersonForm, "Novo contato");
+        OpenModal(ActiveModalKind.PersonForm, Strings.Modal_NewContactTitle);
     }
 
     [RelayCommand]
@@ -869,7 +872,7 @@ public partial class MainViewModel
         ModalPersonNotes = person.Notes ?? string.Empty;
         ModalPersonMuteBirthdays = person.MuteBirthdays;
         ModalPersonExcludeFromGoogleSync = person.ExcludeFromGoogleSync;
-        OpenModal(ActiveModalKind.PersonForm, "Editar contato");
+        OpenModal(ActiveModalKind.PersonForm, Strings.Modal_EditContactTitle);
     }
 
     [RelayCommand]
@@ -943,8 +946,8 @@ public partial class MainViewModel
         _modalTaskOriginalUpdatedAtUtc = null;
         RefreshModalSourceChoices(IsAllOwnerContext ? SelectedCreationOwnerChoice?.AccountId : ActiveOwnerContext.AccountId);
         ModalTaskTitle = string.Empty;
-        ModalTaskListName = string.Equals(SelectedTaskListFilter, "Todas", StringComparison.OrdinalIgnoreCase)
-            ? "Minhas tarefas"
+        ModalTaskListName = string.Equals(SelectedTaskListFilter, Strings.Common_All_Fem, StringComparison.OrdinalIgnoreCase)
+            ? Strings.Core_MyTasks
             : SelectedTaskListFilter;
         ModalTaskDueDate = string.Empty;
         ModalTaskReminderTime = string.Empty;
@@ -954,7 +957,7 @@ public partial class MainViewModel
         ModalTaskNotes = string.Empty;
         ModalTaskIsCompleted = false;
         ModalTaskSubtasks.Clear();
-        OpenModal(ActiveModalKind.TaskForm, "Nova tarefa");
+        OpenModal(ActiveModalKind.TaskForm, Strings.Modal_NewTaskTitle);
     }
 
     [RelayCommand]
@@ -967,7 +970,7 @@ public partial class MainViewModel
         RefreshModalSourceChoices(task.OwnerAccountId, selectedTaskListId: task.TaskListSourceId);
         ModalOwnerLabel = OwnerLabelFor(task.OwnerAccountId);
         ModalTaskTitle = task.Title;
-        ModalTaskListName = string.IsNullOrWhiteSpace(task.ListName) ? "Minhas tarefas" : task.ListName;
+        ModalTaskListName = string.IsNullOrWhiteSpace(task.ListName) ? Strings.Core_MyTasks : task.ListName;
         ModalTaskDueDate = task.DueDate?.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture) ?? string.Empty;
         ModalTaskReminderTime = task.LocalReminderTime?.ToString("HH:mm", CultureInfo.InvariantCulture) ?? string.Empty;
         ModalTaskIsStarred = task.IsStarred;
@@ -980,7 +983,7 @@ public partial class MainViewModel
         {
             ModalTaskSubtasks.Add(new TodoSubtaskDraft { Title = sub.Title, IsDone = sub.IsDone });
         }
-        OpenModal(ActiveModalKind.TaskForm, "Editar tarefa");
+        OpenModal(ActiveModalKind.TaskForm, Strings.Modal_EditTaskTitle);
     }
 
     [RelayCommand]
@@ -1032,7 +1035,7 @@ public partial class MainViewModel
         ModalEventIsAllDay = false;
         ModalEventLocation = string.Empty;
         ModalEventDescription = string.Empty;
-        OpenModal(ActiveModalKind.EventForm, "Novo evento");
+        OpenModal(ActiveModalKind.EventForm, Strings.Modal_NewEventTitle);
     }
 
     [RelayCommand]
@@ -1059,7 +1062,7 @@ public partial class MainViewModel
         ModalEventIsAllDay = ev.IsAllDay;
         ModalEventLocation = ev.Location ?? string.Empty;
         ModalEventDescription = ev.Description ?? string.Empty;
-        OpenModal(ActiveModalKind.EventForm, "Editar evento");
+        OpenModal(ActiveModalKind.EventForm, Strings.Modal_EditEventTitle);
     }
 
     [RelayCommand]
@@ -1069,7 +1072,7 @@ public partial class MainViewModel
         {
             await LoadFinanceAsync();
         }
-        OpenModal(ActiveModalKind.PurchaseForm, "Registrar compra");
+        OpenModal(ActiveModalKind.PurchaseForm, Strings.Modal_NewPurchaseTitle);
         RefreshModalSourceChoices(IsAllOwnerContext ? SelectedCreationOwnerChoice?.AccountId : ActiveOwnerContext.AccountId);
         ModalPurchaseDesc = string.Empty;
         ModalPurchaseVendor = string.Empty;
@@ -1090,7 +1093,7 @@ public partial class MainViewModel
         ModalAccountKind = PaymentAccountKind.CreditCard;
         ModalAccountDueDay = "10";
         ModalAccountClosingOffset = "7";
-        OpenModal(ActiveModalKind.AccountForm, "Nova conta ou cartão");
+        OpenModal(ActiveModalKind.AccountForm, Strings.Modal_NewAccountTitle);
         RefreshModalAccountPreview();
     }
 
@@ -1098,7 +1101,7 @@ public partial class MainViewModel
     public void OpenBalanceIncomeModal(bool asIncome = false)
     {
         ModalBalanceModeToggle(asIncome);
-        OpenModal(ActiveModalKind.BalanceIncomeForm, asIncome ? "Adicionar entrada esperada" : "Atualizar saldo ou entrada");
+        OpenModal(ActiveModalKind.BalanceIncomeForm, asIncome ? Strings.Modal_AddExpectedIncomeTitle : Strings.Modal_UpdateBalanceOrIncomeTitle);
     }
 
     [RelayCommand]
@@ -1130,7 +1133,7 @@ public partial class MainViewModel
         ModalSubCustomUnit = RecurrenceUnit.Months;
         ModalSubNextRenewal = DateOnly.FromDateTime(_timeProvider.GetLocalNow().DateTime.AddMonths(1)).ToString("dd/MM/yyyy", CultureInfo.InvariantCulture);
         ModalSubReminderOffsetsDays = "30, 7, 0";
-        OpenModal(ActiveModalKind.SubscriptionForm, "Nova assinatura");
+        OpenModal(ActiveModalKind.SubscriptionForm, Strings.Modal_NewSubscriptionTitle);
     }
 
     [RelayCommand]
@@ -1160,14 +1163,14 @@ public partial class MainViewModel
             ModalSubReminderOffsetsDays = string.Join(", ", JsonSerializer.Deserialize<int[]>(sub.ReminderOffsetsDaysJson) ?? [30, 7, 0]);
         }
         catch (JsonException) { ModalSubReminderOffsetsDays = "30, 7, 0"; }
-        OpenModal(ActiveModalKind.SubscriptionForm, "Editar assinatura");
+        OpenModal(ActiveModalKind.SubscriptionForm, Strings.Modal_EditSubscriptionTitle);
     }
 
     [RelayCommand]
     public void OpenNewNoteGroupModal()
     {
         ModalNoteGroupName = string.Empty;
-        OpenModal(ActiveModalKind.NoteGroupForm, "Novo grupo de notas");
+        OpenModal(ActiveModalKind.NoteGroupForm, Strings.Modal_NewNoteGroupTitle);
     }
 
     [RelayCommand]
@@ -1177,7 +1180,7 @@ public partial class MainViewModel
         {
             await LoadNotesAsync();
         }
-        OpenModal(ActiveModalKind.NoteForm, "Nova nota");
+        OpenModal(ActiveModalKind.NoteForm, Strings.Modal_NewNoteTitle);
         RefreshModalSourceChoices(IsAllOwnerContext ? SelectedCreationOwnerChoice?.AccountId : ActiveOwnerContext.AccountId);
         ModalNoteTitle = string.Empty;
         ModalNoteGroup = SelectedNoteGroupFilterId.HasValue
@@ -1272,18 +1275,18 @@ public partial class MainViewModel
         }
 
         var reason = string.IsNullOrWhiteSpace(ModalRemoveAlertReason)
-            ? "Removido manualmente pelo usuário"
+            ? Strings.Modal_AlertRemovedDefaultReason
             : ModalRemoveAlertReason.Trim();
         var res = await _alertEngine.RemoveAlertAsync(_modalRemoveAlertId.Value, reason);
         if (!res.IsSuccess)
         {
-            ModalErrorMessage = res.ErrorMessage ?? "Não foi possível remover o alerta.";
+            ModalErrorMessage = res.ErrorMessage ?? Strings.Modal_AlertRemoveFailed;
             return;
         }
 
         await LoadAlertsAsync();
         await RefreshDashboardIndicatorsAsync();
-        StatusMessage = $"Alerta '{ModalRemoveAlertTitle}' removido. Você pode restaurá-lo pelo Histórico.";
+        StatusMessage = Strings.Format(Strings.Modal_AlertRemovedStatusFormat, ModalRemoveAlertTitle);
         CloseModal();
     }
 
@@ -1310,12 +1313,12 @@ public partial class MainViewModel
                 .FirstOrDefaultAsync(p => p.Id == _modalPersonEditId!.Value);
             if (person is null)
             {
-                ModalErrorMessage = "Este contato não está mais disponível. Feche o formulário, atualize a lista e tente novamente.";
+                ModalErrorMessage = Strings.Modal_ContactUnavailableRefresh;
                 return;
             }
             if (_modalPersonOriginalUpdatedAtUtc != person.UpdatedAtUtc)
             {
-                ModalErrorMessage = "Este contato foi alterado depois que o formulário foi aberto. Suas alterações foram preservadas no formulário; feche-o, atualize o contato e reaplique o que deseja manter.";
+                ModalErrorMessage = Strings.Modal_ContactStaleConcurrent;
                 return;
             }
         }
@@ -1423,7 +1426,7 @@ public partial class MainViewModel
         SelectedPerson = PeopleList.FirstOrDefault(p => p.Id == savedId);
         await RefreshDashboardIndicatorsAsync();
         await RefreshSyncAuditIndicatorsAsync();
-        StatusMessage = $"Contato '{person.FullName}' salvo.";
+        StatusMessage = Strings.Format(Strings.VM_ContactSavedFormat, person.FullName);
         CloseModal();
     }
 
@@ -1432,7 +1435,7 @@ public partial class MainViewModel
         await using var recordMutation = await AcquireRecordMutationAsync(TransferRecordKind.Task, _modalTaskEditId ?? Guid.Empty);
         if (string.IsNullOrWhiteSpace(ModalTaskTitle))
         {
-            ModalErrorMessage = "Informe o título da tarefa.";
+            ModalErrorMessage = Strings.Modal_TaskTitleRequired;
             return;
         }
 
@@ -1445,7 +1448,7 @@ public partial class MainViewModel
             }
             else
             {
-                ModalErrorMessage = "Data inválida. Use DD/MM/AAAA ou deixe em branco para sem prazo.";
+                ModalErrorMessage = Strings.Modal_InvalidDateOrBlank;
                 return;
             }
         }
@@ -1459,7 +1462,7 @@ public partial class MainViewModel
             }
             else
             {
-                ModalErrorMessage = "Horário inválido. Use HH:mm (ex.: 14:30).";
+                ModalErrorMessage = Strings.Modal_InvalidTimeExample;
                 return;
             }
         }
@@ -1471,7 +1474,7 @@ public partial class MainViewModel
             : await ResolveNewRecordOwnerAsync();
         if (ModalTaskListSource is null || ModalTaskListSource.ConnectedAccountId != taskOwnerId)
         {
-            ModalErrorMessage = "Selecione uma lista de tarefas pertencente ao dono escolhido.";
+            ModalErrorMessage = Strings.Modal_SelectOwnerTaskList;
             return;
         }
         TodoTask task;
@@ -1481,12 +1484,12 @@ public partial class MainViewModel
                 ?? null!;
             if (task is null)
             {
-                ModalErrorMessage = "Esta tarefa não está mais disponível. Feche o formulário, atualize a lista e tente novamente.";
+                ModalErrorMessage = Strings.Modal_TaskUnavailableRefresh;
                 return;
             }
             if (_modalTaskOriginalUpdatedAtUtc != task.UpdatedAtUtc)
             {
-                ModalErrorMessage = "Esta tarefa foi alterada depois que o formulário foi aberto. Suas alterações foram preservadas no formulário; feche-o, atualize a tarefa e reaplique o que deseja manter.";
+                ModalErrorMessage = Strings.Modal_TaskStaleConcurrent;
                 return;
             }
         }
@@ -1520,7 +1523,7 @@ public partial class MainViewModel
         SelectedTask = TasksList.FirstOrDefault(t => t.Id == savedId);
         await RefreshDashboardIndicatorsAsync();
         await RefreshSyncAuditIndicatorsAsync();
-        StatusMessage = "Tarefa salva.";
+        StatusMessage = Strings.Modal_TaskSaved;
         CloseModal();
     }
 
@@ -1529,20 +1532,20 @@ public partial class MainViewModel
         await using var recordMutation = await AcquireRecordMutationAsync(TransferRecordKind.Event, _modalEventEditId ?? Guid.Empty);
         if (string.IsNullOrWhiteSpace(ModalEventTitle))
         {
-            ModalErrorMessage = "Informe o título do evento.";
+            ModalErrorMessage = Strings.Modal_EventTitleRequired;
             return;
         }
 
         if (!TryParsePtBrDate(ModalEventDate, out var date))
         {
-            ModalErrorMessage = "Data inválida. Use DD/MM/AAAA.";
+            ModalErrorMessage = Strings.Modal_InvalidDateFormat;
             return;
         }
 
         TimeOnly startTime = new(9, 0);
         if (!ModalEventIsAllDay && !TimeOnly.TryParseExact(ModalEventStartTime.Trim(), ["HH:mm", "H:mm"], CultureInfo.InvariantCulture, DateTimeStyles.None, out startTime))
         {
-            ModalErrorMessage = "Horário inválido. Use HH:mm (ex: 14:30).";
+            ModalErrorMessage = Strings.Modal_InvalidTimeExample;
             return;
         }
 
@@ -1557,7 +1560,7 @@ public partial class MainViewModel
             : await ResolveNewRecordOwnerAsync();
         if (ModalCalendarSource is null || ModalCalendarSource.ConnectedAccountId != eventOwnerId)
         {
-            ModalErrorMessage = "Selecione uma agenda pertencente ao dono escolhido.";
+            ModalErrorMessage = Strings.Modal_SelectOwnerCalendar;
             return;
         }
         ScheduleEvent ev;
@@ -1567,12 +1570,12 @@ public partial class MainViewModel
                 ?? null!;
             if (ev is null)
             {
-                ModalErrorMessage = "Este evento não está mais disponível. Feche o formulário, atualize a agenda e tente novamente.";
+                ModalErrorMessage = Strings.Modal_EventUnavailableRefresh;
                 return;
             }
             if (_modalEventOriginalUpdatedAtUtc != ev.UpdatedAtUtc)
             {
-                ModalErrorMessage = "Este evento foi alterado depois que o formulário foi aberto. Suas alterações foram preservadas no formulário; feche-o, atualize o evento e reaplique o que deseja manter.";
+                ModalErrorMessage = Strings.Modal_EventStaleConcurrent;
                 return;
             }
         }
@@ -1605,7 +1608,7 @@ public partial class MainViewModel
         await LoadScheduleAsync();
         await RefreshDashboardIndicatorsAsync();
         await RefreshSyncAuditIndicatorsAsync();
-        StatusMessage = "Evento salvo.";
+        StatusMessage = Strings.Modal_EventSaved;
         CloseModal();
     }
 
@@ -1613,19 +1616,19 @@ public partial class MainViewModel
     {
         if (string.IsNullOrWhiteSpace(ModalPurchaseDesc))
         {
-            ModalErrorMessage = "Informe a descrição da compra.";
+            ModalErrorMessage = Strings.Modal_PurchaseDescRequired;
             return;
         }
 
         if (ModalPurchaseAccount is null)
         {
-            ModalErrorMessage = "Selecione uma conta ou cartão. Caso não exista, crie uma conta primeiro.";
+            ModalErrorMessage = Strings.Modal_PurchaseAccountRequired;
             return;
         }
 
         if (!TryParseBrlToCents(ModalPurchaseAmount, out var cents) || cents <= 0)
         {
-            ModalErrorMessage = "Informe um valor válido maior que zero.";
+            ModalErrorMessage = Strings.Modal_AmountPositiveRequired;
             return;
         }
 
@@ -1646,7 +1649,7 @@ public partial class MainViewModel
     {
         if (string.IsNullOrWhiteSpace(ModalAccountName))
         {
-            ModalErrorMessage = "Informe o nome da conta ou cartão.";
+            ModalErrorMessage = Strings.Modal_AccountNameRequired;
             return;
         }
 
@@ -1667,7 +1670,7 @@ public partial class MainViewModel
     {
         if (!TryParseBrlToCents(ModalBalanceAmount, out var cents))
         {
-            ModalErrorMessage = "Informe um valor válido.";
+            ModalErrorMessage = Strings.Modal_ValidAmountRequired;
             return;
         }
 
@@ -1679,7 +1682,7 @@ public partial class MainViewModel
         {
             if (string.IsNullOrWhiteSpace(ModalBalanceDesc) || cents <= 0)
             {
-                ModalErrorMessage = "Informe a descrição e um valor positivo para a entrada prevista.";
+                ModalErrorMessage = Strings.Modal_ExpectedIncomeRequired;
                 return;
             }
             await AddExpectedIncomeAsync(ModalBalanceDesc, cents, date);
@@ -1696,21 +1699,21 @@ public partial class MainViewModel
     {
         if (string.IsNullOrWhiteSpace(ModalSubService))
         {
-            ModalErrorMessage = "Informe o nome do serviço.";
+            ModalErrorMessage = Strings.Modal_ServiceNameRequired;
             return;
         }
 
         _ = TryParseBrlToCents(ModalSubAmount, out var cents);
         if (cents <= 0)
         {
-            ModalErrorMessage = "Informe um valor válido maior que zero.";
+            ModalErrorMessage = Strings.Modal_AmountPositiveRequired;
             return;
         }
 
-        var payer = ModalSubIsPaidBySelf ? "Eu" : ModalSubPaidBy.Trim();
+        var payer = ModalSubIsPaidBySelf ? Strings.Core_Self : ModalSubPaidBy.Trim();
         if (string.IsNullOrWhiteSpace(payer))
         {
-            ModalErrorMessage = "Informe quem é o responsável pelo pagamento.";
+            ModalErrorMessage = Strings.Modal_PayerRequired;
             return;
         }
 
@@ -1722,7 +1725,7 @@ public partial class MainViewModel
             if (!int.TryParse(ModalSubCustomInterval.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out periodInterval) ||
                 periodInterval < 1 || periodInterval > 365)
             {
-                ModalErrorMessage = "Informe um intervalo numérico válido (entre 1 e 365).";
+                ModalErrorMessage = Strings.Modal_ValidCycleIntervalRequired;
                 return;
             }
         }
@@ -1735,7 +1738,7 @@ public partial class MainViewModel
             .ToArray();
         if (reminderOffsets.Length is 0 or > 10 || reminderOffsets.Any(days => days is < 0 or > 365))
         {
-            ModalErrorMessage = "Informe de 1 a 10 antecedências entre 0 e 365 dias, separadas por vírgula. Exemplo: 30, 7, 0.";
+            ModalErrorMessage = Strings.Modal_ValidReminderLeadsRequired;
             return;
         }
         var reminderOffsetsJson = JsonSerializer.Serialize(reminderOffsets.Distinct().OrderByDescending(days => days));
@@ -1747,12 +1750,12 @@ public partial class MainViewModel
             var sub = await InActiveContext(db.Subscriptions).FirstOrDefaultAsync(s => s.Id == _modalSubEditId.Value);
             if (sub is null)
             {
-                ModalErrorMessage = "Esta assinatura não está mais disponível. Feche o formulário, atualize a lista e tente novamente.";
+                ModalErrorMessage = Strings.Modal_SubUnavailableRefresh;
                 return;
             }
             if (_modalSubOriginalUpdatedAtUtc != sub.UpdatedAtUtc)
             {
-                ModalErrorMessage = "Esta assinatura foi alterada depois que o formulário foi aberto. Suas alterações foram preservadas no formulário; feche-o, atualize a assinatura e reaplique o que deseja manter.";
+                ModalErrorMessage = Strings.Modal_SubStaleConcurrent;
                 return;
             }
 
@@ -1768,7 +1771,7 @@ public partial class MainViewModel
             sub.UpdatedAtUtc = _timeProvider.GetUtcNow();
             await db.SaveChangesAsync();
             await LoadSubscriptionsAsync();
-            StatusMessage = "Assinatura atualizada.";
+            StatusMessage = Strings.Modal_SubUpdated;
         }
         else
         {
@@ -1787,7 +1790,7 @@ public partial class MainViewModel
     {
         if (string.IsNullOrWhiteSpace(ModalNoteGroupName))
         {
-            ModalErrorMessage = "Informe o nome do grupo.";
+            ModalErrorMessage = Strings.Modal_GroupNameRequired;
             return;
         }
 
@@ -1799,7 +1802,7 @@ public partial class MainViewModel
     {
         if (string.IsNullOrWhiteSpace(ModalNoteTitle))
         {
-            ModalErrorMessage = "Informe o título da nota.";
+            ModalErrorMessage = Strings.Modal_NoteTitleRequired;
             return;
         }
 

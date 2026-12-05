@@ -1,6 +1,7 @@
 <Window x:Class="MeridianDesk.App.FloatingBannerWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:res="clr-namespace:MeridianDesk.Core.Resources;assembly=MeridianDesk.Core"
         WindowStyle="None"
         AllowsTransparency="True"
         Background="Transparent"
@@ -35,7 +36,7 @@
                             Margin="0,2,12,0" />
 
             <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,8,0">
-                <TextBlock Text="MERIDIAN DESK • NOTIFICAÇÃO"
+                <TextBlock Text="{x:Static res:Strings.Banner_HeaderText}"
                            Foreground="{DynamicResource PrimaryBorderBrush}"
                            FontFamily="{StaticResource AppFontFamily}"
                            FontSize="9.5"
@@ -64,7 +65,7 @@
                     Height="26"
                     Padding="5"
                     Cursor="Hand"
-                    ToolTip="Fechar aviso"
+                    ToolTip="{x:Static res:Strings.Banner_CloseTooltip}"
                     Click="OnCloseClicked">
                 <Viewbox Width="12" Height="12">
                     <Path Data="M18,6 L6,18 M6,6 L18,18" Width="24" Height="24" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="2.2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />

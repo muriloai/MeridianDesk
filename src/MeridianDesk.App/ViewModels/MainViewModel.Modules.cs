@@ -10,9 +10,11 @@ using MeridianDesk.Core.Focus;
 using MeridianDesk.Core.Notes;
 using MeridianDesk.Core.People;
 using MeridianDesk.Core.Ports;
+using MeridianDesk.Core.Resources;
 using MeridianDesk.Core.Schedule;
 using MeridianDesk.Core.Subscriptions;
 using MeridianDesk.Core.Sync;
+using MeridianDesk.Infrastructure.Sync;
 using MeridianDesk.Core.Vault;
 using MeridianDesk.Infrastructure.Finance;
 using MeridianDesk.Infrastructure.Import;
@@ -53,7 +55,7 @@ public partial class MainViewModel
                 }
                 else
                 {
-                    StatusMessage = "Aniversário inválido. Use DD/MM ou DD/MM/AAAA.";
+                    StatusMessage = Strings.Modal_InvalidBirthdayFormat;
                     return;
                 }
             }
@@ -73,7 +75,7 @@ public partial class MainViewModel
                 return;
             if (person.UpdatedAtUtc != SelectedPerson.UpdatedAtUtc)
             {
-                StatusMessage = "Este contato foi alterado desde que foi carregado. Atualize a tela e reaplique suas mudanças.";
+                StatusMessage = Strings.Mod_ContactStaleSinceLoaded;
                 return;
             }
 
@@ -100,7 +102,7 @@ public partial class MainViewModel
             SelectedPerson = PeopleList.FirstOrDefault(p => p.Id == personId);
             await RefreshDashboardIndicatorsAsync();
             await RefreshSyncAuditIndicatorsAsync();
-            StatusMessage = $"Contato '{person.FullName}' atualizado.";
+            StatusMessage = Strings.Format(Strings.Mod_ContactUpdatedFormat, person.FullName);
         });
     }
 
@@ -111,14 +113,14 @@ public partial class MainViewModel
         if (target is null)
             return;
         OpenConfirmActionModal(
-            "Excluir contato",
-            $"Deseja excluir permanentemente o contato '{target.FullName}'?",
+            Strings.Mod_DeleteContactTitle,
+            Strings.Format(Strings.Mod_DeleteContactBodyFormat, target.FullName),
             [
-                "Remove o contato, seus telefones, e-mails e histórico de vínculo local.",
-                "Alertas de aniversário associados a este contato também serão removidos.",
-                "Se estiver vinculado ao Google, será consultada a versão atual e a exclusão exigirá confirmar qualquer restauração e depois a remoção na nuvem."
+                Strings.Mod_DeleteContactBullet1,
+                Strings.Mod_DeleteContactBullet2,
+                Strings.Mod_DeleteContactBullet3
             ],
-            "Excluir contato",
+            Strings.Mod_DeleteContactTitle,
             isDanger: true,
             () => DeletePersonAsync(target.Id));
     }
@@ -150,7 +152,7 @@ public partial class MainViewModel
             SelectedPerson = null;
         await LoadPeopleAsync();
         await RefreshDashboardIndicatorsAsync();
-        StatusMessage = $"Contato '{person.FullName}' excluído.";
+        StatusMessage = Strings.Format(Strings.Mod_ContactDeletedFormat, person.FullName);
     }
 
     public async Task ToggleMuteSelectedPersonAsync()
@@ -162,7 +164,7 @@ public partial class MainViewModel
         await _alertEngine.MutePersonBirthdaysAsync(id, next);
         await LoadPeopleAsync();
         SelectedPerson = PeopleList.FirstOrDefault(p => p.Id == id);
-        StatusMessage = next ? "Aniversários silenciados para este contato." : "Aniversários reativados para este contato.";
+        StatusMessage = next ? Strings.Mod_BirthdaysMutedStatus : Strings.Mod_BirthdaysUnmutedStatus;
     }
 
     [RelayCommand]
@@ -177,8 +179,8 @@ public partial class MainViewModel
         SelectedPerson = PeopleList.FirstOrDefault(p => p.Id == id);
         await RefreshDashboardIndicatorsAsync();
         StatusMessage = next
-            ? "Avisos de aniversário silenciados automaticamente."
-            : "Avisos de aniversário reativados automaticamente.";
+            ? Strings.Mod_BirthdaysMutedAutoStatus
+            : Strings.Mod_BirthdaysUnmutedAutoStatus;
     }
 
     [RelayCommand]
@@ -199,20 +201,20 @@ public partial class MainViewModel
         await db.SaveChangesAsync();
         await RefreshSyncAuditIndicatorsAsync();
         StatusMessage = exclude
-            ? "Contato mantido apenas no cofre local (não sincronizar com Google)."
-            : "Contato liberado para sincronização com Google.";
+            ? Strings.Mod_ContactLocalOnlyOn
+            : Strings.Mod_ContactLocalOnlyOff;
     }
 
     public Result<Uri> TryGetSelectedWhatsAppUri()
     {
         if (SelectedPerson is null)
         {
-            return Result<Uri>.Fail("Selecione um contato.");
+            return Result<Uri>.Fail(Strings.Mod_SelectContact);
         }
         var phone = SelectedPerson.Phones.FirstOrDefault(p => p.IsWhatsApp) ?? SelectedPerson.Phones.FirstOrDefault();
         if (phone is null)
         {
-            return Result<Uri>.Fail("Este contato não possui telefone cadastrado.");
+            return Result<Uri>.Fail(Strings.Mod_ContactHasNoPhone);
         }
         if (!phone.IsWhatsApp)
         {
@@ -244,7 +246,7 @@ public partial class MainViewModel
 
         SelectedImportEvaluation = PendingImportEvaluations.FirstOrDefault();
         ImportPreviewSummaryText =
-            $"{summary.FormatName}: {created} novos importados, {summary.ExistingLinkCount} já vinculados, {PendingImportEvaluations.Count} para revisão.";
+            Strings.Format(Strings.Mod_MetaImportPreviewFormat, summary.FormatName, created, summary.ExistingLinkCount, PendingImportEvaluations.Count);
         StatusMessage = ImportPreviewSummaryText;
         await LoadPeopleAsync();
     }
@@ -285,7 +287,7 @@ public partial class MainViewModel
             PendingImportEvaluations.Remove(SelectedImportEvaluation);
             SelectedImportEvaluation = PendingImportEvaluations.FirstOrDefault();
             await LoadPeopleAsync();
-            StatusMessage = "Contato mesclado com preservação de procedência.";
+            StatusMessage = Strings.Mod_ContactMergedPreserved;
         });
     }
 
@@ -302,7 +304,7 @@ public partial class MainViewModel
             PendingImportEvaluations.Remove(SelectedImportEvaluation);
             SelectedImportEvaluation = PendingImportEvaluations.FirstOrDefault();
             await LoadPeopleAsync();
-            StatusMessage = "Mantido como pessoa distinta.";
+            StatusMessage = Strings.Mod_KeptSeparatePerson;
         });
     }
 
@@ -340,7 +342,7 @@ public partial class MainViewModel
         });
         await db.SaveChangesAsync();
         await LoadScheduleAsync();
-        StatusMessage = "Evento salvo.";
+        StatusMessage = Strings.Modal_EventSaved;
     }
 
     [RelayCommand]
@@ -366,8 +368,8 @@ public partial class MainViewModel
                 await RefreshDashboardIndicatorsAsync();
                 await RefreshSyncAuditIndicatorsAsync();
                 StatusMessage = nextDate is DateOnly date
-                    ? $"Ocorrência concluída. Próxima agendada para {date:dd/MM/yyyy}."
-                    : "Tarefa concluída.";
+                    ? Strings.Format(Strings.Mod_TaskNextOccurrenceFormat, date)
+                    : Strings.Mod_TaskCompleted;
                 return;
             }
 
@@ -386,7 +388,7 @@ public partial class MainViewModel
             }
             await RefreshDashboardIndicatorsAsync();
             await RefreshSyncAuditIndicatorsAsync();
-            StatusMessage = "Tarefa reaberta.";
+            StatusMessage = Strings.Mod_TaskReopened;
         });
 
     [RelayCommand]
@@ -407,7 +409,7 @@ public partial class MainViewModel
             {
                 SelectedTask = TasksList.FirstOrDefault(t => t.Id == taskId);
             }
-            StatusMessage = task.IsStarred ? "Tarefa destacada com estrela." : "Destaque removido da tarefa.";
+            StatusMessage = task.IsStarred ? Strings.Mod_TaskStarred : Strings.Mod_TaskUnstarred;
         });
 
     [RelayCommand]
@@ -417,7 +419,7 @@ public partial class MainViewModel
             return;
         if (string.IsNullOrWhiteSpace(SelectedTask.Title))
         {
-            StatusMessage = "Informe o título da tarefa.";
+            StatusMessage = Strings.Modal_TaskTitleRequired;
             return;
         }
 
@@ -431,7 +433,7 @@ public partial class MainViewModel
             }
             else
             {
-                StatusMessage = "Data inválida. Use DD/MM/AAAA.";
+                StatusMessage = Strings.Modal_InvalidDateFormat;
                 return;
             }
         }
@@ -444,7 +446,7 @@ public partial class MainViewModel
             return;
         if (task.UpdatedAtUtc != SelectedTask.UpdatedAtUtc)
         {
-            StatusMessage = "Esta tarefa foi alterada desde que foi carregada. Atualize a tela e reaplique suas mudanças.";
+            StatusMessage = Strings.Mod_TaskStaleSinceLoaded;
             return;
         }
 
@@ -466,7 +468,7 @@ public partial class MainViewModel
         ActiveAlertsCount = active.Count;
         ActiveAlertsBadge = active.Count > 0 ? active.Count.ToString(CultureInfo.InvariantCulture) : string.Empty;
         await RefreshSyncAuditIndicatorsAsync();
-        StatusMessage = "Tarefa atualizada.";
+        StatusMessage = Strings.Mod_TaskUpdated;
     }
 
     [RelayCommand]
@@ -478,13 +480,13 @@ public partial class MainViewModel
         if (ev is null)
             return;
         OpenConfirmActionModal(
-            "Excluir compromisso",
-            $"Deseja excluir o compromisso '{ev.Title}'?",
+            Strings.Mod_DeleteEventTitle,
+            Strings.Format(Strings.Mod_DeleteEventBodyFormat, ev.Title),
             [
-                "Um compromisso vinculado ao Google será consultado antes de qualquer remoção.",
-                "Se houver diferenças locais, primeiro será mostrada a versão que voltará a valer; a exclusão no Google terá uma confirmação separada."
+                Strings.Mod_DeleteEventBullet1,
+                Strings.Mod_DeleteEventBullet2
             ],
-            "Excluir compromisso",
+            Strings.Mod_DeleteEventTitle,
             isDanger: true,
             () => DeleteEventAsync(ev.Id));
     }
@@ -518,7 +520,7 @@ public partial class MainViewModel
         await LoadScheduleAsync();
         await RefreshDashboardIndicatorsAsync();
         await RefreshSyncAuditIndicatorsAsync();
-        StatusMessage = $"Compromisso '{ev.Title}' excluído.";
+        StatusMessage = Strings.Format(Strings.Mod_EventDeletedFormat, ev.Title);
     }
 
     [RelayCommand]
@@ -528,14 +530,14 @@ public partial class MainViewModel
         if (target is null)
             return;
         OpenConfirmActionModal(
-            "Excluir tarefa",
-            $"Deseja excluir a tarefa '{target.Title}'?",
+            Strings.Mod_DeleteTaskTitle,
+            Strings.Format(Strings.Mod_DeleteTaskBodyFormat, target.Title),
             [
-                "Remove permanentemente a tarefa e suas subtarefas locais.",
-                "Alertas pendentes vinculados a esta tarefa serão removidos.",
-                "Se estiver vinculada ao Google, a versão atual será conferida e a exclusão local aguardará a confirmação remota."
+                Strings.Mod_DeleteTaskBullet1,
+                Strings.Mod_DeleteTaskBullet2,
+                Strings.Mod_DeleteTaskBullet3
             ],
-            "Excluir tarefa",
+            Strings.Mod_DeleteTaskTitle,
             isDanger: true,
             () => DeleteTaskAsync(target.Id));
     }
@@ -569,7 +571,7 @@ public partial class MainViewModel
         await LoadScheduleAsync();
         await RefreshDashboardIndicatorsAsync();
         await RefreshSyncAuditIndicatorsAsync();
-        StatusMessage = $"Tarefa '{task.Title}' excluída.";
+        StatusMessage = Strings.Format(Strings.Mod_TaskDeletedFormat, task.Title);
     }
 
     private async Task PresentGoogleRecordDeletionReviewAsync(GoogleRecordDeletionReview? review)
@@ -605,15 +607,15 @@ public partial class MainViewModel
         {
             if (review.OperationId == Guid.Empty)
             {
-                OpenNoticeModal("Exclusão aguardando a transferência", review.Message,
-                    ["O registro continua preservado. Depois de resolver a transferência, solicite a exclusão novamente."]);
+                OpenNoticeModal(Strings.Mod_DeletionWaitingTransferTitle, review.Message,
+                    [Strings.Mod_DeletionWaitingTransferTip]);
             }
             else
             {
-                OpenNoticeModal("Exclusão pendente na Auditoria", review.Message,
+                OpenNoticeModal(Strings.Mod_DeletionPendingAuditTitle, review.Message,
                 [
-                    "O registro continua no cofre até o resultado no Google ser confirmado.",
-                    "Abra Auditoria para consultar a origem e retomar ou cancelar a solicitação."
+                    Strings.Mod_DeletionPendingAuditBullet1,
+                    Strings.Mod_DeletionPendingAuditBullet2
                 ]);
             }
             StatusMessage = review.Message;
@@ -623,13 +625,13 @@ public partial class MainViewModel
         if (review.NeedsRestoreConfirmation)
         {
             var diffLines = review.Differences.Select(diff =>
-                $"{diff.FieldName}: local atual = {diff.LocalValue}; versão do Google = {diff.RemoteValue ?? "(indisponível)"}");
+                Strings.Format(Strings.Mod_DiffBulletFormat, diff.FieldName, diff.LocalValue ?? Strings.Common_EmptyParen, diff.RemoteValue ?? Strings.Common_UnavailableParen));
             var diffList = diffLines.ToList();
             OpenConfirmActionModal(
-                "Restaurar antes de excluir?",
-                $"'{review.Title}' mudou localmente ou no Google desde a última cópia. Confirme a versão mais recente do Google antes de apagar o registro.",
-                diffList.Concat(["Se aceitar, o estado local será atualizado para a versão exibida. O registro anterior ficará copiável no Histórico por um mês."]),
-                "Restaurar versão do Google",
+                Strings.Mod_RestoreBeforeDeleteTitle,
+                Strings.Format(Strings.Mod_RestoreBeforeDeleteBodyFormat, review.Title),
+                diffList.Concat([Strings.Mod_RestoreBeforeDeleteTip]),
+                Strings.Mod_RestoreGoogleVersionButton,
                 isDanger: true,
                 async () =>
                 {
@@ -643,14 +645,14 @@ public partial class MainViewModel
         if (review.NeedsFinalConfirmation)
         {
             OpenConfirmActionModal(
-                "Excluir também no Google?",
-                $"A versão atual de '{review.Title}' foi consultada novamente. Esta confirmação apaga o registro da conta Google e, após confirmação remota, remove a cópia do Meridian.",
+                Strings.Mod_DeleteOnGoogleTitle,
+                Strings.Format(Strings.Mod_DeleteOnGoogleBodyFormat, review.Title),
                 [
-                    "A sincronização fará uma última conferência imediatamente antes da exclusão.",
-                    "Se a rede falhar ou o Google apresentar uma versão diferente, a solicitação ficará na Auditoria e pedirá nova revisão.",
-                    "O registro anterior ficará no Histórico por um mês."
+                    Strings.Mod_DeleteOnGoogleBullet1,
+                    Strings.Mod_DeleteOnGoogleBullet2,
+                    Strings.Mod_DeleteOnGoogleBullet3
                 ],
-                "Excluir definitivamente",
+                Strings.Mod_DeletePermanentlyButton,
                 isDanger: true,
                 async () =>
                 {
@@ -681,7 +683,7 @@ public partial class MainViewModel
         var changedFields = entry.FieldDiffs.Where(diff => diff.IsChangedLocal).ToList();
         if (changedFields.Count == 0)
         {
-            StatusMessage = "Não há campos locais alterados para copiar.";
+            StatusMessage = Strings.Mod_NoLocalDiffsToCopy;
             return;
         }
 
@@ -689,11 +691,12 @@ public partial class MainViewModel
         try
         {
             Clipboard.SetText(text);
-            StatusMessage = "Dados locais que seriam substituídos foram copiados para a área de transferência.";
+            StatusMessage = Strings.Mod_LocalDiffsCopied;
         }
         catch (Exception ex)
         {
-            StatusMessage = $"Não foi possível copiar os dados: {ex.Message}";
+            AppDiagnosticLog.Default.RecordException("Clipboard", "CopyLocalDeletionDiffs", ex);
+            StatusMessage = Strings.Error_CopyClipboardFailed;
         }
     }
 
@@ -704,10 +707,10 @@ public partial class MainViewModel
         if (target?.DeletionOperationId is not Guid operationId)
             return;
         OpenConfirmActionModal(
-            "Cancelar solicitação de exclusão?",
-            $"'{target.Title}' continuará no Meridian e nenhuma nova tentativa de exclusão será enviada.",
-            ["Se o Google já confirmou a exclusão, a consulta de estado será necessária antes de cancelar."],
-            "Cancelar solicitação",
+            Strings.Mod_CancelDeletionTitle,
+            Strings.Format(Strings.Mod_CancelDeletionBodyFormat, target.Title),
+            [Strings.Mod_CancelDeletionTip],
+            Strings.Mod_CancelDeletionButton,
             isDanger: true,
             async () =>
             {
@@ -715,11 +718,12 @@ public partial class MainViewModel
                 {
                     await _googleSync.CancelRecordDeletionAsync(operationId);
                     await LoadSyncAuditAsync();
-                    StatusMessage = "Solicitação cancelada. O registro local foi preservado.";
+                    StatusMessage = Strings.Mod_DeletionCancelledPreserved;
                 }
                 catch (InvalidOperationException ex)
                 {
-                    StatusMessage = ex.Message;
+                    AppDiagnosticLog.Default.RecordException("GoogleDeletions", "CancelRecordDeletionAsync", ex, operationId.ToString("N"));
+                    StatusMessage = ErrorSanitizer.ToUserSafeMessage(ex, Strings.Error_UnexpectedOperation, Strings.Error_Cancelled);
                 }
             });
     }
@@ -738,13 +742,13 @@ public partial class MainViewModel
             var currentOwner = ActiveOwnerContext;
             if (currentOwner.Kind == OwnerContextKind.Local)
             {
-                StatusMessage = "O contexto Local não envia dados para o Google.";
+                StatusMessage = Strings.Mod_LocalContextDoesNotPushGoogle;
                 return;
             }
             var preCheck = await BuildActiveAuditOverviewAsync();
             if (!preCheck.HasConnectedAccounts)
             {
-                StatusMessage = "Nenhuma conta Google conectada.";
+                StatusMessage = Strings.Mod_NoGoogleAccountConnected;
                 return;
             }
 
@@ -756,14 +760,14 @@ public partial class MainViewModel
                     .Take(4)
                     .Select(e => $"{e.DomainLabel}: {e.Title} ({e.Subtitle})")
                     .ToList();
-                conflictTitles.Add("Suas edições locais permanecem seguras até você escolher qual versão prevalece.");
+                conflictTitles.Add(Strings.Mod_LocalEditsSafeTip);
 
                 StatusMessage = preCheck.BlockReason;
                 OpenConfirmActionModal(
-                    "Sincronização bloqueada por conflitos",
-                    $"Existem {preCheck.TotalConflicts} conflito(s) pendente(s) impedindo a sincronização com o Google.",
+                    Strings.Mod_SyncBlockedConflictsTitle,
+                    Strings.Format(Strings.Mod_SyncBlockedConflictsBodyFormat, preCheck.TotalConflicts),
                     conflictTitles,
-                    "Resolver na Auditoria",
+                    Strings.Mod_ResolveInAuditButton,
                     isDanger: false,
                     async () =>
                     {
@@ -788,14 +792,14 @@ public partial class MainViewModel
                     .Take(4)
                     .Select(e => $"{e.DomainLabel}: {e.Title} — {e.Subtitle}")
                     .ToList();
-                conflictDetails.Add("O envio das alterações locais foi barrado automaticamente para evitar perda de dados.");
+                conflictDetails.Add(Strings.Mod_PushBlockedTip);
 
-                StatusMessage = $"Sincronização barrada: {totalConflicts} conflito(s) detectado(s) com versões mais novas na nuvem Google.";
+                StatusMessage = Strings.Format(Strings.Mod_SyncBlockedCloudConflictsFormat, totalConflicts);
                 OpenConfirmActionModal(
-                    "Conflito detectado ao buscar dados do Google",
-                    $"Foram encontrados {totalConflicts} registro(s) alterados simultaneamente aqui e na nuvem Google.",
+                    Strings.Mod_CloudConflictDetectedTitle,
+                    Strings.Format(Strings.Mod_CloudConflictDetectedBodyFormat, totalConflicts),
                     conflictDetails,
-                    "Abrir Auditoria de Conflitos",
+                    Strings.Mod_OpenConflictAuditButton,
                     isDanger: false,
                     async () =>
                     {
@@ -808,13 +812,13 @@ public partial class MainViewModel
             var firstErr = reports.FirstOrDefault(r => !string.IsNullOrWhiteSpace(r.ErrorMessage));
             if (firstErr is not null)
             {
-                StatusMessage = $"Falha em {firstErr.Email}: {firstErr.ErrorMessage}";
+                StatusMessage = Strings.Format(Strings.Mod_AccountSyncErrorFormat, firstErr.Email, firstErr.ErrorMessage ?? Strings.Error_SyncFailedGeneric);
                 return;
             }
 
             var pushedTotal = reports.Sum(r => r.OutboxProcessed);
             var pulledTotal = reports.Sum(r => r.ContactsPulled + r.EventsPulled + r.TasksPulled);
-            StatusMessage = $"Sincronização concluída: {pushedTotal} item(ns) enviado(s), {pulledTotal} verificado(s) em {reports.Count} conta(s).";
+            StatusMessage = Strings.Format(Strings.Mod_SyncAllCompletedFormat, pushedTotal, pulledTotal, reports.Count);
         }
         finally
         {
@@ -840,7 +844,7 @@ public partial class MainViewModel
 
         var dummy = new Purchase
         {
-            Description = "Prévia",
+            Description = Strings.Common_Preview,
             TotalAmountCents = totalCents,
             PurchaseDate = purchaseDate,
             PaymentAccountId = accountId,
@@ -857,8 +861,8 @@ public partial class MainViewModel
         var first = obs[0];
         var last = obs[^1];
         PurchasePreviewText = modality == PurchaseModality.Installments
-            ? $"1ª parcela: {DomainPrimitives.FormatBrl(first.AmountCents)} em {first.DueDate:dd/MM/yyyy} | Última: {DomainPrimitives.FormatBrl(last.AmountCents)} em {last.DueDate:dd/MM/yyyy}"
-            : $"Primeira cobrança: {DomainPrimitives.FormatBrl(first.AmountCents)} em {first.DueDate:dd/MM/yyyy}";
+            ? Strings.Format(Strings.Mod_FirstInstallmentFormat, DomainPrimitives.FormatBrl(first.AmountCents), first.DueDate, DomainPrimitives.FormatBrl(last.AmountCents), last.DueDate)
+            : Strings.Format(Strings.Mod_FirstChargeFormat, DomainPrimitives.FormatBrl(first.AmountCents), first.DueDate);
     }
 
     public async Task AddPaymentAccountAsync(
@@ -887,10 +891,10 @@ public partial class MainViewModel
         await db.SaveChangesAsync();
 
         var cycles = BillingCycleCalculator.PreviewNextCycles(acc, DateOnly.FromDateTime(_timeProvider.GetLocalNow().DateTime), 3);
-        CyclePreviewText = "Próximos ciclos: " + string.Join(" | ", cycles.Select(c => $"fecha {c.ClosingDate:dd/MM}, vence {c.DueDate:dd/MM}"));
+        CyclePreviewText = Strings.Modal_NextCyclesPrefix + string.Join(" | ", cycles.Select(c => Strings.Format(Strings.Modal_CycleCloseDueFormat, c.ClosingDate, c.DueDate)));
 
         await LoadFinanceAsync();
-        StatusMessage = $"Conta '{acc.Name}' cadastrada.";
+        StatusMessage = Strings.Format(Strings.Mod_AccountCreatedFormat, acc.Name);
     }
 
     public async Task AddPurchaseAsync(
@@ -909,7 +913,7 @@ public partial class MainViewModel
             description, totalCents, purchaseDate, vendorName, accountId, modality, installments,
             explicitSingleDueDate: explicitDueDate);
         await LoadFinanceAsync();
-        StatusMessage = "Compra registrada.";
+        StatusMessage = Strings.Mod_PurchaseRecorded;
     }
 
     public async Task SetInitialBalanceAsync(long amountCents, DateOnly asOfDate)
@@ -924,7 +928,7 @@ public partial class MainViewModel
         });
         await db.SaveChangesAsync();
         await LoadFinanceAsync();
-        StatusMessage = "Saldo inicial registrado.";
+        StatusMessage = Strings.Mod_OpeningBalanceRecorded;
     }
 
     public async Task AddExpectedIncomeAsync(string description, long amountCents, DateOnly expectedDate)
@@ -941,7 +945,7 @@ public partial class MainViewModel
         });
         await db.SaveChangesAsync();
         await LoadFinanceAsync();
-        StatusMessage = "Recebimento prometido salvo.";
+        StatusMessage = Strings.Mod_ExpectedIncomeSaved;
     }
 
     [RelayCommand]
@@ -955,7 +959,7 @@ public partial class MainViewModel
 
             var res = await _financeService.SettleObligationAsync(
                 obligationId, ob.RemainingCents, DateOnly.FromDateTime(_timeProvider.GetLocalNow().DateTime));
-            StatusMessage = res.IsSuccess ? "Baixa registrada." : res.ErrorMessage;
+            StatusMessage = res.IsSuccess ? Strings.Mod_SettlementRecorded : res.ErrorMessage;
             await LoadFinanceAsync();
         });
 
@@ -983,7 +987,7 @@ public partial class MainViewModel
             serviceName, paidBy, isPaidBySelf, amountCents, nextRenewal, periodUnit, periodInterval,
             ownerSelection: IsAllOwnerContext ? SelectedCreationOwnerChoice?.Selection : null);
         await LoadSubscriptionsAsync();
-        StatusMessage = "Assinatura salva.";
+        StatusMessage = Strings.Mod_SubscriptionSaved;
     }
 
     public async Task AddNoteGroupAsync(string name)
@@ -992,7 +996,7 @@ public partial class MainViewModel
             return;
         await _notesService.CreateGroupAsync(name, ownerSelection: IsAllOwnerContext ? SelectedCreationOwnerChoice?.Selection : null);
         await LoadNotesAsync();
-        StatusMessage = "Grupo criado.";
+        StatusMessage = Strings.Mod_GroupCreated;
     }
 
     public async Task AddNoteAsync(string title, string body, Guid? groupId)
@@ -1003,7 +1007,7 @@ public partial class MainViewModel
             ownerSelection: IsAllOwnerContext ? SelectedCreationOwnerChoice?.Selection : null);
         await LoadNotesAsync();
         SelectedNote = NotesList.FirstOrDefault(n => n.Id == note.Id);
-        StatusMessage = "Nota criada.";
+        StatusMessage = Strings.Mod_NoteCreated;
     }
 
     [RelayCommand]
@@ -1021,14 +1025,15 @@ public partial class MainViewModel
             }
             catch (InvalidOperationException ex)
             {
-                StatusMessage = ex.Message;
+                AppDiagnosticLog.Default.RecordException("Notes", "SaveSelectedNoteAsync", ex, id.ToString("N"));
+                StatusMessage = ErrorSanitizer.ToUserSafeMessage(ex, Strings.Error_UnexpectedOperation, Strings.Error_Cancelled);
                 return;
             }
             _selectedNoteBaseline = string.Empty;
             await LoadNotesAsync();
             SelectedNote = NotesList.FirstOrDefault(n => n.Id == id);
             ResetInlineDirtyBaselines();
-            StatusMessage = "Nota salva automaticamente.";
+            StatusMessage = Strings.Mod_NoteAutoSaved;
         });
     }
 
@@ -1085,7 +1090,7 @@ public partial class MainViewModel
         await LoadNotesAsync();
         SelectedNote = NotesList.FirstOrDefault(n => n.Id == noteId);
         IsNoteGroupManagerExpanded = false;
-        StatusMessage = groupId.HasValue ? "Nota movida para o grupo selecionado." : "Nota removida do grupo (Sem grupo).";
+        StatusMessage = groupId.HasValue ? Strings.Mod_NoteMovedToGroup : Strings.Mod_NoteRemovedFromGroup;
     }
 
     [RelayCommand]
@@ -1095,20 +1100,20 @@ public partial class MainViewModel
             return;
         if (SelectedNoteEditorGroup is null)
         {
-            StatusMessage = "Selecione um grupo antes de mover a nota.";
+            StatusMessage = Strings.Mod_SelectGroupBeforeMoving;
             return;
         }
 
         var targetGroup = SelectedNoteEditorGroup;
         var noteTitle = SelectedNote.Title;
         OpenConfirmActionModal(
-            "Alterar grupo da nota",
-            $"Mover a nota '{noteTitle}' para o grupo '{targetGroup.Name}'?",
+            Strings.Mod_ChangeNoteGroupTitle,
+            Strings.Format(Strings.Mod_ChangeNoteGroupBodyFormat, noteTitle, targetGroup.Name),
             [
-                $"A nota passará a ser exibida na aba '{targetGroup.Name}' e agrupada sob este grupo.",
-                "Você poderá reverter ou mover para outro grupo a qualquer momento."
+                Strings.Format(Strings.Mod_ChangeNoteGroupBullet1Format, targetGroup.Name),
+                Strings.Mod_ChangeNoteGroupBullet2
             ],
-            "Confirmar mudança",
+            Strings.Mod_ConfirmChangeButton,
             isDanger: false,
             () => MoveSelectedNoteToGroupAsync(targetGroup.Id));
     }
@@ -1120,13 +1125,13 @@ public partial class MainViewModel
             return;
         var noteTitle = SelectedNote.Title;
         OpenConfirmActionModal(
-            "Remover nota do grupo",
-            $"Remover a nota '{noteTitle}' do grupo atual?",
+            Strings.Mod_RemoveNoteFromGroupTitle,
+            Strings.Format(Strings.Mod_RemoveNoteFromGroupBodyFormat, noteTitle),
             [
-                "A nota continuará salva e visível na aba 'Todas' sob a categoria 'Gerais'.",
-                "Nenhuma nota ou conteúdo será apagado."
+                Strings.Mod_RemoveNoteFromGroupBullet1,
+                Strings.Mod_RemoveNoteFromGroupBullet2
             ],
-            "Remover do grupo",
+            Strings.Mod_RemoveFromGroupButton,
             isDanger: false,
             () => MoveSelectedNoteToGroupAsync(null));
     }
@@ -1138,13 +1143,13 @@ public partial class MainViewModel
         if (target is null)
             return;
         OpenConfirmActionModal(
-            "Excluir nota",
-            $"Deseja excluir permanentemente a nota '{target.Title}'?",
+            Strings.Mod_DeleteNoteTitle,
+            Strings.Format(Strings.Mod_DeleteNoteBodyFormat, target.Title),
             [
-                "O título e todo o conteúdo desta nota serão apagados do cofre local.",
-                "Esta operação não pode ser desfeita."
+                Strings.Mod_DeleteNoteBullet1,
+                Strings.Mod_OperationIrreversible
             ],
-            "Excluir nota",
+            Strings.Mod_DeleteNoteTitle,
             isDanger: true,
             () => DeleteNoteAsync(target.Id));
     }
@@ -1160,7 +1165,7 @@ public partial class MainViewModel
         if (SelectedNote?.Id == noteId)
             SelectedNote = null;
         await LoadNotesAsync();
-        StatusMessage = "Nota excluída.";
+        StatusMessage = Strings.Mod_NoteDeleted;
     }
 
     [RelayCommand]
@@ -1168,7 +1173,7 @@ public partial class MainViewModel
     {
         if (!SelectedNoteGroupFilterId.HasValue)
         {
-            StatusMessage = "Selecione a aba de um grupo específico para excluí-lo.";
+            StatusMessage = Strings.Mod_SelectSpecificGroupToDelete;
             return;
         }
 
@@ -1181,23 +1186,23 @@ public partial class MainViewModel
         if (noteCount > 0)
         {
             OpenNoticeModal(
-                "Grupo não pode ser excluído",
-                $"O grupo '{group.Name}' ainda possui {noteCount} nota(s) dentro dele.",
+                Strings.Mod_GroupCannotBeDeletedTitle,
+                Strings.Format(Strings.Mod_GroupCannotBeDeletedBodyFormat, group.Name, noteCount),
                 [
-                    "Apenas grupos vazios podem ser excluídos para evitar perda acidental de anotações.",
-                    "Mova as notas para outro grupo (ou para 'Sem grupo') ou exclua-as antes de apagar este grupo."
+                    Strings.Mod_GroupCannotBeDeletedBullet1,
+                    Strings.Mod_GroupCannotBeDeletedBullet2
                 ]);
-            StatusMessage = $"O grupo '{group.Name}' possui {noteCount} nota(s) e não pode ser excluído.";
+            StatusMessage = Strings.Format(Strings.Mod_GroupHasNotesStatusFormat, group.Name, noteCount);
             return;
         }
 
         OpenConfirmActionModal(
-            "Excluir grupo de notas",
-            $"Deseja excluir o grupo vazio '{group.Name}'?",
+            Strings.Mod_DeleteGroupTitle,
+            Strings.Format(Strings.Mod_DeleteGroupBodyFormat, group.Name),
             [
-                "O grupo está vazio e será removido permanentemente da lista de abas."
+                Strings.Mod_DeleteGroupBullet
             ],
-            "Excluir grupo",
+            Strings.Mod_DeleteGroupButton,
             isDanger: true,
             () => DeleteNoteGroupAsync(group.Id));
     }
@@ -1216,7 +1221,7 @@ public partial class MainViewModel
             SelectedNoteGroupFilterId = null;
         }
         await LoadNotesAsync();
-        StatusMessage = "Grupo de notas excluído.";
+        StatusMessage = Strings.Mod_GroupDeleted;
     }
 
     [RelayCommand]
@@ -1225,14 +1230,14 @@ public partial class MainViewModel
         if (ob is null)
             return;
         OpenConfirmActionModal(
-            "Excluir lançamento financeiro",
-            $"Deseja excluir '{ob.Description}' ({DomainPrimitives.FormatBrl(ob.AmountCents)})?",
+            Strings.Mod_DeleteObligationTitle,
+            Strings.Format(Strings.Mod_DeleteObligationBodyFormat, ob.Description, DomainPrimitives.FormatBrl(ob.AmountCents)),
             [
-                "Remove este lançamento e eventuais baixas associadas da projeção do mês.",
-                "Se for a última parcela da compra, a compra de origem também será removida.",
-                "Alertas financeiros ligados a este vencimento serão limpos."
+                Strings.Mod_DeleteObligationBullet1,
+                Strings.Mod_DeleteObligationBullet2,
+                Strings.Mod_DeleteObligationBullet3
             ],
-            "Excluir lançamento",
+            Strings.Mod_DeleteObligationButton,
             isDanger: true,
             () => DeleteObligationAsync(ob.Id));
     }
@@ -1240,7 +1245,7 @@ public partial class MainViewModel
     public async Task DeleteObligationAsync(Guid obligationId)
     {
         var res = await _financeService.DeleteObligationAsync(obligationId);
-        StatusMessage = res.IsSuccess ? "Lançamento financeiro excluído." : res.ErrorMessage;
+        StatusMessage = res.IsSuccess ? Strings.Mod_ObligationDeleted : res.ErrorMessage;
         await LoadFinanceAsync();
         await RefreshDashboardIndicatorsAsync();
     }
@@ -1251,12 +1256,12 @@ public partial class MainViewModel
         if (acc is null)
             return;
         OpenConfirmActionModal(
-            "Excluir conta ou cartão",
-            $"Deseja excluir '{acc.Name}'?",
+            Strings.Mod_DeletePaymentAccountTitle,
+            Strings.Format(Strings.Mod_DeletePaymentAccountBodyFormat, acc.Name),
             [
-                "Contas ou cartões que possuam compras/obrigações vinculadas não podem ser excluídos."
+                Strings.Mod_DeletePaymentAccountBullet
             ],
-            "Excluir conta",
+            Strings.Mod_DeletePaymentAccountButton,
             isDanger: true,
             () => DeletePaymentAccountAsync(acc.Id));
     }
@@ -1264,7 +1269,7 @@ public partial class MainViewModel
     public async Task DeletePaymentAccountAsync(Guid accountId)
     {
         var res = await _financeService.DeletePaymentAccountAsync(accountId);
-        StatusMessage = res.IsSuccess ? "Conta/cartão excluído." : res.ErrorMessage;
+        StatusMessage = res.IsSuccess ? Strings.Mod_PaymentAccountDeleted : res.ErrorMessage;
         await LoadFinanceAsync();
     }
 
@@ -1274,12 +1279,12 @@ public partial class MainViewModel
         if (sub is null)
             return;
         OpenConfirmActionModal(
-            "Excluir assinatura",
-            $"Deseja excluir a assinatura '{sub.ServiceName}'?",
+            Strings.Mod_DeleteSubTitle,
+            Strings.Format(Strings.Mod_DeleteSubBodyFormat, sub.ServiceName),
             [
-                "Remove a assinatura, seu histórico de observações e alertas de renovação associados."
+                Strings.Mod_DeleteSubBullet
             ],
-            "Excluir assinatura",
+            Strings.Mod_DeleteSubTitle,
             isDanger: true,
             () => DeleteSubscriptionAsync(sub.Id));
     }
@@ -1289,7 +1294,7 @@ public partial class MainViewModel
         var res = await _subscriptionService.DeleteSubscriptionAsync(subscriptionId);
         if (SelectedSubscription?.Id == subscriptionId)
             SelectedSubscription = null;
-        StatusMessage = res.IsSuccess ? "Assinatura excluída." : res.ErrorMessage;
+        StatusMessage = res.IsSuccess ? Strings.Mod_SubDeleted : res.ErrorMessage;
         await LoadSubscriptionsAsync();
         await RefreshDashboardIndicatorsAsync();
     }
@@ -1333,8 +1338,8 @@ public partial class MainViewModel
     [RelayCommand]
     public async Task RemoveAlertAsync(Guid alertId)
     {
-        var res = await _alertEngine.RemoveAlertAsync(alertId, "Removido manualmente pelo usuário.");
-        StatusMessage = res.IsSuccess ? "Pendência removida." : res.ErrorMessage;
+        var res = await _alertEngine.RemoveAlertAsync(alertId, Strings.Modal_AlertRemovedDefaultReason);
+        StatusMessage = res.IsSuccess ? Strings.Mod_PendingAlertRemoved : res.ErrorMessage;
         await LoadAlertsAsync();
     }
 
@@ -1343,7 +1348,7 @@ public partial class MainViewModel
     {
         await _alertEngine.MutePersonBirthdaysAsync(personId, false);
         await LoadSettingsAsync();
-        StatusMessage = "Aniversários reativados.";
+        StatusMessage = Strings.Mod_BirthdaysReenabled;
     }
 
     public void StageGoogleOAuthDraft(string? clientId, string? clientSecret, bool fromJson = false)
@@ -1373,13 +1378,13 @@ public partial class MainViewModel
     public void RequestDiscardOAuthDraftOnClose(Action continueCloseAction)
     {
         OpenConfirmActionModal(
-            "Descartar credencial não conectada?",
-            "Existem dados de credencial OAuth preenchidos que ainda não foram conectados a uma conta Google.",
+            Strings.VM_DiscardOAuthDraftTitle,
+            Strings.Mod_DiscardOAuthBody,
             [
-                "A credencial só é salva automaticamente após concluir 'Conectar Google' com sucesso.",
-                "Ao sair agora, os dados preenchidos e não conectados serão descartados."
+                Strings.VM_DiscardOAuthDraftBullet1,
+                Strings.VM_DiscardOAuthDraftBullet2Nav
             ],
-            "Descartar e sair",
+            Strings.VM_DiscardAndLeave,
             isDanger: true,
             () =>
             {
@@ -1395,11 +1400,11 @@ public partial class MainViewModel
         if (ConnectedAccounts.Count > 0)
         {
             OpenNoticeModal(
-                "Contas Google conectadas",
-                "Remova as contas Google vinculadas antes de apagar as credenciais OAuth.",
+                Strings.Mod_ConnectedAccountsExistTitle,
+                Strings.Mod_ConnectedAccountsExistBody,
                 [
-                    "A remoção de cada conta revisa e apaga somente a cópia local pertencente àquela conta.",
-                    "Depois que não houver contas vinculadas, as credenciais OAuth poderão ser removidas deste cofre."
+                    Strings.Mod_ConnectedAccountsExistBullet1,
+                    Strings.Mod_ConnectedAccountsExistBullet2
                 ]);
             return;
         }
@@ -1408,15 +1413,15 @@ public partial class MainViewModel
 
         var bullets = new List<string>
         {
-            "Remove permanentemente o Client ID e o Client Secret criptografados no cofre."
+            Strings.Mod_RemoveOAuthBullet1
         };
-        bullets.Add("Para vincular novas contas Google depois, basta preencher ou importar uma nova credencial e conectar.");
+        bullets.Add(Strings.Mod_RemoveOAuthBullet2);
 
         OpenConfirmActionModal(
-            "Remover credencial OAuth",
-            "Deseja remover a credencial OAuth do aplicativo salva neste cofre?",
+            Strings.Mod_RemoveOAuthTitle,
+            Strings.Mod_RemoveOAuthBody,
             bullets,
-            "Remover credencial",
+            Strings.Mod_RemoveOAuthButton,
             isDanger: true,
             RemoveGoogleOAuthCredentialAsync);
     }
@@ -1427,7 +1432,7 @@ public partial class MainViewModel
         DiscardPendingGoogleOAuthDraft();
         await LoadSettingsAsync();
         await RefreshSyncAuditIndicatorsAsync();
-        StatusMessage = "Credencial OAuth removida do cofre.";
+        StatusMessage = Strings.Mod_OAuthRemovedStatus;
     }
 
     public async Task ImportGoogleOAuthJsonAsync(string filePath)
@@ -1435,13 +1440,13 @@ public partial class MainViewModel
         var json = await System.IO.File.ReadAllTextAsync(filePath);
         if (!_googleSync.TryParseClientSecretsJson(AccountProviderKind.Google, json, out var clientId, out var clientSecret))
         {
-            StatusMessage = "Arquivo JSON OAuth inválido. Use o JSON baixado do Google Cloud Console (Desktop App).";
+            StatusMessage = Strings.Mod_InvalidOAuthJson;
             return;
         }
 
         GoogleOAuthDraftCleared?.Invoke(this, EventArgs.Empty);
         StageGoogleOAuthDraft(clientId, clientSecret, fromJson: true);
-        StatusMessage = "Credencial JSON carregada e oculta. Clique em 'Conectar Google' para validar e salvar automaticamente.";
+        StatusMessage = Strings.Mod_OAuthJsonLoadedStatus;
     }
 
     [RelayCommand]
@@ -1449,7 +1454,7 @@ public partial class MainViewModel
     {
         if (!ConnectGoogleScopeContacts && !ConnectGoogleScopeCalendar && !ConnectGoogleScopeTasks)
         {
-            StatusMessage = "Selecione ao menos um serviço (Contatos, Agenda ou Tarefas) antes de conectar.";
+            StatusMessage = Strings.Mod_SelectOneServiceBeforeConnect;
             return Task.CompletedTask;
         }
 
@@ -1457,8 +1462,8 @@ public partial class MainViewModel
         {
             IsGoogleOAuthPanelExpanded = true;
             StatusMessage = HasSavedGoogleOAuthCredentials
-                ? "Para substituir a credencial atual, informe também o novo Client ID (ou importe o arquivo JSON completo)."
-                : "Informe o Client ID OAuth (ou importe o arquivo JSON) antes de conectar.";
+                ? Strings.Mod_ClientIdRequiredToReplace
+                : Strings.Mod_ClientIdRequiredBeforeConnect;
             return Task.CompletedTask;
         }
 
@@ -1501,16 +1506,17 @@ public partial class MainViewModel
                 }
                 await RefreshSyncAuditIndicatorsAsync();
                 StatusMessage = savedNewCred
-                    ? $"Conta Google '{res.Value!.Email}' conectada e credencial salva com segurança."
-                    : $"Conta Google '{res.Value!.Email}' conectada.";
+                    ? Strings.Format(Strings.Mod_GoogleAccountConnectedSaved, res.Value!.Email)
+                    : Strings.Format(Strings.Mod_GoogleAccountConnected, res.Value!.Email);
             }
             catch (Exception ex)
             {
+                AppDiagnosticLog.Default.RecordException("GoogleOAuth", "ConnectGoogleAsync", ex);
                 if (!IsGoogleOAuthConfigured && !HasPendingGoogleOAuthDraft)
                 {
                     IsGoogleOAuthPanelExpanded = true;
                 }
-                StatusMessage = ex.Message;
+                StatusMessage = ErrorSanitizer.ToUserSafeMessage(ex, Strings.Error_SyncFailedGeneric, Strings.Error_Cancelled, Strings.Error_Unauthorized, Strings.Error_Forbidden);
             }
         });
     }
@@ -1559,14 +1565,14 @@ public partial class MainViewModel
 
     private void RequestDisableGoogleService(ConnectedAccount account, string service, Func<Task> onConfirm) =>
         OpenConfirmActionModal(
-            $"Desativar {service}",
-            $"Desativar a sincronização de {service} para {account.Email}?",
+            Strings.Format(Strings.Mod_DisableServiceTitleFormat, service),
+            Strings.Format(Strings.Mod_DisableServiceBodyFormat, service, account.Email),
             [
-                "Os dados locais deste serviço serão preservados.",
-                "Esta conta deixará de receber dados novos e de enviar alterações até o serviço ser reativado.",
-                "Registros pendentes poderão permanecer somente neste cofre; a Auditoria indicará que a sincronização está desabilitada."
+                Strings.Mod_DisableServiceBullet1,
+                Strings.Mod_DisableServiceBullet2,
+                Strings.Mod_DisableServiceBullet3
             ],
-            $"Desativar {service}",
+            Strings.Format(Strings.Mod_DisableServiceTitleFormat, service),
             isDanger: true,
             onConfirm);
 
@@ -1608,10 +1614,10 @@ public partial class MainViewModel
         var needsReauth = enabled && !string.IsNullOrWhiteSpace(updated.GrantedScopes) &&
                           !updated.GrantedScopes.Contains(scope, StringComparison.OrdinalIgnoreCase);
         StatusMessage = needsReauth
-            ? $"{service} marcado para '{updated.Email}'. Clique em 'Conectar Google' com {service} selecionado para autorizar o escopo no navegador."
+            ? Strings.Format(Strings.Mod_ServiceMarkedNeedsAuthFormat, service, updated.Email)
             : enabled
-                ? $"Serviço {service} habilitado para '{updated.Email}'."
-                : $"Serviço {service} desativado para '{updated.Email}'.";
+                ? Strings.Format(Strings.Mod_ServiceEnabledForFormat, service, updated.Email)
+                : Strings.Format(Strings.Mod_ServiceDisabledForFormat, service, updated.Email);
     }
 
     [RelayCommand]
@@ -1647,7 +1653,7 @@ public partial class MainViewModel
 
     private Task<SyncAuditOverview> BuildActiveAuditOverviewAsync() => ActiveOwnerContext.Kind switch
     {
-        OwnerContextKind.Local => Task.FromResult(new SyncAuditOverview(0, 0, 0, false, false, null, "Contexto Local: sincronização Google desativada.", [], [])),
+        OwnerContextKind.Local => Task.FromResult(new SyncAuditOverview(0, 0, 0, false, false, null, Strings.Mod_LocalContextSyncDisabled, [], [])),
         OwnerContextKind.Account when ActiveOwnerContext.AccountId.HasValue => _googleSync.BuildAuditOverviewAsync(ActiveOwnerContext.AccountId.Value),
         _ => _googleSync.BuildAuditOverviewAsync()
     };
@@ -1710,15 +1716,15 @@ public partial class MainViewModel
 
         var domainTitle = SyncAuditDomainFilter switch
         {
-            "Event" => "Agenda",
-            "Task" => "Tarefas",
-            _ => "Contatos"
+            "Event" => Strings.Schedule_TabCalendar,
+            "Task" => Strings.Schedule_TabTasks,
+            _ => Strings.Nav_Contacts
         };
         ActiveDomainSyncButtonLabel = ActiveDomainConflictCount > 0
-            ? $"Sincronizar {domainTitle} ({ActiveDomainConflictCount} conflito(s))"
+            ? Strings.Format(Strings.Mod_SyncDomainConflictsFormat, domainTitle, ActiveDomainConflictCount)
             : ActiveDomainReadyCount > 0
-                ? $"Sincronizar {domainTitle} ({ActiveDomainReadyCount})"
-                : $"Sincronizar {domainTitle}";
+                ? Strings.Format(Strings.Mod_SyncDomainCountFormat, domainTitle, ActiveDomainReadyCount)
+                : Strings.Format(Strings.Mod_SyncDomainFormat, domainTitle);
     }
 
     private void PopulateSyncAuditCollections(SyncAuditOverview overview)
@@ -1812,9 +1818,9 @@ public partial class MainViewModel
         };
         var domainLabel = domain switch
         {
-            SyncAuditDomainKind.Event => "Agenda",
-            SyncAuditDomainKind.Task => "Tarefas",
-            _ => "Contatos"
+            SyncAuditDomainKind.Event => Strings.Schedule_TabCalendar,
+            SyncAuditDomainKind.Task => Strings.Schedule_TabTasks,
+            _ => Strings.Nav_Contacts
         };
 
         try
@@ -1823,7 +1829,7 @@ public partial class MainViewModel
             var preCheck = await BuildActiveAuditOverviewAsync();
             if (!preCheck.HasConnectedAccounts)
             {
-                StatusMessage = "Nenhuma conta Google conectada.";
+                StatusMessage = Strings.Mod_NoGoogleAccountConnected;
                 return;
             }
 
@@ -1834,14 +1840,14 @@ public partial class MainViewModel
                 SyncAuditStateFilter = "Conflicts";
                 RebuildFilteredSyncAuditEntries();
                 SelectedSyncAuditEntry = FilteredSyncAuditEntries.FirstOrDefault();
-                StatusMessage = $"{domainLabel} bloqueada: resolva os {domainConflicts.Count} conflito(s) de {domainLabel} antes de sincronizar este módulo.";
+                StatusMessage = Strings.Format(Strings.Mod_DomainSyncBlockedConflictsFormat, domainLabel, domainConflicts.Count);
                 return;
             }
 
             var currentOwner = ActiveOwnerContext;
             if (currentOwner.Kind == OwnerContextKind.Local)
             {
-                StatusMessage = "O contexto Local não envia dados para o Google.";
+                StatusMessage = Strings.Mod_LocalContextDoesNotPushGoogle;
                 return;
             }
             var reports = currentOwner.Kind == OwnerContextKind.Account && currentOwner.AccountId.HasValue
@@ -1857,20 +1863,20 @@ public partial class MainViewModel
                 SyncAuditStateFilter = "Conflicts";
                 RebuildFilteredSyncAuditEntries();
                 SelectedSyncAuditEntry = FilteredSyncAuditEntries.FirstOrDefault();
-                StatusMessage = $"{domainLabel} bloqueada por {postDomainConflicts} conflito(s) detectado(s) na nuvem Google.";
+                StatusMessage = Strings.Format(Strings.Mod_DomainSyncBlockedCloudConflictsFormat, domainLabel, postDomainConflicts);
                 return;
             }
 
             var err = reports.FirstOrDefault(r => !string.IsNullOrWhiteSpace(r.ErrorMessage));
             if (err is not null)
             {
-                StatusMessage = $"Erro ao sincronizar {domainLabel} ({err.Email}): {err.ErrorMessage}";
+                StatusMessage = Strings.Format(Strings.Mod_DomainSyncErrorFormat, domainLabel, err.Email, err.ErrorMessage ?? Strings.Error_SyncFailedGeneric);
                 return;
             }
 
             var pushed = reports.Sum(r => r.OutboxProcessed);
             var pulled = reports.Sum(r => r.ContactsPulled + r.EventsPulled + r.TasksPulled);
-            StatusMessage = $"{domainLabel} sincronizada: {pushed} enviado(s), {pulled} verificado(s).";
+            StatusMessage = Strings.Format(Strings.Mod_DomainSyncedSummaryFormat, domainLabel, pushed, pulled);
         }
         finally
         {
@@ -1885,7 +1891,7 @@ public partial class MainViewModel
             return;
         if (ActiveOwnerContext.Kind == OwnerContextKind.Local)
         {
-            StatusMessage = "O contexto Local não consulta nem sincroniza dados Google.";
+            StatusMessage = Strings.Mod_LocalContextDoesNotCheckGoogle;
             return;
         }
         try
@@ -1898,7 +1904,7 @@ public partial class MainViewModel
 
             if (reports.Count == 0)
             {
-                StatusMessage = "Nenhuma conta Google conectada.";
+                StatusMessage = Strings.Mod_NoGoogleAccountConnected;
                 return;
             }
 
@@ -1909,14 +1915,14 @@ public partial class MainViewModel
                 SyncAuditStateFilter = "Conflicts";
                 RebuildFilteredSyncAuditEntries();
                 SelectedSyncAuditEntry = FilteredSyncAuditEntries.FirstOrDefault();
-                StatusMessage = $"Verificação concluída: {conflicts} conflito(s) bloqueando sincronização.";
+                StatusMessage = Strings.Format(Strings.Mod_CheckDoneWithConflictsFormat, conflicts);
             }
             else
             {
                 var err = reports.FirstOrDefault(r => !string.IsNullOrWhiteSpace(r.ErrorMessage));
                 StatusMessage = err is not null
-                    ? $"Erro ao verificar {err.Email}: {err.ErrorMessage}"
-                    : $"Nuvem verificada: {pulled} item(ns) lido(s), nenhum conflito detectado.";
+                    ? Strings.Format(Strings.Mod_CheckErrorFormat, err.Email, err.ErrorMessage ?? Strings.Error_SyncFailedGeneric)
+                    : Strings.Format(Strings.Mod_CloudCheckedNoConflictsFormat, pulled);
             }
         }
         finally
@@ -1941,7 +1947,7 @@ public partial class MainViewModel
                 var res = await _googleSync.PushSingleAuditEntryAsync(target);
                 await LoadSyncAuditAsync();
                 StatusMessage = res.IsSuccess
-                    ? $"'{target.Title}' enviado e sincronizado com {target.AccountEmail}."
+                    ? Strings.Format(Strings.Mod_ItemSyncedWithAccountFormat, target.Title, target.AccountEmail)
                     : res.ErrorMessage;
             }
             finally
@@ -1959,20 +1965,20 @@ public partial class MainViewModel
             return;
 
         OpenConfirmActionModal(
-            "Descartar alterações locais",
-            $"Reverter '{target.Title}' exatamente para o dado original vindo do Google?",
+            Strings.Mod_DiscardLocalChangesTitle,
+            Strings.Format(Strings.Mod_RevertToGoogleBaseBodyFormat, target.Title),
             [
-                "Suas edições locais ainda não enviadas neste item serão descartadas.",
-                "O registro voltará ao estado original da última sincronização com o Google."
+                Strings.Mod_RevertToGoogleBaseBullet1,
+                Strings.Mod_RevertToGoogleBaseBullet2
             ],
-            "Reverter para original",
+            Strings.Mod_RevertToOriginalButton,
             isDanger: true,
             async () =>
             {
                 var res = await _googleSync.RevertLocalChangesToBaseAsync(target.Domain, target.EntityId, target.ConnectedAccountId);
                 await LoadSyncAuditAsync();
                 StatusMessage = res.IsSuccess
-                    ? $"'{target.Title}' revertido para a versão original do Google."
+                    ? Strings.Format(Strings.Mod_RevertedToGoogleStatusFormat, target.Title)
                     : res.ErrorMessage;
             });
     }
@@ -1988,7 +1994,7 @@ public partial class MainViewModel
             var res = await _googleSync.SetContactExcludeFromSyncAsync(target.EntityId, exclude: true);
             await LoadSyncAuditAsync();
             StatusMessage = res.IsSuccess
-                ? $"Contato '{target.Title}' marcado para permanecer apenas no cofre local."
+                ? Strings.Format(Strings.Mod_ContactMarkedLocalOnlyFormat, target.Title)
                 : res.ErrorMessage;
         });
     }
@@ -2004,7 +2010,7 @@ public partial class MainViewModel
             var res = await _googleSync.ResolveConflictKeepLocalAsync(target.Domain, target.EntityId, target.ConnectedAccountId);
             await LoadSyncAuditAsync();
             StatusMessage = res.IsSuccess
-                ? $"Conflito resolvido em '{target.Title}': sua versão local foi mantida e está pronta para envio."
+                ? Strings.Format(Strings.Mod_ConflictResolvedKeepLocalFormat, target.Title)
                 : res.ErrorMessage;
         });
     }
@@ -2020,7 +2026,7 @@ public partial class MainViewModel
             var res = await _googleSync.ResolveConflictUseRemoteAsync(target.Domain, target.EntityId, target.ConnectedAccountId);
             await LoadSyncAuditAsync();
             StatusMessage = res.IsSuccess
-                ? $"Conflito resolvido em '{target.Title}': versão da nuvem Google aplicada localmente."
+                ? Strings.Format(Strings.Mod_ConflictResolvedUseRemoteFormat, target.Title)
                 : res.ErrorMessage;
         });
     }
@@ -2036,7 +2042,7 @@ public partial class MainViewModel
             var res = await _googleSync.ResolveConflictMergeAsync(target.Domain, target.EntityId, target.ConnectedAccountId);
             await LoadSyncAuditAsync();
             StatusMessage = res.IsSuccess
-                ? $"Conflito mesclado em '{target.Title}': dados combinados e prontos para envio à nuvem."
+                ? Strings.Format(Strings.Mod_ConflictMergedFormat, target.Title)
                 : res.ErrorMessage;
         });
     }
@@ -2078,7 +2084,7 @@ public partial class MainViewModel
             return;
         if (_accountRemovalService is null)
         {
-            StatusMessage = "A remoção segura da conta não está disponível nesta sessão.";
+            StatusMessage = Strings.Mod_SafeAccountRemovalUnavailable;
             return;
         }
         var report = await _accountRemovalService.PreviewAsync(account.Id);
@@ -2090,7 +2096,7 @@ public partial class MainViewModel
     {
         if (_accountRemovalService is null)
         {
-            StatusMessage = "A remoção segura da conta não está disponível nesta sessão.";
+            StatusMessage = Strings.Mod_SafeAccountRemovalUnavailable;
             return;
         }
         var report = await _accountRemovalService.PreviewAsync(accountId);
@@ -2102,18 +2108,18 @@ public partial class MainViewModel
     {
         var impact = new List<string>
         {
-            $"Remove do cofre local os dados pertencentes a {report.Email}: {report.OwnedContacts} contatos, {report.OwnedEvents} eventos, {report.OwnedTasks} tarefas e {report.MeridianOnlyRecords} registros Meridian.",
-            "Nenhum dado nativo ou Meridian será apagado ou alterado na conta Google.",
-            "Outras contas e os registros Locais serão preservados."
+            Strings.Format(Strings.Mod_RemoveAccountImpactFormat, report.Email, report.OwnedContacts, report.OwnedEvents, report.OwnedTasks, report.MeridianOnlyRecords),
+            Strings.Mod_RemoveAccountBulletGoogleUntouched,
+            Strings.Mod_RemoveAccountBulletOtherPreserved
         };
         if (report.PendingCount > 0)
             impact.Insert(0,
-                $"{report.PendingCount} itens pendentes serão descartados: contatos {report.PendingContacts}, eventos {report.PendingEvents}, tarefas {report.PendingTasks}, dados Meridian {report.PendingPrivateRecords}, segmentos de tempo {report.PendingFocusTimeSegments}, transferências {report.PendingTransfers}, fila Google {report.PendingOutboxItems}, exclusões pendentes {report.PendingRecordDeletions}.");
+                Strings.Format(Strings.Mod_RemoveAccountPendingDiscardFormat, report.PendingCount, report.PendingContacts, report.PendingEvents, report.PendingTasks, report.PendingPrivateRecords, report.PendingFocusTimeSegments, report.PendingTransfers, report.PendingOutboxItems, report.PendingRecordDeletions));
         OpenConfirmActionModal(
-            "Remover conta Google",
-            $"Remover '{report.Email}' e os dados desta conta do cofre Meridian?",
+            Strings.Mod_RemoveAccountTitle,
+            Strings.Format(Strings.Mod_RemoveAccountBodyFormat, report.Email),
             impact,
-            report.PendingCount > 0 ? "Remover e descartar pendências" : "Remover conta",
+            report.PendingCount > 0 ? Strings.Mod_RemoveAccountDiscardButton : Strings.Mod_RemoveAccountButton,
             isDanger: true,
             async () => await ConfirmGoogleAccountRemovalAsync(report));
     }
@@ -2131,17 +2137,17 @@ public partial class MainViewModel
             if (result.NeedsDiscardConfirmation && result.Report is not null)
             {
                 PresentGoogleAccountRemovalReview(result.Report);
-                StatusMessage = result.Message ?? "O impacto da remoção mudou. Revise a nova confirmação.";
+                StatusMessage = result.Message ?? Strings.Mod_AccountRemovalImpactChanged;
             }
             else
             {
-                StatusMessage = result.Message ?? "A conta não foi removida.";
+                StatusMessage = result.Message ?? Strings.Mod_AccountNotRemoved;
             }
             return;
         }
         await LoadSettingsAsync();
         await RefreshOwnerContextsAsync();
-        StatusMessage = result.Message ?? "Conta e dados locais removidos.";
+        StatusMessage = result.Message ?? Strings.Mod_AccountAndLocalRemoved;
     }
 
     [RelayCommand]
@@ -2156,7 +2162,7 @@ public partial class MainViewModel
         current.UserLabel = string.IsNullOrWhiteSpace(account.UserLabel) ? null : account.UserLabel.Trim();
         await db.SaveChangesAsync();
         await RefreshOwnerContextsAsync();
-        StatusMessage = "Nome de exibição da conta atualizado.";
+        StatusMessage = Strings.Mod_AccountLabelUpdated;
     }
 
     [RelayCommand]
@@ -2166,25 +2172,25 @@ public partial class MainViewModel
             return Task.CompletedTask;
         var next = !account.EnableMeridianDataBackup;
         var subtitle = next
-            ? $"Ativar cópia criptografada dos dados Meridian pertencentes a {account.Email} na nuvem?"
-            : $"Desativar a cópia criptografada deixará os registros Meridian de {account.Email} somente neste cofre.";
+            ? Strings.Format(Strings.Mod_PrivateBackupEnableBodyFormat, account.Email)
+            : Strings.Format(Strings.Mod_PrivateBackupDisableBodyFormat, account.Email);
         var bullets = next
             ? new[]
             {
-                "Os dados dos domínios privados habilitados passam a ser protegidos e publicados no Drive appDataFolder na próxima sincronização.",
-                "Contatos, Agenda e Tarefas nativos do Google continuam independentes."
+                Strings.Mod_PrivateBackupEnableBullet1,
+                Strings.Mod_PrivateBackupEnableBullet2
             }
             : new[]
             {
-                "Os registros existentes neste cofre permanecem preservados localmente.",
-                "A cópia remota existente no Google Drive não será apagada.",
-                "Novas edições privadas desta conta não serão enviadas até reativação."
+                Strings.Mod_PrivateBackupDisableBullet1,
+                Strings.Mod_PrivateBackupDisableBullet2,
+                Strings.Mod_PrivateBackupDisableBullet3
             };
         OpenConfirmActionModal(
-            "Backup Meridian na nuvem",
+            Strings.Mod_PrivateBackupTitle,
             subtitle,
             bullets,
-            next ? "Ativar backup Meridian" : "Desativar backup Meridian",
+            next ? Strings.Mod_PrivateBackupEnableButton : Strings.Mod_PrivateBackupDisableButton,
             isDanger: !next,
             async () =>
             {
@@ -2195,29 +2201,30 @@ public partial class MainViewModel
                 current.EnableMeridianDataBackup = next;
                 await db.SaveChangesAsync();
                 await LoadSettingsAsync();
-                StatusMessage = next ? "Backup Meridian habilitado; envie os dados na próxima sincronização." : "Backup Meridian desabilitado.";
+                StatusMessage = next ? Strings.Mod_PrivateBackupEnabledStatus : Strings.Mod_PrivateBackupDisabledStatus;
             });
         return Task.CompletedTask;
     }
 
     [RelayCommand]
     public Task ToggleAccountFinanceBackupAsync(ConnectedAccount? account) => ToggleAccountPrivateDomainAsync(
-        account, "financeiro", x => x.EnableFinanceBackup, (x, value) => x.EnableFinanceBackup = value);
+        account, "finance", Strings.Nav_Finance.ToLowerInvariant(), x => x.EnableFinanceBackup, (x, value) => x.EnableFinanceBackup = value);
 
     [RelayCommand]
     public Task ToggleAccountSubscriptionsBackupAsync(ConnectedAccount? account) => ToggleAccountPrivateDomainAsync(
-        account, "assinaturas", x => x.EnableSubscriptionsBackup, (x, value) => x.EnableSubscriptionsBackup = value);
+        account, "subscriptions", Strings.Nav_Subscriptions.ToLowerInvariant(), x => x.EnableSubscriptionsBackup, (x, value) => x.EnableSubscriptionsBackup = value);
 
     [RelayCommand]
     public Task ToggleAccountNotesBackupAsync(ConnectedAccount? account) => ToggleAccountPrivateDomainAsync(
-        account, "notas", x => x.EnableNotesBackup, (x, value) => x.EnableNotesBackup = value);
+        account, "notes", Strings.Nav_Notes.ToLowerInvariant(), x => x.EnableNotesBackup, (x, value) => x.EnableNotesBackup = value);
 
     [RelayCommand]
     public Task ToggleAccountFocusTimeBackupAsync(ConnectedAccount? account) => ToggleAccountPrivateDomainAsync(
-        account, "tempo do Dock", x => x.EnableFocusTimeBackup, (x, value) => x.EnableFocusTimeBackup = value);
+        account, "focus", Strings.Mod_DomainLabelDockTime, x => x.EnableFocusTimeBackup, (x, value) => x.EnableFocusTimeBackup = value);
 
     private async Task ToggleAccountPrivateDomainAsync(
         ConnectedAccount? account,
+        string domainKey,
         string domainLabel,
         Func<ConnectedAccount, bool> isEnabled,
         Action<ConnectedAccount, bool> setEnabled)
@@ -2229,34 +2236,34 @@ public partial class MainViewModel
         if (current is null)
             return;
         var next = !isEnabled(current);
-        var count = domainLabel switch
+        var count = domainKey switch
         {
-            "financeiro" => await db.FinancialObligations.CountAsync(x => x.OwnerAccountId == current.Id) +
+            "finance" => await db.FinancialObligations.CountAsync(x => x.OwnerAccountId == current.Id) +
                             await db.ExpectedIncomes.CountAsync(x => x.OwnerAccountId == current.Id) +
                             await db.PaymentAccounts.CountAsync(x => x.OwnerAccountId == current.Id) +
                             await db.Purchases.CountAsync(x => x.OwnerAccountId == current.Id) +
                             await db.BalanceSnapshots.CountAsync(x => x.OwnerAccountId == current.Id),
-            "assinaturas" => await db.Subscriptions.CountAsync(x => x.OwnerAccountId == current.Id),
-            "notas" => await db.Notes.CountAsync(x => x.OwnerAccountId == current.Id) + await db.NoteGroups.CountAsync(x => x.OwnerAccountId == current.Id),
+            "subscriptions" => await db.Subscriptions.CountAsync(x => x.OwnerAccountId == current.Id),
+            "notes" => await db.Notes.CountAsync(x => x.OwnerAccountId == current.Id) + await db.NoteGroups.CountAsync(x => x.OwnerAccountId == current.Id),
             _ => await db.FocusTimeSegments.CountAsync(x => x.OwnerAccountId == current.Id)
         };
-        var master = current.EnableMeridianDataBackup ? "A cópia Meridian geral está ativada." : "A cópia Meridian geral está desativada; esta opção não a reativa.";
+        var master = current.EnableMeridianDataBackup ? Strings.Mod_PrivateDomainGlobalEnabledNote : Strings.Mod_PrivateDomainGlobalDisabledNote;
         var subtitle = next
-            ? $"Ativar a cópia criptografada de {domainLabel} para {current.Email}?"
-            : $"Desativar a cópia criptografada de {domainLabel} para {current.Email}?";
+            ? Strings.Format(Strings.Mod_PrivateDomainEnableBodyFormat, domainLabel, current.Email)
+            : Strings.Format(Strings.Mod_PrivateDomainDisableBodyFormat, domainLabel, current.Email);
         var bullets = next
-            ? new[] { $"{count} registro(s) deste domínio poderão entrar na próxima sincronização.", master }
+            ? new[] { Strings.Format(Strings.Mod_PrivateDomainEnableBulletFormat, count), master }
             : new[]
             {
-                $"{count} registro(s) passarão a existir somente neste cofre e deixarão de ser baixados/publicados neste domínio.",
-                "A cópia remota atual não será apagada.",
+                Strings.Format(Strings.Mod_PrivateDomainDisableBullet1Format, count),
+                Strings.Mod_PrivateDomainDisableBullet2,
                 master
             };
         OpenConfirmActionModal(
-            $"Cópia Meridian: {domainLabel}",
+            Strings.Format(Strings.Mod_PrivateDomainModalTitleFormat, domainLabel),
             subtitle,
             bullets,
-            next ? $"Ativar {domainLabel}" : $"Desativar {domainLabel}",
+            next ? Strings.Format(Strings.Mod_PrivateDomainEnableButtonFormat, domainLabel) : Strings.Format(Strings.Mod_PrivateDomainDisableButtonFormat, domainLabel),
             isDanger: !next,
             async () =>
             {
@@ -2267,21 +2274,21 @@ public partial class MainViewModel
                 setEnabled(tracked, next);
                 await saveDb.SaveChangesAsync();
                 await LoadSettingsAsync();
-                StatusMessage = next ? $"Cópia de {domainLabel} habilitada para a próxima sincronização." : $"Cópia de {domainLabel} desabilitada. Os registros permanecem no cofre local.";
+                StatusMessage = next ? Strings.Format(Strings.Mod_PrivateDomainEnabledStatusFormat, domainLabel) : Strings.Format(Strings.Mod_PrivateDomainDisabledStatusFormat, domainLabel);
             });
     }
 
     public async Task AdjustObligationDueDateAsync(Guid obligationId, DateOnly newDueDate)
     {
         var res = await _financeService.AdjustObligationDatesAsync(obligationId, newDueDate);
-        StatusMessage = res.IsSuccess ? $"Vencimento ajustado para {newDueDate:dd/MM/yyyy}." : res.ErrorMessage;
+        StatusMessage = res.IsSuccess ? Strings.Format(Strings.Mod_DueDateAdjustedFormat, newDueDate) : res.ErrorMessage;
         await LoadFinanceAsync();
     }
 
     public async Task<Result> ChangePasswordAsync(string currentPassword, string newPassword)
     {
         var res = await _vaultSession.ChangePasswordAsync(currentPassword, newPassword);
-        StatusMessage = res.IsSuccess ? "Senha do cofre atualizada." : res.ErrorMessage;
+        StatusMessage = res.IsSuccess ? Strings.Mod_VaultPasswordUpdated : res.ErrorMessage;
         return res;
     }
 
@@ -2295,7 +2302,7 @@ public partial class MainViewModel
         }
 
         VaultExists = _vaultSession.Paths.VaultExists();
-        StatusMessage = "Backup restaurado. Informe a senha do cofre para desbloquear.";
+        StatusMessage = Strings.Mod_BackupRestoredPrompt;
         return Result.Ok();
     }
 
@@ -2303,12 +2310,12 @@ public partial class MainViewModel
     {
         if (_vaultSession.IsVaultOpened)
         {
-            return Result.Fail("Feche ou bloqueie o cofre antes de alterar a pasta.");
+            return Result.Fail(Strings.Mod_CloseOrLockBeforeFolderChange);
         }
 
         if (!VaultPaths.CanWriteToDirectory(newDirectory))
         {
-            StatusMessage = "Sem permissão de escrita na pasta escolhida.";
+            StatusMessage = Strings.Mod_NoWritePermissionChosenFolder;
             return Result.Fail(StatusMessage);
         }
 
@@ -2317,7 +2324,7 @@ public partial class MainViewModel
         VaultDirectoryDisplay = updated.DataDirectory;
         VaultExists = updated.VaultExists();
         IsLoginVaultPathRevealed = false;
-        StatusMessage = MeridianDesk.Core.Resources.Strings.Mod_VaultFolderUpdated;
+        StatusMessage = Strings.Mod_VaultFolderUpdated;
         return Result.Ok();
     }
 
@@ -2333,8 +2340,8 @@ public partial class MainViewModel
                 ids,
                 group.TotalRemainingCents,
                 DateOnly.FromDateTime(_timeProvider.GetLocalNow().DateTime),
-                $"Pagamento fatura {group.AccountName}");
-            StatusMessage = res.IsSuccess ? $"Fatura '{group.AccountName}' quitada." : res.ErrorMessage;
+                Strings.Format(Strings.Mod_InvoicePaymentNoteFormat, group.AccountName));
+            StatusMessage = res.IsSuccess ? Strings.Format(Strings.Mod_InvoiceSettledStatusFormat, group.AccountName) : res.ErrorMessage;
             await LoadFinanceAsync();
         });
     }

@@ -4980,4 +4980,73 @@ Projected balance: {3}</value>
   <data name="Audit_FieldRecord" xml:space="preserve">
     <value>Record</value>
   </data>
+  <data name="Transfer_FieldSubtasks" xml:space="preserve">
+    <value>subtasks</value>
+  </data>
+  <data name="Dock_NoAccountAvailable" xml:space="preserve">
+    <value>No account available</value>
+  </data>
+  <data name="Dock_SelectTaskFallback" xml:space="preserve">
+    <value>Select task</value>
+  </data>
+  <data name="Dock_PreviousTaskFallback" xml:space="preserve">
+    <value>previous task</value>
+  </data>
+  <data name="MainWin_ContactFallback" xml:space="preserve">
+    <value>the contact</value>
+  </data>
+  <data name="Common_None_Fem" xml:space="preserve">
+    <value>None</value>
+  </data>
+  <data name="VM_KindContact" xml:space="preserve">
+    <value>Contact</value>
+  </data>
+  <data name="VM_KindEvent" xml:space="preserve">
+    <value>Event</value>
+  </data>
+  <data name="VM_KindNote" xml:space="preserve">
+    <value>Note</value>
+  </data>
+  <data name="VM_ActionCreated" xml:space="preserve">
+    <value>Created</value>
+  </data>
+  <data name="VM_ActionUpdated" xml:space="preserve">
+    <value>Updated</value>
+  </data>
+  <data name="VM_ActionRemoved" xml:space="preserve">
+    <value>Removed</value>
+  </data>
+  <data name="VM_ActionRestored" xml:space="preserve">
+    <value>Restored</value>
+  </data>
+  <data name="VM_ActionTransferred" xml:space="preserve">
+    <value>Transferred</value>
+  </data>
+  <data name="VM_TransferStateFailed" xml:space="preserve">
+    <value>Failed</value>
+  </data>
+  <data name="Modal_DiscardButton" xml:space="preserve">
+    <value>Discard</value>
+  </data>
+  <data name="Common_UnavailableParen" xml:space="preserve">
+    <value>(unavailable)</value>
+  </data>
+  <data name="People_CountFormat" xml:space="preserve">
+    <value>{0} contact(s)</value>
+  </data>
+  <data name="Schedule_TasksCountFormat" xml:space="preserve">
+    <value>{0} task(s)</value>
+  </data>
+  <data name="People_NotInformed" xml:space="preserve">
+    <value>Not specified</value>
+  </data>
+  <data name="People_NoNotes" xml:space="preserve">
+    <value>No notes recorded.</value>
+  </data>
+  <data name="Settings_NeverManualSync" xml:space="preserve">
+    <value>Not manually synced yet.</value>
+  </data>
+  <data name="VM_TransferStateValidating" xml:space="preserve">
+    <value>Validating</value>
+  </data>
 </root>
