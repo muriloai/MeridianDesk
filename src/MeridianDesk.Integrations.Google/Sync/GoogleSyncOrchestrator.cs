@@ -85,10 +85,12 @@ public sealed partial class GoogleSyncOrchestrator(
             }
             var profile = await dbCheck.GoogleOAuthProfiles.AsNoTracking()
                 .FirstOrDefaultAsync(p => p.Id == oauthProfileId.Value, cancellationToken);
-            if (profile is null) return Result<ConnectedAccount>.Fail("Perfil OAuth não encontrado.");
+            if (profile is null)
+                return Result<ConnectedAccount>.Fail("Perfil OAuth não encontrado.");
             var profileClientId = vaultSession.UnprotectSecret(profile.EncryptedClientId, VaultCrypto.GoogleOAuthClientIdPurpose);
             var profileClientSecret = vaultSession.UnprotectSecret(profile.EncryptedClientSecret, VaultCrypto.GoogleOAuthClientSecretPurpose);
-            if (string.IsNullOrWhiteSpace(profileClientId)) return Result<ConnectedAccount>.Fail("Credenciais do perfil OAuth não puderam ser lidas.");
+            if (string.IsNullOrWhiteSpace(profileClientId))
+                return Result<ConnectedAccount>.Fail("Credenciais do perfil OAuth não puderam ser lidas.");
             selectedCredentials = new GoogleOAuthClientCredentials(profileClientId, profileClientSecret);
         }
 

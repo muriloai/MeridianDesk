@@ -84,9 +84,11 @@ internal sealed class FakeGoogleSyncPort : IGoogleSyncPort
 
     public async Task<GoogleSyncPageResult<RemoteContactPayload>> FetchContactsAsync(string accessToken, string? syncToken, CancellationToken cancellationToken = default)
     {
-        if (OnBeforeRemoteCallAsync is not null) await OnBeforeRemoteCallAsync("FetchContacts");
+        if (OnBeforeRemoteCallAsync is not null)
+            await OnBeforeRemoteCallAsync("FetchContacts");
         FetchedContactTokens.Add(accessToken);
-        if (SimulateUnauthorized) throw new HttpRequestException("Unauthorized", null, HttpStatusCode.Unauthorized);
+        if (SimulateUnauthorized)
+            throw new HttpRequestException("Unauthorized", null, HttpStatusCode.Unauthorized);
         if (SimulateExpiredSyncTokenOnce && syncToken is not null)
         {
             SimulateExpiredSyncTokenOnce = false;
@@ -99,9 +101,12 @@ internal sealed class FakeGoogleSyncPort : IGoogleSyncPort
 
     public async Task<(string ExternalRecordId, string ETag)> UpsertContactAsync(string accessToken, string? existingResourceName, string? existingETag, RemoteContactPayload contact, CancellationToken cancellationToken = default)
     {
-        if (OnBeforeRemoteCallAsync is not null) await OnBeforeRemoteCallAsync("UpsertContact");
-        if (SimulateUnauthorized) throw new HttpRequestException("Unauthorized", null, HttpStatusCode.Unauthorized);
-        if (SimulateAmbiguousTimeoutOnUpsert) throw new TimeoutException("Network dropped after send.");
+        if (OnBeforeRemoteCallAsync is not null)
+            await OnBeforeRemoteCallAsync("UpsertContact");
+        if (SimulateUnauthorized)
+            throw new HttpRequestException("Unauthorized", null, HttpStatusCode.Unauthorized);
+        if (SimulateAmbiguousTimeoutOnUpsert)
+            throw new TimeoutException("Network dropped after send.");
         UpsertedContacts.Add(contact);
         var id = existingResourceName ?? $"people/new-{++_nextId}";
         var etag = $"etag-updated-{++_contactEtagSeq}";
@@ -114,7 +119,10 @@ internal sealed class FakeGoogleSyncPort : IGoogleSyncPort
             }
             var stored = contact with { ExternalRecordId = id, ETag = etag };
             var idx = list.FindIndex(c => c.ExternalRecordId == id);
-            if (idx >= 0) list[idx] = stored; else list.Add(stored);
+            if (idx >= 0)
+                list[idx] = stored;
+            else
+                list.Add(stored);
         }
         if (SimulateAmbiguousTimeoutOnContactUpsert && existingResourceName is null)
         {
@@ -126,8 +134,10 @@ internal sealed class FakeGoogleSyncPort : IGoogleSyncPort
 
     public async Task DeleteContactAsync(string accessToken, string resourceName, CancellationToken cancellationToken = default)
     {
-        if (OnBeforeRemoteCallAsync is not null) await OnBeforeRemoteCallAsync("DeleteContact");
-        if (SimulateUnauthorized) throw new HttpRequestException("Unauthorized", null, HttpStatusCode.Unauthorized);
+        if (OnBeforeRemoteCallAsync is not null)
+            await OnBeforeRemoteCallAsync("DeleteContact");
+        if (SimulateUnauthorized)
+            throw new HttpRequestException("Unauthorized", null, HttpStatusCode.Unauthorized);
         DeletedContactsCount++;
         foreach (var contacts in ContactsByToken.Values)
             contacts.RemoveAll(contact => contact.ExternalRecordId == resourceName);
@@ -143,14 +153,16 @@ internal sealed class FakeGoogleSyncPort : IGoogleSyncPort
 
     public async Task<GoogleSyncPageResult<RemoteEventPayload>> FetchEventsAsync(string accessToken, string externalCalendarId, string? syncToken, CancellationToken cancellationToken = default)
     {
-        if (OnBeforeRemoteCallAsync is not null) await OnBeforeRemoteCallAsync("FetchEvents");
+        if (OnBeforeRemoteCallAsync is not null)
+            await OnBeforeRemoteCallAsync("FetchEvents");
         EventsByCalendar.TryGetValue(externalCalendarId, out var events);
         return new GoogleSyncPageResult<RemoteEventPayload>(events?.ToList() ?? [], "cal-sync-1", false);
     }
 
     public async Task<(string ExternalEventId, string ETag)> UpsertEventAsync(string accessToken, string externalCalendarId, string? existingEventId, RemoteEventPayload payload, CancellationToken cancellationToken = default)
     {
-        if (OnBeforeRemoteCallAsync is not null) await OnBeforeRemoteCallAsync("UpsertEvent");
+        if (OnBeforeRemoteCallAsync is not null)
+            await OnBeforeRemoteCallAsync("UpsertEvent");
         UpsertedEventsCount++;
         var id = existingEventId ?? (string.IsNullOrWhiteSpace(payload.ExternalEventId) ? $"ev-{++_nextId}" : payload.ExternalEventId);
         var etag = $"ev-etag-{++_nextId}";
@@ -163,7 +175,10 @@ internal sealed class FakeGoogleSyncPort : IGoogleSyncPort
             }
             var stored = payload with { ExternalEventId = id, ETag = etag };
             var idx = list.FindIndex(e => e.ExternalEventId == id);
-            if (idx >= 0) list[idx] = stored; else list.Add(stored);
+            if (idx >= 0)
+                list[idx] = stored;
+            else
+                list.Add(stored);
         }
         if (SimulateAmbiguousTimeoutOnEventUpsert)
         {
@@ -202,19 +217,24 @@ internal sealed class FakeGoogleSyncPort : IGoogleSyncPort
 
     public async Task<IReadOnlyList<RemoteTaskPayload>> FetchTasksAsync(string accessToken, string externalTaskListId, CancellationToken cancellationToken = default)
     {
-        if (OnBeforeRemoteCallAsync is not null) await OnBeforeRemoteCallAsync("FetchTasks");
+        if (OnBeforeRemoteCallAsync is not null)
+            await OnBeforeRemoteCallAsync("FetchTasks");
         return Tasks.ToArray();
     }
 
     public async Task<(string ExternalTaskId, string ETag)> UpsertTaskAsync(string accessToken, string externalTaskListId, string? existingTaskId, RemoteTaskPayload payload, CancellationToken cancellationToken = default)
     {
-        if (OnBeforeRemoteCallAsync is not null) await OnBeforeRemoteCallAsync("UpsertTask");
+        if (OnBeforeRemoteCallAsync is not null)
+            await OnBeforeRemoteCallAsync("UpsertTask");
         UpsertedTasks.Add(payload);
         var id = existingTaskId ?? $"task-{++_nextId}";
         var etag = $"task-etag-{++_taskEtagSeq}";
         var remote = payload with { ExternalTaskId = id, ETag = etag };
         var existing = Tasks.FindIndex(task => task.ExternalTaskId == id);
-        if (existing >= 0) Tasks[existing] = remote; else Tasks.Add(remote);
+        if (existing >= 0)
+            Tasks[existing] = remote;
+        else
+            Tasks.Add(remote);
         if (SimulateAmbiguousTimeoutOnTaskUpsert && existingTaskId is null)
         {
             SimulateAmbiguousTimeoutOnTaskUpsert = false;
@@ -225,7 +245,8 @@ internal sealed class FakeGoogleSyncPort : IGoogleSyncPort
 
     public async Task DeleteTaskAsync(string accessToken, string externalTaskListId, string externalTaskId, CancellationToken cancellationToken = default)
     {
-        if (OnBeforeRemoteCallAsync is not null) await OnBeforeRemoteCallAsync("DeleteTask");
+        if (OnBeforeRemoteCallAsync is not null)
+            await OnBeforeRemoteCallAsync("DeleteTask");
         DeletedTasksCount++;
         Tasks.RemoveAll(task => task.ExternalTaskId == externalTaskId);
         if (SimulateAmbiguousTimeoutOnTaskDelete)
@@ -734,7 +755,8 @@ public sealed class GoogleAndMetaTests
         }
         finally
         {
-            if (File.Exists(tempZip)) File.Delete(tempZip);
+            if (File.Exists(tempZip))
+                File.Delete(tempZip);
         }
     }
 
@@ -755,8 +777,10 @@ public sealed class GoogleAndMetaTests
             {
                 var conn = await orchestrator.ConnectAccountAsync(["contacts", "calendar", "tasks"]);
                 Assert.IsTrue(conn.IsSuccess, conn.ErrorMessage);
-                if (i == 1) acc1 = conn.Value;
-                if (i == 2) acc2 = conn.Value;
+                if (i == 1)
+                    acc1 = conn.Value;
+                if (i == 2)
+                    acc2 = conn.Value;
             }
 
             // 21st account must be rejected

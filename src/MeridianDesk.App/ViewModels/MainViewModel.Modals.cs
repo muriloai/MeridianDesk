@@ -22,10 +22,12 @@ public partial class MainViewModel
 {
     partial void OnModalTaskListNameChanged(string value)
     {
-        if (_modalTaskEditId.HasValue) return;
+        if (_modalTaskEditId.HasValue)
+            return;
         var matchingSource = ModalTaskListSources.FirstOrDefault(source =>
             string.Equals(source.Name, value, StringComparison.OrdinalIgnoreCase));
-        if (matchingSource is not null) ModalTaskListSource = matchingSource;
+        if (matchingSource is not null)
+            ModalTaskListSource = matchingSource;
     }
 
     private void RefreshModalSourceChoices(Guid? ownerId, Guid? selectedCalendarId = null, Guid? selectedTaskListId = null)
@@ -81,7 +83,8 @@ public partial class MainViewModel
 
     partial void OnSelectedTransferDestinationChanged(OwnerChoice? value)
     {
-        if (ActiveModal == ActiveModalKind.TransferOwner) _ = LoadTransferDestinationContainersAsync(value);
+        if (ActiveModal == ActiveModalKind.TransferOwner)
+            _ = LoadTransferDestinationContainersAsync(value);
     }
 
     partial void OnTransferNeedsDuplicateConfirmationChanged(bool value) => OnPropertyChanged(nameof(CanSaveModal));
@@ -90,25 +93,54 @@ public partial class MainViewModel
     [RelayCommand]
     public Task RequestTransferRecordAsync(object? item)
     {
-        if (_recordTransferService is null || item is not IOwnedRecord) return Task.CompletedTask;
-        if (TryGuardInlineUnsavedChanges(() => OpenTransferRecordModalCoreAsync(item))) return Task.CompletedTask;
+        if (_recordTransferService is null || item is not IOwnedRecord)
+            return Task.CompletedTask;
+        if (TryGuardInlineUnsavedChanges(() => OpenTransferRecordModalCoreAsync(item)))
+            return Task.CompletedTask;
         return OpenTransferRecordModalCoreAsync(item);
     }
 
     private async Task OpenTransferRecordModalCoreAsync(object? item)
     {
-        if (_recordTransferService is null || item is not IOwnedRecord owned) return;
+        if (_recordTransferService is null || item is not IOwnedRecord owned)
+            return;
         switch (item)
         {
-            case Person person: _transferRecordKind = TransferRecordKind.Contact; _transferRecordId = person.Id; TransferRecordLabel = person.FullName; break;
-            case ScheduleEvent ev: _transferRecordKind = TransferRecordKind.Event; _transferRecordId = ev.Id; TransferRecordLabel = ev.Title; break;
-            case TodoTask task: _transferRecordKind = TransferRecordKind.Task; _transferRecordId = task.Id; TransferRecordLabel = task.Title; break;
-            case FinancialObligation obligation: _transferRecordKind = TransferRecordKind.Finance; _transferRecordId = obligation.Id; TransferRecordLabel = obligation.Description; break;
-            case SubscriptionItem subscription: _transferRecordKind = TransferRecordKind.Subscription; _transferRecordId = subscription.Id; TransferRecordLabel = subscription.ServiceName; break;
-            case NoteItem note: _transferRecordKind = TransferRecordKind.Note; _transferRecordId = note.Id; TransferRecordLabel = note.Title; break;
-            default: return;
+            case Person person:
+                _transferRecordKind = TransferRecordKind.Contact;
+                _transferRecordId = person.Id;
+                TransferRecordLabel = person.FullName;
+                break;
+            case ScheduleEvent ev:
+                _transferRecordKind = TransferRecordKind.Event;
+                _transferRecordId = ev.Id;
+                TransferRecordLabel = ev.Title;
+                break;
+            case TodoTask task:
+                _transferRecordKind = TransferRecordKind.Task;
+                _transferRecordId = task.Id;
+                TransferRecordLabel = task.Title;
+                break;
+            case FinancialObligation obligation:
+                _transferRecordKind = TransferRecordKind.Finance;
+                _transferRecordId = obligation.Id;
+                TransferRecordLabel = obligation.Description;
+                break;
+            case SubscriptionItem subscription:
+                _transferRecordKind = TransferRecordKind.Subscription;
+                _transferRecordId = subscription.Id;
+                TransferRecordLabel = subscription.ServiceName;
+                break;
+            case NoteItem note:
+                _transferRecordKind = TransferRecordKind.Note;
+                _transferRecordId = note.Id;
+                TransferRecordLabel = note.Title;
+                break;
+            default:
+                return;
         }
-        if (_transferRecordKind is null || _transferRecordId is null) return;
+        if (_transferRecordKind is null || _transferRecordId is null)
+            return;
         TransferDestinationChoices.Clear();
         foreach (var choice in AvailableOwnerChoices.Where(choice => choice.AccountId != owned.OwnerAccountId))
             TransferDestinationChoices.Add(choice);
@@ -136,7 +168,8 @@ public partial class MainViewModel
     {
         TransferDestinationContainers.Clear();
         SelectedTransferContainer = null;
-        if (destination is null || _transferRecordKind is null) return;
+        if (destination is null || _transferRecordKind is null)
+            return;
         var accountId = destination.AccountId;
         using var db = _vaultSession.CreateDbContext();
         switch (_transferRecordKind.Value)
@@ -193,7 +226,8 @@ public partial class MainViewModel
                 result = await _recordTransferService.StartOnlineAsync(_transferRecordKind.Value, _transferRecordId.Value, destinationAccountId, destinationContainerId, TransferProceedDespiteDuplicates);
             }
 
-            if (result.OperationId.HasValue) _activeTransferOperationId = result.OperationId;
+            if (result.OperationId.HasValue)
+                _activeTransferOperationId = result.OperationId;
             if (result.NeedsUserChoice)
             {
                 TransferNeedsDuplicateConfirmation = true;
@@ -237,19 +271,22 @@ public partial class MainViewModel
     public async Task TransferSelectedRecordAsync()
     {
         object? selected = SelectedPerson ?? (object?)SelectedEvent ?? (object?)SelectedTask ?? (object?)SelectedSubscription ?? (object?)SelectedNote;
-        if (selected is not null) await RequestTransferRecordAsync(selected);
+        if (selected is not null)
+            await RequestTransferRecordAsync(selected);
     }
 
     private void ObserveModalDraftItems()
     {
         foreach (var property in GetType().GetProperties(BindingFlags.Instance | BindingFlags.Public).Where(p => p.Name.StartsWith("Modal", StringComparison.Ordinal)))
         {
-            if (property.GetValue(this) is not INotifyCollectionChanged collection || !_observedModalDraftObjects.Add(collection)) continue;
+            if (property.GetValue(this) is not INotifyCollectionChanged collection || !_observedModalDraftObjects.Add(collection))
+                continue;
             collection.CollectionChanged += OnModalDraftCollectionChanged;
         }
         foreach (var property in GetType().GetProperties(BindingFlags.Instance | BindingFlags.Public).Where(p => p.Name.StartsWith("Modal", StringComparison.Ordinal)))
         {
-            if (property.GetValue(this) is not System.Collections.IEnumerable items || property.GetValue(this) is string) continue;
+            if (property.GetValue(this) is not System.Collections.IEnumerable items || property.GetValue(this) is string)
+                continue;
             foreach (var item in items)
                 if (item is INotifyPropertyChanged observable && _observedModalDraftObjects.Add(observable))
                     observable.PropertyChanged += OnModalDraftPropertyChanged;
@@ -291,7 +328,8 @@ public partial class MainViewModel
 
     private void UpdateModalDirtyState()
     {
-        if (!IsModalOpen || ActiveModal is ActiveModalKind.ConfirmAction or ActiveModalKind.ConfirmRemoveAlert) return;
+        if (!IsModalOpen || ActiveModal is ActiveModalKind.ConfirmAction or ActiveModalKind.ConfirmRemoveAlert)
+            return;
         ModalHasChanges = _modalDraftBaseline.Length > 0 && CaptureModalDraft() != _modalDraftBaseline;
         OnPropertyChanged(nameof(CanSaveModal));
     }
@@ -551,7 +589,8 @@ public partial class MainViewModel
             ActiveModalKind.SubscriptionForm or ActiveModalKind.NoteGroupForm or ActiveModalKind.NoteForm;
         ShowModalOwnerSelector = !editing && hasCreationOwner && IsAllOwnerContext;
         ShowModalOwnerBadge = editing;
-        if (!editing) ResetCreationOwnerToDefault();
+        if (!editing)
+            ResetCreationOwnerToDefault();
         IsModalOpen = true;
         ObserveModalDraftItems();
         _modalDraftBaseline = CaptureModalDraft();
@@ -593,9 +632,11 @@ public partial class MainViewModel
     [RelayCommand]
     public async Task RequestModalPrimaryActionAsync()
     {
-        if (IsSubmittingModal || !IsModalOpen || _modalSubmissionToken == Guid.Empty) return;
+        if (IsSubmittingModal || !IsModalOpen || _modalSubmissionToken == Guid.Empty)
+            return;
         ModalErrorMessage = string.Empty;
-        if (IsModalEditing && !ModalHasChanges) return;
+        if (IsModalEditing && !ModalHasChanges)
+            return;
         if (ActiveModal == ActiveModalKind.PersonForm)
         {
             if (!TryValidatePersonModal(out _, out _, out _))
@@ -613,7 +654,8 @@ public partial class MainViewModel
     [RelayCommand]
     public async Task ConfirmPersonSaveAsync()
     {
-        if (IsSubmittingModal || !IsModalOpen || _modalSubmissionToken == Guid.Empty) return;
+        if (IsSubmittingModal || !IsModalOpen || _modalSubmissionToken == Guid.Empty)
+            return;
         IsPersonSaveConfirmOpen = false;
         if (_discardModalOnConfirm)
         {
@@ -676,7 +718,8 @@ public partial class MainViewModel
     [RelayCommand]
     public void OpenConfirmRemoveAlertModal(MeridianDesk.Core.Alerts.AlertItem? alert)
     {
-        if (alert is null) return;
+        if (alert is null)
+            return;
         _modalRemoveAlertId = alert.Id;
         ModalRemoveAlertTitle = alert.Title;
         ModalRemoveAlertSubtitle = alert.Subtitle ?? $"Data: {alert.OccurrenceDate:dd/MM/yyyy}";
@@ -702,7 +745,8 @@ public partial class MainViewModel
         ConfirmActionBulletPoints.Clear();
         foreach (var b in bulletPoints)
         {
-            if (!string.IsNullOrWhiteSpace(b)) ConfirmActionBulletPoints.Add(b);
+            if (!string.IsNullOrWhiteSpace(b))
+                ConfirmActionBulletPoints.Add(b);
         }
         OpenModal(ActiveModalKind.ConfirmAction, title, primaryActionText);
     }
@@ -720,7 +764,8 @@ public partial class MainViewModel
         {
             foreach (var b in bulletPoints)
             {
-                if (!string.IsNullOrWhiteSpace(b)) ConfirmActionBulletPoints.Add(b);
+                if (!string.IsNullOrWhiteSpace(b))
+                    ConfirmActionBulletPoints.Add(b);
             }
         }
         OpenModal(ActiveModalKind.ConfirmAction, title, "Entendi");
@@ -752,7 +797,8 @@ public partial class MainViewModel
     [RelayCommand]
     public void OpenEditPersonModal(Person? person)
     {
-        if (person is null) return;
+        if (person is null)
+            return;
         _modalPersonEditId = person.Id;
         _modalPersonOriginalUpdatedAtUtc = person.UpdatedAtUtc;
         ModalOwnerLabel = OwnerLabelFor(person.OwnerAccountId);
@@ -835,7 +881,8 @@ public partial class MainViewModel
     [RelayCommand]
     public void RemoveModalPersonPhone(PersonPhoneDraft? item)
     {
-        if (item is null) return;
+        if (item is null)
+            return;
         ModalPersonPhones.Remove(item);
         if (ModalPersonPhones.Count == 0)
         {
@@ -852,7 +899,8 @@ public partial class MainViewModel
     [RelayCommand]
     public void RemoveModalPersonEmail(PersonEmailDraft? item)
     {
-        if (item is null) return;
+        if (item is null)
+            return;
         ModalPersonEmails.Remove(item);
         if (ModalPersonEmails.Count == 0)
         {
@@ -869,7 +917,8 @@ public partial class MainViewModel
     [RelayCommand]
     public void RemoveModalPersonAddress(PersonAddressDraft? item)
     {
-        if (item is null) return;
+        if (item is null)
+            return;
         ModalPersonAddresses.Remove(item);
     }
 
@@ -882,7 +931,8 @@ public partial class MainViewModel
     [RelayCommand]
     public void RemoveModalPersonSocialProfile(PersonSocialProfileDraft? item)
     {
-        if (item is null) return;
+        if (item is null)
+            return;
         ModalPersonSocialProfiles.Remove(item);
     }
 
@@ -910,7 +960,8 @@ public partial class MainViewModel
     [RelayCommand]
     public void OpenEditTaskModal(TodoTask? task)
     {
-        if (task is null) return;
+        if (task is null)
+            return;
         _modalTaskEditId = task.Id;
         _modalTaskOriginalUpdatedAtUtc = task.UpdatedAtUtc;
         RefreshModalSourceChoices(task.OwnerAccountId, selectedTaskListId: task.TaskListSourceId);
@@ -987,7 +1038,8 @@ public partial class MainViewModel
     [RelayCommand]
     public void OpenEditEventModal(ScheduleEvent? ev)
     {
-        if (ev is null) return;
+        if (ev is null)
+            return;
         _modalEventEditId = ev.Id;
         _modalEventOriginalUpdatedAtUtc = ev.UpdatedAtUtc;
         RefreshModalSourceChoices(ev.OwnerAccountId, selectedCalendarId: ev.CalendarSourceId);
@@ -1084,7 +1136,8 @@ public partial class MainViewModel
     [RelayCommand]
     public void OpenEditSubscriptionModal(SubscriptionItem? sub)
     {
-        if (sub is null) return;
+        if (sub is null)
+            return;
         _modalSubEditId = sub.Id;
         _modalSubOriginalUpdatedAtUtc = sub.UpdatedAtUtc;
         ModalOwnerLabel = OwnerLabelFor(sub.OwnerAccountId);
@@ -1285,7 +1338,8 @@ public partial class MainViewModel
         person.Phones.Clear();
         foreach (var draft in ModalPersonPhones)
         {
-            if (string.IsNullOrWhiteSpace(draft.Number)) continue;
+            if (string.IsNullOrWhiteSpace(draft.Number))
+                continue;
             var (norm, fix) = PhoneNormalizer.Normalize(draft.Number);
             person.Phones.Add(new PersonPhone
             {
@@ -1329,7 +1383,8 @@ public partial class MainViewModel
         person.Addresses.Clear();
         foreach (var draft in ModalPersonAddresses)
         {
-            if (string.IsNullOrWhiteSpace(draft.AddressText)) continue;
+            if (string.IsNullOrWhiteSpace(draft.AddressText))
+                continue;
             person.Addresses.Add(new PersonAddress
             {
                 PersonId = person.Id,
@@ -1341,7 +1396,8 @@ public partial class MainViewModel
         person.SocialProfiles.Clear();
         foreach (var draft in ModalPersonSocialProfiles)
         {
-            if (string.IsNullOrWhiteSpace(draft.HandleOrUrl)) continue;
+            if (string.IsNullOrWhiteSpace(draft.HandleOrUrl))
+                continue;
             person.SocialProfiles.Add(new PersonSocialProfile
             {
                 PersonId = person.Id,
@@ -1754,7 +1810,8 @@ public partial class MainViewModel
     private bool TryParsePtBrDate(string? raw, out DateOnly date)
     {
         date = default;
-        if (string.IsNullOrWhiteSpace(raw)) return false;
+        if (string.IsNullOrWhiteSpace(raw))
+            return false;
 
         var clean = raw.Trim();
         if (DateOnly.TryParseExact(clean, ["dd/MM/yyyy", "d/M/yyyy", "yyyy-MM-dd"],

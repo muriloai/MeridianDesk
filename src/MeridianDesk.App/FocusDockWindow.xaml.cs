@@ -65,8 +65,10 @@ public partial class FocusDockWindow : Window
             if (_hidden && !IsMouseOver && !IsKeyboardFocusWithin)
             {
                 _temporaryPreview = false;
-                if (_snapshot?.IsRunning == true) ApplyPresentation();
-                else Hide();
+                if (_snapshot?.IsRunning == true)
+                    ApplyPresentation();
+                else
+                    Hide();
             }
         };
         SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
@@ -75,9 +77,11 @@ public partial class FocusDockWindow : Window
 
     public void SetAllDesktops(bool allDesktops)
     {
-        if (_allDesktops == allDesktops) return;
+        if (_allDesktops == allDesktops)
+            return;
         _allDesktops = allDesktops;
-        if (_sourceReady && IsVisible) ApplyScope();
+        if (_sourceReady && IsVisible)
+            ApplyScope();
     }
 
     public void SetHidden(bool hidden, bool isRunning)
@@ -89,9 +93,11 @@ public partial class FocusDockWindow : Window
             Hide();
             return;
         }
-        if (!IsVisible) Show();
+        if (!IsVisible)
+            Show();
         ApplyPresentation();
-        if (_sourceReady) ApplyScope();
+        if (_sourceReady)
+            ApplyScope();
     }
 
     private async void OnLoaded(object sender, RoutedEventArgs e)
@@ -104,7 +110,8 @@ public partial class FocusDockWindow : Window
         for (var attempt = 0; attempt < 3 && IsVisible; attempt++)
         {
             _sourceReady = true;
-            if (ApplyScope()) break;
+            if (ApplyScope())
+                break;
             await Task.Delay(500);
         }
     }
@@ -156,7 +163,8 @@ public partial class FocusDockWindow : Window
 
     private async Task RefreshAsync()
     {
-        if (_refreshing || !_focus.IsAuthorized) return;
+        if (_refreshing || !_focus.IsAuthorized)
+            return;
         _refreshing = true;
         try
         {
@@ -188,8 +196,10 @@ public partial class FocusDockWindow : Window
             ResumeText.Text = $"Retomar: {snapshot.ResumeTaskTitle ?? "tarefa anterior"}";
             UndoBanner.Visibility = snapshot.UndoTaskId is null ? Visibility.Collapsed : Visibility.Visible;
             UndoText.Text = $"Concluída: {snapshot.UndoTaskTitle}";
-            if (snapshot.Error is not null) StatusText.Text = snapshot.Error;
-            else if (!hasOwners) StatusText.Text = "Nenhum contexto ativo. Reative Local ou conecte Google em Configurações.";
+            if (snapshot.Error is not null)
+                StatusText.Text = snapshot.Error;
+            else if (!hasOwners)
+                StatusText.Text = "Nenhum contexto ativo. Reative Local ou conecte Google em Configurações.";
             if (_selectedTaskId is Guid selected)
             {
                 var item = snapshot.Queue.FirstOrDefault(t => t.Id == selected);
@@ -205,7 +215,8 @@ public partial class FocusDockWindow : Window
                 }
             }
             UpdateClock();
-            if (_hidden && !_temporaryPreview && !snapshot.IsRunning && IsVisible) Hide();
+            if (_hidden && !_temporaryPreview && !snapshot.IsRunning && IsVisible)
+                Hide();
         }
         catch (Exception ex)
         {
@@ -262,7 +273,8 @@ public partial class FocusDockWindow : Window
         await _commandGate.TryRunAsync(actionKey, async () =>
         {
             var wasEnabled = control?.IsEnabled ?? false;
-            if (control is not null) control.IsEnabled = false;
+            if (control is not null)
+                control.IsEnabled = false;
             try
             {
                 StatusText.Text = string.Empty;
@@ -272,7 +284,8 @@ public partial class FocusDockWindow : Window
             catch (Exception ex) { StatusText.Text = ex.Message; }
             finally
             {
-                if (control is not null) control.IsEnabled = wasEnabled;
+                if (control is not null)
+                    control.IsEnabled = wasEnabled;
             }
         });
     }
@@ -286,7 +299,8 @@ public partial class FocusDockWindow : Window
                 throw new InvalidOperationException("Selecione a conta dona da tarefa.");
             var title = NewTitleBox.Text;
             var cleanTitle = title.Trim();
-            if (string.IsNullOrWhiteSpace(cleanTitle)) return;
+            if (string.IsNullOrWhiteSpace(cleanTitle))
+                return;
 
             var fingerprint = $"{owner.OwnerAccountId:N}|{cleanTitle}";
             await _commandGate.TryRunIdempotentAsync("dock:create:idempotent", fingerprint, async () =>
@@ -333,7 +347,8 @@ public partial class FocusDockWindow : Window
     private async void OnUnpinClick(object sender, RoutedEventArgs e)
     {
         var id = TagId(sender);
-        if (!ConfirmDiscardDraft(id)) return;
+        if (!ConfirmDiscardDraft(id))
+            return;
         await RunCommandAsync($"dock:unpin:{id:N}", async () =>
         {
             await _focus.UnpinAsync(id);
@@ -344,12 +359,14 @@ public partial class FocusDockWindow : Window
     private async void OnCompleteClick(object sender, RoutedEventArgs e)
     {
         var id = TagId(sender);
-        if (!ConfirmDiscardDraft(id)) return;
+        if (!ConfirmDiscardDraft(id))
+            return;
         await RunCommandAsync($"dock:complete:{id:N}", async () =>
         {
             var next = await _focus.CompleteAsync(id);
             _drafts.Remove(id);
-            if (next is not null) StatusText.Text = $"Próxima ocorrência: {next:dd/MM/yyyy}";
+            if (next is not null)
+                StatusText.Text = $"Próxima ocorrência: {next:dd/MM/yyyy}";
         }, sender);
     }
 
@@ -361,11 +378,14 @@ public partial class FocusDockWindow : Window
     {
         _selectedTaskId = TagId(sender);
         var item = _snapshot?.Queue.FirstOrDefault(t => t.Id == _selectedTaskId);
-        if (item is null) return;
+        if (item is null)
+            return;
         EditorPanel.Visibility = Visibility.Visible;
         ApplyPresentation();
-        if (_drafts.TryGetValue(item.Id, out var draft)) SetEditorFields(draft.Title, draft.Notes);
-        else SetEditorFields(item.Title, item.Notes ?? string.Empty);
+        if (_drafts.TryGetValue(item.Id, out var draft))
+            SetEditorFields(draft.Title, draft.Notes);
+        else
+            SetEditorFields(item.Title, item.Notes ?? string.Empty);
         EditTitleBox.Focus();
     }
 
@@ -382,7 +402,8 @@ public partial class FocusDockWindow : Window
 
     private void OnEditorTextChanged(object sender, TextChangedEventArgs e)
     {
-        if (_settingEditorFields || _selectedTaskId is not Guid id) return;
+        if (_settingEditorFields || _selectedTaskId is not Guid id)
+            return;
         var original = _snapshot?.Queue.FirstOrDefault(item => item.Id == id);
         var title = EditTitleBox.Text;
         var notes = EditNotesBox.Text;
@@ -406,19 +427,24 @@ public partial class FocusDockWindow : Window
 
     private async void OnAddMinuteClick(object sender, RoutedEventArgs e)
     {
-        if (_selectedTaskId is Guid id) await RunCommandAsync($"dock:adjust:{id:N}", () => _focus.AdjustMinutesAsync(id, 1), sender);
+        if (_selectedTaskId is Guid id)
+            await RunCommandAsync($"dock:adjust:{id:N}", () => _focus.AdjustMinutesAsync(id, 1), sender);
     }
 
     private async void OnSubtractMinuteClick(object sender, RoutedEventArgs e)
     {
-        if (_selectedTaskId is Guid id) await RunCommandAsync($"dock:adjust:{id:N}", () => _focus.AdjustMinutesAsync(id, -1), sender);
+        if (_selectedTaskId is Guid id)
+            await RunCommandAsync($"dock:adjust:{id:N}", () => _focus.AdjustMinutesAsync(id, -1), sender);
     }
 
     private async void OnPlayPauseClick(object sender, RoutedEventArgs e) => await RunCommandAsync("dock:play-pause", async () =>
     {
-        if (_snapshot?.IsRunning == true) await _focus.PauseAsync();
-        else if (_snapshot?.ResumeTaskId is not null || _snapshot?.ActiveTaskId is not null) await _focus.ResumeAsync();
-        else if (_snapshot?.Queue.FirstOrDefault() is FocusDockItem first) await _focus.StartAsync(first.Id);
+        if (_snapshot?.IsRunning == true)
+            await _focus.PauseAsync();
+        else if (_snapshot?.ResumeTaskId is not null || _snapshot?.ActiveTaskId is not null)
+            await _focus.ResumeAsync();
+        else if (_snapshot?.Queue.FirstOrDefault() is FocusDockItem first)
+            await _focus.StartAsync(first.Id);
     }, sender);
 
     private async void OnLockClick(object sender, RoutedEventArgs e)
@@ -455,7 +481,8 @@ public partial class FocusDockWindow : Window
             dialog.Content = panel;
             unlock.Click += (_, _) => dialog.DialogResult = true;
             password.Loaded += (_, _) => password.Focus();
-            if (dialog.ShowDialog() != true) return;
+            if (dialog.ShowDialog() != true)
+                return;
             if (!await _focus.UnlockEditingAsync(password.Password))
             {
                 MessageBox.Show(this, "A senha não confere.", "Dock de foco", MessageBoxButton.OK, MessageBoxImage.Warning);
@@ -473,34 +500,41 @@ public partial class FocusDockWindow : Window
     private void OnDockMouseEnter(object sender, MouseEventArgs e)
     {
         _collapseTimer.Stop();
-        if (_hidden && !_temporaryPreview) { _temporaryPreview = true; ApplyPresentation(); }
+        if (_hidden && !_temporaryPreview)
+        { _temporaryPreview = true; ApplyPresentation(); }
     }
 
     private void OnDockMouseLeave(object sender, MouseEventArgs e)
     {
-        if (_hidden && _temporaryPreview) _collapseTimer.Start();
+        if (_hidden && _temporaryPreview)
+            _collapseTimer.Start();
     }
 
     private void OnDockLostKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e)
     {
-        if (_hidden && _temporaryPreview && !IsMouseOver) _collapseTimer.Start();
+        if (_hidden && _temporaryPreview && !IsMouseOver)
+            _collapseTimer.Start();
     }
 
     private void OnDockPreviewKeyDown(object sender, KeyEventArgs e)
     {
-        if (e.Key != Key.Escape) return;
+        if (e.Key != Key.Escape)
+            return;
         if (_temporaryPreview)
         {
             _temporaryPreview = false;
-            if (_snapshot?.IsRunning == true) ApplyPresentation();
-            else Hide();
+            if (_snapshot?.IsRunning == true)
+                ApplyPresentation();
+            else
+                Hide();
         }
         else if (_expanded)
         {
             _expanded = false;
             ApplyPresentation();
         }
-        else return;
+        else
+            return;
         e.Handled = true;
     }
 }

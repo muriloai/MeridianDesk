@@ -149,11 +149,13 @@ public partial class MainViewModel : ObservableObject
             }
             catch
             {
-                if (recordLease is not null) await recordLease.DisposeAsync();
+                if (recordLease is not null)
+                    await recordLease.DisposeAsync();
                 await accountLease.DisposeAsync();
                 throw;
             }
-            if (recordLease is not null) await recordLease.DisposeAsync();
+            if (recordLease is not null)
+                await recordLease.DisposeAsync();
             await accountLease.DisposeAsync();
         }
     }
@@ -173,7 +175,8 @@ public partial class MainViewModel : ObservableObject
             TransferRecordKind.Note => await db.Notes.Where(item => item.Id == recordId).Select(item => item.OwnerAccountId).FirstOrDefaultAsync(cancellationToken),
             _ => null
         };
-        if (ownerId is Guid owner) ids.Add(owner);
+        if (ownerId is Guid owner)
+            ids.Add(owner);
         var activeTransfers = await db.RecordTransferOperations.AsNoTracking()
             .Where(item => item.RecordKind == kind && item.RecordId == recordId &&
                            item.State != TransferOperationState.Completed && item.State != TransferOperationState.Cancelled)
@@ -181,8 +184,10 @@ public partial class MainViewModel : ObservableObject
             .ToListAsync(cancellationToken);
         foreach (var transfer in activeTransfers)
         {
-            if (transfer.SourceAccountId is Guid source) ids.Add(source);
-            if (transfer.DestinationAccountId is Guid destination) ids.Add(destination);
+            if (transfer.SourceAccountId is Guid source)
+                ids.Add(source);
+            if (transfer.DestinationAccountId is Guid destination)
+                ids.Add(destination);
         }
         return ids;
     }
@@ -329,7 +334,8 @@ public partial class MainViewModel : ObservableObject
         PrivateVaultConflictPreview = null;
         PrivateVaultConflictNotice = string.Empty;
         PrivateVaultConflictMessage = value is null ? "Selecione uma conta Google." : "Carregue a auditoria desta conta.";
-        foreach (var choice in PrivateVaultConflictChoices) choice.PropertyChanged -= OnPrivateVaultConflictChoiceChanged;
+        foreach (var choice in PrivateVaultConflictChoices)
+            choice.PropertyChanged -= OnPrivateVaultConflictChoiceChanged;
         PrivateVaultConflictChoices.Clear();
         OnPropertyChanged(nameof(CanResolvePrivateVaultConflicts));
         OnPropertyChanged(nameof(PrivateVaultLastPublishedText));
@@ -352,10 +358,12 @@ public partial class MainViewModel : ObservableObject
     public Task SyncPrivateVaultNowAsync()
     {
         var account = SelectedPrivateVaultAccount;
-        if (account is null || IsLoadingPrivateVaultConflicts) return Task.CompletedTask;
+        if (account is null || IsLoadingPrivateVaultConflicts)
+            return Task.CompletedTask;
         return _actionGate.TryRunAsync($"vault:private-sync:{account.Id:N}", async () =>
         {
-            if (IsLoadingPrivateVaultConflicts) return;
+            if (IsLoadingPrivateVaultConflicts)
+                return;
             IsLoadingPrivateVaultConflicts = true;
             try
             {
@@ -442,7 +450,8 @@ public partial class MainViewModel : ObservableObject
             PrivateVaultStatus = await _googleSync.GetPrivateVaultStatusAsync(account.Id);
             PrivateVaultConflictPreview = await _googleSync.GetPrivateVaultConflictPreviewAsync(account.Id);
             PrivateVaultConflictNotice = PrivateVaultConflictPreview.Notice ?? string.Empty;
-            foreach (var choice in PrivateVaultConflictChoices) choice.PropertyChanged -= OnPrivateVaultConflictChoiceChanged;
+            foreach (var choice in PrivateVaultConflictChoices)
+                choice.PropertyChanged -= OnPrivateVaultConflictChoiceChanged;
             PrivateVaultConflictChoices.Clear();
             foreach (var record in PrivateVaultConflictPreview.Records)
             {
@@ -475,11 +484,13 @@ public partial class MainViewModel : ObservableObject
     [RelayCommand]
     public Task ResolvePrivateVaultConflictsAsync()
     {
-        if (!CanResolvePrivateVaultConflicts || SelectedPrivateVaultAccount is null) return Task.CompletedTask;
+        if (!CanResolvePrivateVaultConflicts || SelectedPrivateVaultAccount is null)
+            return Task.CompletedTask;
         var accountId = SelectedPrivateVaultAccount.Id;
         return _actionGate.TryRunAsync($"vault:private-resolve:{accountId:N}", async () =>
         {
-            if (!CanResolvePrivateVaultConflicts) return;
+            if (!CanResolvePrivateVaultConflicts)
+                return;
             var selections = PrivateVaultConflictChoices.ToDictionary(
                 choice => choice.Record.Key,
                 choice => choice.SelectedVariant!.IsLocal ? PrivateVaultConstants.LocalVariantId : choice.SelectedVariant.HeadCommitId);
@@ -513,7 +524,8 @@ public partial class MainViewModel : ObservableObject
 
     private async Task LoadChangeHistoryAsync()
     {
-        if (_changeHistoryService is null || IsLocked) return;
+        if (_changeHistoryService is null || IsLocked)
+            return;
         var entries = await _changeHistoryService.ListAsync(ActiveOwnerContext);
         ChangeHistoryItems.Clear();
         foreach (var entry in entries)
@@ -583,7 +595,8 @@ public partial class MainViewModel : ObservableObject
              item.OwnerLabel.Contains(search, StringComparison.OrdinalIgnoreCase) || item.RecordLabel.Contains(search, StringComparison.OrdinalIgnoreCase)))
             .ToList();
         FilteredChangeHistoryItems.Clear();
-        foreach (var item in items) FilteredChangeHistoryItems.Add(item);
+        foreach (var item in items)
+            FilteredChangeHistoryItems.Add(item);
     }
 
     private static bool MatchesChangeHistoryAction(ChangeHistoryKind kind, string filter) => filter switch
@@ -600,7 +613,8 @@ public partial class MainViewModel : ObservableObject
 
     private async Task LoadTransferOperationsAsync()
     {
-        if (_recordTransferService is null || IsLocked) return;
+        if (_recordTransferService is null || IsLocked)
+            return;
         using var db = _vaultSession.CreateDbContext();
         var query = db.RecordTransferOperations.AsNoTracking();
         query = ActiveOwnerContext.Kind switch
@@ -624,7 +638,8 @@ public partial class MainViewModel : ObservableObject
             var currentJson = string.Empty;
             if (operation.State is TransferOperationState.Deferred or TransferOperationState.ReadyToApply or TransferOperationState.Conflict or TransferOperationState.DestinationApplied)
             {
-                try { currentJson = (await _recordTransferService.PreviewCancellationAsync(operation.Id)).CurrentRecordJson; }
+                try
+                { currentJson = (await _recordTransferService.PreviewCancellationAsync(operation.Id)).CurrentRecordJson; }
                 catch (InvalidOperationException) { }
             }
             TransferOperationItems.Add(new TransferOperationDisplayItem(
@@ -670,7 +685,8 @@ public partial class MainViewModel : ObservableObject
     [RelayCommand]
     public Task ResumeTransferOperationAsync(TransferOperationDisplayItem? item)
     {
-        if (item is null || _recordTransferService is null) return Task.CompletedTask;
+        if (item is null || _recordTransferService is null)
+            return Task.CompletedTask;
         return _actionGate.TryRunAsync($"transfer:resume:{item.Operation.Id:N}", async () =>
         {
             var result = await _recordTransferService.CompleteOnlineAsync(item.Operation.Id);
@@ -697,7 +713,8 @@ public partial class MainViewModel : ObservableObject
     [RelayCommand]
     public Task RequestCancelTransferOperation(TransferOperationDisplayItem? item)
     {
-        if (item is null || _recordTransferService is null) return Task.CompletedTask;
+        if (item is null || _recordTransferService is null)
+            return Task.CompletedTask;
         return _actionGate.TryRunAsync($"transfer:cancel-preview:{item.Operation.Id:N}", async () =>
         {
             TransferCancellationPreview preview;
@@ -732,7 +749,8 @@ public partial class MainViewModel : ObservableObject
     [RelayCommand]
     public void CopyTransferOperationCurrentData(TransferOperationDisplayItem? item)
     {
-        if (item is not null) ChangeHistorySnapshotToCopy = item.CurrentRecordJson;
+        if (item is not null)
+            ChangeHistorySnapshotToCopy = item.CurrentRecordJson;
     }
 
     // Schedule & Tasks (Google Calendar style + Tasks Tab)
@@ -865,7 +883,7 @@ public partial class MainViewModel : ObservableObject
     private bool _syncingInlineDrafts;
     private bool _bypassInlineUnsavedGuard;
     private bool _discardModalOnConfirm;
-    [ObservableProperty] [NotifyPropertyChangedFor(nameof(CanSaveModal))] [NotifyPropertyChangedFor(nameof(IsNotSubmittingModal))] private bool _isSubmittingModal;
+    [ObservableProperty][NotifyPropertyChangedFor(nameof(CanSaveModal))][NotifyPropertyChangedFor(nameof(IsNotSubmittingModal))] private bool _isSubmittingModal;
     private Guid _modalSubmissionToken;
     private readonly HashSet<object> _observedModalDraftObjects = [];
     public bool IsNotSubmittingModal => !IsSubmittingModal;
@@ -893,7 +911,8 @@ public partial class MainViewModel : ObservableObject
 
     partial void OnSelectedContextChoiceChanged(OwnerChoice? value)
     {
-        if (!_isRefreshingOwnerChoices && value is not null) _ = SetOwnerContextAsync(value);
+        if (!_isRefreshingOwnerChoices && value is not null)
+            _ = SetOwnerContextAsync(value);
     }
 
     partial void OnHasNoAvailableOwnerContextChanged(bool value)
@@ -925,7 +944,8 @@ public partial class MainViewModel : ObservableObject
                     .ToListAsync(cancellationToken);
                 foreach (var name in new[] { "Minhas tarefas", "Trabalho", "Pessoal", "Projetos" })
                 {
-                    if (localTaskLists.Any(source => string.Equals(source.Name, name, StringComparison.OrdinalIgnoreCase))) continue;
+                    if (localTaskLists.Any(source => string.Equals(source.Name, name, StringComparison.OrdinalIgnoreCase)))
+                        continue;
                     localDb.TaskListSources.Add(new TaskListSource
                     {
                         ConnectedAccountId = null,
@@ -972,7 +992,8 @@ public partial class MainViewModel : ObservableObject
                 .ToListAsync(cancellationToken);
             foreach (var name in new[] { "Minhas tarefas", "Trabalho", "Pessoal", "Projetos" })
             {
-                if (localTaskLists.Any(source => string.Equals(source.Name, name, StringComparison.OrdinalIgnoreCase))) continue;
+                if (localTaskLists.Any(source => string.Equals(source.Name, name, StringComparison.OrdinalIgnoreCase)))
+                    continue;
                 db.TaskListSources.Add(new TaskListSource
                 {
                     ConnectedAccountId = null,
@@ -981,14 +1002,17 @@ public partial class MainViewModel : ObservableObject
                     IsDefault = string.Equals(name, "Minhas tarefas", StringComparison.OrdinalIgnoreCase)
                 });
             }
-            if (db.ChangeTracker.HasChanges()) await db.SaveChangesAsync();
+            if (db.ChangeTracker.HasChanges())
+                await db.SaveChangesAsync();
         }
         var allCalendars = await db.CalendarSources.AsNoTracking().OrderBy(source => source.Name).ToListAsync();
         var allTaskLists = await db.TaskListSources.AsNoTracking().OrderBy(source => source.Name).ToListAsync();
         CalendarSources.Clear();
-        foreach (var source in allCalendars) CalendarSources.Add(source);
+        foreach (var source in allCalendars)
+            CalendarSources.Add(source);
         TaskListSources.Clear();
-        foreach (var source in allTaskLists) TaskListSources.Add(source);
+        foreach (var source in allTaskLists)
+            TaskListSources.Add(source);
         var contextSettings = await db.Settings.AsNoTracking().FirstOrDefaultAsync(cancellationToken);
         if (contextSettings is not null)
         {
@@ -1022,7 +1046,8 @@ public partial class MainViewModel : ObservableObject
         OwnerContextLabel = SelectedContextChoice?.Label ?? "Nenhuma conta disponível";
 
         AvailableOwnerChoices.Clear();
-        if (Settings.AllowLocalContext) AvailableOwnerChoices.Add(new OwnerChoice(OwnerContext.Local, "Local"));
+        if (Settings.AllowLocalContext)
+            AvailableOwnerChoices.Add(new OwnerChoice(OwnerContext.Local, "Local"));
         foreach (var account in accounts)
             AvailableOwnerChoices.Add(new OwnerChoice(OwnerContext.ForAccount(account.Id), GetAccountOwnerLabel(account)));
         SelectedDefaultOwnerChoice = AvailableOwnerChoices.FirstOrDefault(c => c.AccountId == Settings.DefaultOwnerAccountId && !c.IsAll);
@@ -1049,7 +1074,8 @@ public partial class MainViewModel : ObservableObject
 
     private void RebuildOwnerFilterChoices(IReadOnlyList<ConnectedAccount> accounts, IReadOnlyList<OwnerContext> available)
     {
-        foreach (var choice in OwnerFilterChoices) choice.PropertyChanged -= OnOwnerFilterChanged;
+        foreach (var choice in OwnerFilterChoices)
+            choice.PropertyChanged -= OnOwnerFilterChanged;
         OwnerFilterChoices.Clear();
         if (available.Any(c => c.Kind == OwnerContextKind.Local))
         {
@@ -1086,13 +1112,15 @@ public partial class MainViewModel : ObservableObject
     [RelayCommand]
     public void RemoveOwnerFilter(OwnerFilterChoice? choice)
     {
-        if (choice is not null) choice.IsSelected = false;
+        if (choice is not null)
+            choice.IsSelected = false;
     }
 
     [RelayCommand]
     public Task EnableLocalContextRecoveryAsync()
     {
-        if (_contextService is null || IsLocked) return Task.CompletedTask;
+        if (_contextService is null || IsLocked)
+            return Task.CompletedTask;
         return _actionGate.TryRunAsync("vault:enable-local-context", async () =>
         {
             try
@@ -1114,8 +1142,10 @@ public partial class MainViewModel : ObservableObject
 
     public async Task SetOwnerContextAsync(OwnerChoice choice)
     {
-        if (_contextService is null || IsLocked) return;
-        if (TryGuardInlineUnsavedChanges(() => SetOwnerContextAsync(choice))) return;
+        if (_contextService is null || IsLocked)
+            return;
+        if (TryGuardInlineUnsavedChanges(() => SetOwnerContextAsync(choice)))
+            return;
         try
         {
             await _contextService.SetCurrentAsync(choice.Context);
@@ -1143,7 +1173,8 @@ public partial class MainViewModel : ObservableObject
     private IEnumerable<T> ApplyTemporaryOwnerFilter<T>(IEnumerable<T> records, Func<T, Guid?> getOwner)
     {
         var selected = OwnerFilterChoices.Where(x => x.IsSelected).Select(x => x.AccountId).ToHashSet();
-        if (ActiveOwnerContext.Kind != OwnerContextKind.All || selected.Count == 0) return records;
+        if (ActiveOwnerContext.Kind != OwnerContextKind.All || selected.Count == 0)
+            return records;
         return records.Where(record => selected.Contains(getOwner(record)));
     }
 
@@ -1151,7 +1182,8 @@ public partial class MainViewModel : ObservableObject
 
     private void ResetOwnerFilters()
     {
-        foreach (var filter in OwnerFilterChoices) filter.IsSelected = false;
+        foreach (var filter in OwnerFilterChoices)
+            filter.IsSelected = false;
     }
 
     private void ResetCreationOwnerToDefault()
@@ -1363,14 +1395,16 @@ public partial class MainViewModel : ObservableObject
 
     partial void OnSelectedTaskTitleDraftChanged(string value)
     {
-        if (_syncingInlineDrafts || SelectedTask is null) return;
+        if (_syncingInlineDrafts || SelectedTask is null)
+            return;
         SelectedTask.Title = value;
         RefreshSelectedTaskDirty();
     }
 
     partial void OnSelectedTaskNotesDraftChanged(string value)
     {
-        if (_syncingInlineDrafts || SelectedTask is null) return;
+        if (_syncingInlineDrafts || SelectedTask is null)
+            return;
         SelectedTask.Notes = string.IsNullOrEmpty(value) ? null : value;
         RefreshSelectedTaskDirty();
     }
@@ -1379,14 +1413,16 @@ public partial class MainViewModel : ObservableObject
 
     partial void OnSelectedNoteTitleDraftChanged(string value)
     {
-        if (_syncingInlineDrafts || SelectedNote is null) return;
+        if (_syncingInlineDrafts || SelectedNote is null)
+            return;
         SelectedNote.Title = value;
         RefreshSelectedNoteDirty();
     }
 
     partial void OnSelectedNoteBodyDraftChanged(string value)
     {
-        if (_syncingInlineDrafts || SelectedNote is null) return;
+        if (_syncingInlineDrafts || SelectedNote is null)
+            return;
         SelectedNote.Body = value;
         RefreshSelectedNoteDirty();
     }
@@ -1462,7 +1498,8 @@ public partial class MainViewModel : ObservableObject
     private void RefreshInlineNoteEditorGroups(NoteItem? note)
     {
         InlineNoteEditorGroups.Clear();
-        if (note is null) return;
+        if (note is null)
+            return;
         foreach (var group in NoteGroups.Where(g => g.OwnerAccountId == note.OwnerAccountId))
             InlineNoteEditorGroups.Add(group);
     }
@@ -1486,14 +1523,16 @@ public partial class MainViewModel : ObservableObject
     internal void RefreshSelectedTaskDirty()
     {
         var dirty = SelectedTask is not null && WasTaskEdited(SelectedTask);
-        if (SelectedTaskHasChanges != dirty) SelectedTaskHasChanges = dirty;
+        if (SelectedTaskHasChanges != dirty)
+            SelectedTaskHasChanges = dirty;
         OnPropertyChanged(nameof(CanSaveSelectedTask));
     }
 
     internal void RefreshSelectedNoteDirty()
     {
         var dirty = SelectedNote is not null && WasNoteEdited(SelectedNote);
-        if (SelectedNoteHasChanges != dirty) SelectedNoteHasChanges = dirty;
+        if (SelectedNoteHasChanges != dirty)
+            SelectedNoteHasChanges = dirty;
         OnPropertyChanged(nameof(CanSaveSelectedNote));
     }
 
@@ -1537,7 +1576,8 @@ public partial class MainViewModel : ObservableObject
 
     internal bool TryGuardInlineUnsavedChanges(Func<Task> continueAction)
     {
-        if (!HasUnsavedInlineChanges()) return false;
+        if (!HasUnsavedInlineChanges())
+            return false;
         OpenConfirmActionModal(
             "Descartar alterações não salvas?",
             "Existem alterações não salvas no editor atual.",
@@ -1575,7 +1615,8 @@ public partial class MainViewModel : ObservableObject
 
     private static string ExtractFolderLabel(string? directory)
     {
-        if (string.IsNullOrWhiteSpace(directory)) return "Cofre padrão";
+        if (string.IsNullOrWhiteSpace(directory))
+            return "Cofre padrão";
         var trimmed = directory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
         var leaf = Path.GetFileName(trimmed);
         return string.IsNullOrWhiteSpace(leaf) ? trimmed : leaf;
@@ -1610,7 +1651,8 @@ public partial class MainViewModel : ObservableObject
     [RelayCommand]
     public async Task PreviousDashboardDayAsync()
     {
-        if (!CanNavigateDashboardPrev) return;
+        if (!CanNavigateDashboardPrev)
+            return;
         FocusedDashboardDate = FocusedDashboardDate.AddDays(-1);
         await LoadTodayAsync();
     }
@@ -1618,7 +1660,8 @@ public partial class MainViewModel : ObservableObject
     [RelayCommand]
     public async Task NextDashboardDayAsync()
     {
-        if (!CanNavigateDashboardNext) return;
+        if (!CanNavigateDashboardNext)
+            return;
         FocusedDashboardDate = FocusedDashboardDate.AddDays(1);
         await LoadTodayAsync();
     }
@@ -1743,7 +1786,8 @@ public partial class MainViewModel : ObservableObject
     [RelayCommand]
     public async Task SetTodayHorizonDaysAsync(string daysText)
     {
-        if (!int.TryParse(daysText, out var days)) return;
+        if (!int.TryParse(daysText, out var days))
+            return;
         days = days switch { 15 => 15, 30 => 30, _ => 7 };
         SelectedTodayHorizonDays = days;
         Settings.TodayHorizonDays = days;
@@ -1758,7 +1802,8 @@ public partial class MainViewModel : ObservableObject
             section = AppSection.Settings;
             StatusMessage = "Ative Local ou conecte uma conta Google nas Configurações para usar o Meridian Desk.";
         }
-        if (section != CurrentSection && TryGuardInlineUnsavedChanges(() => NavigateAsync(section))) return;
+        if (section != CurrentSection && TryGuardInlineUnsavedChanges(() => NavigateAsync(section)))
+            return;
         if (CurrentSection == AppSection.Settings && section != AppSection.Settings && HasPendingGoogleOAuthDraft)
         {
             OpenConfirmActionModal(
@@ -1802,19 +1847,22 @@ public partial class MainViewModel : ObservableObject
 
     private void ClearCalendarFilterChoices()
     {
-        foreach (var choice in CalendarFilterChoices) choice.PropertyChanged -= OnCalendarFilterChanged;
+        foreach (var choice in CalendarFilterChoices)
+            choice.PropertyChanged -= OnCalendarFilterChanged;
         CalendarFilterChoices.Clear();
         OnPropertyChanged(nameof(ShowCalendarFilters));
     }
 
     private void OnCalendarFilterChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
-        if (e.PropertyName == nameof(CalendarFilterChoice.IsSelected)) _ = LoadScheduleAsync();
+        if (e.PropertyName == nameof(CalendarFilterChoice.IsSelected))
+            _ = LoadScheduleAsync();
     }
 
     private async Task RefreshPendingTransferIdsAsync()
     {
-        if (IsLocked || !_vaultSession.IsVaultOpened) return;
+        if (IsLocked || !_vaultSession.IsVaultOpened)
+            return;
         using var db = _vaultSession.CreateDbContext();
         var ids = await db.RecordTransferOperations.AsNoTracking()
             .Where(op => op.State != TransferOperationState.Completed && op.State != TransferOperationState.Cancelled)
@@ -1827,7 +1875,8 @@ public partial class MainViewModel : ObservableObject
     [RelayCommand]
     public async Task RefreshCurrentSectionAsync()
     {
-        if (IsLocked || !_vaultSession.IsVaultOpened) return;
+        if (IsLocked || !_vaultSession.IsVaultOpened)
+            return;
 
         if (_contextService is not null)
         {
@@ -1835,9 +1884,11 @@ public partial class MainViewModel : ObservableObject
             if (_contextService.CurrentContext.Kind == OwnerContextKind.Unavailable)
             {
                 HasNoAvailableOwnerContext = true;
-                if (CurrentSection is not (AppSection.Settings or AppSection.About)) CurrentSection = AppSection.Settings;
+                if (CurrentSection is not (AppSection.Settings or AppSection.About))
+                    CurrentSection = AppSection.Settings;
             }
-            else HasNoAvailableOwnerContext = false;
+            else
+                HasNoAvailableOwnerContext = false;
         }
 
         switch (CurrentSection)
@@ -1881,13 +1932,15 @@ public partial class MainViewModel : ObservableObject
     [RelayCommand]
     public async Task OpenAlertAsync(AlertItem? alert)
     {
-        if (alert is null) return;
+        if (alert is null)
+            return;
         await OpenAlertOriginAsync(alert);
     }
 
     public async Task OpenAlertOriginAsync(AlertItem alert)
     {
-        if (IsLocked) return;
+        if (IsLocked)
+            return;
 
         switch (alert.SourceKind)
         {
@@ -1960,19 +2013,24 @@ public partial class MainViewModel : ObservableObject
 
         var focusedItems = (await DeduplicateTodaySharedCalendarEventsAsync(ApplyTemporaryOwnerFilter(snap.FocusedDayItems, i => i.OwnerAccountId))).ToList();
         TodayItems.Clear();
-        foreach (var i in focusedItems) TodayItems.Add(i);
+        foreach (var i in focusedItems)
+            TodayItems.Add(i);
 
         TodayBirthdays.Clear();
-        foreach (var b in ApplyTemporaryOwnerFilter(snap.FocusedDayBirthdays, b => b.OwnerAccountId)) TodayBirthdays.Add(b);
+        foreach (var b in ApplyTemporaryOwnerFilter(snap.FocusedDayBirthdays, b => b.OwnerAccountId))
+            TodayBirthdays.Add(b);
 
         WeekItems.Clear();
-        foreach (var i in await DeduplicateTodaySharedCalendarEventsAsync(ApplyTemporaryOwnerFilter(snap.WeekItems, i => i.OwnerAccountId))) WeekItems.Add(i);
+        foreach (var i in await DeduplicateTodaySharedCalendarEventsAsync(ApplyTemporaryOwnerFilter(snap.WeekItems, i => i.OwnerAccountId)))
+            WeekItems.Add(i);
 
         TodayPeriodItems.Clear();
-        foreach (var i in await DeduplicateTodaySharedCalendarEventsAsync(ApplyTemporaryOwnerFilter(snap.PeriodItems, i => i.OwnerAccountId))) TodayPeriodItems.Add(i);
+        foreach (var i in await DeduplicateTodaySharedCalendarEventsAsync(ApplyTemporaryOwnerFilter(snap.PeriodItems, i => i.OwnerAccountId)))
+            TodayPeriodItems.Add(i);
 
         TodayPeriodBirthdays.Clear();
-        foreach (var b in ApplyTemporaryOwnerFilter(snap.Birthdays, b => b.OwnerAccountId)) TodayPeriodBirthdays.Add(b);
+        foreach (var b in ApplyTemporaryOwnerFilter(snap.Birthdays, b => b.OwnerAccountId))
+            TodayPeriodBirthdays.Add(b);
 
         TodayAttentionSummary = BuildAttentionSummary(focusedItems);
     }
@@ -1985,15 +2043,19 @@ public partial class MainViewModel : ObservableObject
             dayName = char.ToUpper(dayName[0], DomainPrimitives.PtBrCulture) + dayName[1..].TrimEnd('.');
         }
 
-        if (focused == today) return $"Hoje · {dayName}, {focused:dd/MM}";
-        if (focused == today.AddDays(-1)) return $"Ontem · {dayName}, {focused:dd/MM}";
-        if (focused == today.AddDays(1)) return $"Amanhã · {dayName}, {focused:dd/MM}";
+        if (focused == today)
+            return $"Hoje · {dayName}, {focused:dd/MM}";
+        if (focused == today.AddDays(-1))
+            return $"Ontem · {dayName}, {focused:dd/MM}";
+        if (focused == today.AddDays(1))
+            return $"Amanhã · {dayName}, {focused:dd/MM}";
         return $"{dayName}, {focused:dd/MM}";
     }
 
     private static string BuildAttentionSummary(IReadOnlyList<TodayAttentionItem> items)
     {
-        if (items.Count == 0) return "Tudo em ordem no dia";
+        if (items.Count == 0)
+            return "Tudo em ordem no dia";
 
         var parts = new List<string>(4);
         var tasks = items.Count(i => i.SourceKind == AlertSourceKind.Task);
@@ -2001,10 +2063,14 @@ public partial class MainViewModel : ObservableObject
         var events = items.Count(i => i.SourceKind == AlertSourceKind.Event);
         var subs = items.Count(i => i.SourceKind == AlertSourceKind.Subscription);
 
-        if (tasks > 0) parts.Add(tasks == 1 ? "1 tarefa" : $"{tasks} tarefas");
-        if (bills > 0) parts.Add(bills == 1 ? "1 conta" : $"{bills} contas");
-        if (events > 0) parts.Add(events == 1 ? "1 evento" : $"{events} eventos");
-        if (subs > 0) parts.Add(subs == 1 ? "1 assinatura" : $"{subs} assinaturas");
+        if (tasks > 0)
+            parts.Add(tasks == 1 ? "1 tarefa" : $"{tasks} tarefas");
+        if (bills > 0)
+            parts.Add(bills == 1 ? "1 conta" : $"{bills} contas");
+        if (events > 0)
+            parts.Add(events == 1 ? "1 evento" : $"{events} eventos");
+        if (subs > 0)
+            parts.Add(subs == 1 ? "1 assinatura" : $"{subs} assinaturas");
         return string.Join(" · ", parts);
     }
 
@@ -2051,7 +2117,8 @@ public partial class MainViewModel : ObservableObject
         var prevId = SelectedPerson?.Id;
         AreContactGroupsExpanded = true;
         PeopleList.Clear();
-        foreach (var p in list) PeopleList.Add(p);
+        foreach (var p in list)
+            PeopleList.Add(p);
         if (prevId.HasValue)
         {
             SelectedPerson = PeopleList.FirstOrDefault(p => p.Id == prevId.Value);
@@ -2072,7 +2139,8 @@ public partial class MainViewModel : ObservableObject
 
     public async Task AddQuickPersonAsync(string fullName, string? phoneRaw, int? bdayDay, int? bdayMonth)
     {
-        if (string.IsNullOrWhiteSpace(fullName)) return;
+        if (string.IsNullOrWhiteSpace(fullName))
+            return;
         var now = _timeProvider.GetUtcNow();
         using var db = _vaultSession.CreateDbContext();
         var ownerId = await ResolveNewRecordOwnerAsync();
@@ -2104,7 +2172,8 @@ public partial class MainViewModel : ObservableObject
 
     public async Task LoadScheduleAsync()
     {
-        if (IsLocked || !_vaultSession.IsVaultOpened) return;
+        if (IsLocked || !_vaultSession.IsVaultOpened)
+            return;
         using var db = _vaultSession.CreateDbContext();
         var visibleCalendars = await db.CalendarSources.AsNoTracking()
             .Where(c => ActiveOwnerContext.Kind == OwnerContextKind.Local
@@ -2116,7 +2185,8 @@ public partial class MainViewModel : ObservableObject
             .ThenBy(c => c.Name)
             .ToListAsync();
         CalendarSources.Clear();
-        foreach (var cal in visibleCalendars) CalendarSources.Add(cal);
+        foreach (var cal in visibleCalendars)
+            CalendarSources.Add(cal);
         var visibleOwnerCalendars = ApplyTemporaryOwnerFilter(visibleCalendars, c => c.ConnectedAccountId).ToList();
         RebuildCalendarFilterChoices(visibleOwnerCalendars);
 
@@ -2133,13 +2203,16 @@ public partial class MainViewModel : ObservableObject
             .ThenBy(t => t.DueDate)
             .ToListAsync());
 
-        if (IsLocked || !_vaultSession.IsVaultOpened) return;
+        if (IsLocked || !_vaultSession.IsVaultOpened)
+            return;
 
         var prevTaskId = SelectedTask?.Id;
         EventsList.Clear();
-        foreach (var e in evs) EventsList.Add(e);
+        foreach (var e in evs)
+            EventsList.Add(e);
         TasksList.Clear();
-        foreach (var t in tks) TasksList.Add(t);
+        foreach (var t in tks)
+            TasksList.Add(t);
 
         RefreshTaskListMetadata(tks);
 
@@ -2160,7 +2233,8 @@ public partial class MainViewModel : ObservableObject
     private void RebuildCalendarFilterChoices(IReadOnlyList<CalendarSource> visibleCalendars)
     {
         var previousSelected = CalendarFilterChoices.Where(c => c.IsSelected).Select(c => c.Id).ToHashSet();
-        foreach (var existing in CalendarFilterChoices) existing.PropertyChanged -= OnCalendarFilterChanged;
+        foreach (var existing in CalendarFilterChoices)
+            existing.PropertyChanged -= OnCalendarFilterChanged;
         CalendarFilterChoices.Clear();
         foreach (var cal in visibleCalendars)
         {
@@ -2185,7 +2259,8 @@ public partial class MainViewModel : ObservableObject
             if (ev.CalendarSourceId is Guid sourceId && !string.IsNullOrWhiteSpace(ev.ExternalEventId) &&
                 calendarsById.TryGetValue(sourceId, out var externalCalendarId) && !string.IsNullOrWhiteSpace(externalCalendarId))
             {
-                if (!seen.Add((externalCalendarId, ev.ExternalEventId))) continue;
+                if (!seen.Add((externalCalendarId, ev.ExternalEventId)))
+                    continue;
             }
             result.Add(ev);
         }
@@ -2197,7 +2272,8 @@ public partial class MainViewModel : ObservableObject
         var items = visibleItems.ToList();
         var eventIds = items.Where(item => item.SourceKind == AlertSourceKind.Event).Select(item => item.SourceEntityId).Distinct().ToArray();
         var keyByEvent = await LoadSharedCalendarEventKeysAsync(eventIds);
-        if (keyByEvent.Count == 0) return items;
+        if (keyByEvent.Count == 0)
+            return items;
         var seen = new HashSet<(string CalendarId, string EventId)>();
         return items.Where(item => item.SourceKind != AlertSourceKind.Event ||
             !keyByEvent.TryGetValue(item.SourceEntityId, out var key) || seen.Add(key)).ToList();
@@ -2208,7 +2284,8 @@ public partial class MainViewModel : ObservableObject
         var items = alerts.ToList();
         var eventIds = items.Where(a => a.SourceKind == AlertSourceKind.Event).Select(a => a.SourceEntityId).Distinct().ToArray();
         var keyByEvent = await LoadSharedCalendarEventKeysAsync(eventIds);
-        if (keyByEvent.Count == 0) return items;
+        if (keyByEvent.Count == 0)
+            return items;
         var seen = new HashSet<(string CalendarId, string EventId)>();
         return items.Where(item => item.SourceKind != AlertSourceKind.Event ||
             !keyByEvent.TryGetValue(item.SourceEntityId, out var key) || seen.Add(key)).ToList();
@@ -2216,7 +2293,8 @@ public partial class MainViewModel : ObservableObject
 
     private async Task<Dictionary<Guid, (string ExternalCalendarId, string ExternalEventId)>> LoadSharedCalendarEventKeysAsync(Guid[] eventIds)
     {
-        if (eventIds.Length < 2) return [];
+        if (eventIds.Length < 2)
+            return [];
         using var db = _vaultSession.CreateDbContext();
         var identity = await db.ScheduleEvents.AsNoTracking().Where(ev => eventIds.Contains(ev.Id))
             .Join(db.CalendarSources.AsNoTracking(), ev => ev.CalendarSourceId, source => (Guid?)source.Id,
@@ -2235,7 +2313,8 @@ public partial class MainViewModel : ObservableObject
             .ToList();
 
         TaskListNames.Clear();
-        foreach (var d in defaults) TaskListNames.Add(d);
+        foreach (var d in defaults)
+            TaskListNames.Add(d);
         foreach (var custom in fromDb.Where(n => !TaskListNames.Contains(n, StringComparer.OrdinalIgnoreCase)).OrderBy(n => n))
         {
             TaskListNames.Add(custom);
@@ -2275,7 +2354,8 @@ public partial class MainViewModel : ObservableObject
         };
 
         FilteredTasksList.Clear();
-        foreach (var t in query) FilteredTasksList.Add(t);
+        foreach (var t in query)
+            FilteredTasksList.Add(t);
     }
 
     private void RebuildCalendarGrid()
@@ -2285,7 +2365,8 @@ public partial class MainViewModel : ObservableObject
             var now = DateOnly.FromDateTime(_timeProvider.GetLocalNow().DateTime);
             CalendarDisplayYear = now.Year;
             CalendarDisplayMonth = now.Month;
-            if (SelectedCalendarDate == default) SelectedCalendarDate = now;
+            if (SelectedCalendarDate == default)
+                SelectedCalendarDate = now;
         }
 
         var today = DateOnly.FromDateTime(_timeProvider.GetLocalNow().DateTime);
@@ -2327,7 +2408,8 @@ public partial class MainViewModel : ObservableObject
         SelectedDayEvents.Clear();
         if (eventsByDate.TryGetValue(SelectedCalendarDate, out var selectedList))
         {
-            foreach (var ev in selectedList) SelectedDayEvents.Add(ev);
+            foreach (var ev in selectedList)
+                SelectedDayEvents.Add(ev);
         }
 
         var selDayName = DomainPrimitives.PtBrCulture.DateTimeFormat.GetDayName(SelectedCalendarDate.DayOfWeek);
@@ -2340,7 +2422,8 @@ public partial class MainViewModel : ObservableObject
 
     public async Task AddQuickTaskAsync(string title, DateOnly? dueDate)
     {
-        if (string.IsNullOrWhiteSpace(title)) return;
+        if (string.IsNullOrWhiteSpace(title))
+            return;
         using var db = _vaultSession.CreateDbContext();
         var ownerId = await ResolveNewRecordOwnerAsync();
         var defaultList = await db.TaskListSources.AsNoTracking()
@@ -2368,7 +2451,8 @@ public partial class MainViewModel : ObservableObject
         {
             var accs = ApplyTemporaryOwnerFilter(await InActiveContext(db.PaymentAccounts).AsNoTracking().OrderBy(a => a.Name).ToListAsync());
             PaymentAccounts.Clear();
-            foreach (var a in accs) PaymentAccounts.Add(a);
+            foreach (var a in accs)
+                PaymentAccounts.Add(a);
         }
 
         var report = await _financeService.BuildMonthlyProjectionAsync(
@@ -2418,7 +2502,8 @@ public partial class MainViewModel : ObservableObject
         }
 
         FinanceGroups.Clear();
-        foreach (var g in report.GroupedByCollector) FinanceGroups.Add(g);
+        foreach (var g in report.GroupedByCollector)
+            FinanceGroups.Add(g);
         await RefreshPendingTransferIdsAsync();
     }
 
@@ -2451,7 +2536,8 @@ public partial class MainViewModel : ObservableObject
             .ToListAsync());
 
         SubscriptionsList.Clear();
-        foreach (var s in list) SubscriptionsList.Add(s);
+        foreach (var s in list)
+            SubscriptionsList.Add(s);
 
         var selfItems = list.Where(s => s.IsActive && s.IsPaidBySelf).ToList();
         SubscriptionsSelfCount = selfItems.Count;
@@ -2479,7 +2565,8 @@ public partial class MainViewModel : ObservableObject
             var groups = ApplyTemporaryOwnerFilter(await InActiveContext(db.NoteGroups).AsNoTracking().OrderBy(g => g.SortOrder).ToListAsync());
             MeridianDesk.App.Converters.NoteGroupTitleConverter.RegisterGroups(groups);
             NoteGroups.Clear();
-            foreach (var g in groups) NoteGroups.Add(g);
+            foreach (var g in groups)
+                NoteGroups.Add(g);
         }
 
         SelectedNoteFilterGroup = SelectedNoteGroupFilterId.HasValue
@@ -2497,7 +2584,8 @@ public partial class MainViewModel : ObservableObject
             notes = notes.Where(n => n.GroupId == SelectedNoteGroupFilterId.Value).ToList();
         }
         NotesList.Clear();
-        foreach (var n in notes) NotesList.Add(n);
+        foreach (var n in notes)
+            NotesList.Add(n);
         _bypassInlineUnsavedGuard = true;
         try
         {
@@ -2533,7 +2621,8 @@ public partial class MainViewModel : ObservableObject
         ActiveAlertsCount = active.Count;
         ActiveAlertsBadge = active.Count > 0 ? active.Count.ToString(CultureInfo.InvariantCulture) : string.Empty;
         ActiveAlerts.Clear();
-        foreach (var a in active) ActiveAlerts.Add(a);
+        foreach (var a in active)
+            ActiveAlerts.Add(a);
 
         using var db = _vaultSession.CreateDbContext();
         var today = DateOnly.FromDateTime(_timeProvider.GetLocalNow().DateTime);
@@ -2625,7 +2714,8 @@ public partial class MainViewModel : ObservableObject
 
         var muted = ApplyTemporaryOwnerFilter(await InActiveContext(db.People).AsNoTracking().Where(p => p.MuteBirthdays).OrderBy(p => p.FullName).ToListAsync());
         MutedPeople.Clear();
-        foreach (var p in muted) MutedPeople.Add(p);
+        foreach (var p in muted)
+            MutedPeople.Add(p);
 
         RefreshGoogleOAuthStatus();
         await RefreshOwnerContextsAsync();
@@ -2647,7 +2737,8 @@ public partial class MainViewModel : ObservableObject
             RefreshGoogleOAuthStatus();
             return;
         }
-        foreach (var profile in await _oauthProfileService.ListAsync()) OAuthProfileChoices.Add(profile);
+        foreach (var profile in await _oauthProfileService.ListAsync())
+            OAuthProfileChoices.Add(profile);
         SelectedOAuthProfile ??= OAuthProfileChoices.FirstOrDefault();
         HasSavedGoogleOAuthCredentials = OAuthProfileChoices.Count > 0;
         RefreshGoogleOAuthStatus();
@@ -2741,7 +2832,8 @@ public partial class MainViewModel : ObservableObject
     [RelayCommand]
     public async Task SetDefaultOwnerAsync(OwnerChoice? choice)
     {
-        if (choice is null || _contextService is null) return;
+        if (choice is null || _contextService is null)
+            return;
         SelectedDefaultOwnerChoice = choice;
         try
         {

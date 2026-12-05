@@ -272,21 +272,24 @@ public sealed class VaultSessionService(TimeProvider timeProvider, VaultPaths? i
             var metadata = VaultCrypto.DeserializeMetadata(metaJson);
             if (metadata is null)
             {
-                if (acquiredHere) ReleaseLock();
+                if (acquiredHere)
+                    ReleaseLock();
                 return Result.Fail("Metadados do cofre inválidos.");
             }
 
             var masterKey = VaultCrypto.TryUnprotectWithRecoveryKey(metadata, recoveryKey);
             if (masterKey is null)
             {
-                if (acquiredHere) ReleaseLock();
+                if (acquiredHere)
+                    ReleaseLock();
                 return Result.Fail("Chave de recuperação inválida.");
             }
 
             if (!VerifyDatabaseCanOpen(Paths.DatabasePath, masterKey))
             {
                 CryptographicOperations.ZeroMemory(masterKey);
-                if (acquiredHere) ReleaseLock();
+                if (acquiredHere)
+                    ReleaseLock();
                 return Result.Fail("Falha ao verificar integridade do banco com a chave de recuperação.");
             }
 
@@ -294,7 +297,8 @@ public sealed class VaultSessionService(TimeProvider timeProvider, VaultPaths? i
             if (!migrationResult.IsSuccess)
             {
                 CryptographicOperations.ZeroMemory(masterKey);
-                if (acquiredHere) ReleaseLock();
+                if (acquiredHere)
+                    ReleaseLock();
                 return Result.Fail(migrationResult.ErrorMessage ?? "Falha na migração.");
             }
 
@@ -324,7 +328,8 @@ public sealed class VaultSessionService(TimeProvider timeProvider, VaultPaths? i
         }
         catch (Exception ex)
         {
-            if (acquiredHere) ReleaseLock();
+            if (acquiredHere)
+                ReleaseLock();
             return Result.Fail($"Erro na recuperação do cofre: {ex.Message}");
         }
     }

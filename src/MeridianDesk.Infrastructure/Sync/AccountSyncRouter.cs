@@ -278,7 +278,8 @@ public sealed class AccountSyncRouter : IAccountSyncService
                 .ToListAsync(cancellationToken);
         }
 
-        if (accounts.Count == 0) return [];
+        if (accounts.Count == 0)
+            return [];
 
         await using var accountOperations = await _operationCoordinator
             .AcquireAsync(accounts.Select(a => a.Id), cancellationToken);
@@ -322,7 +323,8 @@ public sealed class AccountSyncRouter : IAccountSyncService
 
     private IAccountProviderIntegration GetProvider(AccountProviderKind provider)
     {
-        if (_providers.TryGetValue(provider, out var integration)) return integration;
+        if (_providers.TryGetValue(provider, out var integration))
+            return integration;
         throw new InvalidOperationException($"Provedor de conta '{provider}' não está registrado.");
     }
 
@@ -394,7 +396,8 @@ public sealed class AccountSyncRouter : IAccountSyncService
 
     private static SyncAuditOverview MergeOverviews(IReadOnlyList<SyncAuditOverview> overviews)
     {
-        if (overviews.Count == 1) return overviews[0];
+        if (overviews.Count == 1)
+            return overviews[0];
         var entries = overviews.SelectMany(o => o.Entries).ToList();
         var mergedModules = overviews
             .SelectMany(o => o.ModuleRows)

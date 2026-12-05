@@ -42,7 +42,8 @@ public sealed class NotesService(
                     .ToListAsync(cancellationToken);
                 expectedAccounts = transferAccounts.SelectMany(op => new[] { op.SourceAccountId, op.DestinationAccountId })
                     .Where(id => id.HasValue).Select(id => id!.Value).ToHashSet();
-                if (expectedOwner is Guid ownerId) expectedAccounts.Add(ownerId);
+                if (expectedOwner is Guid ownerId)
+                    expectedAccounts.Add(ownerId);
                 var groups = new[] { expectedSourceGroup, targetGroupId }.Where(id => id.HasValue)
                     .Select(id => id!.Value).Distinct().OrderBy(id => id).ToArray();
                 expectedIds = new List<Guid> { noteId };
@@ -71,7 +72,8 @@ public sealed class NotesService(
                     .ToListAsync(cancellationToken);
                 var currentAccounts = currentTransferAccounts.SelectMany(op => new[] { op.SourceAccountId, op.DestinationAccountId })
                     .Where(id => id.HasValue).Select(id => id!.Value).ToHashSet();
-                if (note?.OwnerAccountId is Guid currentOwnerId) currentAccounts.Add(currentOwnerId);
+                if (note?.OwnerAccountId is Guid currentOwnerId)
+                    currentAccounts.Add(currentOwnerId);
                 var currentGroups = new[] { note?.GroupId, targetGroupId }.Where(id => id.HasValue)
                     .Select(id => id!.Value).Distinct().OrderBy(id => id).ToArray();
                 var currentIds = new List<Guid> { noteId };
@@ -119,7 +121,8 @@ public sealed class NotesService(
                     .Select(item => (Guid?)item.OwnerAccountId).FirstOrDefaultAsync(cancellationToken);
                 var currentNoteIds = await verify.Notes.InContext(Scope).AsNoTracking().Where(item => item.GroupId == groupId)
                     .Select(item => item.Id).OrderBy(id => id).ToListAsync(cancellationToken);
-                if (owner == currentOwner && noteIds.SequenceEqual(currentNoteIds)) return new MutationLease(accounts, records);
+                if (owner == currentOwner && noteIds.SequenceEqual(currentNoteIds))
+                    return new MutationLease(accounts, records);
                 await records.DisposeAsync();
             }
             catch
@@ -227,7 +230,8 @@ public sealed class NotesService(
         using var tx = await db.Database.BeginTransactionAsync(cancellationToken);
 
         var note = await db.Notes.InContext(Scope).FirstOrDefaultAsync(n => n.Id == noteId, cancellationToken);
-        if (note is null) return;
+        if (note is null)
+            return;
 
         if (targetGroupId is not null)
         {

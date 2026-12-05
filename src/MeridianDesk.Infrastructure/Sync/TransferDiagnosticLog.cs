@@ -4,7 +4,9 @@ using MeridianDesk.Core.Vault;
 
 namespace MeridianDesk.Infrastructure.Sync;
 
-/// <summary>Writes minimal diagnostic metadata for unexpected transfer failures, never record payloads or tokens.</summary>
+/// <summary>
+/// Writes minimal diagnostic metadata for unexpected transfer failures, never record payloads or tokens.
+/// </summary>
 public sealed partial class TransferDiagnosticLog
 {
     private readonly string _path;
@@ -52,7 +54,8 @@ public sealed partial class TransferDiagnosticLog
         try
         {
             var dir = Path.GetDirectoryName(_path);
-            if (!string.IsNullOrWhiteSpace(dir)) Directory.CreateDirectory(dir);
+            if (!string.IsNullOrWhiteSpace(dir))
+                Directory.CreateDirectory(dir);
             var line = string.Join('|',
                 DateTimeOffset.UtcNow.ToString("O"),
                 operation.Id.ToString("N"),
@@ -77,7 +80,8 @@ public sealed partial class TransferDiagnosticLog
 
     private static string SanitizeStack(string? stackTrace)
     {
-        if (string.IsNullOrWhiteSpace(stackTrace)) return "stack-unavailable";
+        if (string.IsNullOrWhiteSpace(stackTrace))
+            return "stack-unavailable";
         var singleLine = stackTrace.Replace('|', '_').Replace('\r', ' ').Replace('\n', ' ');
         return SensitiveTokenRegex().Replace(singleLine, "$1=[REDACTED]");
     }

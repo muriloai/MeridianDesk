@@ -102,7 +102,8 @@ public sealed partial class GoogleSyncOrchestrator
 
     public async Task<PrivateVaultConflictPreview> GetPrivateVaultConflictPreviewAsync(Guid accountId, CancellationToken cancellationToken = default)
     {
-        if (privateVaultSync is null) throw new InvalidOperationException("A auditoria do cofre privado não está disponível.");
+        if (privateVaultSync is null)
+            throw new InvalidOperationException("A auditoria do cofre privado não está disponível.");
         await using var accountOperation = await _operationCoordinator
             .AcquireAsync([accountId], cancellationToken);
         using var db = vaultSession.CreateDbContext();
@@ -125,7 +126,8 @@ public sealed partial class GoogleSyncOrchestrator
 
     public async Task<PrivateVaultStatus> GetPrivateVaultStatusAsync(Guid accountId, CancellationToken cancellationToken = default)
     {
-        if (privateVaultSync is null) throw new InvalidOperationException("O estado do cofre privado não está disponível.");
+        if (privateVaultSync is null)
+            throw new InvalidOperationException("O estado do cofre privado não está disponível.");
         await using var accountOperation = await _operationCoordinator
             .AcquireAsync([accountId], cancellationToken);
         using var db = vaultSession.CreateDbContext();
@@ -139,7 +141,8 @@ public sealed partial class GoogleSyncOrchestrator
 
     public async Task<PrivateVaultSyncResult> SyncPrivateVaultNowAsync(Guid accountId, CancellationToken cancellationToken = default)
     {
-        if (privateVaultSync is null) throw new InvalidOperationException("A sincronização da cópia privada não está disponível.");
+        if (privateVaultSync is null)
+            throw new InvalidOperationException("A sincronização da cópia privada não está disponível.");
         await using var accountOperation = await _operationCoordinator.AcquireAsync([accountId], cancellationToken);
         using var db = vaultSession.CreateDbContext();
         var account = await db.ConnectedAccounts.FirstOrDefaultAsync(item => item.Id == accountId, cancellationToken)
@@ -158,7 +161,8 @@ public sealed partial class GoogleSyncOrchestrator
     public async Task<int> ResolvePrivateVaultConflictsAsync(
         Guid accountId, IReadOnlyDictionary<string, string> selections, CancellationToken cancellationToken = default)
     {
-        if (privateVaultSync is null) throw new InvalidOperationException("A resolução do cofre privado não está disponível.");
+        if (privateVaultSync is null)
+            throw new InvalidOperationException("A resolução do cofre privado não está disponível.");
         await using var accountOperation = await _operationCoordinator
             .AcquireAsync([accountId], cancellationToken);
         using var db = vaultSession.CreateDbContext();
@@ -279,12 +283,14 @@ public sealed partial class GoogleSyncOrchestrator
                     var transferResult = await HandleTransferredContactPullAsync(db, account, activeTransferOperations, remote, now, cancellationToken);
                     if (transferResult.Handled)
                     {
-                        if (transferResult.Conflict) newlyFlaggedConflicts++;
+                        if (transferResult.Conflict)
+                            newlyFlaggedConflicts++;
                         contactsCount++;
                         continue;
                     }
                     var conflict = await ReconcileRemoteContactAsync(db, account, remote, now, cancellationToken);
-                    if (conflict) newlyFlaggedConflicts++;
+                    if (conflict)
+                        newlyFlaggedConflicts++;
                     contactsCount++;
                 }
                 account.PeopleSyncToken = peopleRes.NextSyncToken ?? account.PeopleSyncToken;
@@ -345,12 +351,14 @@ public sealed partial class GoogleSyncOrchestrator
                         var transferResult = await HandleTransferredEventPullAsync(db, account, cal, activeTransferOperations, re, now, cancellationToken);
                         if (transferResult.Handled)
                         {
-                            if (transferResult.Conflict) newlyFlaggedConflicts++;
+                            if (transferResult.Conflict)
+                                newlyFlaggedConflicts++;
                             eventsCount++;
                             continue;
                         }
                         var conflict = await ReconcileRemoteEventAsync(db, cal, re, now, cancellationToken);
-                        if (conflict) newlyFlaggedConflicts++;
+                        if (conflict)
+                            newlyFlaggedConflicts++;
                         eventsCount++;
                     }
                     cal.SyncToken = evPage.NextSyncToken ?? cal.SyncToken;
@@ -388,12 +396,14 @@ public sealed partial class GoogleSyncOrchestrator
                         var transferResult = await HandleTransferredTaskPullAsync(db, account, list, activeTransferOperations, rt, now, cancellationToken);
                         if (transferResult.Handled)
                         {
-                            if (transferResult.Conflict) newlyFlaggedConflicts++;
+                            if (transferResult.Conflict)
+                                newlyFlaggedConflicts++;
                             tasksCount++;
                             continue;
                         }
                         var conflict = await ReconcileRemoteTaskAsync(db, list, rt, now, cancellationToken);
-                        if (conflict) newlyFlaggedConflicts++;
+                        if (conflict)
+                            newlyFlaggedConflicts++;
                         tasksCount++;
                     }
 
@@ -415,7 +425,8 @@ public sealed partial class GoogleSyncOrchestrator
                     {
                         var missing = missingTasks.FirstOrDefault(task => task.Id == missingId) ??
                             await db.TodoTasks.FirstOrDefaultAsync(task => task.Id == missingId, cancellationToken);
-                        if (missing is null) continue;
+                        if (missing is null)
+                            continue;
                         if (await ApplyRemoteTaskDeletionAsync(db, account, list, activeTransferOperations, missing, now, cancellationToken))
                             newlyFlaggedConflicts++;
                     }
@@ -521,7 +532,8 @@ public sealed partial class GoogleSyncOrchestrator
                 {
                     continue;
                 }
-                if (await HasActiveDeletionAsync(db, account.Id, item.EntityId, cancellationToken)) continue;
+                if (await HasActiveDeletionAsync(db, account.Id, item.EntityId, cancellationToken))
+                    continue;
 
                 try
                 {
@@ -655,12 +667,14 @@ public sealed partial class GoogleSyncOrchestrator
                 {
                     if (remote.IsDeleted)
                     {
-                        if (await ApplyRemoteContactDeletionAsync(db, account, [], remote, now, cancellationToken)) conflicts++;
+                        if (await ApplyRemoteContactDeletionAsync(db, account, [], remote, now, cancellationToken))
+                            conflicts++;
                         pulled++;
                         continue;
                     }
                     var conflict = await ReconcileRemoteContactAsync(db, account, remote, now, cancellationToken);
-                    if (conflict) conflicts++;
+                    if (conflict)
+                        conflicts++;
                     pulled++;
                 }
 
@@ -708,7 +722,8 @@ public sealed partial class GoogleSyncOrchestrator
                     ? ownedPeople.Where(p => specificPersonIds.Contains(p.Id) && !deletionPersonIds.Contains(p.Id)).ToList()
                     : ownedPeople.Where(p =>
                     {
-                        if (p.ExcludeFromGoogleSync || deletionPersonIds.Contains(p.Id)) return false;
+                        if (p.ExcludeFromGoogleSync || deletionPersonIds.Contains(p.Id))
+                            return false;
                         var prov = p.Provenances.FirstOrDefault(pr =>
                             pr.SourceKind == ContactSourceKind.GooglePeople &&
                             pr.ExternalAccountId == accIdStr);
@@ -884,7 +899,8 @@ public sealed partial class GoogleSyncOrchestrator
         var pushed = 0;
         foreach (var person in people)
         {
-            if (person.ExcludeFromGoogleSync) continue;
+            if (person.ExcludeFromGoogleSync)
+                continue;
 
             var prov = person.Provenances.FirstOrDefault(
                 p => p.SourceKind == ContactSourceKind.GooglePeople && p.ExternalAccountId == accIdStr);
@@ -893,7 +909,8 @@ public sealed partial class GoogleSyncOrchestrator
                 ? prov.SyncState == SyncState.Pending
                 : person.OwnerAccountId == account.Id;
 
-            if (!shouldPush) continue;
+            if (!shouldPush)
+                continue;
 
             await using var recordMutation = await _recordMutationCoordinator.AcquireAsync(TransferRecordKind.Contact, person.Id, cancellationToken);
             await PushSinglePersonAsync(db, account, accessToken, person, prov, now, cancellationToken);
@@ -980,7 +997,8 @@ public sealed partial class GoogleSyncOrchestrator
         var writableCal = await db.CalendarSources.FirstOrDefaultAsync(
             c => c.ConnectedAccountId == account.Id && !c.IsReadOnly,
             cancellationToken);
-        if (writableCal is null) return 0;
+        if (writableCal is null)
+            return 0;
 
         var accountCalIds = await db.CalendarSources
             .Where(c => c.ConnectedAccountId == account.Id && !c.IsReadOnly)
@@ -1058,7 +1076,8 @@ public sealed partial class GoogleSyncOrchestrator
         var defaultList = await db.TaskListSources.FirstOrDefaultAsync(
             l => l.ConnectedAccountId == account.Id,
             cancellationToken);
-        if (defaultList is null) return 0;
+        if (defaultList is null)
+            return 0;
 
         var accountListIds = await db.TaskListSources
             .Where(l => l.ConnectedAccountId == account.Id)
@@ -1157,65 +1176,68 @@ public sealed partial class GoogleSyncOrchestrator
         switch (item.OperationKind)
         {
             case OutboxOperationKind.UpsertContact:
-            {
-                var person = await db.People
-                    .Include(p => p.Phones)
-                    .Include(p => p.Emails)
-                    .Include(p => p.Addresses)
-                    .Include(p => p.Provenances)
-                    .FirstOrDefaultAsync(p => p.Id == item.EntityId, cancellationToken);
-
-                if (person is null)
                 {
+                    var person = await db.People
+                        .Include(p => p.Phones)
+                        .Include(p => p.Emails)
+                        .Include(p => p.Addresses)
+                        .Include(p => p.Provenances)
+                        .FirstOrDefaultAsync(p => p.Id == item.EntityId, cancellationToken);
+
+                    if (person is null)
+                    {
+                        item.Status = OutboxStatus.Completed;
+                        return;
+                    }
+
+                    var prov = person.Provenances.FirstOrDefault(p =>
+                        p.SourceKind == ContactSourceKind.GooglePeople &&
+                        p.ExternalAccountId == account.Id.ToString());
+
+                    await PushSinglePersonAsync(db, account, accessToken, person, prov, now, cancellationToken);
                     item.Status = OutboxStatus.Completed;
-                    return;
+                    item.UpdatedAtUtc = now;
+                    break;
                 }
-
-                var prov = person.Provenances.FirstOrDefault(p =>
-                    p.SourceKind == ContactSourceKind.GooglePeople &&
-                    p.ExternalAccountId == account.Id.ToString());
-
-                await PushSinglePersonAsync(db, account, accessToken, person, prov, now, cancellationToken);
-                item.Status = OutboxStatus.Completed;
-                item.UpdatedAtUtc = now;
-                break;
-            }
             case OutboxOperationKind.UpsertEvent:
-            {
-                var ev = await db.ScheduleEvents.FirstOrDefaultAsync(e => e.Id == item.EntityId, cancellationToken);
-                if (ev?.CalendarSourceId is null) { item.Status = OutboxStatus.Completed; return; }
-                var cal = await db.CalendarSources.FirstAsync(c => c.Id == ev.CalendarSourceId, cancellationToken);
-                if (cal.IsReadOnly) { item.Status = OutboxStatus.Failed; item.LastError = "Agenda somente leitura."; return; }
+                {
+                    var ev = await db.ScheduleEvents.FirstOrDefaultAsync(e => e.Id == item.EntityId, cancellationToken);
+                    if (ev?.CalendarSourceId is null)
+                    { item.Status = OutboxStatus.Completed; return; }
+                    var cal = await db.CalendarSources.FirstAsync(c => c.Id == ev.CalendarSourceId, cancellationToken);
+                    if (cal.IsReadOnly)
+                    { item.Status = OutboxStatus.Failed; item.LastError = "Agenda somente leitura."; return; }
 
-                await PushSingleEventAsync(db, account, accessToken, ev, now, cancellationToken);
-                item.Status = OutboxStatus.Completed;
-                item.UpdatedAtUtc = now;
-                break;
-            }
+                    await PushSingleEventAsync(db, account, accessToken, ev, now, cancellationToken);
+                    item.Status = OutboxStatus.Completed;
+                    item.UpdatedAtUtc = now;
+                    break;
+                }
             case OutboxOperationKind.DeleteEvent:
-            {
-                item.Status = OutboxStatus.AmbiguousNeedsReview;
-                item.LastError = "Exclusão antiga sem prévia/versionamento foi bloqueada. Confira o registro pela Auditoria antes de agir.";
-                item.UpdatedAtUtc = now;
-                break;
-            }
+                {
+                    item.Status = OutboxStatus.AmbiguousNeedsReview;
+                    item.LastError = "Exclusão antiga sem prévia/versionamento foi bloqueada. Confira o registro pela Auditoria antes de agir.";
+                    item.UpdatedAtUtc = now;
+                    break;
+                }
             case OutboxOperationKind.UpsertTask:
-            {
-                var task = await db.TodoTasks.FirstOrDefaultAsync(t => t.Id == item.EntityId, cancellationToken);
-                if (task?.TaskListSourceId is null) { item.Status = OutboxStatus.Completed; return; }
+                {
+                    var task = await db.TodoTasks.FirstOrDefaultAsync(t => t.Id == item.EntityId, cancellationToken);
+                    if (task?.TaskListSourceId is null)
+                    { item.Status = OutboxStatus.Completed; return; }
 
-                await PushSingleTaskAsync(db, account, accessToken, task, now, cancellationToken);
-                item.Status = OutboxStatus.Completed;
-                item.UpdatedAtUtc = now;
-                break;
-            }
+                    await PushSingleTaskAsync(db, account, accessToken, task, now, cancellationToken);
+                    item.Status = OutboxStatus.Completed;
+                    item.UpdatedAtUtc = now;
+                    break;
+                }
             case OutboxOperationKind.DeleteTask:
-            {
-                item.Status = OutboxStatus.AmbiguousNeedsReview;
-                item.LastError = "Exclusão antiga sem prévia/versionamento foi bloqueada. Confira o registro pela Auditoria antes de agir.";
-                item.UpdatedAtUtc = now;
-                break;
-            }
+                {
+                    item.Status = OutboxStatus.AmbiguousNeedsReview;
+                    item.LastError = "Exclusão antiga sem prévia/versionamento foi bloqueada. Confira o registro pela Auditoria antes de agir.";
+                    item.UpdatedAtUtc = now;
+                    break;
+                }
         }
     }
 }

@@ -59,7 +59,8 @@ public sealed class AccountRemovalService(
         await using var focusLease = await focusRemovalGuard.QuiesceOwnerAsync(accountId, cancellationToken);
         using var db = vaultSession.CreateDbContext();
         report = await BuildReportAsync(db, accountId, cancellationToken);
-        if (report is null) return new AccountRemovalResult(false, false, null, "Conta conectada não encontrada.");
+        if (report is null)
+            return new AccountRemovalResult(false, false, null, "Conta conectada não encontrada.");
         if (approvedReport is not null && report != approvedReport)
         {
             return new AccountRemovalResult(false, true, report,
@@ -141,7 +142,8 @@ public sealed class AccountRemovalService(
         if (profileId.HasValue && !await db.ConnectedAccounts.AnyAsync(a => a.OAuthProfileId == profileId, cancellationToken))
         {
             var profile = await db.GoogleOAuthProfiles.FirstOrDefaultAsync(p => p.Id == profileId.Value, cancellationToken);
-            if (profile is not null) db.GoogleOAuthProfiles.Remove(profile);
+            if (profile is not null)
+                db.GoogleOAuthProfiles.Remove(profile);
         }
 
         var settings = await db.Settings.FirstOrDefaultAsync(cancellationToken);
@@ -167,7 +169,8 @@ public sealed class AccountRemovalService(
         CancellationToken cancellationToken)
     {
         var account = await db.ConnectedAccounts.AsNoTracking().FirstOrDefaultAsync(a => a.Id == accountId, cancellationToken);
-        if (account is null) return null;
+        if (account is null)
+            return null;
         var accountIdText = accountId.ToString();
         var calendarIds = await db.CalendarSources.AsNoTracking().Where(c => c.ConnectedAccountId == accountId).Select(c => c.Id).ToListAsync(cancellationToken);
         var taskListIds = await db.TaskListSources.AsNoTracking().Where(l => l.ConnectedAccountId == accountId).Select(l => l.Id).ToListAsync(cancellationToken);

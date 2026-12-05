@@ -53,9 +53,11 @@ public sealed class FocusDockService(
 
     public async Task<bool> UnlockEditingAsync(string password)
     {
-        if (!IsAuthorized || vault.IsUiLocked || vault.CurrentMetadata is null) return false;
+        if (!IsAuthorized || vault.IsUiLocked || vault.CurrentMetadata is null)
+            return false;
         var key = await Task.Run(() => VaultCrypto.TryUnprotectWithPassword(vault.CurrentMetadata, password));
-        if (key is null) return false;
+        if (key is null)
+            return false;
         CryptographicOperations.ZeroMemory(key);
         _editingUnlocked = true;
         _lastProtectedActivityUtc = clock.GetUtcNow();
@@ -69,7 +71,8 @@ public sealed class FocusDockService(
         HashSet<Guid>? taskIdSet = null;
         try
         {
-            if (!vault.IsVaultOpened) throw new InvalidOperationException("O cofre precisa estar aberto para remover uma conta.");
+            if (!vault.IsVaultOpened)
+                throw new InvalidOperationException("O cofre precisa estar aberto para remover uma conta.");
             if (_quiescedOwnerIds.Contains(ownerAccountId))
                 throw new InvalidOperationException("A remoção desta conta já está em andamento.");
 
@@ -100,7 +103,8 @@ public sealed class FocusDockService(
         catch
         {
             _quiescedOwnerIds.Remove(ownerAccountId);
-            if (taskIdSet is not null) _quiescedTaskIds.ExceptWith(taskIdSet);
+            if (taskIdSet is not null)
+                _quiescedTaskIds.ExceptWith(taskIdSet);
             throw;
         }
         finally
@@ -142,7 +146,8 @@ public sealed class FocusDockService(
             state.IsRunning = false;
             _runningSince = null;
         }
-        if (state.ResumeTaskId is Guid resumeId && removed.Contains(resumeId)) state.ResumeTaskId = null;
+        if (state.ResumeTaskId is Guid resumeId && removed.Contains(resumeId))
+            state.ResumeTaskId = null;
         OfferPrevious(state, stack, queue);
         state.ReturnStackJson = JsonSerializer.Serialize(stack);
     }
@@ -183,7 +188,8 @@ public sealed class FocusDockService(
         {
             if (!vault.IsVaultOpened || vault.IsUiLocked)
                 throw new InvalidOperationException("Desbloqueie o cofre para abrir o dock.");
-            if (_authorized && IsAuthorized) return;
+            if (_authorized && IsAuthorized)
+                return;
 
             _vaultPath = vault.Paths.DatabasePath;
             if (!_subscribedVaultState)
@@ -202,7 +208,8 @@ public sealed class FocusDockService(
                 if (state.ActiveSegmentId is Guid segmentId)
                 {
                     var segment = await db.FocusTimeSegments.FirstOrDefaultAsync(s => s.Id == segmentId);
-                    if (segment is not null) { segment.EndedAtUtc ??= segment.UpdatedAtUtc; segment.UpdatedAtUtc = clock.GetUtcNow(); }
+                    if (segment is not null)
+                    { segment.EndedAtUtc ??= segment.UpdatedAtUtc; segment.UpdatedAtUtc = clock.GetUtcNow(); }
                     state.ActiveSegmentId = null;
                 }
                 await db.SaveChangesAsync();
@@ -226,7 +233,8 @@ public sealed class FocusDockService(
         var runningBefore = _runningSince;
         try
         {
-            if (!IsAuthorized) return;
+            if (!IsAuthorized)
+                return;
             await using var db = vault.CreateDbContext();
             var state = await GetStateAsync(db);
             Checkpoint(db, state);
@@ -272,13 +280,15 @@ public sealed class FocusDockService(
     {
         var state = await GetStateAsync(db);
         var queue = ParseQueue(state.QueueJson);
-        if (await ReconcileAsync(db, state, queue)) await db.SaveChangesAsync();
+        if (await ReconcileAsync(db, state, queue))
+            await db.SaveChangesAsync();
         var settings = await db.Settings.AsNoTracking().FirstOrDefaultAsync();
         var accounts = await db.ConnectedAccounts.AsNoTracking()
             .ToListAsync();
         var localEnabled = settings?.AllowLocalContext ?? true;
         var owners = new List<FocusOwnerChoice>();
-        if (localEnabled) owners.Add(new FocusOwnerChoice(null, "Local"));
+        if (localEnabled)
+            owners.Add(new FocusOwnerChoice(null, "Local"));
         var ownerLabels = accounts.ToDictionary(a => a.Id,
             a => string.IsNullOrWhiteSpace(a.DisplayName) ? a.Email : a.DisplayName);
         owners.AddRange(ownerLabels.Select(pair => new FocusOwnerChoice(pair.Key, pair.Value)));
@@ -300,25 +310,28 @@ public sealed class FocusDockService(
         var tasks = await db.TodoTasks.AsNoTracking().Where(t => !t.IsCompleted
             && (t.OwnerAccountId == null || accounts.Select(a => (Guid?)a.Id).Contains(t.OwnerAccountId)))
             .ToListAsync();
-        if (!(settings?.AllowLocalContext ?? true)) tasks.RemoveAll(t => t.OwnerAccountId is null);
+        if (!(settings?.AllowLocalContext ?? true))
+            tasks.RemoveAll(t => t.OwnerAccountId is null);
         var byId = tasks.ToDictionary(t => t.Id);
         var elapsed = await db.FocusTimeEntries.AsNoTracking().ToDictionaryAsync(t => t.TaskId);
         var queued = new List<FocusDockItem>();
         foreach (var pin in queue)
         {
-            if (!byId.TryGetValue(pin.TaskId, out var task)) continue;
+            if (!byId.TryGetValue(pin.TaskId, out var task))
+                continue;
             var ticks = elapsed.GetValueOrDefault(task.Id)?.ElapsedTicks ?? 0;
             if (state.IsRunning && state.ActiveTaskId == task.Id && _runningSince is long start)
                 ticks = AddTicks(ticks, clock.GetElapsedTime(start).Ticks);
-            if (!IsValidOwner(task.OwnerAccountId)) continue;
+            if (!IsValidOwner(task.OwnerAccountId))
+                continue;
             queued.Add(new FocusDockItem(task.Id, task.Title, task.Notes, task.DueDate, TimeSpan.FromTicks(ticks), task.SyncState)
-                { OwnerAccountId = task.OwnerAccountId, OwnerLabel = GetOwnerLabel(task.OwnerAccountId) });
+            { OwnerAccountId = task.OwnerAccountId, OwnerLabel = GetOwnerLabel(task.OwnerAccountId) });
         }
         var ids = queue.Select(p => p.TaskId).ToHashSet();
         var available = tasks.Where(t => !ids.Contains(t.Id)).OrderBy(t => t.Title)
             .Where(t => IsValidOwner(t.OwnerAccountId))
             .Select(t => new FocusDockItem(t.Id, t.Title, t.Notes, t.DueDate, TimeSpan.Zero, t.SyncState)
-                { OwnerAccountId = t.OwnerAccountId, OwnerLabel = GetOwnerLabel(t.OwnerAccountId) }).ToList();
+            { OwnerAccountId = t.OwnerAccountId, OwnerLabel = GetOwnerLabel(t.OwnerAccountId) }).ToList();
         var resumeTitle = state.ResumeTaskId is Guid resumeId && byId.TryGetValue(resumeId, out var resumeTask)
             ? resumeTask.Title : null;
         return new FocusDockSnapshot(queued, available, state.ActiveTaskId, state.ResumeTaskId,
@@ -333,10 +346,12 @@ public sealed class FocusDockService(
     private async Task<Guid> CreateTaskCoreAsync(string title, Guid? ownerAccountId, bool useDefault)
     {
         title = title.Trim();
-        if (title.Length == 0) throw new ArgumentException("Informe o título da tarefa.", nameof(title));
+        if (title.Length == 0)
+            throw new ArgumentException("Informe o título da tarefa.", nameof(title));
         for (var attempt = 0; attempt < 6; attempt++)
         {
-            if (!IsAuthorized) throw new InvalidOperationException("A sessão do dock foi encerrada. Desbloqueie o cofre para reabrir.");
+            if (!IsAuthorized)
+                throw new InvalidOperationException("A sessão do dock foi encerrada. Desbloqueie o cofre para reabrir.");
             Guid? expectedOwner;
             if (useDefault)
             {
@@ -353,10 +368,12 @@ public sealed class FocusDockService(
             var released = false;
             try
             {
-                if (!IsAuthorized) throw new InvalidOperationException("A sessão do dock foi encerrada. Desbloqueie o cofre para reabrir.");
+                if (!IsAuthorized)
+                    throw new InvalidOperationException("A sessão do dock foi encerrada. Desbloqueie o cofre para reabrir.");
                 await using var db = vault.CreateDbContext();
                 await EnforceEditingInactivityAsync(db);
-                if (!IsEditingUnlocked) throw new InvalidOperationException("Desbloqueie as edições do Dock com a senha do cofre.");
+                if (!IsEditingUnlocked)
+                    throw new InvalidOperationException("Desbloqueie as edições do Dock com a senha do cofre.");
                 var now = clock.GetUtcNow();
                 var settings = await db.Settings.FirstOrDefaultAsync();
                 var selectedOwner = useDefault ? settings?.DefaultOwnerAccountId : ownerAccountId;
@@ -408,7 +425,8 @@ public sealed class FocusDockService(
             }
             finally
             {
-                if (!released) _gate.Release();
+                if (!released)
+                    _gate.Release();
             }
         }
         throw new InvalidOperationException("A conta padrão mudou durante a criação da tarefa. Tente novamente.");
@@ -434,7 +452,8 @@ public sealed class FocusDockService(
     public Task UnpinAsync(Guid taskId) => RunProtectedAsync(async db =>
     {
         var task = await db.TodoTasks.FirstOrDefaultAsync(t => t.Id == taskId);
-        if (task is not null) EnsureOwnerNotQuiesced(task);
+        if (task is not null)
+            EnsureOwnerNotQuiesced(task);
         var state = await GetStateAsync(db);
         var queue = ParseQueue(state.QueueJson);
         if (state.ActiveTaskId == taskId)
@@ -449,7 +468,8 @@ public sealed class FocusDockService(
         var stack = ParseStack(state.ReturnStackJson);
         stack.RemoveAll(id => id == taskId);
         state.ReturnStackJson = JsonSerializer.Serialize(stack);
-        if (state.ResumeTaskId == taskId) state.ResumeTaskId = null;
+        if (state.ResumeTaskId == taskId)
+            state.ResumeTaskId = null;
         OfferPrevious(state, stack, queue);
         state.QueueJson = JsonSerializer.Serialize(queue);
         await db.SaveChangesAsync();
@@ -459,7 +479,8 @@ public sealed class FocusDockService(
     public Task MoveAsync(Guid taskId, int direction) => RunProtectedAsync(async db =>
     {
         var task = await db.TodoTasks.FirstOrDefaultAsync(t => t.Id == taskId);
-        if (task is not null) EnsureOwnerNotQuiesced(task);
+        if (task is not null)
+            EnsureOwnerNotQuiesced(task);
         var state = await GetStateAsync(db);
         var queue = ParseQueue(state.QueueJson);
         var index = queue.FindIndex(p => p.TaskId == taskId);
@@ -477,13 +498,16 @@ public sealed class FocusDockService(
     {
         var state = await GetStateAsync(db);
         var queue = ParseQueue(state.QueueJson);
-        if (!queue.Any(p => p.TaskId == taskId)) throw new InvalidOperationException("Fixe a tarefa antes de iniciar.");
+        if (!queue.Any(p => p.TaskId == taskId))
+            throw new InvalidOperationException("Fixe a tarefa antes de iniciar.");
         var targetTask = await db.TodoTasks.FirstOrDefaultAsync(t => t.Id == taskId)
             ?? throw new InvalidOperationException("A tarefa não existe mais.");
         if (_quiescedTaskIds.Contains(targetTask.Id) || (targetTask.OwnerAccountId is Guid targetOwner && _quiescedOwnerIds.Contains(targetOwner)))
             throw new InvalidOperationException("A conta desta tarefa está sendo removida.");
-        if (state.ActiveTaskId == taskId && state.IsRunning) { _editingUnlocked = false; _lastProtectedActivityUtc = null; return true; }
-        if (state.IsRunning) Checkpoint(db, state);
+        if (state.ActiveTaskId == taskId && state.IsRunning)
+        { _editingUnlocked = false; _lastProtectedActivityUtc = null; return true; }
+        if (state.IsRunning)
+            Checkpoint(db, state);
         EndActiveSegment(db, state);
         var stack = ParseStack(state.ReturnStackJson);
         if (state.ActiveTaskId is Guid previous && previous != taskId && queue.Any(p => p.TaskId == previous))
@@ -531,10 +555,13 @@ public sealed class FocusDockService(
     public Task ResumeAsync() => RunAsync(async db =>
     {
         var state = await GetStateAsync(db);
-        if (state.IsRunning) { _editingUnlocked = false; _lastProtectedActivityUtc = null; return true; }
+        if (state.IsRunning)
+        { _editingUnlocked = false; _lastProtectedActivityUtc = null; return true; }
         var target = state.ResumeTaskId ?? state.ActiveTaskId;
-        if (target is null) return true;
-        if (!ParseQueue(state.QueueJson).Any(p => p.TaskId == target)) return true;
+        if (target is null)
+            return true;
+        if (!ParseQueue(state.QueueJson).Any(p => p.TaskId == target))
+            return true;
         var resumedTask = await db.TodoTasks.FirstOrDefaultAsync(t => t.Id == target)
             ?? throw new InvalidOperationException("A tarefa não existe mais.");
         if (_quiescedTaskIds.Contains(resumedTask.Id) || (resumedTask.OwnerAccountId is Guid resumeOwner && _quiescedOwnerIds.Contains(resumeOwner)))
@@ -578,7 +605,8 @@ public sealed class FocusDockService(
         var oldCompletedAt = task.CompletedAtUtc;
         var oldSubtasks = task.SubtasksJson;
         var oldSyncState = task.SyncState;
-        if (state.ActiveTaskId == taskId) { Checkpoint(db, state); EndActiveSegment(db, state); }
+        if (state.ActiveTaskId == taskId)
+        { Checkpoint(db, state); EndActiveSegment(db, state); }
         var now = clock.GetUtcNow();
         var today = DateOnly.FromDateTime(clock.GetLocalNow().DateTime);
         var next = FocusTaskCompletion.Complete(task, now, today);
@@ -596,7 +624,8 @@ public sealed class FocusDockService(
             _runningSince = null;
             OfferPrevious(state, stack, queue);
         }
-        else if (state.ResumeTaskId == taskId) state.ResumeTaskId = null;
+        else if (state.ResumeTaskId == taskId)
+            state.ResumeTaskId = null;
         state.ReturnStackJson = JsonSerializer.Serialize(stack);
         await db.SaveChangesAsync();
         _lastCompletion = new FocusUndo(taskId, task.Title, oldDueDate, oldCompleted, oldCompletedAt,
@@ -642,7 +671,8 @@ public sealed class FocusDockService(
     public Task EditAsync(Guid taskId, string title, string? notes) => RunProtectedMutationAsync(async db =>
     {
         title = title.Trim();
-        if (title.Length == 0) throw new ArgumentException("Informe o título da tarefa.", nameof(title));
+        if (title.Length == 0)
+            throw new ArgumentException("Informe o título da tarefa.", nameof(title));
         var task = await db.TodoTasks.FirstOrDefaultAsync(t => t.Id == taskId)
             ?? throw new InvalidOperationException("A tarefa não foi encontrada.");
         EnsureOwnerNotQuiesced(task);
@@ -652,7 +682,8 @@ public sealed class FocusDockService(
         if (!string.IsNullOrWhiteSpace(task.ExternalTaskId) && task.SyncState != SyncState.NeedsAttention)
             task.SyncState = SyncState.Pending;
         var entry = await db.FocusTimeEntries.FirstOrDefaultAsync(e => e.TaskId == taskId);
-        if (entry is not null) entry.TaskTitle = title;
+        if (entry is not null)
+            entry.TaskTitle = title;
         await db.SaveChangesAsync();
         return true;
     }, taskId);
@@ -660,7 +691,8 @@ public sealed class FocusDockService(
     public Task AdjustMinutesAsync(Guid taskId, int minutes) => RunProtectedAsync(async db =>
     {
         var state = await GetStateAsync(db);
-        if (state.ActiveTaskId == taskId && state.IsRunning) Checkpoint(db, state);
+        if (state.ActiveTaskId == taskId && state.IsRunning)
+            Checkpoint(db, state);
         var task = await db.TodoTasks.FirstOrDefaultAsync(t => t.Id == taskId)
             ?? throw new InvalidOperationException("A tarefa não foi encontrada.");
         EnsureOwnerNotQuiesced(task);
@@ -703,7 +735,8 @@ public sealed class FocusDockService(
             using var timer = new PeriodicTimer(TimeSpan.FromSeconds(15));
             while (await timer.WaitForNextTickAsync(cancellationToken))
             {
-                try { await CheckpointAsync(); _lastError = null; }
+                try
+                { await CheckpointAsync(); _lastError = null; }
                 catch (Exception ex) { _lastError = $"Tempo ainda não salvo: {ex.Message}"; Changed?.Invoke(this, EventArgs.Empty); }
             }
         }
@@ -719,10 +752,12 @@ public sealed class FocusDockService(
             var runningBefore = _runningSince;
             try
             {
-                if (!IsAuthorized) throw new InvalidOperationException("A sessão do dock foi encerrada. Desbloqueie o cofre para reabrir.");
+                if (!IsAuthorized)
+                    throw new InvalidOperationException("A sessão do dock foi encerrada. Desbloqueie o cofre para reabrir.");
                 await using var db = vault.CreateDbContext();
                 var result = await operation(db);
-                if (notify) _lastError = null;
+                if (notify)
+                    _lastError = null;
                 return result;
             }
             catch (Exception ex)
@@ -734,14 +769,16 @@ public sealed class FocusDockService(
             finally
             {
                 _gate.Release();
-                if (notify) Changed?.Invoke(this, EventArgs.Empty);
+                if (notify)
+                    Changed?.Invoke(this, EventArgs.Empty);
             }
         }
 
         // Strict lock order: AccountOperationCoordinator -> FocusDockService._gate -> RecordMutationCoordinator.
         for (var attempt = 0; attempt < 6; attempt++)
         {
-            if (!IsAuthorized) throw new InvalidOperationException("A sessão do dock foi encerrada. Desbloqueie o cofre para reabrir.");
+            if (!IsAuthorized)
+                throw new InvalidOperationException("A sessão do dock foi encerrada. Desbloqueie o cofre para reabrir.");
             HashSet<Guid> expectedTasks;
             HashSet<Guid> expectedAccounts;
             await using (var lookup = vault.CreateDbContext())
@@ -756,7 +793,8 @@ public sealed class FocusDockService(
             var gateReleased = false;
             try
             {
-                if (!IsAuthorized) throw new InvalidOperationException("A sessão do dock foi encerrada. Desbloqueie o cofre para reabrir.");
+                if (!IsAuthorized)
+                    throw new InvalidOperationException("A sessão do dock foi encerrada. Desbloqueie o cofre para reabrir.");
                 await using var db = vault.CreateDbContext();
                 var currentTasks = await CollectTaskIdsInDbAsync(db, taskMutationId, lockActiveTask);
                 var currentAccounts = await CollectAccountIdsForTasksAsync(db, currentTasks);
@@ -778,17 +816,21 @@ public sealed class FocusDockService(
                 }
                 catch
                 {
-                    if (mutationLease is not null) await mutationLease.DisposeAsync();
+                    if (mutationLease is not null)
+                        await mutationLease.DisposeAsync();
                     throw;
                 }
 
                 T result;
-                try { result = await operation(db); }
+                try
+                { result = await operation(db); }
                 finally { if (mutationLease is not null) await mutationLease.DisposeAsync(); }
-                if (notify) _lastError = null;
+                if (notify)
+                    _lastError = null;
                 _gate.Release();
                 gateReleased = true;
-                if (notify) Changed?.Invoke(this, EventArgs.Empty);
+                if (notify)
+                    Changed?.Invoke(this, EventArgs.Empty);
                 return result;
             }
             catch (Exception ex)
@@ -800,12 +842,14 @@ public sealed class FocusDockService(
                     _gate.Release();
                     gateReleased = true;
                 }
-                if (notify) Changed?.Invoke(this, EventArgs.Empty);
+                if (notify)
+                    Changed?.Invoke(this, EventArgs.Empty);
                 throw;
             }
             finally
             {
-                if (!gateReleased) _gate.Release();
+                if (!gateReleased)
+                    _gate.Release();
             }
         }
         throw new InvalidOperationException("A tarefa ou conta envolvida mudou repetidamente durante a operação. Tente novamente.");
@@ -815,12 +859,15 @@ public sealed class FocusDockService(
         MeridianDeskDbContext db, Guid? taskMutationId, bool lockActiveTask)
     {
         var ids = new HashSet<Guid>();
-        if (taskMutationId is Guid id) ids.Add(id);
+        if (taskMutationId is Guid id)
+            ids.Add(id);
         if (lockActiveTask)
         {
             var state = await db.FocusDockStates.AsNoTracking().FirstOrDefaultAsync(x => x.Id == 1);
-            if (state?.ActiveTaskId is Guid activeId) ids.Add(activeId);
-            if (state?.ResumeTaskId is Guid resumeId) ids.Add(resumeId);
+            if (state?.ActiveTaskId is Guid activeId)
+                ids.Add(activeId);
+            if (state?.ResumeTaskId is Guid resumeId)
+                ids.Add(resumeId);
         }
         return ids;
     }
@@ -829,7 +876,8 @@ public sealed class FocusDockService(
         MeridianDeskDbContext db, IReadOnlyCollection<Guid> taskIds)
     {
         var accountIds = new HashSet<Guid>();
-        if (taskIds.Count == 0) return accountIds;
+        if (taskIds.Count == 0)
+            return accountIds;
         var owners = await db.TodoTasks.AsNoTracking()
             .Where(t => taskIds.Contains(t.Id) && t.OwnerAccountId.HasValue)
             .Select(t => t.OwnerAccountId!.Value)
@@ -842,15 +890,18 @@ public sealed class FocusDockService(
             .ToListAsync();
         foreach (var transfer in activeTransfers)
         {
-            if (transfer.SourceAccountId is Guid source) accountIds.Add(source);
-            if (transfer.DestinationAccountId is Guid dest) accountIds.Add(dest);
+            if (transfer.SourceAccountId is Guid source)
+                accountIds.Add(source);
+            if (transfer.DestinationAccountId is Guid dest)
+                accountIds.Add(dest);
         }
         return accountIds;
     }
 
     private async Task EnforceEditingInactivityAsync(MeridianDeskDbContext db)
     {
-        if (!_editingUnlocked || _lastProtectedActivityUtc is not DateTimeOffset last) return;
+        if (!_editingUnlocked || _lastProtectedActivityUtc is not DateTimeOffset last)
+            return;
         var idleMinutes = await db.Settings.AsNoTracking().Select(s => (int?)s.IdleLockMinutes).FirstOrDefaultAsync() ?? 5;
         if (idleMinutes > 0 && clock.GetUtcNow() - last >= TimeSpan.FromMinutes(idleMinutes))
         {
@@ -863,8 +914,10 @@ public sealed class FocusDockService(
 
     private void OnVaultStateChanged(object? sender, EventArgs e)
     {
-        if (vault.IsUiLocked) LockEditing();
-        if (!vault.IsVaultOpened) Revoke();
+        if (vault.IsUiLocked)
+            LockEditing();
+        if (!vault.IsVaultOpened)
+            Revoke();
     }
 
     private void EnsureOwnerNotQuiesced(TodoTask task)
@@ -876,7 +929,8 @@ public sealed class FocusDockService(
     private Task<T> RunProtectedAsync<T>(Func<MeridianDeskDbContext, Task<T>> operation, Guid? taskMutationId = null) => RunAsync(async db =>
     {
         await EnforceEditingInactivityAsync(db);
-        if (!IsEditingUnlocked) throw new InvalidOperationException("Desbloqueie as edições do Dock com a senha do cofre.");
+        if (!IsEditingUnlocked)
+            throw new InvalidOperationException("Desbloqueie as edições do Dock com a senha do cofre.");
         return await operation(db);
     }, taskMutationId: taskMutationId);
 
@@ -886,7 +940,8 @@ public sealed class FocusDockService(
             ? await RunAsync(async db =>
             {
                 await EnforceEditingInactivityAsync(db);
-                if (!IsEditingUnlocked) throw new InvalidOperationException("Desbloqueie as edições do Dock com a senha do cofre.");
+                if (!IsEditingUnlocked)
+                    throw new InvalidOperationException("Desbloqueie as edições do Dock com a senha do cofre.");
                 return await operation(db);
             }, lockActiveTask: true)
             : await RunProtectedAsync(operation, taskMutationId);
@@ -909,7 +964,8 @@ public sealed class FocusDockService(
         var removed = queue.Where(p => !tasks.TryGetValue(p.TaskId, out var task)
             || task.IsCompleted || (task.CompletedAtUtc is DateTimeOffset completed && completed > p.PinnedAtUtc))
             .Select(p => p.TaskId).ToHashSet();
-        if (removed.Count == 0) return false;
+        if (removed.Count == 0)
+            return false;
         if (state.ActiveTaskId is Guid active && removed.Contains(active))
         {
             Checkpoint(db, state);
@@ -922,7 +978,8 @@ public sealed class FocusDockService(
         state.QueueJson = JsonSerializer.Serialize(queue);
         var stack = ParseStack(state.ReturnStackJson);
         stack.RemoveAll(id => removed.Contains(id));
-        if (state.ResumeTaskId is Guid offered && removed.Contains(offered)) state.ResumeTaskId = null;
+        if (state.ResumeTaskId is Guid offered && removed.Contains(offered))
+            state.ResumeTaskId = null;
         OfferPrevious(state, stack, queue);
         state.ReturnStackJson = JsonSerializer.Serialize(stack);
         return true;
@@ -930,7 +987,8 @@ public sealed class FocusDockService(
 
     private void Checkpoint(MeridianDeskDbContext db, FocusDockState state)
     {
-        if (!state.IsRunning || state.ActiveTaskId is not Guid taskId || _runningSince is not long start) return;
+        if (!state.IsRunning || state.ActiveTaskId is not Guid taskId || _runningSince is not long start)
+            return;
         var runningTask = db.TodoTasks.Local.FirstOrDefault(t => t.Id == taskId)
             ?? db.TodoTasks.FirstOrDefault(t => t.Id == taskId);
         if (runningTask is null || _quiescedTaskIds.Contains(taskId)
@@ -969,7 +1027,8 @@ public sealed class FocusDockService(
 
     private void EndActiveSegment(MeridianDeskDbContext db, FocusDockState state)
     {
-        if (state.ActiveSegmentId is not Guid segmentId) return;
+        if (state.ActiveSegmentId is not Guid segmentId)
+            return;
         var segment = db.FocusTimeSegments.Local.FirstOrDefault(s => s.Id == segmentId)
             ?? db.FocusTimeSegments.FirstOrDefault(s => s.Id == segmentId);
         if (segment is not null)
@@ -987,7 +1046,8 @@ public sealed class FocusDockService(
     private static async Task<FocusDockState> GetStateAsync(MeridianDeskDbContext db)
     {
         var state = await db.FocusDockStates.FirstOrDefaultAsync(x => x.Id == 1);
-        if (state is not null) return state;
+        if (state is not null)
+            return state;
         state = new FocusDockState();
         db.FocusDockStates.Add(state);
         return state;
@@ -997,7 +1057,8 @@ public sealed class FocusDockService(
     {
         var entry = db.FocusTimeEntries.Local.FirstOrDefault(x => x.TaskId == task.Id)
             ?? await db.FocusTimeEntries.FirstOrDefaultAsync(x => x.TaskId == task.Id);
-        if (entry is not null) return entry;
+        if (entry is not null)
+            return entry;
         entry = new FocusTimeEntry { TaskId = task.Id, TaskTitle = task.Title };
         db.FocusTimeEntries.Add(entry);
         return entry;
@@ -1011,7 +1072,8 @@ public sealed class FocusDockService(
 
     private static void OfferPrevious(FocusDockState state, List<Guid> stack, List<FocusQueuePin> queue)
     {
-        if (state.ActiveTaskId is not null || state.ResumeTaskId is not null) return;
+        if (state.ActiveTaskId is not null || state.ResumeTaskId is not null)
+            return;
         while (stack.Count > 0)
         {
             var candidate = stack[^1];
@@ -1026,7 +1088,8 @@ public sealed class FocusDockService(
 
     public void Dispose()
     {
-        if (_subscribedVaultState) vault.StateChanged -= OnVaultStateChanged;
+        if (_subscribedVaultState)
+            vault.StateChanged -= OnVaultStateChanged;
         Revoke();
         _gate.Dispose();
     }

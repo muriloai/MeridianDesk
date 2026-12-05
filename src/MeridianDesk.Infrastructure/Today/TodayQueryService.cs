@@ -78,8 +78,10 @@ public sealed class TodayQueryService(IVaultSession vaultSession, TimeProvider t
 
         var minNavDate = today.AddDays(-1);
         var targetDate = focusedDate ?? today;
-        if (targetDate < minNavDate) targetDate = minNavDate;
-        if (targetDate > horizonEnd) targetDate = horizonEnd;
+        if (targetDate < minNavDate)
+            targetDate = minNavDate;
+        if (targetDate > horizonEnd)
+            targetDate = horizonEnd;
 
         var activeAlerts = await db.AlertItems.InContext(Scope)
             .AsNoTracking()
@@ -152,7 +154,8 @@ public sealed class TodayQueryService(IVaultSession vaultSession, TimeProvider t
                 ? ev.AllDayStartDate.Value
                 : DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(ev.StartAtUtc, tz).DateTime);
 
-            if (evDate < yesterday || evDate > horizonEnd) continue;
+            if (evDate < yesterday || evDate > horizonEnd)
+                continue;
 
             alertBySource.TryGetValue((AlertSourceKind.Event, ev.Id), out var alertId);
             var sub = ev.IsAllDay
@@ -169,7 +172,8 @@ public sealed class TodayQueryService(IVaultSession vaultSession, TimeProvider t
         foreach (var t in tasks)
         {
             var d = t.DueDate!.Value;
-            if (d > horizonEnd) continue;
+            if (d > horizonEnd)
+                continue;
 
             alertBySource.TryGetValue((AlertSourceKind.Task, t.Id), out var alertId);
             var timePart = t.LocalReminderTime.HasValue ? $" · {t.LocalReminderTime.Value:HH:mm}" : string.Empty;
@@ -183,7 +187,8 @@ public sealed class TodayQueryService(IVaultSession vaultSession, TimeProvider t
         var obligations = await db.FinancialObligations.InContext(Scope).AsNoTracking().Where(o => !o.IsCancelled).ToListAsync(cancellationToken);
         foreach (var ob in obligations.Where(o => !o.IsSettled))
         {
-            if (ob.DueDate > horizonEnd) continue;
+            if (ob.DueDate > horizonEnd)
+                continue;
 
             alertBySource.TryGetValue((AlertSourceKind.FinanceObligation, ob.Id), out var alertId);
             attentionItems.Add(new TodayAttentionItem(
@@ -195,7 +200,8 @@ public sealed class TodayQueryService(IVaultSession vaultSession, TimeProvider t
         var subs = await db.Subscriptions.InContext(Scope).AsNoTracking().Where(s => s.IsActive).ToListAsync(cancellationToken);
         foreach (var s in subs)
         {
-            if (s.NextRenewalDate < today || s.NextRenewalDate > horizonEnd) continue;
+            if (s.NextRenewalDate < today || s.NextRenewalDate > horizonEnd)
+                continue;
 
             alertBySource.TryGetValue((AlertSourceKind.Subscription, s.Id), out var alertId);
             attentionItems.Add(new TodayAttentionItem(

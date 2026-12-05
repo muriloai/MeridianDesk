@@ -1,4 +1,4 @@
-﻿using System.ComponentModel;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Windows;
@@ -101,14 +101,16 @@ public partial class MainWindow : Window
 
     private void OnCopyHistorySnapshotClick(object sender, RoutedEventArgs e)
     {
-        if (_vm.SelectedChangeHistoryItem is null) return;
+        if (_vm.SelectedChangeHistoryItem is null)
+            return;
         Clipboard.SetText(_vm.SelectedChangeHistoryItem.SnapshotText);
         _vm.StatusMessage = "Dados do histórico copiados.";
     }
 
     private void OnCopyTransferCurrentDataClick(object sender, RoutedEventArgs e)
     {
-        if (sender is not FrameworkElement { DataContext: MeridianDesk.App.ViewModels.TransferOperationDisplayItem item } || string.IsNullOrWhiteSpace(item.CurrentRecordJson)) return;
+        if (sender is not FrameworkElement { DataContext: MeridianDesk.App.ViewModels.TransferOperationDisplayItem item } || string.IsNullOrWhiteSpace(item.CurrentRecordJson))
+            return;
         Clipboard.SetText(item.CurrentRecordJson);
         _vm.StatusMessage = "Dados atuais da transferência copiados. Revise antes de restaurar a origem.";
     }
@@ -246,14 +248,16 @@ public partial class MainWindow : Window
         {
             var control = sender as Control;
             var wasEnabled = control?.IsEnabled ?? false;
-            if (control is not null) control.IsEnabled = false;
+            if (control is not null)
+                control.IsEnabled = false;
             try
             {
                 await action();
             }
             finally
             {
-                if (control is not null) control.IsEnabled = wasEnabled;
+                if (control is not null)
+                    control.IsEnabled = wasEnabled;
             }
         });
 
@@ -395,7 +399,8 @@ public partial class MainWindow : Window
 
     private static void SetAllGroupExpanders(DependencyObject? parent, bool expanded)
     {
-        if (parent is null) return;
+        if (parent is null)
+            return;
         var count = System.Windows.Media.VisualTreeHelper.GetChildrenCount(parent);
         for (var i = 0; i < count; i++)
         {
@@ -419,13 +424,15 @@ public partial class MainWindow : Window
 
     private void OnOAuthDraftPasswordChanged(object sender, RoutedEventArgs e)
     {
-        if (_isClearingOAuthBoxes) return;
+        if (_isClearingOAuthBoxes)
+            return;
         _vm.StageGoogleOAuthDraft(OAuthClientIdBox.Password, OAuthClientSecretBox.Password, fromJson: false);
     }
 
     private void ClearOAuthDraftBoxes()
     {
-        if (OAuthClientIdBox is null || OAuthClientSecretBox is null) return;
+        if (OAuthClientIdBox is null || OAuthClientSecretBox is null)
+            return;
         _isClearingOAuthBoxes = true;
         try
         {
@@ -453,7 +460,8 @@ public partial class MainWindow : Window
 
     private async void OnOpenWhatsAppClick(object sender, RoutedEventArgs e)
     {
-        if (_vm.IsOpeningWhatsApp) return;
+        if (_vm.IsOpeningWhatsApp)
+            return;
         var res = _vm.TryGetSelectedWhatsAppUri();
         if (!res.IsSuccess)
         {
@@ -480,7 +488,8 @@ public partial class MainWindow : Window
 
     private void OnCopyTextTagClick(object sender, RoutedEventArgs e)
     {
-        if (sender is not FrameworkElement fe) return;
+        if (sender is not FrameworkElement fe)
+            return;
         var value = fe.Tag?.ToString();
         if (string.IsNullOrWhiteSpace(value))
         {
@@ -529,7 +538,8 @@ public partial class MainWindow : Window
 
     private async void OnExportFinanceClick(object sender, RoutedEventArgs e) => await RunButtonActionAsync(sender, "finance:export", async () =>
     {
-        if (_financeService is null) return;
+        if (_financeService is null)
+            return;
         var dialog = new Microsoft.Win32.SaveFileDialog
         {
             Filter = "CSV (*.csv)|*.csv",

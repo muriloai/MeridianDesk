@@ -3,7 +3,9 @@ using System.Text;
 
 namespace MeridianDesk.Integrations.Google;
 
-/// <summary>AEAD envelope for the Meridian-only account archive.</summary>
+/// <summary>
+/// AEAD envelope for the Meridian-only account archive.
+/// </summary>
 public static class GooglePrivateVaultCipher
 {
     private static readonly byte[] Prefix = Encoding.ASCII.GetBytes("MDV1");
@@ -15,7 +17,8 @@ public static class GooglePrivateVaultCipher
 
     public static byte[] Encrypt(string stableGoogleAccountId, ReadOnlySpan<byte> accountKey, ReadOnlySpan<byte> plaintext)
     {
-        if (accountKey.Length != KeyLength) throw new ArgumentException("A chave privada deve ter 256 bits.", nameof(accountKey));
+        if (accountKey.Length != KeyLength)
+            throw new ArgumentException("A chave privada deve ter 256 bits.", nameof(accountKey));
         var nonce = RandomNumberGenerator.GetBytes(NonceLength);
         var ciphertext = new byte[plaintext.Length];
         var tag = new byte[TagLength];
@@ -32,7 +35,8 @@ public static class GooglePrivateVaultCipher
 
     public static byte[] Decrypt(string stableGoogleAccountId, ReadOnlySpan<byte> accountKey, ReadOnlySpan<byte> envelope)
     {
-        if (accountKey.Length != KeyLength) throw new ArgumentException("A chave privada deve ter 256 bits.", nameof(accountKey));
+        if (accountKey.Length != KeyLength)
+            throw new ArgumentException("A chave privada deve ter 256 bits.", nameof(accountKey));
         if (envelope.Length < Prefix.Length + NonceLength + TagLength || !envelope[..Prefix.Length].SequenceEqual(Prefix))
             throw new CryptographicException("Formato do arquivo privado do Meridian inválido.");
         var nonce = envelope.Slice(Prefix.Length, NonceLength);
@@ -64,7 +68,8 @@ public static class GooglePrivateVaultCipher
 
     private static byte[] BuildAad(string stableGoogleAccountId)
     {
-        if (string.IsNullOrWhiteSpace(stableGoogleAccountId)) throw new ArgumentException("Identificador Google estável obrigatório.", nameof(stableGoogleAccountId));
+        if (string.IsNullOrWhiteSpace(stableGoogleAccountId))
+            throw new ArgumentException("Identificador Google estável obrigatório.", nameof(stableGoogleAccountId));
         return Encoding.UTF8.GetBytes($"meridian-private-vault:v1:{stableGoogleAccountId}");
     }
 

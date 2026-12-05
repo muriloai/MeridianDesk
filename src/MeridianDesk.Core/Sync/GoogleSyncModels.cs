@@ -2,7 +2,9 @@ using MeridianDesk.Core.People;
 
 namespace MeridianDesk.Core.Sync;
 
-/// <summary>OAuth client configuration shared by the Google accounts of one person.</summary>
+/// <summary>
+/// OAuth client configuration shared by the Google accounts of one person.
+/// </summary>
 public sealed class GoogleOAuthProfile
 {
     public Guid Id { get; set; } = Guid.NewGuid();
@@ -13,7 +15,9 @@ public sealed class GoogleOAuthProfile
     public DateTimeOffset UpdatedAtUtc { get; set; }
 }
 
-/// <summary>Local cursor for the encrypted Meridian-only appDataFolder copy.</summary>
+/// <summary>
+/// Local cursor for the encrypted Meridian-only appDataFolder copy.
+/// </summary>
 public sealed class PrivateVaultSyncState
 {
     public Guid ConnectedAccountId { get; set; }
@@ -22,9 +26,13 @@ public sealed class PrivateVaultSyncState
     public Guid? KeyId { get; set; }
     public Guid? LocalDeviceId { get; set; }
     public string? RemoteRevision { get; set; }
-    /// <summary>Account encryption key protected by the local vault key.</summary>
+    /// <summary>
+    /// Account encryption key protected by the local vault key.
+    /// </summary>
     public string? EncryptedAccountKey { get; set; }
-    /// <summary>Last fully acknowledged record map, used for three-way reconciliation.</summary>
+    /// <summary>
+    /// Last fully acknowledged record map, used for three-way reconciliation.
+    /// </summary>
     public string? LastKnownSnapshotJson { get; set; }
     public string? LastKnownCommitIdsJson { get; set; }
     public string? RemoteConflictSnapshotJson { get; set; }
@@ -52,9 +60,13 @@ public sealed class RecordTransferOperation
     public TransferOperationState State { get; set; } = TransferOperationState.Deferred;
     public Guid IdempotencyKey { get; set; } = Guid.NewGuid();
     public string SnapshotJson { get; set; } = "{}";
-    /// <summary>Immutable encrypted-vault representation of private source records at transfer start.</summary>
+    /// <summary>
+    /// Immutable encrypted-vault representation of private source records at transfer start.
+    /// </summary>
     public string? SourceBundleJson { get; set; }
-    /// <summary>Current owner-remapped private data checkpoint used by transfer retry and cancellation preview.</summary>
+    /// <summary>
+    /// Current owner-remapped private data checkpoint used by transfer retry and cancellation preview.
+    /// </summary>
     public string? DestinationBundleJson { get; set; }
     public string? DestinationSnapshotJson { get; set; }
     public string? SourceRemoteVersion { get; set; }
@@ -62,12 +74,18 @@ public sealed class RecordTransferOperation
     public string? DestinationRemoteRecordId { get; set; }
     public string? DestinationRemoteVersion { get; set; }
     public bool SourceDeleteConfirmed { get; set; }
-    /// <summary>Persisted before the first source deletion request, protecting cancel from an ambiguous response.</summary>
+    /// <summary>
+    /// Persisted before the first source deletion request, protecting cancel from an ambiguous response.
+    /// </summary>
     public DateTimeOffset? SourceDeleteAttemptedAtUtc { get; set; }
-    /// <summary>Timestamp persisted before the first destination mutation attempt.</summary>
+    /// <summary>
+    /// Timestamp persisted before the first destination mutation attempt.
+    /// </summary>
     public DateTimeOffset? DestinationApplyAttemptedAtUtc { get; set; }
     public int DestinationApplyAttemptCount { get; set; }
-    /// <summary>Remote candidate IDs observed before the first create, used only to exclude pre-existing matches on retry.</summary>
+    /// <summary>
+    /// Remote candidate IDs observed before the first create, used only to exclude pre-existing matches on retry.
+    /// </summary>
     public string? DestinationCandidatesBeforeApplyJson { get; set; }
     public string? LastError { get; set; }
     public DateTimeOffset CreatedAtUtc { get; set; }
@@ -104,7 +122,9 @@ public sealed record GoogleRecordDeletionReview(
     public bool IsComplete => State == GoogleRecordDeletionState.Completed;
 }
 
-/// <summary>Durable local intent to remove a Google-native record after a fresh review.</summary>
+/// <summary>
+/// Durable local intent to remove a Google-native record after a fresh review.
+/// </summary>
 public sealed class GoogleRecordDeletionOperation
 {
     public Guid Id { get; set; } = Guid.NewGuid();
@@ -130,7 +150,9 @@ public sealed class GoogleRecordDeletionOperation
 
 public enum ChangeHistoryKind { Created = 0, Updated = 1, Deleted = 2, ConflictDiscarded = 3, Transfer = 4 }
 
-/// <summary>One-month recovery history for Meridian record changes.</summary>
+/// <summary>
+/// One-month recovery history for Meridian record changes.
+/// </summary>
 public sealed class ChangeHistoryEntry
 {
     public Guid Id { get; set; } = Guid.NewGuid();

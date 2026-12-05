@@ -57,7 +57,8 @@ public static class MetaExportImporter
             var json = reader.ReadToEnd();
             var parsed = ParseJsonContent(entry.FullName, json, externalAccountId);
 
-            foreach (var f in parsed.RecognizedFields) recognizedFields.Add(f);
+            foreach (var f in parsed.RecognizedFields)
+                recognizedFields.Add(f);
             incompatible.AddRange(parsed.IncompatibleSections);
             candidates.AddRange(parsed.Candidates);
         }
@@ -88,7 +89,8 @@ public static class MetaExportImporter
                 foreach (var item in friendsEl.EnumerateArray())
                 {
                     var name = item.TryGetProperty("name", out var n) ? n.GetString() : null;
-                    if (string.IsNullOrWhiteSpace(name)) continue;
+                    if (string.IsNullOrWhiteSpace(name))
+                        continue;
                     var ts = item.TryGetProperty("timestamp", out var t) ? t.ToString() : name;
                     candidates.Add(new ImportedContactCandidate(
                         ContactSourceKind.MetaFacebook,
@@ -106,13 +108,15 @@ public static class MetaExportImporter
             else if (root.TryGetProperty("address_book_v2", out var abEl) || root.TryGetProperty("address_book", out abEl))
             {
                 format = "Meta Agenda de Contatos";
-                if (abEl.TryGetProperty("address_book", out var inner)) abEl = inner;
+                if (abEl.TryGetProperty("address_book", out var inner))
+                    abEl = inner;
                 if (abEl.ValueKind == JsonValueKind.Array)
                 {
                     foreach (var item in abEl.EnumerateArray())
                     {
                         var name = item.TryGetProperty("name", out var n) ? n.GetString() : null;
-                        if (string.IsNullOrWhiteSpace(name)) continue;
+                        if (string.IsNullOrWhiteSpace(name))
+                            continue;
                         fields.Add("Nome");
 
                         var phones = new List<(string, string)>();
@@ -122,7 +126,8 @@ public static class MetaExportImporter
                             foreach (var d in details.EnumerateArray())
                             {
                                 var contactPoint = d.TryGetProperty("contact_point", out var cp) ? cp.GetString() : null;
-                                if (string.IsNullOrWhiteSpace(contactPoint)) continue;
+                                if (string.IsNullOrWhiteSpace(contactPoint))
+                                    continue;
                                 if (contactPoint.Contains('@'))
                                 {
                                     fields.Add("E-mail");
@@ -182,7 +187,8 @@ public static class MetaExportImporter
         HashSet<string> fields,
         List<ImportedContactCandidate> candidates)
     {
-        if (arrayEl.ValueKind != JsonValueKind.Array) return;
+        if (arrayEl.ValueKind != JsonValueKind.Array)
+            return;
 
         foreach (var item in arrayEl.EnumerateArray())
         {
@@ -196,7 +202,8 @@ public static class MetaExportImporter
                 var handle = entry.TryGetProperty("value", out var v) ? v.GetString() : null;
                 var href = entry.TryGetProperty("href", out var h) ? h.GetString() : null;
                 var name = string.IsNullOrWhiteSpace(handle) ? href : handle;
-                if (string.IsNullOrWhiteSpace(name)) continue;
+                if (string.IsNullOrWhiteSpace(name))
+                    continue;
 
                 fields.Add("Nome");
                 fields.Add("Perfil Instagram");

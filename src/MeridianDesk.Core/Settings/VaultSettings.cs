@@ -21,7 +21,9 @@ public sealed class VaultSettings
     public int TodayHorizonDays { get; set; } = 7;
     public string? BackupDirectory { get; set; }
     public bool AllowLocalContext { get; set; } = true;
-    /// <summary>Null means the Local context.</summary>
+    /// <summary>
+    /// Null means the Local context.
+    /// </summary>
     public Guid? DefaultOwnerAccountId { get; set; }
 
     public TimeZoneInfo ResolveTimeZone()

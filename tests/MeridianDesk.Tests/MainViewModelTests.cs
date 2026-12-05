@@ -104,7 +104,8 @@ public sealed class MainViewModelTests
         finally
         {
             session.Dispose();
-            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+            if (Directory.Exists(root))
+                Directory.Delete(root, recursive: true);
         }
     }
 
@@ -143,7 +144,8 @@ public sealed class MainViewModelTests
         finally
         {
             session.Dispose();
-            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+            if (Directory.Exists(root))
+                Directory.Delete(root, recursive: true);
         }
     }
 
@@ -196,7 +198,8 @@ public sealed class MainViewModelTests
         finally
         {
             session.Dispose();
-            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+            if (Directory.Exists(root))
+                Directory.Delete(root, recursive: true);
         }
     }
 
@@ -234,7 +237,8 @@ public sealed class MainViewModelTests
         finally
         {
             session.Dispose();
-            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+            if (Directory.Exists(root))
+                Directory.Delete(root, recursive: true);
         }
     }
 
@@ -271,7 +275,8 @@ public sealed class MainViewModelTests
         finally
         {
             session.Dispose();
-            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+            if (Directory.Exists(root))
+                Directory.Delete(root, recursive: true);
         }
     }
 
@@ -325,7 +330,8 @@ public sealed class MainViewModelTests
         {
             session.CloseVault();
             session.Dispose();
-            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+            if (Directory.Exists(root))
+                Directory.Delete(root, recursive: true);
         }
     }
 
@@ -389,7 +395,8 @@ public sealed class MainViewModelTests
         {
             focus?.Dispose();
             session.Dispose();
-            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+            if (Directory.Exists(root))
+                Directory.Delete(root, recursive: true);
         }
     }
 
@@ -466,7 +473,8 @@ public sealed class MainViewModelTests
         finally
         {
             session.Dispose();
-            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+            if (Directory.Exists(root))
+                Directory.Delete(root, recursive: true);
         }
     }
 
@@ -533,7 +541,8 @@ public sealed class MainViewModelTests
         finally
         {
             session.Dispose();
-            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+            if (Directory.Exists(root))
+                Directory.Delete(root, recursive: true);
         }
     }
 
@@ -623,7 +632,8 @@ public sealed class MainViewModelTests
 
                     vm.NavigateAsync(AppSection.Schedule).GetAwaiter().GetResult();
                     vm.ShowTasksTabInSchedule = true;
-                    if (vm.TasksList.Count > 0) vm.SelectedTask = vm.TasksList[0];
+                    if (vm.TasksList.Count > 0)
+                        vm.SelectedTask = vm.TasksList[0];
                     Capture(window, screenshotDir, "section_Schedule_Tasks.png");
 
                     vm.OpenNewTaskModal();
@@ -699,7 +709,8 @@ public sealed class MainViewModelTests
         finally
         {
             session.Dispose();
-            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+            if (Directory.Exists(root))
+                Directory.Delete(root, recursive: true);
         }
     }
 
@@ -901,7 +912,8 @@ public sealed class MainViewModelTests
         finally
         {
             session.Dispose();
-            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+            if (Directory.Exists(root))
+                Directory.Delete(root, recursive: true);
         }
     }
 
@@ -1078,7 +1090,8 @@ public sealed class MainViewModelTests
         finally
         {
             session.Dispose();
-            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+            if (Directory.Exists(root))
+                Directory.Delete(root, recursive: true);
         }
     }
 
@@ -1359,7 +1372,8 @@ public sealed class MainViewModelTests
         finally
         {
             session.Dispose();
-            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+            if (Directory.Exists(root))
+                Directory.Delete(root, recursive: true);
         }
     }
 
@@ -1454,7 +1468,8 @@ public sealed class MainViewModelTests
         finally
         {
             session.Dispose();
-            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+            if (Directory.Exists(root))
+                Directory.Delete(root, recursive: true);
         }
     }
 
@@ -1584,7 +1599,8 @@ public sealed class MainViewModelTests
         finally
         {
             session.Dispose();
-            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+            if (Directory.Exists(root))
+                Directory.Delete(root, recursive: true);
         }
     }
 
@@ -1605,7 +1621,8 @@ public sealed class MainViewModelTests
         {
             Session.Dispose();
             Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
-            if (Directory.Exists(Root)) Directory.Delete(Root, recursive: true);
+            if (Directory.Exists(Root))
+                Directory.Delete(Root, recursive: true);
         }
     }
 

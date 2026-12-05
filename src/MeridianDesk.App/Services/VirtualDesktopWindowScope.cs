@@ -60,7 +60,8 @@ internal sealed class VirtualDesktopWindowScope
             }
 
             Marshal.ThrowExceptionForHR(pinnedApps.IsViewPinned(view, out isPinned));
-            if ((isPinned != 0) == visibleOnAllDesktops) return true;
+            if ((isPinned != 0) == visibleOnAllDesktops)
+                return true;
 
             error = "O Windows não confirmou a mudança de área de trabalho do dock.";
             return false;
@@ -81,7 +82,8 @@ internal sealed class VirtualDesktopWindowScope
 
     private static void Release(object? value)
     {
-        if (value is not null && Marshal.IsComObject(value)) Marshal.ReleaseComObject(value);
+        if (value is not null && Marshal.IsComObject(value))
+            Marshal.ReleaseComObject(value);
     }
 
     [ComImport, Guid("6D5140C1-7436-11CE-8034-00AA006009FA"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]

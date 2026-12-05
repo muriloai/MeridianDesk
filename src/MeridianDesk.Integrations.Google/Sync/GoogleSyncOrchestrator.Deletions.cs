@@ -28,7 +28,8 @@ public sealed partial class GoogleSyncOrchestrator
         if (existingTransfer is not null)
             return BuildTransferBlockedDeletionReview(kind, recordId, existingTransfer);
         var details = await FindDeletionRecordAsync(lookup, kind, recordId, cancellationToken);
-        if (details is null || !details.OwnerAccountId.HasValue || string.IsNullOrWhiteSpace(details.ExternalRecordId)) return null;
+        if (details is null || !details.OwnerAccountId.HasValue || string.IsNullOrWhiteSpace(details.ExternalRecordId))
+            return null;
 
         await using var accounts = await _operationCoordinator
             .AcquireAsync([details.OwnerAccountId.Value], cancellationToken);
@@ -40,7 +41,8 @@ public sealed partial class GoogleSyncOrchestrator
         if (existingTransfer is not null)
             return BuildTransferBlockedDeletionReview(kind, recordId, existingTransfer);
         details = await FindDeletionRecordAsync(db, kind, recordId, cancellationToken);
-        if (details is null || !details.OwnerAccountId.HasValue || string.IsNullOrWhiteSpace(details.ExternalRecordId)) return null;
+        if (details is null || !details.OwnerAccountId.HasValue || string.IsNullOrWhiteSpace(details.ExternalRecordId))
+            return null;
 
         var operation = await db.GoogleRecordDeletionOperations.FirstOrDefaultAsync(
             item => item.RecordKind == kind && item.RecordId == recordId &&
@@ -96,13 +98,15 @@ public sealed partial class GoogleSyncOrchestrator
     {
         using var lookup = vaultSession.CreateDbContext();
         var identity = await lookup.GoogleRecordDeletionOperations.AsNoTracking().FirstOrDefaultAsync(item => item.Id == operationId, cancellationToken);
-        if (identity is null) return null;
+        if (identity is null)
+            return null;
         await using var accounts = await _operationCoordinator
             .AcquireAsync([identity.ConnectedAccountId], cancellationToken);
         await using var record = await _recordMutationCoordinator.AcquireAsync(identity.RecordKind, identity.RecordId, cancellationToken);
         using var db = vaultSession.CreateDbContext();
         var operation = await db.GoogleRecordDeletionOperations.FirstOrDefaultAsync(item => item.Id == operationId, cancellationToken);
-        if (operation is null) return null;
+        if (operation is null)
+            return null;
         var details = await FindDeletionRecordAsync(db, operation.RecordKind, operation.RecordId, cancellationToken);
         if (details is null)
         {
@@ -120,18 +124,23 @@ public sealed partial class GoogleSyncOrchestrator
     {
         using var lookup = vaultSession.CreateDbContext();
         var identity = await lookup.GoogleRecordDeletionOperations.AsNoTracking().FirstOrDefaultAsync(item => item.Id == operationId, cancellationToken);
-        if (identity is null) return null;
+        if (identity is null)
+            return null;
         await using var accounts = await _operationCoordinator
             .AcquireAsync([identity.ConnectedAccountId], cancellationToken);
         await using var record = await _recordMutationCoordinator.AcquireAsync(identity.RecordKind, identity.RecordId, cancellationToken);
         using var db = vaultSession.CreateDbContext();
         var operation = await db.GoogleRecordDeletionOperations.FirstOrDefaultAsync(item => item.Id == operationId, cancellationToken);
-        if (operation is null) return null;
+        if (operation is null)
+            return null;
         var details = await FindDeletionRecordAsync(db, operation.RecordKind, operation.RecordId, cancellationToken);
-        if (details is null) return BuildDeletionReview(operation, "Registro indisponível", [], "O registro local não foi encontrado; nenhum dado foi excluído.");
+        if (details is null)
+            return BuildDeletionReview(operation, "Registro indisponível", [], "O registro local não foi encontrado; nenhum dado foi excluído.");
         var review = await RefreshDeletionReviewCoreAsync(db, operation, details.Title, cancellationToken);
-        if (review.IsPending || review.IsComplete || !review.NeedsRestoreConfirmation) return review;
-        if (!FixedFingerprintEquals(expectedFingerprint, review.ConfirmationFingerprint)) return review;
+        if (review.IsPending || review.IsComplete || !review.NeedsRestoreConfirmation)
+            return review;
+        if (!FixedFingerprintEquals(expectedFingerprint, review.ConfirmationFingerprint))
+            return review;
 
         await RecordDeletionHistoryAsync(db, operation, details.FullSnapshotJson, ChangeHistoryKind.ConflictDiscarded,
             "Google (restauração solicitada antes da exclusão)", cancellationToken);
@@ -162,19 +171,24 @@ public sealed partial class GoogleSyncOrchestrator
     {
         using var lookup = vaultSession.CreateDbContext();
         var identity = await lookup.GoogleRecordDeletionOperations.AsNoTracking().FirstOrDefaultAsync(item => item.Id == operationId, cancellationToken);
-        if (identity is null) return null;
+        if (identity is null)
+            return null;
         await using var accounts = await _operationCoordinator
             .AcquireAsync([identity.ConnectedAccountId], cancellationToken);
         await using var record = await _recordMutationCoordinator.AcquireAsync(identity.RecordKind, identity.RecordId, cancellationToken);
         using var db = vaultSession.CreateDbContext();
         var operation = await db.GoogleRecordDeletionOperations.FirstOrDefaultAsync(item => item.Id == operationId, cancellationToken);
-        if (operation is null) return null;
+        if (operation is null)
+            return null;
         var details = await FindDeletionRecordAsync(db, operation.RecordKind, operation.RecordId, cancellationToken);
-        if (details is null) return BuildDeletionReview(operation, "Registro indisponível", [], "O registro local não foi encontrado; nenhum dado foi excluído.");
+        if (details is null)
+            return BuildDeletionReview(operation, "Registro indisponível", [], "O registro local não foi encontrado; nenhum dado foi excluído.");
 
         var currentReview = await RefreshDeletionReviewCoreAsync(db, operation, details.Title, cancellationToken);
-        if (currentReview.IsPending || currentReview.IsComplete || currentReview.NeedsRestoreConfirmation) return currentReview;
-        if (!FixedFingerprintEquals(expectedFingerprint, currentReview.ConfirmationFingerprint)) return currentReview;
+        if (currentReview.IsPending || currentReview.IsComplete || currentReview.NeedsRestoreConfirmation)
+            return currentReview;
+        if (!FixedFingerprintEquals(expectedFingerprint, currentReview.ConfirmationFingerprint))
+            return currentReview;
 
         var account = await db.ConnectedAccounts.FirstOrDefaultAsync(item => item.Id == operation.ConnectedAccountId, cancellationToken);
         if (account is null)
@@ -284,13 +298,15 @@ public sealed partial class GoogleSyncOrchestrator
         using var lookup = vaultSession.CreateDbContext();
         var identity = await lookup.GoogleRecordDeletionOperations.AsNoTracking()
             .FirstOrDefaultAsync(item => item.Id == operationId, cancellationToken);
-        if (identity is null) return;
+        if (identity is null)
+            return;
         await using var accounts = await _operationCoordinator
             .AcquireAsync([identity.ConnectedAccountId], cancellationToken);
         await using var record = await _recordMutationCoordinator.AcquireAsync(identity.RecordKind, identity.RecordId, cancellationToken);
         using var db = vaultSession.CreateDbContext();
         var operation = await db.GoogleRecordDeletionOperations.FirstOrDefaultAsync(item => item.Id == operationId, cancellationToken);
-        if (operation is null || operation.State is GoogleRecordDeletionState.Completed or GoogleRecordDeletionState.Cancelled) return;
+        if (operation is null || operation.State is GoogleRecordDeletionState.Completed or GoogleRecordDeletionState.Cancelled)
+            return;
         if (operation.State == GoogleRecordDeletionState.RemoteResultUnknown)
             throw new InvalidOperationException("Consulte a origem no Google antes de cancelar uma exclusão com resultado remoto incerto.");
         await RestoreDeletionMarkerAsync(db, operation, cancellationToken);
@@ -325,31 +341,34 @@ public sealed partial class GoogleSyncOrchestrator
         switch (operation.RecordKind)
         {
             case TransferRecordKind.Contact:
-            {
-                var provenance = await db.PersonProvenances.FirstOrDefaultAsync(item =>
-                    item.PersonId == operation.RecordId && item.SourceKind == ContactSourceKind.GooglePeople &&
-                    item.ExternalAccountId == operation.ConnectedAccountId.ToString(), cancellationToken);
-                if (provenance is null) return;
-                provenance.SyncState = state;
-                provenance.ConflictSummary = summary;
-                break;
-            }
+                {
+                    var provenance = await db.PersonProvenances.FirstOrDefaultAsync(item =>
+                        item.PersonId == operation.RecordId && item.SourceKind == ContactSourceKind.GooglePeople &&
+                        item.ExternalAccountId == operation.ConnectedAccountId.ToString(), cancellationToken);
+                    if (provenance is null)
+                        return;
+                    provenance.SyncState = state;
+                    provenance.ConflictSummary = summary;
+                    break;
+                }
             case TransferRecordKind.Event:
-            {
-                var entity = await db.ScheduleEvents.FirstOrDefaultAsync(item => item.Id == operation.RecordId, cancellationToken);
-                if (entity is null) return;
-                entity.SyncState = state;
-                entity.ConflictSummary = summary;
-                break;
-            }
+                {
+                    var entity = await db.ScheduleEvents.FirstOrDefaultAsync(item => item.Id == operation.RecordId, cancellationToken);
+                    if (entity is null)
+                        return;
+                    entity.SyncState = state;
+                    entity.ConflictSummary = summary;
+                    break;
+                }
             case TransferRecordKind.Task:
-            {
-                var entity = await db.TodoTasks.FirstOrDefaultAsync(item => item.Id == operation.RecordId, cancellationToken);
-                if (entity is null) return;
-                entity.SyncState = state;
-                entity.ConflictSummary = summary;
-                break;
-            }
+                {
+                    var entity = await db.TodoTasks.FirstOrDefaultAsync(item => item.Id == operation.RecordId, cancellationToken);
+                    if (entity is null)
+                        return;
+                    entity.SyncState = state;
+                    entity.ConflictSummary = summary;
+                    break;
+                }
         }
     }
 
@@ -359,31 +378,34 @@ public sealed partial class GoogleSyncOrchestrator
         switch (operation.RecordKind)
         {
             case TransferRecordKind.Contact:
-            {
-                var provenance = await db.PersonProvenances.FirstOrDefaultAsync(item =>
-                    item.PersonId == operation.RecordId && item.SourceKind == ContactSourceKind.GooglePeople &&
-                    item.ExternalAccountId == operation.ConnectedAccountId.ToString(), cancellationToken);
-                if (provenance is null) return;
-                provenance.SyncState = operation.OriginalSyncState;
-                provenance.ConflictSummary = operation.OriginalConflictSummary;
-                break;
-            }
+                {
+                    var provenance = await db.PersonProvenances.FirstOrDefaultAsync(item =>
+                        item.PersonId == operation.RecordId && item.SourceKind == ContactSourceKind.GooglePeople &&
+                        item.ExternalAccountId == operation.ConnectedAccountId.ToString(), cancellationToken);
+                    if (provenance is null)
+                        return;
+                    provenance.SyncState = operation.OriginalSyncState;
+                    provenance.ConflictSummary = operation.OriginalConflictSummary;
+                    break;
+                }
             case TransferRecordKind.Event:
-            {
-                var entity = await db.ScheduleEvents.FirstOrDefaultAsync(item => item.Id == operation.RecordId, cancellationToken);
-                if (entity is null) return;
-                entity.SyncState = operation.OriginalSyncState;
-                entity.ConflictSummary = operation.OriginalConflictSummary;
-                break;
-            }
+                {
+                    var entity = await db.ScheduleEvents.FirstOrDefaultAsync(item => item.Id == operation.RecordId, cancellationToken);
+                    if (entity is null)
+                        return;
+                    entity.SyncState = operation.OriginalSyncState;
+                    entity.ConflictSummary = operation.OriginalConflictSummary;
+                    break;
+                }
             case TransferRecordKind.Task:
-            {
-                var entity = await db.TodoTasks.FirstOrDefaultAsync(item => item.Id == operation.RecordId, cancellationToken);
-                if (entity is null) return;
-                entity.SyncState = operation.OriginalSyncState;
-                entity.ConflictSummary = operation.OriginalConflictSummary;
-                break;
-            }
+                {
+                    var entity = await db.TodoTasks.FirstOrDefaultAsync(item => item.Id == operation.RecordId, cancellationToken);
+                    if (entity is null)
+                        return;
+                    entity.SyncState = operation.OriginalSyncState;
+                    entity.ConflictSummary = operation.OriginalConflictSummary;
+                    break;
+                }
         }
     }
 
@@ -393,39 +415,42 @@ public sealed partial class GoogleSyncOrchestrator
         switch (kind)
         {
             case TransferRecordKind.Contact:
-            {
-                var person = await db.People.Include(item => item.Phones).Include(item => item.Emails)
-                    .Include(item => item.Addresses).Include(item => item.SocialProfiles).Include(item => item.Provenances)
-                    .FirstOrDefaultAsync(item => item.Id == recordId, cancellationToken);
-                if (person is null) return null;
-                var provenance = person.Provenances.FirstOrDefault(item => item.SourceKind == ContactSourceKind.GooglePeople &&
-                    item.ExternalAccountId == person.OwnerAccountId.ToString());
-                return new DeletionRecordDetails(person.OwnerAccountId, string.Empty, provenance?.ExternalRecordId ?? string.Empty,
-                    provenance?.BaseSnapshotJson, ContactAuditSnapshot.FromPerson(person).Serialize(), JsonSerializer.Serialize(person), person.FullName,
-                    provenance?.SyncState ?? SyncState.Pending, provenance?.ConflictSummary);
-            }
+                {
+                    var person = await db.People.Include(item => item.Phones).Include(item => item.Emails)
+                        .Include(item => item.Addresses).Include(item => item.SocialProfiles).Include(item => item.Provenances)
+                        .FirstOrDefaultAsync(item => item.Id == recordId, cancellationToken);
+                    if (person is null)
+                        return null;
+                    var provenance = person.Provenances.FirstOrDefault(item => item.SourceKind == ContactSourceKind.GooglePeople &&
+                        item.ExternalAccountId == person.OwnerAccountId.ToString());
+                    return new DeletionRecordDetails(person.OwnerAccountId, string.Empty, provenance?.ExternalRecordId ?? string.Empty,
+                        provenance?.BaseSnapshotJson, ContactAuditSnapshot.FromPerson(person).Serialize(), JsonSerializer.Serialize(person), person.FullName,
+                        provenance?.SyncState ?? SyncState.Pending, provenance?.ConflictSummary);
+                }
             case TransferRecordKind.Event:
-            {
-                var ev = await db.ScheduleEvents.FirstOrDefaultAsync(item => item.Id == recordId, cancellationToken);
-                if (ev is null) return null;
-                var source = ev.CalendarSourceId.HasValue
-                    ? await db.CalendarSources.FirstOrDefaultAsync(item => item.Id == ev.CalendarSourceId.Value, cancellationToken)
-                    : null;
-                return new DeletionRecordDetails(source?.ConnectedAccountId, source?.ExternalCalendarId ?? string.Empty,
-                    ev.ExternalEventId ?? string.Empty, ev.BaseSnapshotJson, EventAuditSnapshot.FromEntity(ev).Serialize(),
-                    JsonSerializer.Serialize(ev), ev.Title, ev.SyncState, ev.ConflictSummary);
-            }
+                {
+                    var ev = await db.ScheduleEvents.FirstOrDefaultAsync(item => item.Id == recordId, cancellationToken);
+                    if (ev is null)
+                        return null;
+                    var source = ev.CalendarSourceId.HasValue
+                        ? await db.CalendarSources.FirstOrDefaultAsync(item => item.Id == ev.CalendarSourceId.Value, cancellationToken)
+                        : null;
+                    return new DeletionRecordDetails(source?.ConnectedAccountId, source?.ExternalCalendarId ?? string.Empty,
+                        ev.ExternalEventId ?? string.Empty, ev.BaseSnapshotJson, EventAuditSnapshot.FromEntity(ev).Serialize(),
+                        JsonSerializer.Serialize(ev), ev.Title, ev.SyncState, ev.ConflictSummary);
+                }
             case TransferRecordKind.Task:
-            {
-                var task = await db.TodoTasks.FirstOrDefaultAsync(item => item.Id == recordId, cancellationToken);
-                if (task is null) return null;
-                var source = task.TaskListSourceId.HasValue
-                    ? await db.TaskListSources.FirstOrDefaultAsync(item => item.Id == task.TaskListSourceId.Value, cancellationToken)
-                    : null;
-                return new DeletionRecordDetails(source?.ConnectedAccountId, source?.ExternalTaskListId ?? string.Empty,
-                    task.ExternalTaskId ?? string.Empty, task.BaseSnapshotJson, TaskAuditSnapshot.FromEntity(task).Serialize(),
-                    JsonSerializer.Serialize(task), task.Title, task.SyncState, task.ConflictSummary);
-            }
+                {
+                    var task = await db.TodoTasks.FirstOrDefaultAsync(item => item.Id == recordId, cancellationToken);
+                    if (task is null)
+                        return null;
+                    var source = task.TaskListSourceId.HasValue
+                        ? await db.TaskListSources.FirstOrDefaultAsync(item => item.Id == task.TaskListSourceId.Value, cancellationToken)
+                        : null;
+                    return new DeletionRecordDetails(source?.ConnectedAccountId, source?.ExternalTaskListId ?? string.Empty,
+                        task.ExternalTaskId ?? string.Empty, task.BaseSnapshotJson, TaskAuditSnapshot.FromEntity(task).Serialize(),
+                        JsonSerializer.Serialize(task), task.Title, task.SyncState, task.ConflictSummary);
+                }
             default:
                 return null;
         }
@@ -553,26 +578,29 @@ public sealed partial class GoogleSyncOrchestrator
         switch (operation.RecordKind)
         {
             case TransferRecordKind.Contact:
-            {
-                var page = await syncPort.FetchContactsAsync(accessToken, null, cancellationToken);
-                var remote = page.Items.FirstOrDefault(item => item.ExternalRecordId == operation.ExternalRecordId);
-                if (remote is null || remote.IsDeleted) return null;
-                return new RemoteDeletionSnapshot(ContactAuditSnapshot.FromRemote(remote).Serialize(), remote.ETag, remote.FullName);
-            }
+                {
+                    var page = await syncPort.FetchContactsAsync(accessToken, null, cancellationToken);
+                    var remote = page.Items.FirstOrDefault(item => item.ExternalRecordId == operation.ExternalRecordId);
+                    if (remote is null || remote.IsDeleted)
+                        return null;
+                    return new RemoteDeletionSnapshot(ContactAuditSnapshot.FromRemote(remote).Serialize(), remote.ETag, remote.FullName);
+                }
             case TransferRecordKind.Event:
-            {
-                var page = await syncPort.FetchEventsAsync(accessToken, operation.ContainerExternalId, null, cancellationToken);
-                var remote = page.Items.FirstOrDefault(item => item.ExternalEventId == operation.ExternalRecordId);
-                if (remote is null || remote.IsCancelled) return null;
-                return new RemoteDeletionSnapshot(EventAuditSnapshot.FromRemote(remote).Serialize(), remote.ETag, remote.Title);
-            }
+                {
+                    var page = await syncPort.FetchEventsAsync(accessToken, operation.ContainerExternalId, null, cancellationToken);
+                    var remote = page.Items.FirstOrDefault(item => item.ExternalEventId == operation.ExternalRecordId);
+                    if (remote is null || remote.IsCancelled)
+                        return null;
+                    return new RemoteDeletionSnapshot(EventAuditSnapshot.FromRemote(remote).Serialize(), remote.ETag, remote.Title);
+                }
             case TransferRecordKind.Task:
-            {
-                var remoteTasks = await syncPort.FetchTasksAsync(accessToken, operation.ContainerExternalId, cancellationToken);
-                var remote = remoteTasks.FirstOrDefault(item => item.ExternalTaskId == operation.ExternalRecordId);
-                if (remote is null) return null;
-                return new RemoteDeletionSnapshot(TaskAuditSnapshot.FromRemote(remote).Serialize(), remote.ETag, remote.Title);
-            }
+                {
+                    var remoteTasks = await syncPort.FetchTasksAsync(accessToken, operation.ContainerExternalId, cancellationToken);
+                    var remote = remoteTasks.FirstOrDefault(item => item.ExternalTaskId == operation.ExternalRecordId);
+                    if (remote is null)
+                        return null;
+                    return new RemoteDeletionSnapshot(TaskAuditSnapshot.FromRemote(remote).Serialize(), remote.ETag, remote.Title);
+                }
             default:
                 return null;
         }
@@ -603,57 +631,61 @@ public sealed partial class GoogleSyncOrchestrator
     private bool TryApplyDeletionRemoteSnapshot(
         MeridianDeskDbContext db, GoogleRecordDeletionOperation operation, GoogleRecordDeletionReview review, DateTimeOffset now)
     {
-        if (string.IsNullOrWhiteSpace(operation.ExpectedRemoteSnapshotJson)) return false;
+        if (string.IsNullOrWhiteSpace(operation.ExpectedRemoteSnapshotJson))
+            return false;
         switch (operation.RecordKind)
         {
             case TransferRecordKind.Contact:
-            {
-                var person = db.People.Include(item => item.Phones).Include(item => item.Emails).Include(item => item.Addresses)
-                    .Include(item => item.Provenances).FirstOrDefault(item => item.Id == operation.RecordId);
-                var snapshot = ContactAuditSnapshot.TryDeserialize(operation.ExpectedRemoteSnapshotJson);
-                if (person is null || snapshot is null) return false;
-                ApplyContactSnapshotToPerson(person, snapshot, now);
-                var provenance = person.Provenances.FirstOrDefault(item => item.SourceKind == ContactSourceKind.GooglePeople &&
-                    item.ExternalAccountId == operation.ConnectedAccountId.ToString());
-                if (provenance is not null)
                 {
-                    provenance.RemoteETag = operation.ExpectedRemoteETag;
-                    provenance.BaseSnapshotJson = operation.ExpectedRemoteSnapshotJson;
-                    provenance.RemoteConflictSnapshotJson = null;
-                    provenance.RemoteConflictETag = null;
-                    provenance.ConflictSummary = null;
-                    provenance.SyncState = SyncState.Synced;
+                    var person = db.People.Include(item => item.Phones).Include(item => item.Emails).Include(item => item.Addresses)
+                        .Include(item => item.Provenances).FirstOrDefault(item => item.Id == operation.RecordId);
+                    var snapshot = ContactAuditSnapshot.TryDeserialize(operation.ExpectedRemoteSnapshotJson);
+                    if (person is null || snapshot is null)
+                        return false;
+                    ApplyContactSnapshotToPerson(person, snapshot, now);
+                    var provenance = person.Provenances.FirstOrDefault(item => item.SourceKind == ContactSourceKind.GooglePeople &&
+                        item.ExternalAccountId == operation.ConnectedAccountId.ToString());
+                    if (provenance is not null)
+                    {
+                        provenance.RemoteETag = operation.ExpectedRemoteETag;
+                        provenance.BaseSnapshotJson = operation.ExpectedRemoteSnapshotJson;
+                        provenance.RemoteConflictSnapshotJson = null;
+                        provenance.RemoteConflictETag = null;
+                        provenance.ConflictSummary = null;
+                        provenance.SyncState = SyncState.Synced;
+                    }
+                    return true;
                 }
-                return true;
-            }
             case TransferRecordKind.Event:
-            {
-                var entity = db.ScheduleEvents.FirstOrDefault(item => item.Id == operation.RecordId);
-                var snapshot = EventAuditSnapshot.TryDeserialize(operation.ExpectedRemoteSnapshotJson);
-                if (entity is null || snapshot is null) return false;
-                ApplyEventSnapshot(entity, snapshot, now);
-                entity.RemoteETag = operation.ExpectedRemoteETag;
-                entity.BaseSnapshotJson = operation.ExpectedRemoteSnapshotJson;
-                entity.RemoteConflictSnapshotJson = null;
-                entity.RemoteConflictETag = null;
-                entity.ConflictSummary = null;
-                entity.SyncState = SyncState.Synced;
-                return true;
-            }
+                {
+                    var entity = db.ScheduleEvents.FirstOrDefault(item => item.Id == operation.RecordId);
+                    var snapshot = EventAuditSnapshot.TryDeserialize(operation.ExpectedRemoteSnapshotJson);
+                    if (entity is null || snapshot is null)
+                        return false;
+                    ApplyEventSnapshot(entity, snapshot, now);
+                    entity.RemoteETag = operation.ExpectedRemoteETag;
+                    entity.BaseSnapshotJson = operation.ExpectedRemoteSnapshotJson;
+                    entity.RemoteConflictSnapshotJson = null;
+                    entity.RemoteConflictETag = null;
+                    entity.ConflictSummary = null;
+                    entity.SyncState = SyncState.Synced;
+                    return true;
+                }
             case TransferRecordKind.Task:
-            {
-                var entity = db.TodoTasks.FirstOrDefault(item => item.Id == operation.RecordId);
-                var snapshot = TaskAuditSnapshot.TryDeserialize(operation.ExpectedRemoteSnapshotJson);
-                if (entity is null || snapshot is null) return false;
-                ApplyTaskSnapshot(entity, snapshot, now);
-                entity.RemoteETag = operation.ExpectedRemoteETag;
-                entity.BaseSnapshotJson = operation.ExpectedRemoteSnapshotJson;
-                entity.RemoteConflictSnapshotJson = null;
-                entity.RemoteConflictETag = null;
-                entity.ConflictSummary = null;
-                entity.SyncState = SyncState.Synced;
-                return true;
-            }
+                {
+                    var entity = db.TodoTasks.FirstOrDefault(item => item.Id == operation.RecordId);
+                    var snapshot = TaskAuditSnapshot.TryDeserialize(operation.ExpectedRemoteSnapshotJson);
+                    if (entity is null || snapshot is null)
+                        return false;
+                    ApplyTaskSnapshot(entity, snapshot, now);
+                    entity.RemoteETag = operation.ExpectedRemoteETag;
+                    entity.BaseSnapshotJson = operation.ExpectedRemoteSnapshotJson;
+                    entity.RemoteConflictSnapshotJson = null;
+                    entity.RemoteConflictETag = null;
+                    entity.ConflictSummary = null;
+                    entity.SyncState = SyncState.Synced;
+                    return true;
+                }
             default:
                 return false;
         }
@@ -679,38 +711,38 @@ public sealed partial class GoogleSyncOrchestrator
         switch (operation.RecordKind)
         {
             case TransferRecordKind.Contact:
-            {
-                var entity = await db.People.FirstOrDefaultAsync(item => item.Id == operation.RecordId, cancellationToken);
-                if (entity is not null)
                 {
-                    var alerts = await db.AlertItems.Where(item => item.SourceKind == AlertSourceKind.Birthday && item.SourceEntityId == entity.Id).ToListAsync(cancellationToken);
-                    db.AlertItems.RemoveRange(alerts);
-                    db.People.Remove(entity);
+                    var entity = await db.People.FirstOrDefaultAsync(item => item.Id == operation.RecordId, cancellationToken);
+                    if (entity is not null)
+                    {
+                        var alerts = await db.AlertItems.Where(item => item.SourceKind == AlertSourceKind.Birthday && item.SourceEntityId == entity.Id).ToListAsync(cancellationToken);
+                        db.AlertItems.RemoveRange(alerts);
+                        db.People.Remove(entity);
+                    }
+                    break;
                 }
-                break;
-            }
             case TransferRecordKind.Event:
-            {
-                var entity = await db.ScheduleEvents.FirstOrDefaultAsync(item => item.Id == operation.RecordId, cancellationToken);
-                if (entity is not null)
                 {
-                    var alerts = await db.AlertItems.Where(item => item.SourceKind == AlertSourceKind.Event && item.SourceEntityId == entity.Id).ToListAsync(cancellationToken);
-                    db.AlertItems.RemoveRange(alerts);
-                    db.ScheduleEvents.Remove(entity);
+                    var entity = await db.ScheduleEvents.FirstOrDefaultAsync(item => item.Id == operation.RecordId, cancellationToken);
+                    if (entity is not null)
+                    {
+                        var alerts = await db.AlertItems.Where(item => item.SourceKind == AlertSourceKind.Event && item.SourceEntityId == entity.Id).ToListAsync(cancellationToken);
+                        db.AlertItems.RemoveRange(alerts);
+                        db.ScheduleEvents.Remove(entity);
+                    }
+                    break;
                 }
-                break;
-            }
             case TransferRecordKind.Task:
-            {
-                var entity = await db.TodoTasks.FirstOrDefaultAsync(item => item.Id == operation.RecordId, cancellationToken);
-                if (entity is not null)
                 {
-                    var alerts = await db.AlertItems.Where(item => item.SourceKind == AlertSourceKind.Task && item.SourceEntityId == entity.Id).ToListAsync(cancellationToken);
-                    db.AlertItems.RemoveRange(alerts);
-                    db.TodoTasks.Remove(entity);
+                    var entity = await db.TodoTasks.FirstOrDefaultAsync(item => item.Id == operation.RecordId, cancellationToken);
+                    if (entity is not null)
+                    {
+                        var alerts = await db.AlertItems.Where(item => item.SourceKind == AlertSourceKind.Task && item.SourceEntityId == entity.Id).ToListAsync(cancellationToken);
+                        db.AlertItems.RemoveRange(alerts);
+                        db.TodoTasks.Remove(entity);
+                    }
+                    break;
                 }
-                break;
-            }
         }
         var oldDeletes = await db.SyncOutboxItems.Where(item => item.EntityId == operation.RecordId &&
             (item.OperationKind == OutboxOperationKind.DeleteEvent || item.OperationKind == OutboxOperationKind.DeleteTask)).ToListAsync(cancellationToken);

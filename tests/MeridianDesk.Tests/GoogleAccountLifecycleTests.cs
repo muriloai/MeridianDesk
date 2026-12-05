@@ -103,7 +103,8 @@ public sealed class GoogleAccountLifecycleTests
             OperationCount++;
             var files = Bucket(accessToken);
             var match = files.FirstOrDefault(pair => pair.Value.Metadata.Id == fileId);
-            if (!string.IsNullOrEmpty(match.Key)) files.Remove(match.Key);
+            if (!string.IsNullOrEmpty(match.Key))
+                files.Remove(match.Key);
             return Task.CompletedTask;
         }
     }
@@ -209,7 +210,8 @@ public sealed class GoogleAccountLifecycleTests
         focus?.Dispose();
         vault.Session.Dispose();
         var root = Directory.GetParent(vault.Paths.DataDirectory)?.FullName;
-        if (root is not null && Directory.Exists(root)) Directory.Delete(root, recursive: true);
+        if (root is not null && Directory.Exists(root))
+            Directory.Delete(root, recursive: true);
     }
 
     [TestMethod]
@@ -448,9 +450,13 @@ public sealed class GoogleAccountLifecycleTests
                     AddSubscription(unrelatedSourceAccount.Id, "Must not export"), AddSubscription(null, "Local only"));
                 db.FocusTimeSegments.Add(new FocusTimeSegment
                 {
-                    Id = Guid.NewGuid(), OwnerAccountId = sourceAccount.Id, TaskTitle = "Focus archive segment",
-                    StartedAtUtc = DateTimeOffset.UtcNow.AddMinutes(-12), EndedAtUtc = DateTimeOffset.UtcNow,
-                    ElapsedTicks = TimeSpan.FromMinutes(12).Ticks, UpdatedAtUtc = DateTimeOffset.UtcNow,
+                    Id = Guid.NewGuid(),
+                    OwnerAccountId = sourceAccount.Id,
+                    TaskTitle = "Focus archive segment",
+                    StartedAtUtc = DateTimeOffset.UtcNow.AddMinutes(-12),
+                    EndedAtUtc = DateTimeOffset.UtcNow,
+                    ElapsedTicks = TimeSpan.FromMinutes(12).Ticks,
+                    UpdatedAtUtc = DateTimeOffset.UtcNow,
                     SyncState = SyncState.Synced
                 });
                 await db.SaveChangesAsync();
@@ -510,8 +516,12 @@ public sealed class GoogleAccountLifecycleTests
             {
                 db.Subscriptions.Add(new SubscriptionItem
                 {
-                    Id = recordId, OwnerAccountId = sourceAccount.Id, ServiceName = "Remote owner value",
-                    InformativeAmountCents = 5000, NextRenewalDate = new DateOnly(2027, 2, 1), UpdatedAtUtc = DateTimeOffset.UtcNow
+                    Id = recordId,
+                    OwnerAccountId = sourceAccount.Id,
+                    ServiceName = "Remote owner value",
+                    InformativeAmountCents = 5000,
+                    NextRenewalDate = new DateOnly(2027, 2, 1),
+                    UpdatedAtUtc = DateTimeOffset.UtcNow
                 });
                 await db.SaveChangesAsync();
             }
@@ -526,8 +536,12 @@ public sealed class GoogleAccountLifecycleTests
             {
                 db.Subscriptions.Add(new SubscriptionItem
                 {
-                    Id = recordId, OwnerAccountId = other.Id, ServiceName = "Protected other owner",
-                    InformativeAmountCents = 9999, NextRenewalDate = new DateOnly(2027, 3, 1), UpdatedAtUtc = DateTimeOffset.UtcNow
+                    Id = recordId,
+                    OwnerAccountId = other.Id,
+                    ServiceName = "Protected other owner",
+                    InformativeAmountCents = 9999,
+                    NextRenewalDate = new DateOnly(2027, 3, 1),
+                    UpdatedAtUtc = DateTimeOffset.UtcNow
                 });
                 await db.SaveChangesAsync();
             }
@@ -569,11 +583,18 @@ public sealed class GoogleAccountLifecycleTests
                 db.TodoTasks.Add(task);
                 db.FocusTimeSegments.Add(new FocusTimeSegment
                 {
-                    Id = segmentId, OwnerAccountId = sourceAccount.Id, TaskId = task.Id,
-                    TaskSourceAccountExternalId = sourceAccount.ExternalAccountId, TaskListExternalId = externalListId,
-                    TaskExternalId = externalTaskId, TaskTitle = task.Title, ElapsedTicks = TimeSpan.FromMinutes(5).Ticks,
-                    StartedAtUtc = DateTimeOffset.UtcNow.AddMinutes(-5), EndedAtUtc = DateTimeOffset.UtcNow,
-                    UpdatedAtUtc = DateTimeOffset.UtcNow, SyncState = SyncState.Synced
+                    Id = segmentId,
+                    OwnerAccountId = sourceAccount.Id,
+                    TaskId = task.Id,
+                    TaskSourceAccountExternalId = sourceAccount.ExternalAccountId,
+                    TaskListExternalId = externalListId,
+                    TaskExternalId = externalTaskId,
+                    TaskTitle = task.Title,
+                    ElapsedTicks = TimeSpan.FromMinutes(5).Ticks,
+                    StartedAtUtc = DateTimeOffset.UtcNow.AddMinutes(-5),
+                    EndedAtUtc = DateTimeOffset.UtcNow,
+                    UpdatedAtUtc = DateTimeOffset.UtcNow,
+                    SyncState = SyncState.Synced
                 });
                 await db.SaveChangesAsync();
             }
@@ -800,9 +821,13 @@ public sealed class GoogleAccountLifecycleTests
                 db.Notes.Add(new NoteItem { Id = Guid.NewGuid(), OwnerAccountId = source.Id, GroupId = group.Id, Title = "Private note", Body = "Keep on the archive" });
                 db.FocusTimeSegments.Add(new FocusTimeSegment
                 {
-                    Id = Guid.NewGuid(), OwnerAccountId = source.Id, TaskTitle = "Focus segment",
-                    StartedAtUtc = DateTimeOffset.UtcNow.AddMinutes(-3), EndedAtUtc = DateTimeOffset.UtcNow,
-                    ElapsedTicks = TimeSpan.FromMinutes(3).Ticks, UpdatedAtUtc = DateTimeOffset.UtcNow
+                    Id = Guid.NewGuid(),
+                    OwnerAccountId = source.Id,
+                    TaskTitle = "Focus segment",
+                    StartedAtUtc = DateTimeOffset.UtcNow.AddMinutes(-3),
+                    EndedAtUtc = DateTimeOffset.UtcNow,
+                    ElapsedTicks = TimeSpan.FromMinutes(3).Ticks,
+                    UpdatedAtUtc = DateTimeOffset.UtcNow
                 });
                 db.PaymentAccounts.Add(new PaymentAccount { Id = Guid.NewGuid(), OwnerAccountId = source.Id, Name = "Personal card" });
                 db.Subscriptions.Add(AddSubscription(source.Id, "Video service"));
@@ -852,7 +877,8 @@ public sealed class GoogleAccountLifecycleTests
         {
             Assert.AreEqual(32, key.Length);
             var anotherKey = GooglePrivateVaultCipher.CreateAccountKey();
-            try { CollectionAssert.AreNotEqual(key, anotherKey, "The archive key must be random, not derived from app configuration."); }
+            try
+            { CollectionAssert.AreNotEqual(key, anotherKey, "The archive key must be random, not derived from app configuration."); }
             finally { CryptographicOperations.ZeroMemory(anotherKey); }
             var original = Encoding.UTF8.GetBytes("cópia privada do Meridian");
             var encrypted = GooglePrivateVaultCipher.Encrypt(googleAccountId, key, original);
@@ -1134,7 +1160,8 @@ public sealed class GoogleAccountLifecycleTests
         finally
         {
             sourceSession.Dispose();
-            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+            if (Directory.Exists(root))
+                Directory.Delete(root, recursive: true);
             Cleanup(secondVault);
         }
     }

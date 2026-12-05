@@ -2,7 +2,9 @@ using System.Collections.Concurrent;
 
 namespace MeridianDesk.Core.Sync;
 
-/// <summary>Serializes local mutations for the same domain record against in-flight sync and transfers.</summary>
+/// <summary>
+/// Serializes local mutations for the same domain record against in-flight sync and transfers.
+/// </summary>
 public sealed class RecordMutationCoordinator
 {
     private readonly ConcurrentDictionary<string, SemaphoreSlim> _gates = new(StringComparer.Ordinal);
@@ -32,7 +34,8 @@ public sealed class RecordMutationCoordinator
         }
         catch
         {
-            for (var index = acquired.Count - 1; index >= 0; index--) acquired[index].Release();
+            for (var index = acquired.Count - 1; index >= 0; index--)
+                acquired[index].Release();
             throw;
         }
     }
@@ -45,7 +48,8 @@ public sealed class RecordMutationCoordinator
         {
             if (Interlocked.Exchange(ref _disposed, 1) == 0)
             {
-                for (var index = acquired.Count - 1; index >= 0; index--) acquired[index].Release();
+                for (var index = acquired.Count - 1; index >= 0; index--)
+                    acquired[index].Release();
             }
             return ValueTask.CompletedTask;
         }

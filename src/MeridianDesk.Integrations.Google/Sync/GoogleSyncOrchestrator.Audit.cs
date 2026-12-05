@@ -87,7 +87,8 @@ public sealed partial class GoogleSyncOrchestrator
 
                 if (prov is null)
                 {
-                    if (p.ExcludeFromGoogleSync) continue;
+                    if (p.ExcludeFromGoogleSync)
+                        continue;
 
                     var localSnap = ContactAuditSnapshot.FromPerson(p);
                     var diffs = ContactAuditSnapshot.ComputeDiffs(null, localSnap, null);
@@ -209,16 +210,20 @@ public sealed partial class GoogleSyncOrchestrator
 
             foreach (var ev in events)
             {
-                if (ev.OwnerAccountId is not Guid eventOwnerId) continue;
+                if (ev.OwnerAccountId is not Guid eventOwnerId)
+                    continue;
                 ConnectedAccount? ownerAcc = null;
                 accountsById.TryGetValue(eventOwnerId, out ownerAcc);
                 if (ev.CalendarSourceId.HasValue && calById.TryGetValue(ev.CalendarSourceId.Value, out var calSrc))
                 {
-                    if (calSrc.IsReadOnly || calSrc.ConnectedAccountId != eventOwnerId) continue;
+                    if (calSrc.IsReadOnly || calSrc.ConnectedAccountId != eventOwnerId)
+                        continue;
                 }
-                else continue;
+                else
+                    continue;
 
-                if (ownerAcc is null) continue;
+                if (ownerAcc is null)
+                    continue;
 
                 if (string.IsNullOrWhiteSpace(ev.ExternalEventId))
                 {
@@ -321,7 +326,8 @@ public sealed partial class GoogleSyncOrchestrator
 
             foreach (var del in pendingEventDeletes)
             {
-                if (!accountsById.TryGetValue(del.ConnectedAccountId, out var acc)) continue;
+                if (!accountsById.TryGetValue(del.ConnectedAccountId, out var acc))
+                    continue;
                 eventDeletes++;
                 var label = TryExtractTitleFromDeleteJson(del.PayloadJson) ?? "Compromisso excluído localmente";
                 entries.Add(new SyncAuditEntry(
@@ -361,16 +367,20 @@ public sealed partial class GoogleSyncOrchestrator
 
             foreach (var task in visibleTasks)
             {
-                if (task.OwnerAccountId is not Guid taskOwnerId) continue;
+                if (task.OwnerAccountId is not Guid taskOwnerId)
+                    continue;
                 ConnectedAccount? ownerAcc = null;
                 accountsById.TryGetValue(taskOwnerId, out ownerAcc);
                 if (task.TaskListSourceId.HasValue && listById.TryGetValue(task.TaskListSourceId.Value, out var tList))
                 {
-                    if (tList.ConnectedAccountId != taskOwnerId) continue;
+                    if (tList.ConnectedAccountId != taskOwnerId)
+                        continue;
                 }
-                else continue;
+                else
+                    continue;
 
-                if (ownerAcc is null) continue;
+                if (ownerAcc is null)
+                    continue;
 
                 if (string.IsNullOrWhiteSpace(task.ExternalTaskId))
                 {
@@ -473,7 +483,8 @@ public sealed partial class GoogleSyncOrchestrator
 
             foreach (var del in pendingTaskDeletes)
             {
-                if (!accountsById.TryGetValue(del.ConnectedAccountId, out var acc)) continue;
+                if (!accountsById.TryGetValue(del.ConnectedAccountId, out var acc))
+                    continue;
                 taskDeletes++;
                 var label = TryExtractTitleFromDeleteJson(del.PayloadJson) ?? "Tarefa excluída localmente";
                 entries.Add(new SyncAuditEntry(
@@ -497,7 +508,8 @@ public sealed partial class GoogleSyncOrchestrator
 
         foreach (var deletion in deletionOperations)
         {
-            if (!accountsById.TryGetValue(deletion.ConnectedAccountId, out var ownerAccount)) continue;
+            if (!accountsById.TryGetValue(deletion.ConnectedAccountId, out var ownerAccount))
+                continue;
             var title = GetDeletionOperationTitle(deletion);
             var isConflict = deletion.State is GoogleRecordDeletionState.NeedsRestoreConfirmation or GoogleRecordDeletionState.BlockedByTransfer;
             var entryState = isConflict ? SyncAuditItemState.Conflict : SyncAuditItemState.PendingDelete;
@@ -528,15 +540,18 @@ public sealed partial class GoogleSyncOrchestrator
             {
                 case SyncAuditDomainKind.Contact:
                     contactDeletes++;
-                    if (isConflict) contactConflicts++;
+                    if (isConflict)
+                        contactConflicts++;
                     break;
                 case SyncAuditDomainKind.Event:
                     eventDeletes++;
-                    if (isConflict) eventConflicts++;
+                    if (isConflict)
+                        eventConflicts++;
                     break;
                 case SyncAuditDomainKind.Task:
                     taskDeletes++;
-                    if (isConflict) taskConflicts++;
+                    if (isConflict)
+                        taskConflicts++;
                     break;
             }
         }
@@ -636,55 +651,62 @@ public sealed partial class GoogleSyncOrchestrator
         switch (domain)
         {
             case SyncAuditDomainKind.Contact:
-            {
-                var accIdStr = accountId.ToString();
-                var prov = await db.PersonProvenances.FirstOrDefaultAsync(
-                    p => p.PersonId == entityId && p.SourceKind == ContactSourceKind.GooglePeople && p.ExternalAccountId == accIdStr,
-                    cancellationToken);
-                if (prov is null) return Result.Fail("Vínculo de contato não encontrado.");
+                {
+                    var accIdStr = accountId.ToString();
+                    var prov = await db.PersonProvenances.FirstOrDefaultAsync(
+                        p => p.PersonId == entityId && p.SourceKind == ContactSourceKind.GooglePeople && p.ExternalAccountId == accIdStr,
+                        cancellationToken);
+                    if (prov is null)
+                        return Result.Fail("Vínculo de contato não encontrado.");
 
-                if (!string.IsNullOrWhiteSpace(prov.RemoteConflictETag))
-                {
-                    prov.RemoteETag = prov.RemoteConflictETag;
+                    if (!string.IsNullOrWhiteSpace(prov.RemoteConflictETag))
+                    {
+                        prov.RemoteETag = prov.RemoteConflictETag;
+                    }
+                    if (!string.IsNullOrWhiteSpace(prov.RemoteConflictSnapshotJson))
+                    {
+                        prov.BaseSnapshotJson = prov.RemoteConflictSnapshotJson;
+                    }
+                    prov.RemoteConflictETag = null;
+                    prov.RemoteConflictSnapshotJson = null;
+                    prov.ConflictSummary = null;
+                    prov.SyncState = SyncState.Pending;
+                    break;
                 }
-                if (!string.IsNullOrWhiteSpace(prov.RemoteConflictSnapshotJson))
-                {
-                    prov.BaseSnapshotJson = prov.RemoteConflictSnapshotJson;
-                }
-                prov.RemoteConflictETag = null;
-                prov.RemoteConflictSnapshotJson = null;
-                prov.ConflictSummary = null;
-                prov.SyncState = SyncState.Pending;
-                break;
-            }
             case SyncAuditDomainKind.Event:
-            {
-                var ev = await db.ScheduleEvents.FirstOrDefaultAsync(e => e.Id == entityId, cancellationToken);
-                if (ev is null) return Result.Fail("Compromisso não encontrado.");
+                {
+                    var ev = await db.ScheduleEvents.FirstOrDefaultAsync(e => e.Id == entityId, cancellationToken);
+                    if (ev is null)
+                        return Result.Fail("Compromisso não encontrado.");
 
-                if (!string.IsNullOrWhiteSpace(ev.RemoteConflictETag)) ev.RemoteETag = ev.RemoteConflictETag;
-                if (!string.IsNullOrWhiteSpace(ev.RemoteConflictSnapshotJson)) ev.BaseSnapshotJson = ev.RemoteConflictSnapshotJson;
-                ev.RemoteConflictETag = null;
-                ev.RemoteConflictSnapshotJson = null;
-                ev.ConflictSummary = null;
-                ev.SyncState = SyncState.Pending;
-                ev.UpdatedAtUtc = now;
-                break;
-            }
+                    if (!string.IsNullOrWhiteSpace(ev.RemoteConflictETag))
+                        ev.RemoteETag = ev.RemoteConflictETag;
+                    if (!string.IsNullOrWhiteSpace(ev.RemoteConflictSnapshotJson))
+                        ev.BaseSnapshotJson = ev.RemoteConflictSnapshotJson;
+                    ev.RemoteConflictETag = null;
+                    ev.RemoteConflictSnapshotJson = null;
+                    ev.ConflictSummary = null;
+                    ev.SyncState = SyncState.Pending;
+                    ev.UpdatedAtUtc = now;
+                    break;
+                }
             case SyncAuditDomainKind.Task:
-            {
-                var task = await db.TodoTasks.FirstOrDefaultAsync(t => t.Id == entityId, cancellationToken);
-                if (task is null) return Result.Fail("Tarefa não encontrada.");
+                {
+                    var task = await db.TodoTasks.FirstOrDefaultAsync(t => t.Id == entityId, cancellationToken);
+                    if (task is null)
+                        return Result.Fail("Tarefa não encontrada.");
 
-                if (!string.IsNullOrWhiteSpace(task.RemoteConflictETag)) task.RemoteETag = task.RemoteConflictETag;
-                if (!string.IsNullOrWhiteSpace(task.RemoteConflictSnapshotJson)) task.BaseSnapshotJson = task.RemoteConflictSnapshotJson;
-                task.RemoteConflictETag = null;
-                task.RemoteConflictSnapshotJson = null;
-                task.ConflictSummary = null;
-                task.SyncState = SyncState.Pending;
-                task.UpdatedAtUtc = now;
-                break;
-            }
+                    if (!string.IsNullOrWhiteSpace(task.RemoteConflictETag))
+                        task.RemoteETag = task.RemoteConflictETag;
+                    if (!string.IsNullOrWhiteSpace(task.RemoteConflictSnapshotJson))
+                        task.BaseSnapshotJson = task.RemoteConflictSnapshotJson;
+                    task.RemoteConflictETag = null;
+                    task.RemoteConflictSnapshotJson = null;
+                    task.ConflictSummary = null;
+                    task.SyncState = SyncState.Pending;
+                    task.UpdatedAtUtc = now;
+                    break;
+                }
         }
 
         await db.SaveChangesAsync(cancellationToken);
@@ -707,71 +729,80 @@ public sealed partial class GoogleSyncOrchestrator
         switch (domain)
         {
             case SyncAuditDomainKind.Contact:
-            {
-                var accIdStr = accountId.ToString();
-                var person = await db.People
-                    .Include(p => p.Phones)
-                    .Include(p => p.Emails)
-                    .Include(p => p.Addresses)
-                    .Include(p => p.Provenances)
-                    .FirstOrDefaultAsync(p => p.Id == entityId, cancellationToken);
-                var prov = person?.Provenances.FirstOrDefault(
-                    p => p.SourceKind == ContactSourceKind.GooglePeople && p.ExternalAccountId == accIdStr);
-                if (person is null || prov is null) return Result.Fail("Contato não encontrado.");
+                {
+                    var accIdStr = accountId.ToString();
+                    var person = await db.People
+                        .Include(p => p.Phones)
+                        .Include(p => p.Emails)
+                        .Include(p => p.Addresses)
+                        .Include(p => p.Provenances)
+                        .FirstOrDefaultAsync(p => p.Id == entityId, cancellationToken);
+                    var prov = person?.Provenances.FirstOrDefault(
+                        p => p.SourceKind == ContactSourceKind.GooglePeople && p.ExternalAccountId == accIdStr);
+                    if (person is null || prov is null)
+                        return Result.Fail("Contato não encontrado.");
 
-                var remoteSnap = ContactAuditSnapshot.TryDeserialize(prov.RemoteConflictSnapshotJson);
-                if (remoteSnap is null) return Result.Fail("Snapshot remoto do conflito indisponível. Clique em 'Verificar nuvem' novamente.");
+                    var remoteSnap = ContactAuditSnapshot.TryDeserialize(prov.RemoteConflictSnapshotJson);
+                    if (remoteSnap is null)
+                        return Result.Fail("Snapshot remoto do conflito indisponível. Clique em 'Verificar nuvem' novamente.");
 
-                ApplyContactSnapshotToPerson(person, remoteSnap, now);
-                if (!string.IsNullOrWhiteSpace(prov.RemoteConflictETag)) prov.RemoteETag = prov.RemoteConflictETag;
-                prov.BaseSnapshotJson = remoteSnap.Serialize();
-                prov.RemoteConflictETag = null;
-                prov.RemoteConflictSnapshotJson = null;
-                prov.ConflictSummary = null;
-                prov.SyncState = SyncState.Synced;
-                prov.LastSyncedAtUtc = now;
+                    ApplyContactSnapshotToPerson(person, remoteSnap, now);
+                    if (!string.IsNullOrWhiteSpace(prov.RemoteConflictETag))
+                        prov.RemoteETag = prov.RemoteConflictETag;
+                    prov.BaseSnapshotJson = remoteSnap.Serialize();
+                    prov.RemoteConflictETag = null;
+                    prov.RemoteConflictSnapshotJson = null;
+                    prov.ConflictSummary = null;
+                    prov.SyncState = SyncState.Synced;
+                    prov.LastSyncedAtUtc = now;
 
-                await CompletePendingOutboxForEntityAsync(db, accountId, entityId, now, cancellationToken);
-                break;
-            }
+                    await CompletePendingOutboxForEntityAsync(db, accountId, entityId, now, cancellationToken);
+                    break;
+                }
             case SyncAuditDomainKind.Event:
-            {
-                var ev = await db.ScheduleEvents.FirstOrDefaultAsync(e => e.Id == entityId, cancellationToken);
-                if (ev is null) return Result.Fail("Compromisso não encontrado.");
+                {
+                    var ev = await db.ScheduleEvents.FirstOrDefaultAsync(e => e.Id == entityId, cancellationToken);
+                    if (ev is null)
+                        return Result.Fail("Compromisso não encontrado.");
 
-                var remoteSnap = EventAuditSnapshot.TryDeserialize(ev.RemoteConflictSnapshotJson);
-                if (remoteSnap is null) return Result.Fail("Snapshot remoto do conflito indisponível.");
+                    var remoteSnap = EventAuditSnapshot.TryDeserialize(ev.RemoteConflictSnapshotJson);
+                    if (remoteSnap is null)
+                        return Result.Fail("Snapshot remoto do conflito indisponível.");
 
-                ApplyEventSnapshot(ev, remoteSnap, now);
-                if (!string.IsNullOrWhiteSpace(ev.RemoteConflictETag)) ev.RemoteETag = ev.RemoteConflictETag;
-                ev.BaseSnapshotJson = remoteSnap.Serialize();
-                ev.RemoteConflictETag = null;
-                ev.RemoteConflictSnapshotJson = null;
-                ev.ConflictSummary = null;
-                ev.SyncState = SyncState.Synced;
+                    ApplyEventSnapshot(ev, remoteSnap, now);
+                    if (!string.IsNullOrWhiteSpace(ev.RemoteConflictETag))
+                        ev.RemoteETag = ev.RemoteConflictETag;
+                    ev.BaseSnapshotJson = remoteSnap.Serialize();
+                    ev.RemoteConflictETag = null;
+                    ev.RemoteConflictSnapshotJson = null;
+                    ev.ConflictSummary = null;
+                    ev.SyncState = SyncState.Synced;
 
-                await CompletePendingOutboxForEntityAsync(db, accountId, entityId, now, cancellationToken);
-                break;
-            }
+                    await CompletePendingOutboxForEntityAsync(db, accountId, entityId, now, cancellationToken);
+                    break;
+                }
             case SyncAuditDomainKind.Task:
-            {
-                var task = await db.TodoTasks.FirstOrDefaultAsync(t => t.Id == entityId, cancellationToken);
-                if (task is null) return Result.Fail("Tarefa não encontrada.");
+                {
+                    var task = await db.TodoTasks.FirstOrDefaultAsync(t => t.Id == entityId, cancellationToken);
+                    if (task is null)
+                        return Result.Fail("Tarefa não encontrada.");
 
-                var remoteSnap = TaskAuditSnapshot.TryDeserialize(task.RemoteConflictSnapshotJson);
-                if (remoteSnap is null) return Result.Fail("Snapshot remoto do conflito indisponível.");
+                    var remoteSnap = TaskAuditSnapshot.TryDeserialize(task.RemoteConflictSnapshotJson);
+                    if (remoteSnap is null)
+                        return Result.Fail("Snapshot remoto do conflito indisponível.");
 
-                ApplyTaskSnapshot(task, remoteSnap, now);
-                if (!string.IsNullOrWhiteSpace(task.RemoteConflictETag)) task.RemoteETag = task.RemoteConflictETag;
-                task.BaseSnapshotJson = remoteSnap.Serialize();
-                task.RemoteConflictETag = null;
-                task.RemoteConflictSnapshotJson = null;
-                task.ConflictSummary = null;
-                task.SyncState = SyncState.Synced;
+                    ApplyTaskSnapshot(task, remoteSnap, now);
+                    if (!string.IsNullOrWhiteSpace(task.RemoteConflictETag))
+                        task.RemoteETag = task.RemoteConflictETag;
+                    task.BaseSnapshotJson = remoteSnap.Serialize();
+                    task.RemoteConflictETag = null;
+                    task.RemoteConflictSnapshotJson = null;
+                    task.ConflictSummary = null;
+                    task.SyncState = SyncState.Synced;
 
-                await CompletePendingOutboxForEntityAsync(db, accountId, entityId, now, cancellationToken);
-                break;
-            }
+                    await CompletePendingOutboxForEntityAsync(db, accountId, entityId, now, cancellationToken);
+                    break;
+                }
         }
 
         await db.SaveChangesAsync(cancellationToken);
@@ -794,168 +825,177 @@ public sealed partial class GoogleSyncOrchestrator
         switch (domain)
         {
             case SyncAuditDomainKind.Contact:
-            {
-                var accIdStr = accountId.ToString();
-                var person = await db.People
-                    .Include(p => p.Phones)
-                    .Include(p => p.Emails)
-                    .Include(p => p.Addresses)
-                    .Include(p => p.Provenances)
-                    .FirstOrDefaultAsync(p => p.Id == entityId, cancellationToken);
-                var prov = person?.Provenances.FirstOrDefault(
-                    p => p.SourceKind == ContactSourceKind.GooglePeople && p.ExternalAccountId == accIdStr);
-                if (person is null || prov is null) return Result.Fail("Contato não encontrado.");
-
-                var remoteSnap = ContactAuditSnapshot.TryDeserialize(prov.RemoteConflictSnapshotJson);
-                if (remoteSnap is null) return Result.Fail("Snapshot remoto indisponível.");
-
-                if (string.IsNullOrWhiteSpace(person.Nickname) && !string.IsNullOrWhiteSpace(remoteSnap.Nickname))
                 {
-                    person.Nickname = remoteSnap.Nickname;
-                }
-                if (!person.BirthdayDay.HasValue && remoteSnap.BirthdayDay.HasValue && remoteSnap.BirthdayMonth.HasValue)
-                {
-                    person.BirthdayDay = remoteSnap.BirthdayDay;
-                    person.BirthdayMonth = remoteSnap.BirthdayMonth;
-                    person.BirthdayYear = remoteSnap.BirthdayYear;
-                }
+                    var accIdStr = accountId.ToString();
+                    var person = await db.People
+                        .Include(p => p.Phones)
+                        .Include(p => p.Emails)
+                        .Include(p => p.Addresses)
+                        .Include(p => p.Provenances)
+                        .FirstOrDefaultAsync(p => p.Id == entityId, cancellationToken);
+                    var prov = person?.Provenances.FirstOrDefault(
+                        p => p.SourceKind == ContactSourceKind.GooglePeople && p.ExternalAccountId == accIdStr);
+                    if (person is null || prov is null)
+                        return Result.Fail("Contato não encontrado.");
 
-                // Union phones by normalized digits
-                var existingDigits = person.Phones
-                    .Select(p => PhoneNormalizer.ExtractDigits(p.NormalizedE164 ?? p.RawNumber))
-                    .Where(d => d.Length > 0)
-                    .ToHashSet(StringComparer.Ordinal);
+                    var remoteSnap = ContactAuditSnapshot.TryDeserialize(prov.RemoteConflictSnapshotJson);
+                    if (remoteSnap is null)
+                        return Result.Fail("Snapshot remoto indisponível.");
 
-                foreach (var rp in remoteSnap.Phones)
-                {
-                    var (norm, fix) = PhoneNormalizer.Normalize(rp.Value);
-                    var digits = PhoneNormalizer.ExtractDigits(norm ?? rp.Value);
-                    if (digits.Length > 0 && existingDigits.Add(digits))
+                    if (string.IsNullOrWhiteSpace(person.Nickname) && !string.IsNullOrWhiteSpace(remoteSnap.Nickname))
                     {
-                        person.Phones.Add(new PersonPhone
+                        person.Nickname = remoteSnap.Nickname;
+                    }
+                    if (!person.BirthdayDay.HasValue && remoteSnap.BirthdayDay.HasValue && remoteSnap.BirthdayMonth.HasValue)
+                    {
+                        person.BirthdayDay = remoteSnap.BirthdayDay;
+                        person.BirthdayMonth = remoteSnap.BirthdayMonth;
+                        person.BirthdayYear = remoteSnap.BirthdayYear;
+                    }
+
+                    // Union phones by normalized digits
+                    var existingDigits = person.Phones
+                        .Select(p => PhoneNormalizer.ExtractDigits(p.NormalizedE164 ?? p.RawNumber))
+                        .Where(d => d.Length > 0)
+                        .ToHashSet(StringComparer.Ordinal);
+
+                    foreach (var rp in remoteSnap.Phones)
+                    {
+                        var (norm, fix) = PhoneNormalizer.Normalize(rp.Value);
+                        var digits = PhoneNormalizer.ExtractDigits(norm ?? rp.Value);
+                        if (digits.Length > 0 && existingDigits.Add(digits))
                         {
-                            PersonId = person.Id,
-                            RawNumber = rp.Value,
-                            NormalizedE164 = norm,
-                            Label = rp.Label,
-                            IsWhatsApp = string.Equals(rp.Label, "Celular", StringComparison.OrdinalIgnoreCase),
-                            NeedsRegionCorrection = fix
-                        });
+                            person.Phones.Add(new PersonPhone
+                            {
+                                PersonId = person.Id,
+                                RawNumber = rp.Value,
+                                NormalizedE164 = norm,
+                                Label = rp.Label,
+                                IsWhatsApp = string.Equals(rp.Label, "Celular", StringComparison.OrdinalIgnoreCase),
+                                NeedsRegionCorrection = fix
+                            });
+                        }
                     }
-                }
 
-                // Union emails
-                var existingEmails = person.Emails
-                    .Select(e => e.NormalizedEmail)
-                    .ToHashSet(StringComparer.OrdinalIgnoreCase);
+                    // Union emails
+                    var existingEmails = person.Emails
+                        .Select(e => e.NormalizedEmail)
+                        .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
-                foreach (var re in remoteSnap.Emails)
-                {
-                    var normEmail = PhoneNormalizer.NormalizeEmail(re.Value);
-                    if (!string.IsNullOrWhiteSpace(normEmail) && existingEmails.Add(normEmail))
+                    foreach (var re in remoteSnap.Emails)
                     {
-                        person.Emails.Add(new PersonEmail
+                        var normEmail = PhoneNormalizer.NormalizeEmail(re.Value);
+                        if (!string.IsNullOrWhiteSpace(normEmail) && existingEmails.Add(normEmail))
                         {
-                            PersonId = person.Id,
-                            Email = re.Value.Trim(),
-                            NormalizedEmail = normEmail,
-                            Label = re.Label
-                        });
+                            person.Emails.Add(new PersonEmail
+                            {
+                                PersonId = person.Id,
+                                Email = re.Value.Trim(),
+                                NormalizedEmail = normEmail,
+                                Label = re.Label
+                            });
+                        }
                     }
-                }
 
-                // Union addresses
-                foreach (var ra in remoteSnap.Addresses)
-                {
-                    if (!person.Addresses.Any(a => string.Equals(a.AddressText.Trim(), ra.Value.Trim(), StringComparison.OrdinalIgnoreCase)))
+                    // Union addresses
+                    foreach (var ra in remoteSnap.Addresses)
                     {
-                        person.Addresses.Add(new PersonAddress
+                        if (!person.Addresses.Any(a => string.Equals(a.AddressText.Trim(), ra.Value.Trim(), StringComparison.OrdinalIgnoreCase)))
                         {
-                            PersonId = person.Id,
-                            AddressText = ra.Value.Trim(),
-                            Label = ra.Label
-                        });
+                            person.Addresses.Add(new PersonAddress
+                            {
+                                PersonId = person.Id,
+                                AddressText = ra.Value.Trim(),
+                                Label = ra.Label
+                            });
+                        }
                     }
-                }
 
-                // Merge notes if different
-                if (!string.IsNullOrWhiteSpace(remoteSnap.Notes))
-                {
-                    if (string.IsNullOrWhiteSpace(person.Notes))
+                    // Merge notes if different
+                    if (!string.IsNullOrWhiteSpace(remoteSnap.Notes))
                     {
-                        person.Notes = remoteSnap.Notes;
+                        if (string.IsNullOrWhiteSpace(person.Notes))
+                        {
+                            person.Notes = remoteSnap.Notes;
+                        }
+                        else if (!person.Notes.Contains(remoteSnap.Notes, StringComparison.OrdinalIgnoreCase))
+                        {
+                            person.Notes = $"{person.Notes.Trim()}\n\n[Nuvem Google]: {remoteSnap.Notes.Trim()}";
+                        }
                     }
-                    else if (!person.Notes.Contains(remoteSnap.Notes, StringComparison.OrdinalIgnoreCase))
-                    {
-                        person.Notes = $"{person.Notes.Trim()}\n\n[Nuvem Google]: {remoteSnap.Notes.Trim()}";
-                    }
-                }
 
-                person.UpdatedAtUtc = now;
-                if (!string.IsNullOrWhiteSpace(prov.RemoteConflictETag)) prov.RemoteETag = prov.RemoteConflictETag;
-                prov.BaseSnapshotJson = remoteSnap.Serialize();
-                prov.RemoteConflictETag = null;
-                prov.RemoteConflictSnapshotJson = null;
-                prov.ConflictSummary = null;
-                prov.SyncState = SyncState.Pending;
-                break;
-            }
+                    person.UpdatedAtUtc = now;
+                    if (!string.IsNullOrWhiteSpace(prov.RemoteConflictETag))
+                        prov.RemoteETag = prov.RemoteConflictETag;
+                    prov.BaseSnapshotJson = remoteSnap.Serialize();
+                    prov.RemoteConflictETag = null;
+                    prov.RemoteConflictSnapshotJson = null;
+                    prov.ConflictSummary = null;
+                    prov.SyncState = SyncState.Pending;
+                    break;
+                }
             case SyncAuditDomainKind.Event:
-            {
-                var ev = await db.ScheduleEvents.FirstOrDefaultAsync(e => e.Id == entityId, cancellationToken);
-                if (ev is null) return Result.Fail("Compromisso não encontrado.");
-                var remoteSnap = EventAuditSnapshot.TryDeserialize(ev.RemoteConflictSnapshotJson);
-                if (remoteSnap is null) return Result.Fail("Snapshot remoto indisponível.");
+                {
+                    var ev = await db.ScheduleEvents.FirstOrDefaultAsync(e => e.Id == entityId, cancellationToken);
+                    if (ev is null)
+                        return Result.Fail("Compromisso não encontrado.");
+                    var remoteSnap = EventAuditSnapshot.TryDeserialize(ev.RemoteConflictSnapshotJson);
+                    if (remoteSnap is null)
+                        return Result.Fail("Snapshot remoto indisponível.");
 
-                if (string.IsNullOrWhiteSpace(ev.Location) && !string.IsNullOrWhiteSpace(remoteSnap.Location))
-                {
-                    ev.Location = remoteSnap.Location;
+                    if (string.IsNullOrWhiteSpace(ev.Location) && !string.IsNullOrWhiteSpace(remoteSnap.Location))
+                    {
+                        ev.Location = remoteSnap.Location;
+                    }
+                    if (!string.IsNullOrWhiteSpace(remoteSnap.Description))
+                    {
+                        ev.Description = string.IsNullOrWhiteSpace(ev.Description)
+                            ? remoteSnap.Description
+                            : ev.Description.Contains(remoteSnap.Description, StringComparison.OrdinalIgnoreCase)
+                                ? ev.Description
+                                : $"{ev.Description.Trim()}\n\n[Nuvem Google]: {remoteSnap.Description.Trim()}";
+                    }
+                    if (!string.IsNullOrWhiteSpace(ev.RemoteConflictETag))
+                        ev.RemoteETag = ev.RemoteConflictETag;
+                    ev.BaseSnapshotJson = remoteSnap.Serialize();
+                    ev.RemoteConflictETag = null;
+                    ev.RemoteConflictSnapshotJson = null;
+                    ev.ConflictSummary = null;
+                    ev.SyncState = SyncState.Pending;
+                    ev.UpdatedAtUtc = now;
+                    break;
                 }
-                if (!string.IsNullOrWhiteSpace(remoteSnap.Description))
-                {
-                    ev.Description = string.IsNullOrWhiteSpace(ev.Description)
-                        ? remoteSnap.Description
-                        : ev.Description.Contains(remoteSnap.Description, StringComparison.OrdinalIgnoreCase)
-                            ? ev.Description
-                            : $"{ev.Description.Trim()}\n\n[Nuvem Google]: {remoteSnap.Description.Trim()}";
-                }
-                if (!string.IsNullOrWhiteSpace(ev.RemoteConflictETag)) ev.RemoteETag = ev.RemoteConflictETag;
-                ev.BaseSnapshotJson = remoteSnap.Serialize();
-                ev.RemoteConflictETag = null;
-                ev.RemoteConflictSnapshotJson = null;
-                ev.ConflictSummary = null;
-                ev.SyncState = SyncState.Pending;
-                ev.UpdatedAtUtc = now;
-                break;
-            }
             case SyncAuditDomainKind.Task:
-            {
-                var task = await db.TodoTasks.FirstOrDefaultAsync(t => t.Id == entityId, cancellationToken);
-                if (task is null) return Result.Fail("Tarefa não encontrada.");
-                var remoteSnap = TaskAuditSnapshot.TryDeserialize(task.RemoteConflictSnapshotJson);
-                if (remoteSnap is null) return Result.Fail("Snapshot remoto indisponível.");
+                {
+                    var task = await db.TodoTasks.FirstOrDefaultAsync(t => t.Id == entityId, cancellationToken);
+                    if (task is null)
+                        return Result.Fail("Tarefa não encontrada.");
+                    var remoteSnap = TaskAuditSnapshot.TryDeserialize(task.RemoteConflictSnapshotJson);
+                    if (remoteSnap is null)
+                        return Result.Fail("Snapshot remoto indisponível.");
 
-                if (!task.DueDate.HasValue && remoteSnap.DueDate.HasValue)
-                {
-                    task.DueDate = remoteSnap.DueDate;
+                    if (!task.DueDate.HasValue && remoteSnap.DueDate.HasValue)
+                    {
+                        task.DueDate = remoteSnap.DueDate;
+                    }
+                    if (!string.IsNullOrWhiteSpace(remoteSnap.Notes))
+                    {
+                        task.Notes = string.IsNullOrWhiteSpace(task.Notes)
+                            ? remoteSnap.Notes
+                            : task.Notes.Contains(remoteSnap.Notes, StringComparison.OrdinalIgnoreCase)
+                                ? task.Notes
+                                : $"{task.Notes.Trim()}\n\n[Nuvem Google]: {remoteSnap.Notes.Trim()}";
+                    }
+                    if (!string.IsNullOrWhiteSpace(task.RemoteConflictETag))
+                        task.RemoteETag = task.RemoteConflictETag;
+                    task.BaseSnapshotJson = remoteSnap.Serialize();
+                    task.RemoteConflictETag = null;
+                    task.RemoteConflictSnapshotJson = null;
+                    task.ConflictSummary = null;
+                    task.SyncState = SyncState.Pending;
+                    task.UpdatedAtUtc = now;
+                    break;
                 }
-                if (!string.IsNullOrWhiteSpace(remoteSnap.Notes))
-                {
-                    task.Notes = string.IsNullOrWhiteSpace(task.Notes)
-                        ? remoteSnap.Notes
-                        : task.Notes.Contains(remoteSnap.Notes, StringComparison.OrdinalIgnoreCase)
-                            ? task.Notes
-                            : $"{task.Notes.Trim()}\n\n[Nuvem Google]: {remoteSnap.Notes.Trim()}";
-                }
-                if (!string.IsNullOrWhiteSpace(task.RemoteConflictETag)) task.RemoteETag = task.RemoteConflictETag;
-                task.BaseSnapshotJson = remoteSnap.Serialize();
-                task.RemoteConflictETag = null;
-                task.RemoteConflictSnapshotJson = null;
-                task.ConflictSummary = null;
-                task.SyncState = SyncState.Pending;
-                task.UpdatedAtUtc = now;
-                break;
-            }
         }
 
         await db.SaveChangesAsync(cancellationToken);
@@ -978,53 +1018,59 @@ public sealed partial class GoogleSyncOrchestrator
         switch (domain)
         {
             case SyncAuditDomainKind.Contact:
-            {
-                var accIdStr = accountId.ToString();
-                var person = await db.People
-                    .Include(p => p.Phones)
-                    .Include(p => p.Emails)
-                    .Include(p => p.Addresses)
-                    .Include(p => p.Provenances)
-                    .FirstOrDefaultAsync(p => p.Id == entityId, cancellationToken);
-                var prov = person?.Provenances.FirstOrDefault(
-                    p => p.SourceKind == ContactSourceKind.GooglePeople && p.ExternalAccountId == accIdStr);
-                if (person is null || prov is null) return Result.Fail("Contato não encontrado.");
+                {
+                    var accIdStr = accountId.ToString();
+                    var person = await db.People
+                        .Include(p => p.Phones)
+                        .Include(p => p.Emails)
+                        .Include(p => p.Addresses)
+                        .Include(p => p.Provenances)
+                        .FirstOrDefaultAsync(p => p.Id == entityId, cancellationToken);
+                    var prov = person?.Provenances.FirstOrDefault(
+                        p => p.SourceKind == ContactSourceKind.GooglePeople && p.ExternalAccountId == accIdStr);
+                    if (person is null || prov is null)
+                        return Result.Fail("Contato não encontrado.");
 
-                var baseSnap = ContactAuditSnapshot.TryDeserialize(prov.BaseSnapshotJson);
-                if (baseSnap is null) return Result.Fail("Snapshot original do Google não encontrado para este item.");
+                    var baseSnap = ContactAuditSnapshot.TryDeserialize(prov.BaseSnapshotJson);
+                    if (baseSnap is null)
+                        return Result.Fail("Snapshot original do Google não encontrado para este item.");
 
-                ApplyContactSnapshotToPerson(person, baseSnap, now);
-                prov.SyncState = SyncState.Synced;
-                prov.ConflictSummary = null;
-                await CompletePendingOutboxForEntityAsync(db, accountId, entityId, now, cancellationToken);
-                break;
-            }
+                    ApplyContactSnapshotToPerson(person, baseSnap, now);
+                    prov.SyncState = SyncState.Synced;
+                    prov.ConflictSummary = null;
+                    await CompletePendingOutboxForEntityAsync(db, accountId, entityId, now, cancellationToken);
+                    break;
+                }
             case SyncAuditDomainKind.Event:
-            {
-                var ev = await db.ScheduleEvents.FirstOrDefaultAsync(e => e.Id == entityId, cancellationToken);
-                if (ev is null) return Result.Fail("Compromisso não encontrado.");
-                var baseSnap = EventAuditSnapshot.TryDeserialize(ev.BaseSnapshotJson);
-                if (baseSnap is null) return Result.Fail("Snapshot original do Google não encontrado.");
+                {
+                    var ev = await db.ScheduleEvents.FirstOrDefaultAsync(e => e.Id == entityId, cancellationToken);
+                    if (ev is null)
+                        return Result.Fail("Compromisso não encontrado.");
+                    var baseSnap = EventAuditSnapshot.TryDeserialize(ev.BaseSnapshotJson);
+                    if (baseSnap is null)
+                        return Result.Fail("Snapshot original do Google não encontrado.");
 
-                ApplyEventSnapshot(ev, baseSnap, now);
-                ev.SyncState = SyncState.Synced;
-                ev.ConflictSummary = null;
-                await CompletePendingOutboxForEntityAsync(db, accountId, entityId, now, cancellationToken);
-                break;
-            }
+                    ApplyEventSnapshot(ev, baseSnap, now);
+                    ev.SyncState = SyncState.Synced;
+                    ev.ConflictSummary = null;
+                    await CompletePendingOutboxForEntityAsync(db, accountId, entityId, now, cancellationToken);
+                    break;
+                }
             case SyncAuditDomainKind.Task:
-            {
-                var task = await db.TodoTasks.FirstOrDefaultAsync(t => t.Id == entityId, cancellationToken);
-                if (task is null) return Result.Fail("Tarefa não encontrada.");
-                var baseSnap = TaskAuditSnapshot.TryDeserialize(task.BaseSnapshotJson);
-                if (baseSnap is null) return Result.Fail("Snapshot original do Google não encontrado.");
+                {
+                    var task = await db.TodoTasks.FirstOrDefaultAsync(t => t.Id == entityId, cancellationToken);
+                    if (task is null)
+                        return Result.Fail("Tarefa não encontrada.");
+                    var baseSnap = TaskAuditSnapshot.TryDeserialize(task.BaseSnapshotJson);
+                    if (baseSnap is null)
+                        return Result.Fail("Snapshot original do Google não encontrado.");
 
-                ApplyTaskSnapshot(task, baseSnap, now);
-                task.SyncState = SyncState.Synced;
-                task.ConflictSummary = null;
-                await CompletePendingOutboxForEntityAsync(db, accountId, entityId, now, cancellationToken);
-                break;
-            }
+                    ApplyTaskSnapshot(task, baseSnap, now);
+                    task.SyncState = SyncState.Synced;
+                    task.ConflictSummary = null;
+                    await CompletePendingOutboxForEntityAsync(db, accountId, entityId, now, cancellationToken);
+                    break;
+                }
         }
 
         await db.SaveChangesAsync(cancellationToken);
@@ -1050,7 +1096,8 @@ public sealed partial class GoogleSyncOrchestrator
                     .ToListAsync(cancellationToken);
                 expectedAccounts = transferAccounts.SelectMany(op => new[] { op.SourceAccountId, op.DestinationAccountId })
                     .Where(id => id.HasValue).Select(id => id!.Value).ToHashSet();
-                if (owner is Guid ownerId) expectedAccounts.Add(ownerId);
+                if (owner is Guid ownerId)
+                    expectedAccounts.Add(ownerId);
             }
             await using var accountOperation = await _operationCoordinator.AcquireAsync(expectedAccounts, cancellationToken);
             await using var recordMutation = await _recordMutationCoordinator.AcquireAsync(TransferRecordKind.Contact, personId, cancellationToken);
@@ -1063,9 +1110,12 @@ public sealed partial class GoogleSyncOrchestrator
             var currentAccounts = currentTransferAccounts.SelectMany(op => new[] { op.SourceAccountId, op.DestinationAccountId })
                 .Where(id => id.HasValue).Select(id => id!.Value).ToHashSet();
             var person = await db.People.FirstOrDefaultAsync(p => p.Id == personId, cancellationToken);
-            if (person?.OwnerAccountId is Guid currentOwner) currentAccounts.Add(currentOwner);
-            if (!currentAccounts.IsSubsetOf(expectedAccounts)) continue;
-            if (person is null) return Result.Fail("Contato não encontrado.");
+            if (person?.OwnerAccountId is Guid currentOwner)
+                currentAccounts.Add(currentOwner);
+            if (!currentAccounts.IsSubsetOf(expectedAccounts))
+                continue;
+            if (person is null)
+                return Result.Fail("Contato não encontrado.");
             person.ExcludeFromGoogleSync = exclude;
             await db.SaveChangesAsync(cancellationToken);
             return Result.Ok();
@@ -1101,7 +1151,8 @@ public sealed partial class GoogleSyncOrchestrator
         {
             using var deleteDb = vaultSession.CreateDbContext();
             var deleteAccount = await deleteDb.ConnectedAccounts.FirstOrDefaultAsync(a => a.Id == entry.ConnectedAccountId, cancellationToken);
-            if (deleteAccount is null) return Result.Fail("Conta Google não encontrada.");
+            if (deleteAccount is null)
+                return Result.Fail("Conta Google não encontrada.");
             var deleteToken = await EnsureValidAccessTokenAsync(deleteAccount, cancellationToken);
             var ob = await deleteDb.SyncOutboxItems.FirstOrDefaultAsync(o => o.Id == entry.EntityId, cancellationToken);
             if (ob is not null && ob.Status == OutboxStatus.Pending)
@@ -1116,40 +1167,44 @@ public sealed partial class GoogleSyncOrchestrator
             .AcquireAsync(ToTransferKind(entry.Domain), entry.EntityId, cancellationToken);
         using var db = vaultSession.CreateDbContext();
         var account = await db.ConnectedAccounts.FirstOrDefaultAsync(a => a.Id == entry.ConnectedAccountId, cancellationToken);
-        if (account is null) return Result.Fail("Conta Google não encontrada.");
+        if (account is null)
+            return Result.Fail("Conta Google não encontrada.");
 
         var accessToken = await EnsureValidAccessTokenAsync(account, cancellationToken);
 
         switch (entry.Domain)
         {
             case SyncAuditDomainKind.Contact:
-            {
-                var person = await db.People
-                    .Include(p => p.Phones)
-                    .Include(p => p.Emails)
-                    .Include(p => p.Addresses)
-                    .Include(p => p.Provenances)
-                    .FirstOrDefaultAsync(p => p.Id == entry.EntityId, cancellationToken);
-                if (person is null) return Result.Fail("Contato não encontrado.");
-                var prov = person.Provenances.FirstOrDefault(
-                    p => p.SourceKind == ContactSourceKind.GooglePeople && p.ExternalAccountId == account.Id.ToString());
-                await PushSinglePersonAsync(db, account, accessToken, person, prov, now, cancellationToken);
-                break;
-            }
+                {
+                    var person = await db.People
+                        .Include(p => p.Phones)
+                        .Include(p => p.Emails)
+                        .Include(p => p.Addresses)
+                        .Include(p => p.Provenances)
+                        .FirstOrDefaultAsync(p => p.Id == entry.EntityId, cancellationToken);
+                    if (person is null)
+                        return Result.Fail("Contato não encontrado.");
+                    var prov = person.Provenances.FirstOrDefault(
+                        p => p.SourceKind == ContactSourceKind.GooglePeople && p.ExternalAccountId == account.Id.ToString());
+                    await PushSinglePersonAsync(db, account, accessToken, person, prov, now, cancellationToken);
+                    break;
+                }
             case SyncAuditDomainKind.Event:
-            {
-                var ev = await db.ScheduleEvents.FirstOrDefaultAsync(e => e.Id == entry.EntityId, cancellationToken);
-                if (ev is null) return Result.Fail("Compromisso não encontrado.");
-                await PushSingleEventAsync(db, account, accessToken, ev, now, cancellationToken);
-                break;
-            }
+                {
+                    var ev = await db.ScheduleEvents.FirstOrDefaultAsync(e => e.Id == entry.EntityId, cancellationToken);
+                    if (ev is null)
+                        return Result.Fail("Compromisso não encontrado.");
+                    await PushSingleEventAsync(db, account, accessToken, ev, now, cancellationToken);
+                    break;
+                }
             case SyncAuditDomainKind.Task:
-            {
-                var task = await db.TodoTasks.FirstOrDefaultAsync(t => t.Id == entry.EntityId, cancellationToken);
-                if (task is null) return Result.Fail("Tarefa não encontrada.");
-                await PushSingleTaskAsync(db, account, accessToken, task, now, cancellationToken);
-                break;
-            }
+                {
+                    var task = await db.TodoTasks.FirstOrDefaultAsync(t => t.Id == entry.EntityId, cancellationToken);
+                    if (task is null)
+                        return Result.Fail("Tarefa não encontrada.");
+                    await PushSingleTaskAsync(db, account, accessToken, task, now, cancellationToken);
+                    break;
+                }
         }
 
         account.LastSyncAtUtc = now;

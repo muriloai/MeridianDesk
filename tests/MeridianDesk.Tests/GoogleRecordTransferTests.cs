@@ -113,7 +113,8 @@ public sealed class GoogleRecordTransferTests
         finally
         {
             session.Dispose();
-            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+            if (Directory.Exists(root))
+                Directory.Delete(root, recursive: true);
         }
     }
 
@@ -192,7 +193,8 @@ public sealed class GoogleRecordTransferTests
         finally
         {
             session.Dispose();
-            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+            if (Directory.Exists(root))
+                Directory.Delete(root, recursive: true);
         }
     }
 
@@ -259,7 +261,8 @@ public sealed class GoogleRecordTransferTests
         finally
         {
             session.Dispose();
-            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+            if (Directory.Exists(root))
+                Directory.Delete(root, recursive: true);
         }
     }
 
@@ -307,7 +310,8 @@ public sealed class GoogleRecordTransferTests
         finally
         {
             session.Dispose();
-            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+            if (Directory.Exists(root))
+                Directory.Delete(root, recursive: true);
         }
     }
 
@@ -363,7 +367,8 @@ public sealed class GoogleRecordTransferTests
         finally
         {
             session.Dispose();
-            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+            if (Directory.Exists(root))
+                Directory.Delete(root, recursive: true);
         }
     }
 
@@ -421,7 +426,8 @@ public sealed class GoogleRecordTransferTests
         finally
         {
             session.Dispose();
-            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+            if (Directory.Exists(root))
+                Directory.Delete(root, recursive: true);
         }
     }
 
@@ -540,7 +546,8 @@ public sealed class GoogleRecordTransferTests
         finally
         {
             session.Dispose();
-            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+            if (Directory.Exists(root))
+                Directory.Delete(root, recursive: true);
         }
     }
 
@@ -605,7 +612,8 @@ public sealed class GoogleRecordTransferTests
         finally
         {
             session.Dispose();
-            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+            if (Directory.Exists(root))
+                Directory.Delete(root, recursive: true);
         }
     }
 
@@ -660,7 +668,8 @@ public sealed class GoogleRecordTransferTests
         finally
         {
             session.Dispose();
-            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+            if (Directory.Exists(root))
+                Directory.Delete(root, recursive: true);
         }
     }
 
@@ -704,7 +713,8 @@ public sealed class GoogleRecordTransferTests
         finally
         {
             session.Dispose();
-            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+            if (Directory.Exists(root))
+                Directory.Delete(root, recursive: true);
         }
     }
 
@@ -803,7 +813,8 @@ public sealed class GoogleRecordTransferTests
         finally
         {
             session.Dispose();
-            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+            if (Directory.Exists(root))
+                Directory.Delete(root, recursive: true);
         }
     }
 
@@ -900,7 +911,8 @@ public sealed class GoogleRecordTransferTests
         finally
         {
             session.Dispose();
-            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+            if (Directory.Exists(root))
+                Directory.Delete(root, recursive: true);
         }
     }
 
@@ -977,7 +989,8 @@ public sealed class GoogleRecordTransferTests
         finally
         {
             session.Dispose();
-            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+            if (Directory.Exists(root))
+                Directory.Delete(root, recursive: true);
         }
     }
 
@@ -1041,7 +1054,8 @@ public sealed class GoogleRecordTransferTests
         finally
         {
             session.Dispose();
-            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+            if (Directory.Exists(root))
+                Directory.Delete(root, recursive: true);
         }
     }
 
@@ -1212,8 +1226,10 @@ public sealed class GoogleRecordTransferTests
         {
             session.Dispose();
             verifySession.Dispose();
-            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
-            if (Directory.Exists(verifyRoot)) Directory.Delete(verifyRoot, recursive: true);
+            if (Directory.Exists(root))
+                Directory.Delete(root, recursive: true);
+            if (Directory.Exists(verifyRoot))
+                Directory.Delete(verifyRoot, recursive: true);
         }
     }
 
@@ -1311,7 +1327,8 @@ public sealed class GoogleRecordTransferTests
             {
                 for (var i = 0; i < 10; i++)
                 {
-                    try { Directory.Delete(root, recursive: true); break; }
+                    try
+                    { Directory.Delete(root, recursive: true); break; }
                     catch (IOException) when (i < 9) { await Task.Delay(50); }
                 }
             }
@@ -1378,7 +1395,8 @@ public sealed class GoogleRecordTransferTests
             GC.Collect();
             GC.WaitForPendingFinalizers();
             Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
-            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+            if (Directory.Exists(root))
+                Directory.Delete(root, recursive: true);
         }
     }
 
@@ -1448,7 +1466,8 @@ public sealed class GoogleRecordTransferTests
         }
         finally
         {
-            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+            if (Directory.Exists(root))
+                Directory.Delete(root, recursive: true);
         }
     }
 }

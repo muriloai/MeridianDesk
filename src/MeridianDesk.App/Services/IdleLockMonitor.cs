@@ -45,10 +45,12 @@ public sealed class IdleLockMonitor : IDisposable
 
     private void OnTick(object? sender, EventArgs e)
     {
-        if (_idleMinutes <= 0) return;
+        if (_idleMinutes <= 0)
+            return;
 
         var info = new LASTINPUTINFO { cbSize = (uint)Marshal.SizeOf<LASTINPUTINFO>() };
-        if (!GetLastInputInfo(ref info)) return;
+        if (!GetLastInputInfo(ref info))
+            return;
 
         var idleMs = unchecked((uint)Environment.TickCount - info.dwTime);
         if (idleMs >= (uint)_idleMinutes * 60_000)
@@ -71,7 +73,8 @@ public sealed class IdleLockMonitor : IDisposable
         {
             // Persist before Windows stops this process. The timer never
             // restarts itself after resume.
-            try { _onPowerSuspending().GetAwaiter().GetResult(); }
+            try
+            { _onPowerSuspending().GetAwaiter().GetResult(); }
             catch { /* The dock surfaces a checkpoint failure on its next refresh. */ }
         }
         else if (e.Mode == PowerModes.Resume)

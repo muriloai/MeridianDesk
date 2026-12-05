@@ -68,7 +68,8 @@ public sealed class AccountProviderDecouplingTests
 
         public Task<AccountSyncReport> SyncSingleAccountUnderLockAsync(Guid accountId, bool pullOnly, SyncAuditDomainKind? domainFilter = null, CancellationToken cancellationToken = default)
         {
-            if (!pullOnly) SyncedAccounts.Add(accountId);
+            if (!pullOnly)
+                SyncedAccounts.Add(accountId);
             return Task.FromResult(new AccountSyncReport(accountId, "custom@example.com", 0, 1, 0, 0, 0, AccountStatus.Active, null));
         }
 
@@ -192,7 +193,8 @@ public sealed class AccountProviderDecouplingTests
         finally
         {
             session.CloseVault();
-            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+            if (Directory.Exists(root))
+                Directory.Delete(root, recursive: true);
         }
     }
 }

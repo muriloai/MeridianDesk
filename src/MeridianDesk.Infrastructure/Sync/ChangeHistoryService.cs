@@ -6,7 +6,9 @@ using Microsoft.EntityFrameworkCore;
 
 namespace MeridianDesk.Infrastructure.Sync;
 
-/// <summary>Short-lived recovery history for user data changes; entries expire after one calendar month.</summary>
+/// <summary>
+/// Short-lived recovery history for user data changes; entries expire after one calendar month.
+/// </summary>
 public sealed class ChangeHistoryService(IVaultSession vaultSession, TimeProvider timeProvider)
 {
     public async Task<ChangeHistoryEntry> RecordAsync(
@@ -67,8 +69,10 @@ public sealed class ChangeHistoryService(IVaultSession vaultSession, TimeProvide
             OwnerContextKind.All => query,
             _ => query.Where(_ => false)
         };
-        if (kind.HasValue) query = query.Where(entry => entry.RecordKind == kind.Value);
-        if (recordId.HasValue) query = query.Where(entry => entry.RecordId == recordId.Value);
+        if (kind.HasValue)
+            query = query.Where(entry => entry.RecordKind == kind.Value);
+        if (recordId.HasValue)
+            query = query.Where(entry => entry.RecordId == recordId.Value);
 
         var items = await query.ToListAsync(cancellationToken);
         return items
@@ -98,9 +102,11 @@ public sealed class ChangeHistoryService(IVaultSession vaultSession, TimeProvide
         // SQLite EF Core cannot translate DateTimeOffset inequality comparisons; evaluate in memory.
         var all = await db.ChangeHistoryEntries.ToListAsync(cancellationToken);
         var expired = all.Where(entry => entry.ExpiresAtUtc <= now).ToList();
-        if (expired.Count == 0) return 0;
+        if (expired.Count == 0)
+            return 0;
         db.ChangeHistoryEntries.RemoveRange(expired);
-        if (saveChanges) await db.SaveChangesAsync(cancellationToken);
+        if (saveChanges)
+            await db.SaveChangesAsync(cancellationToken);
         return expired.Count;
     }
 }

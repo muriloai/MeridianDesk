@@ -1,4 +1,4 @@
-﻿using System.Net.Http;
+using System.Net.Http;
 using System.Windows;
 using MeridianDesk.App.Services;
 using MeridianDesk.App.ViewModels;
@@ -142,14 +142,16 @@ public partial class App : System.Windows.Application
     {
         if (_viewModel is { IsLocked: false })
         {
-            try { await _viewModel.LoadScheduleAsync(); }
+            try
+            { await _viewModel.LoadScheduleAsync(); }
             catch { /* The dock remains the source of the operation result. */ }
         }
     }));
 
     private bool ReadAllDesktopsSetting()
     {
-        if (_vaultSession?.IsVaultOpened != true) return true;
+        if (_vaultSession?.IsVaultOpened != true)
+            return true;
         using var db = _vaultSession.CreateDbContext();
         return db.Settings.AsNoTracking().FirstOrDefault()?.ShowDockOnAllVirtualDesktops ?? true;
     }
@@ -171,7 +173,8 @@ public partial class App : System.Windows.Application
 
     private async void OpenDock()
     {
-        if (_openingDock) return;
+        if (_openingDock)
+            return;
         if (_dockWindow is not null)
         {
             _dockWindow.SetHidden(false, false);
@@ -194,14 +197,17 @@ public partial class App : System.Windows.Application
         try
         {
             await _focusService!.ActivateAsync();
-            if (!_focusService.IsAuthorized) return;
+            if (!_focusService.IsAuthorized)
+                return;
             var dock = new FocusDockWindow(ReadAllDesktopsSetting(), _focusService);
             dock.CloseRequested += async (_, _) => await RequestCloseDockAsync();
             dock.HideRequested += async (_, _) => await HideDockAsync();
             dock.Closed += (_, _) =>
             {
-                if (ReferenceEquals(_dockWindow, dock)) _dockWindow = null;
-                if (!_isExiting) UpdateDockAvailability();
+                if (ReferenceEquals(_dockWindow, dock))
+                    _dockWindow = null;
+                if (!_isExiting)
+                    UpdateDockAvailability();
             };
             _dockWindow = dock;
             dock.Show();
@@ -218,13 +224,16 @@ public partial class App : System.Windows.Application
 
     private void ToggleDockVisibility()
     {
-        if (_dockWindow is null || _dockWindow.IsDockHidden) OpenDock();
-        else _ = HideDockAsync();
+        if (_dockWindow is null || _dockWindow.IsDockHidden)
+            OpenDock();
+        else
+            _ = HideDockAsync();
     }
 
     private async Task HideDockAsync()
     {
-        if (_dockWindow is null || _focusService?.IsAuthorized != true) return;
+        if (_dockWindow is null || _focusService?.IsAuthorized != true)
+            return;
         try
         {
             var snapshot = await _focusService.ReadAsync();
@@ -236,8 +245,10 @@ public partial class App : System.Windows.Application
 
     private async Task<bool> RequestCloseDockAsync()
     {
-        if (_dockWindow is null) return true;
-        if (_closingDock) return false;
+        if (_dockWindow is null)
+            return true;
+        if (_closingDock)
+            return false;
         _closingDock = true;
         try
         {
@@ -272,7 +283,8 @@ public partial class App : System.Windows.Application
     private void CloseDockNow()
     {
         var dock = _dockWindow;
-        if (dock is null) return;
+        if (dock is null)
+            return;
         _dockWindow = null;
         dock.CloseConfirmed();
     }
@@ -308,7 +320,8 @@ public partial class App : System.Windows.Application
 
     private void ShowMainWindow()
     {
-        if (_mainWindow is null) return;
+        if (_mainWindow is null)
+            return;
         _mainWindow.Show();
         if (_mainWindow.WindowState == WindowState.Minimized)
         {
@@ -319,14 +332,19 @@ public partial class App : System.Windows.Application
 
     private async Task ShutdownApplicationAsync()
     {
-        if (!await RequestCloseDockAsync()) return;
-        if (_focusService?.IsAuthorized == true) await _focusService.CloseAsync();
+        if (!await RequestCloseDockAsync())
+            return;
+        if (_focusService?.IsAuthorized == true)
+            await _focusService.CloseAsync();
         _isExiting = true;
         _idleMonitor?.Dispose();
         CloseDockNow();
-        if (_vaultSession is not null) _vaultSession.StateChanged -= OnVaultStateChanged;
-        if (_viewModel is not null) _viewModel.SettingsSaved -= OnSettingsSaved;
-        if (_focusService is not null) _focusService.TasksChanged -= OnFocusTasksChanged;
+        if (_vaultSession is not null)
+            _vaultSession.StateChanged -= OnVaultStateChanged;
+        if (_viewModel is not null)
+            _viewModel.SettingsSaved -= OnSettingsSaved;
+        if (_focusService is not null)
+            _focusService.TasksChanged -= OnFocusTasksChanged;
 
         if (_host is not null)
         {

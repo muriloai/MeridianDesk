@@ -7,7 +7,9 @@ using Microsoft.EntityFrameworkCore;
 
 namespace MeridianDesk.Integrations.Google;
 
-/// <summary>Obtains a usable token with the OAuth profile assigned to one connected account.</summary>
+/// <summary>
+/// Obtains a usable token with the OAuth profile assigned to one connected account.
+/// </summary>
 public sealed class GoogleAccountAccessTokenProvider(
     IVaultSession vaultSession,
     IGoogleAuthPort authPort,
@@ -20,7 +22,8 @@ public sealed class GoogleAccountAccessTokenProvider(
             account.TokenExpiresAtUtc.Value > timeProvider.GetUtcNow().AddMinutes(2))
         {
             var access = DecryptToken(account.EncryptedAccessToken, VaultCrypto.GoogleAccountAccessTokenPurpose);
-            if (!string.IsNullOrWhiteSpace(access)) return access;
+            if (!string.IsNullOrWhiteSpace(access))
+                return access;
         }
 
         var refresh = !string.IsNullOrWhiteSpace(account.EncryptedRefreshToken)

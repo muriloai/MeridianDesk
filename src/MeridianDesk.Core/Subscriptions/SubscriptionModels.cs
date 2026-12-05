@@ -15,7 +15,9 @@ public sealed class SubscriptionItem : IOwnedRecord
     public RecurrenceUnit PeriodUnit { get; set; } = RecurrenceUnit.Months;
     public int PeriodInterval { get; set; } = 1;
     public int LeadDays { get; set; } = 7;
-    /// <summary>JSON array of reminder offsets, in days before NextRenewalDate, e.g. [30,7,0].</summary>
+    /// <summary>
+    /// JSON array of reminder offsets, in days before NextRenewalDate, e.g. [30,7,0].
+    /// </summary>
     public string ReminderOffsetsDaysJson { get; set; } = "[30,7,0]";
     public bool IsActive { get; set; } = true;
     public DateTimeOffset UpdatedAtUtc { get; set; }

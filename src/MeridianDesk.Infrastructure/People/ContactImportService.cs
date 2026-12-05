@@ -275,7 +275,8 @@ public sealed class ContactImportService(
                     .ToListAsync(cancellationToken);
                 expectedAccounts = transferAccounts.SelectMany(op => new[] { op.SourceAccountId, op.DestinationAccountId })
                     .Where(id => id.HasValue).Select(id => id!.Value).ToHashSet();
-                if (owner is Guid ownerId) expectedAccounts.Add(ownerId);
+                if (owner is Guid ownerId)
+                    expectedAccounts.Add(ownerId);
             }
             var accounts = await _operationCoordinator.AcquireAsync(expectedAccounts, cancellationToken);
             try
@@ -291,8 +292,10 @@ public sealed class ContactImportService(
                     .ToListAsync(cancellationToken);
                 var currentAccounts = currentTransferAccounts.SelectMany(op => new[] { op.SourceAccountId, op.DestinationAccountId })
                     .Where(id => id.HasValue).Select(id => id!.Value).ToHashSet();
-                if (currentOwner is Guid currentOwnerId) currentAccounts.Add(currentOwnerId);
-                if (currentAccounts.IsSubsetOf(expectedAccounts)) return new MutationLease(accounts, record);
+                if (currentOwner is Guid currentOwnerId)
+                    currentAccounts.Add(currentOwnerId);
+                if (currentAccounts.IsSubsetOf(expectedAccounts))
+                    return new MutationLease(accounts, record);
                 await record.DisposeAsync();
             }
             catch
@@ -354,7 +357,8 @@ public sealed class ContactImportService(
             var owner = await db.ConnectedAccounts.AsNoTracking()
                 .Where(a => a.ExternalAccountId == candidate.ExternalAccountId)
                 .Select(a => (Guid?)a.Id).FirstOrDefaultAsync(cancellationToken);
-            if (owner is not null) return ValidateImportOwnerInContext(owner.Value);
+            if (owner is not null)
+                return ValidateImportOwnerInContext(owner.Value);
         }
         return contexts is null ? null : await contexts.GetCreationOwnerAsync(cancellationToken: cancellationToken);
     }

@@ -41,7 +41,8 @@ public sealed class GoogleRestSyncAdapter(HttpClient httpClient) : IGoogleSyncPo
             using var doc = JsonDocument.Parse(await res.Content.ReadAsStringAsync(cancellationToken));
             if (doc.RootElement.TryGetProperty("files", out var page) && page.ValueKind == JsonValueKind.Array)
             {
-                foreach (var item in page.EnumerateArray()) files.Add(ParseAppDataFile(item));
+                foreach (var item in page.EnumerateArray())
+                    files.Add(ParseAppDataFile(item));
             }
             pageToken = doc.RootElement.TryGetProperty("nextPageToken", out var next) ? next.GetString() : null;
         } while (!string.IsNullOrWhiteSpace(pageToken));
@@ -114,7 +115,8 @@ public sealed class GoogleRestSyncAdapter(HttpClient httpClient) : IGoogleSyncPo
         {
             modified = parsed;
         }
-        if (string.IsNullOrWhiteSpace(id)) throw new InvalidOperationException("Google Drive retornou um arquivo appData sem identificador.");
+        if (string.IsNullOrWhiteSpace(id))
+            throw new InvalidOperationException("Google Drive retornou um arquivo appData sem identificador.");
         return new GoogleAppDataFile(id, name, revision, modified);
     }
 
@@ -183,9 +185,12 @@ public sealed class GoogleRestSyncAdapter(HttpClient httpClient) : IGoogleSyncPo
                     if (c.TryGetProperty("birthdays", out var bdays) && bdays.GetArrayLength() > 0 &&
                         bdays[0].TryGetProperty("date", out var bDate))
                     {
-                        if (bDate.TryGetProperty("month", out var bm) && bm.TryGetInt32(out var mVal)) bMonth = mVal;
-                        if (bDate.TryGetProperty("day", out var bd) && bd.TryGetInt32(out var dVal)) bDay = dVal;
-                        if (bDate.TryGetProperty("year", out var by) && by.TryGetInt32(out var yVal)) bYear = yVal;
+                        if (bDate.TryGetProperty("month", out var bm) && bm.TryGetInt32(out var mVal))
+                            bMonth = mVal;
+                        if (bDate.TryGetProperty("day", out var bd) && bd.TryGetInt32(out var dVal))
+                            bDay = dVal;
+                        if (bDate.TryGetProperty("year", out var by) && by.TryGetInt32(out var yVal))
+                            bYear = yVal;
                     }
 
                     var phones = new List<(string, string)>();
@@ -196,7 +201,8 @@ public sealed class GoogleRestSyncAdapter(HttpClient httpClient) : IGoogleSyncPo
                             var val = p.TryGetProperty("value", out var v) ? v.GetString() : null;
                             var rawType = p.TryGetProperty("type", out var t) ? t.GetString() : null;
                             var lbl = MapGooglePhoneTypeToLocal(rawType);
-                            if (!string.IsNullOrWhiteSpace(val)) phones.Add((val, lbl));
+                            if (!string.IsNullOrWhiteSpace(val))
+                                phones.Add((val, lbl));
                         }
                     }
 
@@ -207,7 +213,8 @@ public sealed class GoogleRestSyncAdapter(HttpClient httpClient) : IGoogleSyncPo
                         {
                             var val = e.TryGetProperty("value", out var v) ? v.GetString() : null;
                             var lbl = e.TryGetProperty("type", out var t) ? t.GetString() ?? "Pessoal" : "Pessoal";
-                            if (!string.IsNullOrWhiteSpace(val)) emails.Add((val, lbl));
+                            if (!string.IsNullOrWhiteSpace(val))
+                                emails.Add((val, lbl));
                         }
                     }
 
@@ -218,7 +225,8 @@ public sealed class GoogleRestSyncAdapter(HttpClient httpClient) : IGoogleSyncPo
                         {
                             var val = a.TryGetProperty("formattedValue", out var fv) ? fv.GetString() : null;
                             var lbl = a.TryGetProperty("type", out var t) ? t.GetString() ?? "Casa" : "Casa";
-                            if (!string.IsNullOrWhiteSpace(val)) addresses.Add((val, lbl));
+                            if (!string.IsNullOrWhiteSpace(val))
+                                addresses.Add((val, lbl));
                         }
                     }
 
@@ -236,7 +244,8 @@ public sealed class GoogleRestSyncAdapter(HttpClient httpClient) : IGoogleSyncPo
                         {
                             var key = entry.TryGetProperty("key", out var k) ? k.GetString() : null;
                             var value = entry.TryGetProperty("value", out var v) ? v.GetString() : null;
-                            if (!string.IsNullOrWhiteSpace(key) && value is not null) clientData.Add((key, value));
+                            if (!string.IsNullOrWhiteSpace(key) && value is not null)
+                                clientData.Add((key, value));
                         }
                     }
 
@@ -334,7 +343,8 @@ public sealed class GoogleRestSyncAdapter(HttpClient httpClient) : IGoogleSyncPo
         using var req = CreateRequest(HttpMethod.Delete,
             $"https://people.googleapis.com/v1/people/{Uri.EscapeDataString(resourceName["people/".Length..])}:deleteContact", accessToken);
         using var res = await httpClient.SendAsync(req, cancellationToken);
-        if (res.StatusCode != HttpStatusCode.NotFound && res.StatusCode != HttpStatusCode.Gone) res.EnsureSuccessStatusCode();
+        if (res.StatusCode != HttpStatusCode.NotFound && res.StatusCode != HttpStatusCode.Gone)
+            res.EnsureSuccessStatusCode();
     }
 
     private static string MapGooglePhoneTypeToLocal(string? googleType) =>
@@ -393,8 +403,10 @@ public sealed class GoogleRestSyncAdapter(HttpClient httpClient) : IGoogleSyncPo
         do
         {
             var url = $"https://www.googleapis.com/calendar/v3/calendars/{calEscaped}/events?singleEvents=false&maxResults=2500";
-            if (!string.IsNullOrWhiteSpace(syncToken)) url += $"&syncToken={Uri.EscapeDataString(syncToken)}";
-            if (!string.IsNullOrWhiteSpace(pageToken)) url += $"&pageToken={Uri.EscapeDataString(pageToken)}";
+            if (!string.IsNullOrWhiteSpace(syncToken))
+                url += $"&syncToken={Uri.EscapeDataString(syncToken)}";
+            if (!string.IsNullOrWhiteSpace(pageToken))
+                url += $"&pageToken={Uri.EscapeDataString(pageToken)}";
             using var req = CreateRequest(HttpMethod.Get, url, accessToken);
             using var res = await httpClient.SendAsync(req, cancellationToken);
             if (res.StatusCode == HttpStatusCode.Gone)
@@ -450,7 +462,8 @@ public sealed class GoogleRestSyncAdapter(HttpClient httpClient) : IGoogleSyncPo
                         endUtc = endEl.TryGetProperty("dateTime", out var edt) && DateTimeOffset.TryParse(edt.GetString(), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var parsedEnd)
                             ? parsedEnd.ToUniversalTime()
                             : startUtc.AddHours(1);
-                        if (startEl.TryGetProperty("timeZone", out var tzEl)) tz = tzEl.GetString() ?? tz;
+                        if (startEl.TryGetProperty("timeZone", out var tzEl))
+                            tz = tzEl.GetString() ?? tz;
                     }
 
                     list.Add(new RemoteEventPayload(id, recId, etag, title, desc, loc, startUtc, endUtc, tz,
@@ -459,7 +472,8 @@ public sealed class GoogleRestSyncAdapter(HttpClient httpClient) : IGoogleSyncPo
             }
 
             pageToken = doc.RootElement.TryGetProperty("nextPageToken", out var npt) ? npt.GetString() : null;
-            if (doc.RootElement.TryGetProperty("nextSyncToken", out var nst)) nextSync = nst.GetString();
+            if (doc.RootElement.TryGetProperty("nextSyncToken", out var nst))
+                nextSync = nst.GetString();
         } while (!string.IsNullOrWhiteSpace(pageToken));
 
         return new GoogleSyncPageResult<RemoteEventPayload>(list, nextSync, false);
@@ -512,7 +526,8 @@ public sealed class GoogleRestSyncAdapter(HttpClient httpClient) : IGoogleSyncPo
             ["start"] = startObj,
             ["end"] = endObj
         };
-        if (!isUpdate && !string.IsNullOrWhiteSpace(idempotentEventId)) requestData["id"] = idempotentEventId;
+        if (!isUpdate && !string.IsNullOrWhiteSpace(idempotentEventId))
+            requestData["id"] = idempotentEventId;
         var json = JsonSerializer.Serialize(requestData);
 
         using var req = CreateRequest(isUpdate ? HttpMethod.Patch : HttpMethod.Post, url, accessToken, json);
@@ -542,12 +557,14 @@ public sealed class GoogleRestSyncAdapter(HttpClient httpClient) : IGoogleSyncPo
     public async Task DeleteEventIfMatchAsync(string accessToken, string externalCalendarId, string externalEventId, string expectedETag,
         CancellationToken cancellationToken = default)
     {
-        if (string.IsNullOrWhiteSpace(expectedETag)) throw new InvalidOperationException("ETag da origem ausente; exclusão condicional não é possível.");
+        if (string.IsNullOrWhiteSpace(expectedETag))
+            throw new InvalidOperationException("ETag da origem ausente; exclusão condicional não é possível.");
         var url = $"https://www.googleapis.com/calendar/v3/calendars/{Uri.EscapeDataString(externalCalendarId)}/events/{Uri.EscapeDataString(externalEventId)}";
         using var req = CreateRequest(HttpMethod.Delete, url, accessToken);
         req.Headers.TryAddWithoutValidation("If-Match", expectedETag);
         using var res = await httpClient.SendAsync(req, cancellationToken);
-        if (res.StatusCode != HttpStatusCode.NotFound && res.StatusCode != HttpStatusCode.Gone) res.EnsureSuccessStatusCode();
+        if (res.StatusCode != HttpStatusCode.NotFound && res.StatusCode != HttpStatusCode.Gone)
+            res.EnsureSuccessStatusCode();
     }
 
     public async Task<IReadOnlyList<RemoteTaskListInfo>> ListTaskListsAsync(string accessToken, CancellationToken cancellationToken = default)
@@ -579,7 +596,8 @@ public sealed class GoogleRestSyncAdapter(HttpClient httpClient) : IGoogleSyncPo
         do
         {
             var url = $"https://tasks.googleapis.com/tasks/v1/lists/{Uri.EscapeDataString(externalTaskListId)}/tasks?showCompleted=true&showHidden=true&maxResults=100";
-            if (!string.IsNullOrWhiteSpace(pageToken)) url += $"&pageToken={Uri.EscapeDataString(pageToken)}";
+            if (!string.IsNullOrWhiteSpace(pageToken))
+                url += $"&pageToken={Uri.EscapeDataString(pageToken)}";
             using var req = CreateRequest(HttpMethod.Get, url, accessToken);
             using var res = await httpClient.SendAsync(req, cancellationToken);
             res.EnsureSuccessStatusCode();

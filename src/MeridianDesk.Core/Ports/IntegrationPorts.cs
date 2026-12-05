@@ -174,7 +174,9 @@ public interface IGoogleSyncPort
 
 public sealed record GoogleAppDataFile(string Id, string Name, string? Revision, DateTimeOffset? ModifiedAtUtc);
 
-/// <summary>Private Google Drive appDataFolder file operations used only by Meridian's encrypted archive.</summary>
+/// <summary>
+/// Private Google Drive appDataFolder file operations used only by Meridian's encrypted archive.
+/// </summary>
 public interface IGooglePrivateVaultDrivePort
 {
     Task<GoogleAppDataFile?> FindAsync(string accessToken, string name, CancellationToken cancellationToken = default);
@@ -194,7 +196,9 @@ public sealed record GoogleTransferValidation(
 
 public sealed record GoogleTransferApplyResult(string? DestinationRecordId, string? DestinationVersion);
 
-/// <summary>Remote half of a carefully journaled owner transfer. Implementations must be idempotent.</summary>
+/// <summary>
+/// Remote half of a carefully journaled owner transfer. Implementations must be idempotent.
+/// </summary>
 public interface IGoogleRecordTransferPort
 {
     Task<GoogleTransferValidation> ReceiveAndValidateAsync(RecordTransferOperation operation, string originalRecordJson, string destinationRecordJson, bool proceedDespitePossibleDuplicate, CancellationToken cancellationToken = default);
@@ -205,7 +209,9 @@ public interface IGoogleRecordTransferPort
 
 public sealed record PrivateVaultTransferCommit(string CommitId, DateTimeOffset CommittedAtUtc);
 
-/// <summary>Append-only remote half for Meridian-only bundles moved between account archives.</summary>
+/// <summary>
+/// Append-only remote half for Meridian-only bundles moved between account archives.
+/// </summary>
 public interface IGooglePrivateVaultTransferPort
 {
     Task<GoogleTransferValidation> ValidateTransferBundleAsync(

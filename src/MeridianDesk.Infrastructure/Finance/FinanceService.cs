@@ -58,7 +58,8 @@ public sealed class FinanceService(
         MeridianDeskDbContext db, IReadOnlyCollection<Guid> recordIds, CancellationToken cancellationToken)
     {
         var ids = new HashSet<Guid>();
-        if (recordIds.Count == 0) return ids;
+        if (recordIds.Count == 0)
+            return ids;
         var active = await db.RecordTransferOperations.AsNoTracking()
             .Where(op => op.RecordKind == TransferRecordKind.Finance && recordIds.Contains(op.RecordId) &&
                          op.State != TransferOperationState.Completed && op.State != TransferOperationState.Cancelled)
@@ -66,8 +67,10 @@ public sealed class FinanceService(
             .ToListAsync(cancellationToken);
         foreach (var item in active)
         {
-            if (item.SourceAccountId is Guid source) ids.Add(source);
-            if (item.DestinationAccountId is Guid dest) ids.Add(dest);
+            if (item.SourceAccountId is Guid source)
+                ids.Add(source);
+            if (item.DestinationAccountId is Guid dest)
+                ids.Add(dest);
         }
         return ids;
     }
@@ -83,7 +86,8 @@ public sealed class FinanceService(
                     .Where(item => item.Id == obligationId).Select(item => (Guid?)item.OwnerAccountId)
                     .FirstOrDefaultAsync(cancellationToken);
                 expectedAccounts = await CollectTransferAccountIdsAsync(lookup, [obligationId], cancellationToken);
-                if (expectedOwner is Guid owner) expectedAccounts.Add(owner);
+                if (expectedOwner is Guid owner)
+                    expectedAccounts.Add(owner);
             }
 
             var accounts = await _operationCoordinator.AcquireAsync(expectedAccounts, cancellationToken);
@@ -95,8 +99,10 @@ public sealed class FinanceService(
                     .Where(item => item.Id == obligationId).Select(item => (Guid?)item.OwnerAccountId)
                     .FirstOrDefaultAsync(cancellationToken);
                 var currentAccounts = await CollectTransferAccountIdsAsync(verify, [obligationId], cancellationToken);
-                if (currentOwner is Guid ownerId) currentAccounts.Add(ownerId);
-                if (currentAccounts.IsSubsetOf(expectedAccounts)) return new MutationLease(accounts, record);
+                if (currentOwner is Guid ownerId)
+                    currentAccounts.Add(ownerId);
+                if (currentAccounts.IsSubsetOf(expectedAccounts))
+                    return new MutationLease(accounts, record);
                 await record.DisposeAsync();
             }
             catch
@@ -128,7 +134,8 @@ public sealed class FinanceService(
                 var currentOwner = await verify.ExpectedIncomes.InContext(Scope).AsNoTracking()
                     .Where(item => item.Id == expectedIncomeId).Select(item => (Guid?)item.OwnerAccountId)
                     .FirstOrDefaultAsync(cancellationToken);
-                if (expectedOwner == currentOwner) return new MutationLease(accounts, record);
+                if (expectedOwner == currentOwner)
+                    return new MutationLease(accounts, record);
                 await record.DisposeAsync();
             }
             catch
@@ -267,7 +274,8 @@ public sealed class FinanceService(
         db.Purchases.Add(purchase);
 
         var obligations = BillingCycleCalculator.BuildObligationsForPurchase(purchase, account, explicitSingleDueDate);
-        foreach (var obligation in obligations) obligation.OwnerAccountId = purchase.OwnerAccountId;
+        foreach (var obligation in obligations)
+            obligation.OwnerAccountId = purchase.OwnerAccountId;
         db.FinancialObligations.AddRange(obligations);
 
         await db.SaveChangesAsync(cancellationToken);
@@ -285,11 +293,13 @@ public sealed class FinanceService(
         await using var mutation = await AcquireFinanceRecordMutationAsync(obligationId, cancellationToken);
         using var db = vaultSession.CreateDbContext();
         var ob = await db.FinancialObligations.InContext(Scope).FirstOrDefaultAsync(o => o.Id == obligationId, cancellationToken);
-        if (ob is null) return Result.Fail("Obrigação não encontrada.");
+        if (ob is null)
+            return Result.Fail("Obrigação não encontrada.");
 
         ob.DueDate = newDueDate;
         ob.InvoiceReferenceMonth = new DateOnly(newDueDate.Year, newDueDate.Month, 1);
-        if (newClosingDate.HasValue) ob.CycleClosingDate = newClosingDate;
+        if (newClosingDate.HasValue)
+            ob.CycleClosingDate = newClosingDate;
         ob.IsProjectedDate = false;
         ob.IsCycleConfirmed = confirmCycle;
         ob.UpdatedAtUtc = timeProvider.GetUtcNow();
@@ -304,14 +314,16 @@ public sealed class FinanceService(
         string? note = null,
         CancellationToken cancellationToken = default)
     {
-        if (paidAmountCents <= 0) return Result.Fail("O valor pago deve ser positivo.");
+        if (paidAmountCents <= 0)
+            return Result.Fail("O valor pago deve ser positivo.");
 
         await using var mutation = await AcquireFinanceRecordMutationAsync(obligationId, cancellationToken);
         using var db = vaultSession.CreateDbContext();
         using var tx = await db.Database.BeginTransactionAsync(cancellationToken);
 
         var ob = await db.FinancialObligations.InContext(Scope).FirstOrDefaultAsync(o => o.Id == obligationId, cancellationToken);
-        if (ob is null) return Result.Fail("Obrigação não encontrada.");
+        if (ob is null)
+            return Result.Fail("Obrigação não encontrada.");
         if (paidAmountCents > ob.RemainingCents)
         {
             return Result.Fail("O valor informado excede o saldo em aberto desta obrigação.");
@@ -342,7 +354,8 @@ public sealed class FinanceService(
         string? note = null,
         CancellationToken cancellationToken = default)
     {
-        if (totalPaymentCents <= 0) return Result.Fail("O valor pago deve ser positivo.");
+        if (totalPaymentCents <= 0)
+            return Result.Fail("O valor pago deve ser positivo.");
 
         await using var mutation = await AcquireFinanceBatchMutationAsync(obligationIds, cancellationToken);
         using var db = vaultSession.CreateDbContext();
@@ -354,7 +367,8 @@ public sealed class FinanceService(
             .ThenBy(o => o.InstallmentNumber)
             .ToListAsync(cancellationToken);
 
-        if (obligations.Count == 0) return Result.Fail("Nenhuma obrigação selecionada.");
+        if (obligations.Count == 0)
+            return Result.Fail("Nenhuma obrigação selecionada.");
 
         var batchId = Guid.NewGuid();
         var remainingToApply = totalPaymentCents;
@@ -362,9 +376,11 @@ public sealed class FinanceService(
 
         foreach (var ob in obligations)
         {
-            if (remainingToApply <= 0) break;
+            if (remainingToApply <= 0)
+                break;
             var open = ob.RemainingCents;
-            if (open <= 0) continue;
+            if (open <= 0)
+                continue;
 
             var apply = Math.Min(open, remainingToApply);
             ob.PaidAmountCents += apply;
@@ -396,14 +412,16 @@ public sealed class FinanceService(
         string? note = null,
         CancellationToken cancellationToken = default)
     {
-        if (receivedAmountCents <= 0) return Result.Fail("O valor recebido deve ser positivo.");
+        if (receivedAmountCents <= 0)
+            return Result.Fail("O valor recebido deve ser positivo.");
 
         await using var mutation = await AcquireExpectedIncomeMutationAsync(expectedIncomeId, cancellationToken);
         using var db = vaultSession.CreateDbContext();
         using var tx = await db.Database.BeginTransactionAsync(cancellationToken);
 
         var income = await db.ExpectedIncomes.InContext(Scope).FirstOrDefaultAsync(i => i.Id == expectedIncomeId, cancellationToken);
-        if (income is null) return Result.Fail("Recebimento esperado não encontrado.");
+        if (income is null)
+            return Result.Fail("Recebimento esperado não encontrado.");
 
         income.ReceivedAmountCents += receivedAmountCents;
         db.SettlementEntries.Add(new SettlementEntry

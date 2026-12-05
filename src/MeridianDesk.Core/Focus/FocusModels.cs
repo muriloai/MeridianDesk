@@ -23,12 +23,16 @@ public sealed class FocusTimeEntry
     public DateTimeOffset UpdatedAtUtc { get; set; }
 }
 
-/// <summary>A single focus interval. Stable segment IDs make private Google backup sync idempotent.</summary>
+/// <summary>
+/// A single focus interval. Stable segment IDs make private Google backup sync idempotent.
+/// </summary>
 public sealed class FocusTimeSegment : IOwnedRecord
 {
     public Guid Id { get; set; } = Guid.NewGuid();
     public Guid? TaskId { get; set; }
-    /// <summary>Portable reference to a native Google Task; local TaskId can differ between vault installations.</summary>
+    /// <summary>
+    /// Portable reference to a native Google Task; local TaskId can differ between vault installations.
+    /// </summary>
     public string? TaskSourceAccountExternalId { get; set; }
     public string? TaskListExternalId { get; set; }
     public string? TaskExternalId { get; set; }

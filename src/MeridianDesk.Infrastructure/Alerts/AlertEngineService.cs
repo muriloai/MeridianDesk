@@ -169,20 +169,24 @@ public sealed class AlertEngineService(
             var existingKeys = existingAlerts.Keys.Where(key => key.StartsWith(prefix, StringComparison.Ordinal)).ToArray();
             if (!sub.IsActive)
             {
-                foreach (var staleKey in existingKeys) CompleteAlertIfActive(db, existingAlerts, staleKey, "Assinatura inativa.", nowUtc);
+                foreach (var staleKey in existingKeys)
+                    CompleteAlertIfActive(db, existingAlerts, staleKey, "Assinatura inativa.", nowUtc);
                 continue;
             }
 
             int[] offsets;
-            try { offsets = System.Text.Json.JsonSerializer.Deserialize<int[]>(sub.ReminderOffsetsDaysJson) ?? []; }
+            try
+            { offsets = System.Text.Json.JsonSerializer.Deserialize<int[]>(sub.ReminderOffsetsDaysJson) ?? []; }
             catch (System.Text.Json.JsonException) { offsets = []; }
-            if (offsets.Length == 0) offsets = [Math.Max(settings.SubscriptionLeadDays, sub.LeadDays)];
+            if (offsets.Length == 0)
+                offsets = [Math.Max(settings.SubscriptionLeadDays, sub.LeadDays)];
             offsets = offsets.Where(days => days is >= 0 and <= 365).Distinct().Order().ToArray();
             var daysUntilRenewal = sub.NextRenewalDate.DayNumber - today.DayNumber;
             var dueOffset = offsets.Where(offset => daysUntilRenewal <= offset).OrderBy(offset => offset).FirstOrDefault(-1);
             if (dueOffset < 0)
             {
-                foreach (var staleKey in existingKeys) CompleteAlertIfActive(db, existingAlerts, staleKey, "Próxima antecedência ainda não chegou.", nowUtc);
+                foreach (var staleKey in existingKeys)
+                    CompleteAlertIfActive(db, existingAlerts, staleKey, "Próxima antecedência ainda não chegou.", nowUtc);
                 continue;
             }
 
@@ -249,7 +253,8 @@ public sealed class AlertEngineService(
         var now = timeProvider.GetUtcNow();
         using var db = vaultSession.CreateDbContext();
         var alert = await db.AlertItems.InContext(Scope).FirstOrDefaultAsync(a => a.Id == alertId, cancellationToken);
-        if (alert is null) return;
+        if (alert is null)
+            return;
 
         alert.Status = AlertStatus.DismissedForOccurrence;
         alert.UpdatedAtUtc = now;
@@ -272,7 +277,8 @@ public sealed class AlertEngineService(
         var today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(now, settings.ResolveTimeZone()).DateTime);
 
         var alert = await db.AlertItems.InContext(Scope).FirstOrDefaultAsync(a => a.Id == alertId, cancellationToken);
-        if (alert is null) return Result.Fail("Alerta não encontrado.");
+        if (alert is null)
+            return Result.Fail("Alerta não encontrado.");
         if (alert.Status == AlertStatus.Active)
         {
             return Result.Fail("Este alerta já está ativo.");
@@ -307,7 +313,8 @@ public sealed class AlertEngineService(
         var now = timeProvider.GetUtcNow();
         using var db = vaultSession.CreateDbContext();
         var alert = await db.AlertItems.InContext(Scope).FirstOrDefaultAsync(a => a.Id == alertId, cancellationToken);
-        if (alert is null) return Result.Fail("Alerta não encontrado.");
+        if (alert is null)
+            return Result.Fail("Alerta não encontrado.");
 
         alert.Status = AlertStatus.Removed;
         alert.RemovalReason = reason.Trim();
@@ -330,7 +337,8 @@ public sealed class AlertEngineService(
         var now = timeProvider.GetUtcNow();
         using var db = vaultSession.CreateDbContext();
         var person = await db.People.InContext(Scope).FirstOrDefaultAsync(p => p.Id == personId, cancellationToken);
-        if (person is null) return;
+        if (person is null)
+            return;
 
         person.MuteBirthdays = mute;
         person.UpdatedAtUtc = now;
@@ -376,7 +384,8 @@ public sealed class AlertEngineService(
                     .ToListAsync(cancellationToken);
                 expectedAccounts = transferAccounts.SelectMany(op => new[] { op.SourceAccountId, op.DestinationAccountId })
                     .Where(id => id.HasValue).Select(id => id!.Value).ToHashSet();
-                if (owner is Guid ownerId) expectedAccounts.Add(ownerId);
+                if (owner is Guid ownerId)
+                    expectedAccounts.Add(ownerId);
             }
             var accounts = await _accountCoordinator.AcquireAsync(expectedAccounts, cancellationToken);
             try
@@ -392,8 +401,10 @@ public sealed class AlertEngineService(
                     .ToListAsync(cancellationToken);
                 var currentAccounts = currentTransferAccounts.SelectMany(op => new[] { op.SourceAccountId, op.DestinationAccountId })
                     .Where(id => id.HasValue).Select(id => id!.Value).ToHashSet();
-                if (currentOwner is Guid currentOwnerId) currentAccounts.Add(currentOwnerId);
-                if (currentAccounts.IsSubsetOf(expectedAccounts)) return new MutationLease(accounts, record);
+                if (currentOwner is Guid currentOwnerId)
+                    currentAccounts.Add(currentOwnerId);
+                if (currentAccounts.IsSubsetOf(expectedAccounts))
+                    return new MutationLease(accounts, record);
                 await record.DisposeAsync();
             }
             catch
@@ -422,7 +433,8 @@ public sealed class AlertEngineService(
         var allEntries = await db.AlertHistoryEntries.ToListAsync(cancellationToken);
         var oldEntries = allEntries.Where(h => h.OccurredAtUtc < cutoff).ToList();
 
-        if (oldEntries.Count == 0) return 0;
+        if (oldEntries.Count == 0)
+            return 0;
 
         db.AlertHistoryEntries.RemoveRange(oldEntries);
         await db.SaveChangesAsync(cancellationToken);

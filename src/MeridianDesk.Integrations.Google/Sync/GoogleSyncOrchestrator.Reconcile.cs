@@ -25,7 +25,8 @@ public sealed partial class GoogleSyncOrchestrator
     {
         var provenance = await db.PersonProvenances.FirstOrDefaultAsync(item => item.SourceKind == ContactSourceKind.GooglePeople &&
             item.ExternalAccountId == account.Id.ToString() && item.ExternalRecordId == remote.ExternalRecordId, cancellationToken);
-        if (provenance is null) return false;
+        if (provenance is null)
+            return false;
         var transfer = knownTransfers.FirstOrDefault(item => item.RecordKind == TransferRecordKind.Contact &&
             item.RecordId == provenance.PersonId && item.SourceAccountId == account.Id &&
             item.State != TransferOperationState.Completed && item.State != TransferOperationState.Cancelled);
@@ -35,7 +36,8 @@ public sealed partial class GoogleSyncOrchestrator
         var person = await db.People.Include(item => item.Phones).Include(item => item.Emails).Include(item => item.Addresses)
             .Include(item => item.SocialProfiles).Include(item => item.Provenances)
             .FirstOrDefaultAsync(item => item.Id == provenance.PersonId, cancellationToken);
-        if (person is null) return false;
+        if (person is null)
+            return false;
         if (transfer is not null)
         {
             transfer.State = TransferOperationState.Conflict;
@@ -71,7 +73,8 @@ public sealed partial class GoogleSyncOrchestrator
             ? await db.ScheduleEvents.FirstOrDefaultAsync(item => item.CalendarSourceId == calendar.Id &&
                 item.ExternalEventId == remote.ExternalEventId, cancellationToken)
             : await db.ScheduleEvents.FirstOrDefaultAsync(item => item.Id == transfer.RecordId, cancellationToken);
-        if (ev is null) return false;
+        if (ev is null)
+            return false;
         transfer ??= transfers.FirstOrDefault(item => item.RecordKind == TransferRecordKind.Event && item.RecordId == ev.Id &&
             item.SourceAccountId == account.Id && IsActiveTransfer(item.State));
         if (transfer is not null)
@@ -285,11 +288,13 @@ public sealed partial class GoogleSyncOrchestrator
         DateTimeOffset now, CancellationToken cancellationToken)
     {
         var candidates = operations.Where(o => o.RecordKind == TransferRecordKind.Contact && o.SourceAccountId == account.Id && IsActiveTransfer(o.State)).ToList();
-        if (candidates.Count == 0) return (false, false);
+        if (candidates.Count == 0)
+            return (false, false);
         var provenance = await db.PersonProvenances.FirstOrDefaultAsync(p => p.SourceKind == ContactSourceKind.GooglePeople &&
             p.ExternalAccountId == account.Id.ToString() && p.ExternalRecordId == remote.ExternalRecordId, cancellationToken);
         var operation = provenance is null ? null : candidates.FirstOrDefault(o => o.RecordId == provenance.PersonId);
-        if (operation is null) return (false, false);
+        if (operation is null)
+            return (false, false);
         return await FlagTransferSourceChangeAsync(db, operation, provenance!.RemoteETag ?? operation.SourceRemoteVersion, remote.ETag,
             JsonSerializer.Serialize(remote), now, cancellationToken);
     }
@@ -303,7 +308,8 @@ public sealed partial class GoogleSyncOrchestrator
             candidate.SourceAccountId == account.Id && IsActiveTransfer(candidate.State) &&
             TryDeserializeTransferSnapshot<ScheduleEvent>(candidate.SnapshotJson) is { } sourceSnapshot &&
             sourceSnapshot.CalendarSourceId == calendar.Id && sourceSnapshot.ExternalEventId == remote.ExternalEventId);
-        if (operation is null) return (false, false);
+        if (operation is null)
+            return (false, false);
         var sourceSnapshotForVersion = TryDeserializeTransferSnapshot<ScheduleEvent>(operation.SnapshotJson);
         return await FlagTransferSourceChangeAsync(db, operation, sourceSnapshotForVersion?.RemoteETag ?? operation.SourceRemoteVersion, remote.ETag,
             JsonSerializer.Serialize(remote), now, cancellationToken);
@@ -318,7 +324,8 @@ public sealed partial class GoogleSyncOrchestrator
             candidate.SourceAccountId == account.Id && IsActiveTransfer(candidate.State) &&
             TryDeserializeTransferSnapshot<TodoTask>(candidate.SnapshotJson) is { } sourceSnapshot &&
             sourceSnapshot.TaskListSourceId == list.Id && sourceSnapshot.ExternalTaskId == remote.ExternalTaskId);
-        if (operation is null) return (false, false);
+        if (operation is null)
+            return (false, false);
         var sourceSnapshotForVersion = TryDeserializeTransferSnapshot<TodoTask>(operation.SnapshotJson);
         return await FlagTransferSourceChangeAsync(db, operation, sourceSnapshotForVersion?.RemoteETag ?? operation.SourceRemoteVersion, remote.ETag,
             JsonSerializer.Serialize(remote), now, cancellationToken);
@@ -571,7 +578,8 @@ public sealed partial class GoogleSyncOrchestrator
 
     private static string? TryExtractTitleFromDeleteJson(string? json)
     {
-        if (string.IsNullOrWhiteSpace(json)) return null;
+        if (string.IsNullOrWhiteSpace(json))
+            return null;
         try
         {
             using var doc = JsonDocument.Parse(json);

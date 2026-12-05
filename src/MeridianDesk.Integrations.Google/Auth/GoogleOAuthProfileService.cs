@@ -6,7 +6,9 @@ using Microsoft.EntityFrameworkCore;
 
 namespace MeridianDesk.Integrations.Google;
 
-/// <summary>Manages per-person OAuth configurations protected by the local Meridian vault.</summary>
+/// <summary>
+/// Manages per-person OAuth configurations protected by the local Meridian vault.
+/// </summary>
 public sealed class GoogleOAuthProfileService(IVaultSession vaultSession, TimeProvider timeProvider) : IOAuthProfileService
 {
     public async Task<IReadOnlyList<OAuthProfileSummary>> ListAsync(CancellationToken cancellationToken = default)
@@ -35,12 +37,15 @@ public sealed class GoogleOAuthProfileService(IVaultSession vaultSession, TimePr
         var cleanName = (name ?? string.Empty).Trim();
         var clientId = (credentials.ClientId ?? string.Empty).Trim();
         var clientSecret = string.IsNullOrWhiteSpace(credentials.ClientSecret) ? null : credentials.ClientSecret.Trim();
-        if (cleanName.Length is < 1 or > 128) throw new ArgumentException("Informe um nome de perfil OAuth de até 128 caracteres.", nameof(name));
-        if (clientId.Length is < 8 or > 512) throw new ArgumentException("Client ID OAuth inválido.", nameof(credentials));
+        if (cleanName.Length is < 1 or > 128)
+            throw new ArgumentException("Informe um nome de perfil OAuth de até 128 caracteres.", nameof(name));
+        if (clientId.Length is < 8 or > 512)
+            throw new ArgumentException("Client ID OAuth inválido.", nameof(credentials));
 
         using var db = vaultSession.CreateDbContext();
         var duplicateName = await db.GoogleOAuthProfiles.AnyAsync(p => p.Name.ToLower() == cleanName.ToLower(), cancellationToken);
-        if (duplicateName) throw new InvalidOperationException("Já existe um perfil OAuth com esse nome.");
+        if (duplicateName)
+            throw new InvalidOperationException("Já existe um perfil OAuth com esse nome.");
         var now = timeProvider.GetUtcNow();
         var profile = new GoogleOAuthProfile
         {
@@ -59,7 +64,8 @@ public sealed class GoogleOAuthProfileService(IVaultSession vaultSession, TimePr
     public async Task RenameAsync(Guid profileId, string name, CancellationToken cancellationToken = default)
     {
         var cleanName = (name ?? string.Empty).Trim();
-        if (cleanName.Length is < 1 or > 128) throw new ArgumentException("Informe um nome de perfil OAuth de até 128 caracteres.", nameof(name));
+        if (cleanName.Length is < 1 or > 128)
+            throw new ArgumentException("Informe um nome de perfil OAuth de até 128 caracteres.", nameof(name));
         using var db = vaultSession.CreateDbContext();
         var profile = await db.GoogleOAuthProfiles.FirstOrDefaultAsync(p => p.Id == profileId, cancellationToken)
             ?? throw new InvalidOperationException("Perfil OAuth não encontrado.");
@@ -88,7 +94,8 @@ public sealed class GoogleOAuthProfileService(IVaultSession vaultSession, TimePr
             ?? throw new InvalidOperationException("Perfil OAuth não encontrado.");
         var id = vaultSession.UnprotectSecret(profile.EncryptedClientId, VaultCrypto.GoogleOAuthClientIdPurpose);
         var secret = vaultSession.UnprotectSecret(profile.EncryptedClientSecret, VaultCrypto.GoogleOAuthClientSecretPurpose);
-        if (string.IsNullOrWhiteSpace(id)) throw new InvalidOperationException("Credenciais do perfil OAuth não puderam ser decifradas.");
+        if (string.IsNullOrWhiteSpace(id))
+            throw new InvalidOperationException("Credenciais do perfil OAuth não puderam ser decifradas.");
         return new GoogleOAuthClientCredentials(id, secret);
     }
 }

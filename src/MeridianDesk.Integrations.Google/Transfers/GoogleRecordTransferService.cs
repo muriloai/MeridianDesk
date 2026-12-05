@@ -50,7 +50,8 @@ public sealed class GoogleRecordTransferService(
             using var db = vaultSession.CreateDbContext();
             await using var tx = await db.Database.BeginTransactionAsync(cancellationToken);
             var loaded = await LoadRecordAsync(db, kind, recordId, cancellationToken);
-            if (loaded is null) return new TransferActionResult(false, false, null, "Registro não encontrado.");
+            if (loaded is null)
+                return new TransferActionResult(false, false, null, "Registro não encontrado.");
             if (await db.GoogleRecordDeletionOperations.AnyAsync(item => item.RecordKind == kind && item.RecordId == recordId &&
                     item.State != GoogleRecordDeletionState.Completed && item.State != GoogleRecordDeletionState.Cancelled, cancellationToken))
                 return new TransferActionResult(false, false, null, "Este registro tem uma exclusão Google pendente. Resolva-a na Auditoria antes de transferir o dono.");
@@ -58,7 +59,8 @@ public sealed class GoogleRecordTransferService(
             if (record.OwnerAccountId == destinationAccountId)
                 return new TransferActionResult(false, false, null, "O registro já pertence ao destino selecionado.");
             var containerError = await ValidateDestinationContainerAsync(db, kind, destinationAccountId, destinationContainerId, cancellationToken);
-            if (containerError is not null) return new TransferActionResult(false, false, null, containerError);
+            if (containerError is not null)
+                return new TransferActionResult(false, false, null, containerError);
             if (loaded is ScheduleEvent ev && ev.RecurringEventId is not null)
                 return new TransferActionResult(false, false, null, "Esta primeira versão bloqueia a transferência de eventos recorrentes para preservar a série.");
             if (await db.RecordTransferOperations.AnyAsync(o => o.RecordKind == kind && o.RecordId == recordId &&
@@ -109,7 +111,8 @@ public sealed class GoogleRecordTransferService(
         CancellationToken cancellationToken = default)
     {
         var start = await CreateOperationWithoutChangingOwnerAsync(kind, recordId, destinationAccountId, destinationContainerId, cancellationToken);
-        if (!start.Succeeded || start.OperationId is null) return start;
+        if (!start.Succeeded || start.OperationId is null)
+            return start;
         return await CompleteOnlineAsync(start.OperationId.Value, proceedDespitePossibleDuplicate, cancellationToken);
     }
 
@@ -163,245 +166,246 @@ public sealed class GoogleRecordTransferService(
                 destinationJson = await SerializeRecordAsync(db, operation.RecordKind, entity, cancellationToken);
             }
 
-        GoogleTransferValidation? destinationValidation = null;
-        if (operation.State != TransferOperationState.DestinationApplied)
-        {
-            GoogleTransferValidation validation;
-            try
+            GoogleTransferValidation? destinationValidation = null;
+            if (operation.State != TransferOperationState.DestinationApplied)
             {
-                validation = await remoteTransferPort.ReceiveAndValidateAsync(
-                    operation, originalJson, destinationJson, proceedDespitePossibleDuplicate, cancellationToken);
+                GoogleTransferValidation validation;
+                try
+                {
+                    validation = await remoteTransferPort.ReceiveAndValidateAsync(
+                        operation, originalJson, destinationJson, proceedDespitePossibleDuplicate, cancellationToken);
+                }
+                catch (Exception ex)
+                {
+                    return await SaveTransferFailureAsync(operationId, operation, "validar-origem-destino", ex, cancellationToken);
+                }
+                destinationValidation = validation;
+                if (!validation.CanProceed || validation.PossibleDuplicate && !proceedDespitePossibleDuplicate)
+                {
+                    using var validationDb = vaultSession.CreateDbContext();
+                    var current = await validationDb.RecordTransferOperations.FirstAsync(o => o.Id == operationId, cancellationToken);
+                    current.State = TransferOperationState.Conflict;
+                    current.SourceRemoteVersion = validation.SourceVersion;
+                    if (current.DestinationCandidatesBeforeApplyJson is null && validation.DestinationCandidateIds is not null)
+                        current.DestinationCandidatesBeforeApplyJson = JsonSerializer.Serialize(validation.DestinationCandidateIds, JsonOptions);
+                    current.LastError = validation.Message ?? (validation.PossibleDuplicate
+                        ? "Foi encontrada uma possível correspondência no destino; confirme se deseja continuar."
+                        : "Validação remota bloqueou a transferência.");
+                    current.UpdatedAtUtc = timeProvider.GetUtcNow();
+                    await validationDb.SaveChangesAsync(cancellationToken);
+                    return new TransferActionResult(false, validation.PossibleDuplicate, operationId, current.LastError);
+                }
+
+                if (operation.DestinationCandidatesBeforeApplyJson is null && validation.DestinationCandidateIds is not null)
+                    operation.DestinationCandidatesBeforeApplyJson = JsonSerializer.Serialize(validation.DestinationCandidateIds, JsonOptions);
+
+                if (validation.SourceChanged)
+                {
+                    using var conflictDb = vaultSession.CreateDbContext();
+                    var current = await conflictDb.RecordTransferOperations.FirstAsync(o => o.Id == operationId, cancellationToken);
+                    current.State = TransferOperationState.Conflict;
+                    current.SourceRemoteVersion = validation.SourceVersion;
+                    if (current.DestinationCandidatesBeforeApplyJson is null && validation.DestinationCandidateIds is not null)
+                        current.DestinationCandidatesBeforeApplyJson = JsonSerializer.Serialize(validation.DestinationCandidateIds, JsonOptions);
+                    current.LastError = validation.Message ?? "O registro de origem mudou na nuvem. Sincronize e revise antes de tentar a transferência novamente.";
+                    current.UpdatedAtUtc = timeProvider.GetUtcNow();
+                    await conflictDb.SaveChangesAsync(cancellationToken);
+                    return new TransferActionResult(false, false, operationId, current.LastError);
+                }
             }
-            catch (Exception ex)
+            else if (!operation.SourceDeleteConfirmed && !operation.SourceDeleteAttemptedAtUtc.HasValue)
             {
-                return await SaveTransferFailureAsync(operationId, operation, "validar-origem-destino", ex, cancellationToken);
-            }
-            destinationValidation = validation;
-            if (!validation.CanProceed || validation.PossibleDuplicate && !proceedDespitePossibleDuplicate)
-            {
-                using var validationDb = vaultSession.CreateDbContext();
-                var current = await validationDb.RecordTransferOperations.FirstAsync(o => o.Id == operationId, cancellationToken);
-                current.State = TransferOperationState.Conflict;
-                current.SourceRemoteVersion = validation.SourceVersion;
-                if (current.DestinationCandidatesBeforeApplyJson is null && validation.DestinationCandidateIds is not null)
-                    current.DestinationCandidatesBeforeApplyJson = JsonSerializer.Serialize(validation.DestinationCandidateIds, JsonOptions);
-                current.LastError = validation.Message ?? (validation.PossibleDuplicate
-                    ? "Foi encontrada uma possível correspondência no destino; confirme se deseja continuar."
-                    : "Validação remota bloqueou a transferência.");
-                current.UpdatedAtUtc = timeProvider.GetUtcNow();
-                await validationDb.SaveChangesAsync(cancellationToken);
-                return new TransferActionResult(false, validation.PossibleDuplicate, operationId, current.LastError);
+                GoogleTransferValidation revalidation;
+                try
+                {
+                    revalidation = await remoteTransferPort.ReceiveAndValidateAsync(
+                        operation, originalJson, destinationJson, proceedDespitePossibleDuplicate: true, cancellationToken);
+                }
+                catch (Exception ex)
+                {
+                    return await SaveTransferFailureAsync(operationId, operation, "revalidar-origem-destino", ex, cancellationToken);
+                }
+                destinationValidation = revalidation;
+                if (!revalidation.CanProceed || revalidation.SourceChanged)
+                {
+                    using var conflictDb = vaultSession.CreateDbContext();
+                    var current = await conflictDb.RecordTransferOperations.FirstAsync(o => o.Id == operationId, cancellationToken);
+                    current.State = TransferOperationState.Conflict;
+                    current.SourceRemoteVersion = revalidation.SourceVersion;
+                    current.LastError = revalidation.Message ?? "A origem mudou após a cópia ao destino; revise antes de remover a origem.";
+                    current.UpdatedAtUtc = timeProvider.GetUtcNow();
+                    await conflictDb.SaveChangesAsync(cancellationToken);
+                    return new TransferActionResult(false, false, operationId, current.LastError);
+                }
+
+                if (!string.Equals(ComparableContent(operation.RecordKind, destinationJson),
+                                    ComparableContent(operation.RecordKind, operation.DestinationSnapshotJson ?? operation.SnapshotJson),
+                                    StringComparison.Ordinal))
+                {
+                    try
+                    {
+                        await MarkDestinationAttemptAsync(operationId, destinationValidation, cancellationToken);
+                        operation.DestinationApplyAttemptedAtUtc ??= timeProvider.GetUtcNow();
+                        var refreshed = await remoteTransferPort.ApplyDestinationAsync(operation, destinationJson, cancellationToken);
+                        using var refreshDb = vaultSession.CreateDbContext();
+                        var current = await refreshDb.RecordTransferOperations.FirstAsync(o => o.Id == operationId, cancellationToken);
+                        current.DestinationRemoteRecordId = refreshed.DestinationRecordId;
+                        current.DestinationRemoteVersion = refreshed.DestinationVersion;
+                        current.DestinationSnapshotJson = destinationJson;
+                        var refreshedEntity = await LoadRecordAsync(refreshDb, current.RecordKind, current.RecordId, cancellationToken);
+                        if (refreshedEntity is not null)
+                            current.DestinationBundleJson = await SerializePrivateBundleAsync(refreshDb, current, refreshedEntity, cancellationToken);
+                        current.LastError = null;
+                        current.UpdatedAtUtc = timeProvider.GetUtcNow();
+                        await refreshDb.SaveChangesAsync(cancellationToken);
+                        operation = current;
+                    }
+                    catch (Exception ex)
+                    {
+                        var failure = await DescribeFailureAsync(operation, "atualizar-destino", ex, cancellationToken);
+                        using var failedDb = vaultSession.CreateDbContext();
+                        var failed = await failedDb.RecordTransferOperations.FirstAsync(o => o.Id == operationId, cancellationToken);
+                        failed.State = TransferOperationState.DestinationApplied;
+                        failed.LastError = failure;
+                        failed.UpdatedAtUtc = timeProvider.GetUtcNow();
+                        await failedDb.SaveChangesAsync(cancellationToken);
+                        return new TransferActionResult(false, false, operationId, "As alterações mais recentes ainda não chegaram ao destino. A origem permanece preservada.");
+                    }
+                }
             }
 
-            if (operation.DestinationCandidatesBeforeApplyJson is null && validation.DestinationCandidateIds is not null)
-                operation.DestinationCandidatesBeforeApplyJson = JsonSerializer.Serialize(validation.DestinationCandidateIds, JsonOptions);
-
-            if (validation.SourceChanged)
-            {
-                using var conflictDb = vaultSession.CreateDbContext();
-                var current = await conflictDb.RecordTransferOperations.FirstAsync(o => o.Id == operationId, cancellationToken);
-                current.State = TransferOperationState.Conflict;
-                current.SourceRemoteVersion = validation.SourceVersion;
-                if (current.DestinationCandidatesBeforeApplyJson is null && validation.DestinationCandidateIds is not null)
-                    current.DestinationCandidatesBeforeApplyJson = JsonSerializer.Serialize(validation.DestinationCandidateIds, JsonOptions);
-                current.LastError = validation.Message ?? "O registro de origem mudou na nuvem. Sincronize e revise antes de tentar a transferência novamente.";
-                current.UpdatedAtUtc = timeProvider.GetUtcNow();
-                await conflictDb.SaveChangesAsync(cancellationToken);
-                return new TransferActionResult(false, false, operationId, current.LastError);
-            }
-        }
-        else if (!operation.SourceDeleteConfirmed && !operation.SourceDeleteAttemptedAtUtc.HasValue)
-        {
-            GoogleTransferValidation revalidation;
-            try
-            {
-                revalidation = await remoteTransferPort.ReceiveAndValidateAsync(
-                    operation, originalJson, destinationJson, proceedDespitePossibleDuplicate: true, cancellationToken);
-            }
-            catch (Exception ex)
-            {
-                return await SaveTransferFailureAsync(operationId, operation, "revalidar-origem-destino", ex, cancellationToken);
-            }
-            destinationValidation = revalidation;
-            if (!revalidation.CanProceed || revalidation.SourceChanged)
-            {
-                using var conflictDb = vaultSession.CreateDbContext();
-                var current = await conflictDb.RecordTransferOperations.FirstAsync(o => o.Id == operationId, cancellationToken);
-                current.State = TransferOperationState.Conflict;
-                current.SourceRemoteVersion = revalidation.SourceVersion;
-                current.LastError = revalidation.Message ?? "A origem mudou após a cópia ao destino; revise antes de remover a origem.";
-                current.UpdatedAtUtc = timeProvider.GetUtcNow();
-                await conflictDb.SaveChangesAsync(cancellationToken);
-                return new TransferActionResult(false, false, operationId, current.LastError);
-            }
-
-            if (!string.Equals(ComparableContent(operation.RecordKind, destinationJson),
-                                ComparableContent(operation.RecordKind, operation.DestinationSnapshotJson ?? operation.SnapshotJson),
-                                StringComparison.Ordinal))
+            if (operation.State != TransferOperationState.DestinationApplied)
             {
                 try
                 {
                     await MarkDestinationAttemptAsync(operationId, destinationValidation, cancellationToken);
-                    operation.DestinationApplyAttemptedAtUtc ??= timeProvider.GetUtcNow();
-                    var refreshed = await remoteTransferPort.ApplyDestinationAsync(operation, destinationJson, cancellationToken);
-                    using var refreshDb = vaultSession.CreateDbContext();
-                    var current = await refreshDb.RecordTransferOperations.FirstAsync(o => o.Id == operationId, cancellationToken);
-                    current.DestinationRemoteRecordId = refreshed.DestinationRecordId;
-                    current.DestinationRemoteVersion = refreshed.DestinationVersion;
-                    current.DestinationSnapshotJson = destinationJson;
-                    var refreshedEntity = await LoadRecordAsync(refreshDb, current.RecordKind, current.RecordId, cancellationToken);
-                    if (refreshedEntity is not null)
-                        current.DestinationBundleJson = await SerializePrivateBundleAsync(refreshDb, current, refreshedEntity, cancellationToken);
-                    current.LastError = null;
-                    current.UpdatedAtUtc = timeProvider.GetUtcNow();
-                    await refreshDb.SaveChangesAsync(cancellationToken);
-                    operation = current;
+                    var copied = await remoteTransferPort.ApplyDestinationAsync(operation, destinationJson, cancellationToken);
+                    using var stageDb = vaultSession.CreateDbContext();
+                    var staged = await stageDb.RecordTransferOperations.FirstAsync(o => o.Id == operationId, cancellationToken);
+                    staged.DestinationRemoteVersion = copied.DestinationVersion;
+                    staged.DestinationRemoteRecordId = copied.DestinationRecordId;
+                    staged.DestinationSnapshotJson = destinationJson;
+                    var stagedEntity = await LoadRecordAsync(stageDb, staged.RecordKind, staged.RecordId, cancellationToken);
+                    if (stagedEntity is not null)
+                        staged.DestinationBundleJson = await SerializePrivateBundleAsync(stageDb, staged, stagedEntity, cancellationToken);
+                    staged.SourceRemoteVersion ??= operation.SourceRemoteVersion;
+                    staged.State = TransferOperationState.DestinationApplied;
+                    staged.LastError = null;
+                    staged.UpdatedAtUtc = timeProvider.GetUtcNow();
+                    // Destination identifiers are also persisted so a retry never creates a second copy.
+                    await stageDb.SaveChangesAsync(cancellationToken);
+                    operation = staged;
                 }
                 catch (Exception ex)
                 {
-                    var failure = await DescribeFailureAsync(operation, "atualizar-destino", ex, cancellationToken);
+                    var failure = await DescribeFailureAsync(operation, "criar-destino", ex, cancellationToken);
                     using var failedDb = vaultSession.CreateDbContext();
                     var failed = await failedDb.RecordTransferOperations.FirstAsync(o => o.Id == operationId, cancellationToken);
-                    failed.State = TransferOperationState.DestinationApplied;
+                    failed.State = TransferOperationState.ReadyToApply;
                     failed.LastError = failure;
-                    failed.UpdatedAtUtc = timeProvider.GetUtcNow();
-                    await failedDb.SaveChangesAsync(cancellationToken);
-                    return new TransferActionResult(false, false, operationId, "As alterações mais recentes ainda não chegaram ao destino. A origem permanece preservada.");
-                }
-            }
-        }
-
-        if (operation.State != TransferOperationState.DestinationApplied)
-        {
-            try
-            {
-                await MarkDestinationAttemptAsync(operationId, destinationValidation, cancellationToken);
-                var copied = await remoteTransferPort.ApplyDestinationAsync(operation, destinationJson, cancellationToken);
-                using var stageDb = vaultSession.CreateDbContext();
-                var staged = await stageDb.RecordTransferOperations.FirstAsync(o => o.Id == operationId, cancellationToken);
-                staged.DestinationRemoteVersion = copied.DestinationVersion;
-                staged.DestinationRemoteRecordId = copied.DestinationRecordId;
-                staged.DestinationSnapshotJson = destinationJson;
-                var stagedEntity = await LoadRecordAsync(stageDb, staged.RecordKind, staged.RecordId, cancellationToken);
-                if (stagedEntity is not null)
-                    staged.DestinationBundleJson = await SerializePrivateBundleAsync(stageDb, staged, stagedEntity, cancellationToken);
-                staged.SourceRemoteVersion ??= operation.SourceRemoteVersion;
-                staged.State = TransferOperationState.DestinationApplied;
-                staged.LastError = null;
-                staged.UpdatedAtUtc = timeProvider.GetUtcNow();
-                // Destination identifiers are also persisted so a retry never creates a second copy.
-                await stageDb.SaveChangesAsync(cancellationToken);
-                operation = staged;
-            }
-            catch (Exception ex)
-            {
-                var failure = await DescribeFailureAsync(operation, "criar-destino", ex, cancellationToken);
-                using var failedDb = vaultSession.CreateDbContext();
-                var failed = await failedDb.RecordTransferOperations.FirstAsync(o => o.Id == operationId, cancellationToken);
-                failed.State = TransferOperationState.ReadyToApply;
-                failed.LastError = failure;
-                failed.State = TransferOperationState.Conflict;
-                failed.UpdatedAtUtc = timeProvider.GetUtcNow();
-                await failedDb.SaveChangesAsync(cancellationToken);
-                return new TransferActionResult(false, false, operationId, failure);
-            }
-        }
-
-        // The editor and Dock remain usable while a transfer is pending. If the record changed
-        // during the remote copy, bring that newer state to the destination before deleting source.
-        using (var freshnessDb = vaultSession.CreateDbContext())
-        {
-            var currentEntity = await LoadRecordAsync(freshnessDb, operation.RecordKind, operation.RecordId, cancellationToken)
-                ?? throw new InvalidOperationException("O registro local da transferência não foi encontrado.");
-            var latestJson = await SerializeRecordAsync(freshnessDb, operation.RecordKind, currentEntity, cancellationToken);
-            var stagedJson = operation.DestinationSnapshotJson ?? operation.SnapshotJson;
-            if (!string.Equals(ComparableContent(operation.RecordKind, latestJson),
-                               ComparableContent(operation.RecordKind, stagedJson), StringComparison.Ordinal))
-            {
-                try
-                {
-                    await MarkDestinationAttemptAsync(operationId, validation: null, cancellationToken);
-                    var refreshed = await remoteTransferPort.ApplyDestinationAsync(operation, latestJson, cancellationToken);
-                    using var refreshedDb = vaultSession.CreateDbContext();
-                    var current = await refreshedDb.RecordTransferOperations.FirstAsync(o => o.Id == operationId, cancellationToken);
-                    current.DestinationRemoteRecordId = refreshed.DestinationRecordId ?? current.DestinationRemoteRecordId;
-                    current.DestinationRemoteVersion = refreshed.DestinationVersion ?? current.DestinationRemoteVersion;
-                    current.DestinationSnapshotJson = latestJson;
-                    var refreshedEntity = await LoadRecordAsync(refreshedDb, current.RecordKind, current.RecordId, cancellationToken);
-                    if (refreshedEntity is not null)
-                        current.DestinationBundleJson = await SerializePrivateBundleAsync(refreshedDb, current, refreshedEntity, cancellationToken);
-                    current.LastError = "O registro foi alterado durante a transferência. A versão atual chegou ao destino; confirme novamente para concluir a remoção da origem.";
-                    current.UpdatedAtUtc = timeProvider.GetUtcNow();
-                    await refreshedDb.SaveChangesAsync(cancellationToken);
-                    return new TransferActionResult(false, false, operationId, current.LastError);
-                }
-                catch (Exception ex)
-                {
-                    var failure = await DescribeFailureAsync(operation, "atualizar-destino-antes-da-origem", ex, cancellationToken);
-                    using var failedDb = vaultSession.CreateDbContext();
-                    var failed = await failedDb.RecordTransferOperations.FirstAsync(o => o.Id == operationId, cancellationToken);
-                    failed.LastError = failure;
+                    failed.State = TransferOperationState.Conflict;
                     failed.UpdatedAtUtc = timeProvider.GetUtcNow();
                     await failedDb.SaveChangesAsync(cancellationToken);
                     return new TransferActionResult(false, false, operationId, failure);
                 }
             }
-        }
 
-        try
-        {
-            if (!operation.SourceDeleteConfirmed)
+            // The editor and Dock remain usable while a transfer is pending. If the record changed
+            // during the remote copy, bring that newer state to the destination before deleting source.
+            using (var freshnessDb = vaultSession.CreateDbContext())
             {
-                await MarkSourceDeleteAttemptAsync(operationId, cancellationToken);
-                await remoteTransferPort.DeleteOriginAsync(operation, originalJson, cancellationToken);
-                using var deletedDb = vaultSession.CreateDbContext();
-                var deleted = await deletedDb.RecordTransferOperations.FirstAsync(o => o.Id == operationId, cancellationToken);
-                deleted.SourceDeleteConfirmed = true;
-                deleted.UpdatedAtUtc = timeProvider.GetUtcNow();
-                await deletedDb.SaveChangesAsync(cancellationToken);
-                operation.SourceDeleteConfirmed = true;
+                var currentEntity = await LoadRecordAsync(freshnessDb, operation.RecordKind, operation.RecordId, cancellationToken)
+                    ?? throw new InvalidOperationException("O registro local da transferência não foi encontrado.");
+                var latestJson = await SerializeRecordAsync(freshnessDb, operation.RecordKind, currentEntity, cancellationToken);
+                var stagedJson = operation.DestinationSnapshotJson ?? operation.SnapshotJson;
+                if (!string.Equals(ComparableContent(operation.RecordKind, latestJson),
+                                   ComparableContent(operation.RecordKind, stagedJson), StringComparison.Ordinal))
+                {
+                    try
+                    {
+                        await MarkDestinationAttemptAsync(operationId, validation: null, cancellationToken);
+                        var refreshed = await remoteTransferPort.ApplyDestinationAsync(operation, latestJson, cancellationToken);
+                        using var refreshedDb = vaultSession.CreateDbContext();
+                        var current = await refreshedDb.RecordTransferOperations.FirstAsync(o => o.Id == operationId, cancellationToken);
+                        current.DestinationRemoteRecordId = refreshed.DestinationRecordId ?? current.DestinationRemoteRecordId;
+                        current.DestinationRemoteVersion = refreshed.DestinationVersion ?? current.DestinationRemoteVersion;
+                        current.DestinationSnapshotJson = latestJson;
+                        var refreshedEntity = await LoadRecordAsync(refreshedDb, current.RecordKind, current.RecordId, cancellationToken);
+                        if (refreshedEntity is not null)
+                            current.DestinationBundleJson = await SerializePrivateBundleAsync(refreshedDb, current, refreshedEntity, cancellationToken);
+                        current.LastError = "O registro foi alterado durante a transferência. A versão atual chegou ao destino; confirme novamente para concluir a remoção da origem.";
+                        current.UpdatedAtUtc = timeProvider.GetUtcNow();
+                        await refreshedDb.SaveChangesAsync(cancellationToken);
+                        return new TransferActionResult(false, false, operationId, current.LastError);
+                    }
+                    catch (Exception ex)
+                    {
+                        var failure = await DescribeFailureAsync(operation, "atualizar-destino-antes-da-origem", ex, cancellationToken);
+                        using var failedDb = vaultSession.CreateDbContext();
+                        var failed = await failedDb.RecordTransferOperations.FirstAsync(o => o.Id == operationId, cancellationToken);
+                        failed.LastError = failure;
+                        failed.UpdatedAtUtc = timeProvider.GetUtcNow();
+                        await failedDb.SaveChangesAsync(cancellationToken);
+                        return new TransferActionResult(false, false, operationId, failure);
+                    }
+                }
             }
-        }
-        catch (Exception ex)
-        {
-            var failure = await DescribeFailureAsync(operation, "remover-origem", ex, cancellationToken);
-            using var retryDb = vaultSession.CreateDbContext();
-            var retry = await retryDb.RecordTransferOperations.FirstAsync(o => o.Id == operationId, cancellationToken);
-            retry.State = ex is HttpRequestException { StatusCode: HttpStatusCode.PreconditionFailed } ||
-                          SourceDeleteRejectedWithoutMutation(ex)
-                ? TransferOperationState.Conflict : TransferOperationState.DestinationApplied;
-            if (SourceDeleteRejectedWithoutMutation(ex)) retry.SourceDeleteAttemptedAtUtc = null;
-            retry.LastError = failure;
-            retry.UpdatedAtUtc = timeProvider.GetUtcNow();
-            await retryDb.SaveChangesAsync(cancellationToken);
-            return new TransferActionResult(false, false, operationId, failure);
-        }
 
-        using (var finalDb = vaultSession.CreateDbContext())
-        {
-            await using var tx = await finalDb.Database.BeginTransactionAsync(cancellationToken);
-            var finalOperation = await finalDb.RecordTransferOperations.FirstAsync(o => o.Id == operationId, cancellationToken);
-            var entity = await LoadRecordAsync(finalDb, finalOperation.RecordKind, finalOperation.RecordId, cancellationToken)
-                ?? throw new InvalidOperationException("Registro desapareceu antes de finalizar a transferência.");
-            var latestJson = await SerializeRecordAsync(finalDb, finalOperation.RecordKind, entity, cancellationToken);
-            if (!string.Equals(ComparableContent(finalOperation.RecordKind, latestJson),
-                               ComparableContent(finalOperation.RecordKind, finalOperation.DestinationSnapshotJson ?? finalOperation.SnapshotJson), StringComparison.Ordinal))
+            try
             {
-                finalOperation.State = TransferOperationState.DestinationApplied;
-                finalOperation.LastError = "O registro mudou durante a finalização. A origem já foi removida; atualize o destino antes de concluir.";
-                finalOperation.UpdatedAtUtc = timeProvider.GetUtcNow();
+                if (!operation.SourceDeleteConfirmed)
+                {
+                    await MarkSourceDeleteAttemptAsync(operationId, cancellationToken);
+                    await remoteTransferPort.DeleteOriginAsync(operation, originalJson, cancellationToken);
+                    using var deletedDb = vaultSession.CreateDbContext();
+                    var deleted = await deletedDb.RecordTransferOperations.FirstAsync(o => o.Id == operationId, cancellationToken);
+                    deleted.SourceDeleteConfirmed = true;
+                    deleted.UpdatedAtUtc = timeProvider.GetUtcNow();
+                    await deletedDb.SaveChangesAsync(cancellationToken);
+                    operation.SourceDeleteConfirmed = true;
+                }
+            }
+            catch (Exception ex)
+            {
+                var failure = await DescribeFailureAsync(operation, "remover-origem", ex, cancellationToken);
+                using var retryDb = vaultSession.CreateDbContext();
+                var retry = await retryDb.RecordTransferOperations.FirstAsync(o => o.Id == operationId, cancellationToken);
+                retry.State = ex is HttpRequestException { StatusCode: HttpStatusCode.PreconditionFailed } ||
+                              SourceDeleteRejectedWithoutMutation(ex)
+                    ? TransferOperationState.Conflict : TransferOperationState.DestinationApplied;
+                if (SourceDeleteRejectedWithoutMutation(ex))
+                    retry.SourceDeleteAttemptedAtUtc = null;
+                retry.LastError = failure;
+                retry.UpdatedAtUtc = timeProvider.GetUtcNow();
+                await retryDb.SaveChangesAsync(cancellationToken);
+                return new TransferActionResult(false, false, operationId, failure);
+            }
+
+            using (var finalDb = vaultSession.CreateDbContext())
+            {
+                await using var tx = await finalDb.Database.BeginTransactionAsync(cancellationToken);
+                var finalOperation = await finalDb.RecordTransferOperations.FirstAsync(o => o.Id == operationId, cancellationToken);
+                var entity = await LoadRecordAsync(finalDb, finalOperation.RecordKind, finalOperation.RecordId, cancellationToken)
+                    ?? throw new InvalidOperationException("Registro desapareceu antes de finalizar a transferência.");
+                var latestJson = await SerializeRecordAsync(finalDb, finalOperation.RecordKind, entity, cancellationToken);
+                if (!string.Equals(ComparableContent(finalOperation.RecordKind, latestJson),
+                                   ComparableContent(finalOperation.RecordKind, finalOperation.DestinationSnapshotJson ?? finalOperation.SnapshotJson), StringComparison.Ordinal))
+                {
+                    finalOperation.State = TransferOperationState.DestinationApplied;
+                    finalOperation.LastError = "O registro mudou durante a finalização. A origem já foi removida; atualize o destino antes de concluir.";
+                    finalOperation.UpdatedAtUtc = timeProvider.GetUtcNow();
+                    await finalDb.SaveChangesAsync(cancellationToken);
+                    await tx.CommitAsync(cancellationToken);
+                    return new TransferActionResult(false, false, operationId, finalOperation.LastError);
+                }
+                await FinalizeRecordAsync(finalDb, finalOperation, entity, cancellationToken);
+                finalOperation.State = TransferOperationState.Completed;
+                finalOperation.CompletedAtUtc = timeProvider.GetUtcNow();
+                finalOperation.UpdatedAtUtc = finalOperation.CompletedAtUtc.Value;
+                finalOperation.LastError = null;
                 await finalDb.SaveChangesAsync(cancellationToken);
                 await tx.CommitAsync(cancellationToken);
-                return new TransferActionResult(false, false, operationId, finalOperation.LastError);
             }
-            await FinalizeRecordAsync(finalDb, finalOperation, entity, cancellationToken);
-            finalOperation.State = TransferOperationState.Completed;
-            finalOperation.CompletedAtUtc = timeProvider.GetUtcNow();
-            finalOperation.UpdatedAtUtc = finalOperation.CompletedAtUtc.Value;
-            finalOperation.LastError = null;
-            await finalDb.SaveChangesAsync(cancellationToken);
-            await tx.CommitAsync(cancellationToken);
-        }
             var completionMessage = operation.RecordKind == TransferRecordKind.Finance
                 ? "Pacote financeiro transferido: conta de pagamento mapeada, compra, obrigações relacionadas e pagamentos."
                 : "Transferência concluída. O destino foi confirmado e as referências de dono foram atualizadas conforme as opções de sincronização.";
@@ -440,7 +444,8 @@ public sealed class GoogleRecordTransferService(
                 var latest = await verify.Notes.AsNoTracking().FirstOrDefaultAsync(item => item.Id == recordId, cancellationToken);
                 var latestIds = new[] { recordId, originalNote?.GroupId, latest?.GroupId, destinationContainerId }
                     .Where(id => id.HasValue).Select(id => id!.Value).Distinct().OrderBy(id => id).ToList();
-                if (currentGroupId == latest?.GroupId && expectedIds.SequenceEqual(latestIds)) return lease;
+                if (currentGroupId == latest?.GroupId && expectedIds.SequenceEqual(latestIds))
+                    return lease;
                 await lease.DisposeAsync();
             }
             throw new InvalidOperationException("A nota ou o grupo mudou durante a transferência. Reabra a operação e tente novamente.");
@@ -490,7 +495,8 @@ public sealed class GoogleRecordTransferService(
                 .Concat(currentPurchaseIds)
                 .Append(recordId)
                 .Distinct().OrderBy(id => id).ToList();
-            if (expectedIds.SequenceEqual(currentIds)) return lease;
+            if (expectedIds.SequenceEqual(currentIds))
+                return lease;
             await lease.DisposeAsync();
         }
         throw new InvalidOperationException("O pacote financeiro mudou durante a transferência. Reabra a operação e tente novamente.");
@@ -612,7 +618,8 @@ public sealed class GoogleRecordTransferService(
         {
             using var db = vaultSession.CreateDbContext();
             var op = await db.RecordTransferOperations.FirstOrDefaultAsync(o => o.Id == operationId);
-            if (op is null) return;
+            if (op is null)
+                return;
             op.LastError = failure;
             op.UpdatedAtUtc = timeProvider.GetUtcNow();
             await db.SaveChangesAsync();
@@ -670,7 +677,8 @@ public sealed class GoogleRecordTransferService(
             await using var tx = await db.Database.BeginTransactionAsync(cancellationToken);
             var operation = await db.RecordTransferOperations.FirstAsync(o => o.Id == operationId, cancellationToken);
             var restored = await RestoreRecordAsync(db, operation.RecordKind, operation.SnapshotJson, cancellationToken);
-            if (restored is null) return new TransferActionResult(false, false, operationId, "A cópia original não pôde ser restaurada; transferência preservada para auditoria.");
+            if (restored is null)
+                return new TransferActionResult(false, false, operationId, "A cópia original não pôde ser restaurada; transferência preservada para auditoria.");
             if (operation.RecordKind == TransferRecordKind.Finance && operation.SourceBundleJson is not null)
                 await RestoreFinanceBundleAsync(db, operation.SourceBundleJson, cancellationToken);
             if (operation.RecordKind == TransferRecordKind.Subscription && operation.SourceBundleJson is not null)
@@ -708,7 +716,8 @@ public sealed class GoogleRecordTransferService(
             using var db = vaultSession.CreateDbContext();
             await using var tx = await db.Database.BeginTransactionAsync(cancellationToken);
             var loaded = await LoadRecordAsync(db, kind, recordId, cancellationToken);
-            if (loaded is null) return new TransferActionResult(false, false, null, "Registro não encontrado.");
+            if (loaded is null)
+                return new TransferActionResult(false, false, null, "Registro não encontrado.");
             if (await db.GoogleRecordDeletionOperations.AnyAsync(item => item.RecordKind == kind && item.RecordId == recordId &&
                     item.State != GoogleRecordDeletionState.Completed && item.State != GoogleRecordDeletionState.Cancelled, cancellationToken))
                 return new TransferActionResult(false, false, null, "Este registro tem uma exclusão Google pendente. Resolva-a na Auditoria antes de transferir o dono.");
@@ -716,7 +725,8 @@ public sealed class GoogleRecordTransferService(
             if (record.OwnerAccountId == destinationAccountId)
                 return new TransferActionResult(false, false, null, "O registro já pertence ao destino selecionado.");
             var containerError = await ValidateDestinationContainerAsync(db, kind, destinationAccountId, destinationContainerId, cancellationToken);
-            if (containerError is not null) return new TransferActionResult(false, false, null, containerError);
+            if (containerError is not null)
+                return new TransferActionResult(false, false, null, containerError);
             if (loaded is ScheduleEvent ev && ev.RecurringEventId is not null)
                 return new TransferActionResult(false, false, null, "Esta primeira versão bloqueia a transferência de eventos recorrentes para preservar a série.");
 
@@ -791,33 +801,33 @@ public sealed class GoogleRecordTransferService(
                 }
                 break;
             case Person person:
-            {
-                person.UpdatedAtUtc = now;
-                var sourceExternal = operation.SourceAccountId is Guid sourceId
-                    ? await db.ConnectedAccounts.Where(a => a.Id == sourceId).Select(a => a.ExternalAccountId).FirstOrDefaultAsync(cancellationToken)
-                    : null;
-                if (sourceExternal is not null)
                 {
-                    db.PersonProvenances.RemoveRange(person.Provenances.Where(p => p.SourceKind == ContactSourceKind.GooglePeople && p.ExternalAccountId == sourceExternal));
-                }
-                if (operation.DestinationAccountId is Guid destination)
-                {
-                    var destinationExternal = await db.ConnectedAccounts.Where(a => a.Id == destination)
-                        .Select(a => a.ExternalAccountId).FirstAsync(cancellationToken);
-                    person.Provenances.Add(new PersonProvenance
+                    person.UpdatedAtUtc = now;
+                    var sourceExternal = operation.SourceAccountId is Guid sourceId
+                        ? await db.ConnectedAccounts.Where(a => a.Id == sourceId).Select(a => a.ExternalAccountId).FirstOrDefaultAsync(cancellationToken)
+                        : null;
+                    if (sourceExternal is not null)
                     {
-                        PersonId = person.Id,
-                        SourceKind = ContactSourceKind.GooglePeople,
-                        ExternalAccountId = destinationExternal,
-                        ExternalRecordId = operation.DestinationRemoteRecordId ?? string.Empty,
-                        RemoteETag = operation.DestinationRemoteVersion,
-                        BaseSnapshotJson = ContactAuditSnapshot.FromPerson(person).Serialize(),
-                        SyncState = SyncState.Synced,
-                        LastSyncedAtUtc = timeProvider.GetUtcNow()
-                    });
+                        db.PersonProvenances.RemoveRange(person.Provenances.Where(p => p.SourceKind == ContactSourceKind.GooglePeople && p.ExternalAccountId == sourceExternal));
+                    }
+                    if (operation.DestinationAccountId is Guid destination)
+                    {
+                        var destinationExternal = await db.ConnectedAccounts.Where(a => a.Id == destination)
+                            .Select(a => a.ExternalAccountId).FirstAsync(cancellationToken);
+                        person.Provenances.Add(new PersonProvenance
+                        {
+                            PersonId = person.Id,
+                            SourceKind = ContactSourceKind.GooglePeople,
+                            ExternalAccountId = destinationExternal,
+                            ExternalRecordId = operation.DestinationRemoteRecordId ?? string.Empty,
+                            RemoteETag = operation.DestinationRemoteVersion,
+                            BaseSnapshotJson = ContactAuditSnapshot.FromPerson(person).Serialize(),
+                            SyncState = SyncState.Synced,
+                            LastSyncedAtUtc = timeProvider.GetUtcNow()
+                        });
+                    }
+                    break;
                 }
-                break;
-            }
             case FinancialObligation:
                 await ChangeOwnerAsync(db, operation.RecordKind, entity, operation.DestinationAccountId, operation.DestinationContainerId, cancellationToken);
                 break;
@@ -842,29 +852,34 @@ public sealed class GoogleRecordTransferService(
     {
         if (kind == TransferRecordKind.Note)
         {
-            if (destinationContainerId is null) return "Selecione um agrupamento de destino para a nota.";
+            if (destinationContainerId is null)
+                return "Selecione um agrupamento de destino para a nota.";
             return await db.NoteGroups.AnyAsync(g => g.Id == destinationContainerId && g.OwnerAccountId == destinationAccountId, cancellationToken)
                 ? null : "Agrupamento de destino não pertence ao dono selecionado.";
         }
         if (kind == TransferRecordKind.Finance)
         {
-            if (destinationContainerId is null) return "Selecione a conta de pagamento de destino para remapear o conjunto financeiro.";
+            if (destinationContainerId is null)
+                return "Selecione a conta de pagamento de destino para remapear o conjunto financeiro.";
             return await db.PaymentAccounts.AnyAsync(p => p.Id == destinationContainerId && p.OwnerAccountId == destinationAccountId, cancellationToken)
                 ? null : "A conta de pagamento selecionada não pertence ao dono de destino.";
         }
         if (kind == TransferRecordKind.Event)
         {
-            if (destinationContainerId is null) return "Selecione uma agenda do destino antes de transferir o evento.";
+            if (destinationContainerId is null)
+                return "Selecione uma agenda do destino antes de transferir o evento.";
             return await db.CalendarSources.AnyAsync(c => c.Id == destinationContainerId && c.ConnectedAccountId == destinationAccountId && !c.IsReadOnly, cancellationToken)
                 ? null : "Agenda de destino não pertence ao dono selecionado, está indisponível ou somente leitura.";
         }
         if (kind == TransferRecordKind.Task)
         {
-            if (destinationContainerId is null) return "Selecione uma lista de tarefas do destino antes de transferir.";
+            if (destinationContainerId is null)
+                return "Selecione uma lista de tarefas do destino antes de transferir.";
             return await db.TaskListSources.AnyAsync(l => l.Id == destinationContainerId && l.ConnectedAccountId == destinationAccountId, cancellationToken)
                 ? null : "Lista de destino não pertence ao dono selecionado.";
         }
-        if (destinationAccountId is null) return destinationContainerId is null ? null : "Destino Local não aceita contêiner para este tipo de registro.";
+        if (destinationAccountId is null)
+            return destinationContainerId is null ? null : "Destino Local não aceita contêiner para este tipo de registro.";
         return await db.ConnectedAccounts.AnyAsync(a => a.Id == destinationAccountId, cancellationToken)
             ? null : "Conta de destino não está conectada.";
     }
@@ -923,7 +938,8 @@ public sealed class GoogleRecordTransferService(
                 item.UpdatedAtUtc = now;
             }
             var settlements = await db.SettlementEntries.Where(s => s.FinancialObligationId.HasValue && ids.Contains(s.FinancialObligationId.Value)).ToListAsync(cancellationToken);
-            foreach (var item in settlements) item.OwnerAccountId = destinationAccountId;
+            foreach (var item in settlements)
+                item.OwnerAccountId = destinationAccountId;
         }
     }
 
@@ -965,20 +981,22 @@ public sealed class GoogleRecordTransferService(
                 records[$"NoteItem/{note.Id:D}"] = JsonSerializer.Serialize(note, JsonOptions);
                 break;
             case FinancialObligation obligation:
-            {
-                bundleKind = "Finance";
-                var purchase = await db.Purchases.AsNoTracking().FirstAsync(p => p.Id == obligation.PurchaseId, cancellationToken);
-                var account = await db.PaymentAccounts.AsNoTracking().FirstAsync(p => p.Id == obligation.PaymentAccountId, cancellationToken);
-                var obligations = await db.FinancialObligations.AsNoTracking().Where(o => o.PurchaseId == purchase.Id).ToListAsync(cancellationToken);
-                var ids = obligations.Select(o => o.Id).ToArray();
-                var settlements = await db.SettlementEntries.AsNoTracking()
-                    .Where(s => s.FinancialObligationId.HasValue && ids.Contains(s.FinancialObligationId.Value)).ToListAsync(cancellationToken);
-                records[$"PaymentAccount/{account.Id:D}"] = JsonSerializer.Serialize(account, JsonOptions);
-                records[$"Purchase/{purchase.Id:D}"] = JsonSerializer.Serialize(purchase, JsonOptions);
-                foreach (var item in obligations) records[$"FinancialObligation/{item.Id:D}"] = JsonSerializer.Serialize(item, JsonOptions);
-                foreach (var item in settlements) records[$"SettlementEntry/{item.Id:D}"] = JsonSerializer.Serialize(item, JsonOptions);
-                break;
-            }
+                {
+                    bundleKind = "Finance";
+                    var purchase = await db.Purchases.AsNoTracking().FirstAsync(p => p.Id == obligation.PurchaseId, cancellationToken);
+                    var account = await db.PaymentAccounts.AsNoTracking().FirstAsync(p => p.Id == obligation.PaymentAccountId, cancellationToken);
+                    var obligations = await db.FinancialObligations.AsNoTracking().Where(o => o.PurchaseId == purchase.Id).ToListAsync(cancellationToken);
+                    var ids = obligations.Select(o => o.Id).ToArray();
+                    var settlements = await db.SettlementEntries.AsNoTracking()
+                        .Where(s => s.FinancialObligationId.HasValue && ids.Contains(s.FinancialObligationId.Value)).ToListAsync(cancellationToken);
+                    records[$"PaymentAccount/{account.Id:D}"] = JsonSerializer.Serialize(account, JsonOptions);
+                    records[$"Purchase/{purchase.Id:D}"] = JsonSerializer.Serialize(purchase, JsonOptions);
+                    foreach (var item in obligations)
+                        records[$"FinancialObligation/{item.Id:D}"] = JsonSerializer.Serialize(item, JsonOptions);
+                    foreach (var item in settlements)
+                        records[$"SettlementEntry/{item.Id:D}"] = JsonSerializer.Serialize(item, JsonOptions);
+                    break;
+                }
             default:
                 return null;
         }
@@ -994,72 +1012,95 @@ public sealed class GoogleRecordTransferService(
         switch (kind)
         {
             case TransferRecordKind.Contact:
-            {
-                var saved = JsonSerializer.Deserialize<Person>(json, JsonOptions);
-                if (saved is null) return null;
-                var current = await db.People.Include(p => p.Phones).Include(p => p.Emails).Include(p => p.Addresses).Include(p => p.SocialProfiles).Include(p => p.Provenances).FirstOrDefaultAsync(p => p.Id == saved.Id, cancellationToken);
-                if (current is null) db.People.Add(saved);
-                else
                 {
-                    db.Entry(current).CurrentValues.SetValues(saved);
-                    db.PersonPhones.RemoveRange(current.Phones);
-                    db.PersonEmails.RemoveRange(current.Emails);
-                    db.PersonAddresses.RemoveRange(current.Addresses);
-                    db.PersonSocialProfiles.RemoveRange(current.SocialProfiles);
-                    db.PersonProvenances.RemoveRange(current.Provenances);
-                    current.Phones = saved.Phones;
-                    current.Emails = saved.Emails;
-                    current.Addresses = saved.Addresses;
-                    current.SocialProfiles = saved.SocialProfiles;
-                    current.Provenances = saved.Provenances;
+                    var saved = JsonSerializer.Deserialize<Person>(json, JsonOptions);
+                    if (saved is null)
+                        return null;
+                    var current = await db.People.Include(p => p.Phones).Include(p => p.Emails).Include(p => p.Addresses).Include(p => p.SocialProfiles).Include(p => p.Provenances).FirstOrDefaultAsync(p => p.Id == saved.Id, cancellationToken);
+                    if (current is null)
+                        db.People.Add(saved);
+                    else
+                    {
+                        db.Entry(current).CurrentValues.SetValues(saved);
+                        db.PersonPhones.RemoveRange(current.Phones);
+                        db.PersonEmails.RemoveRange(current.Emails);
+                        db.PersonAddresses.RemoveRange(current.Addresses);
+                        db.PersonSocialProfiles.RemoveRange(current.SocialProfiles);
+                        db.PersonProvenances.RemoveRange(current.Provenances);
+                        current.Phones = saved.Phones;
+                        current.Emails = saved.Emails;
+                        current.Addresses = saved.Addresses;
+                        current.SocialProfiles = saved.SocialProfiles;
+                        current.Provenances = saved.Provenances;
+                    }
+                    return saved;
                 }
-                return saved;
-            }
             case TransferRecordKind.Event:
-            {
-                var saved = JsonSerializer.Deserialize<ScheduleEvent>(json, JsonOptions);
-                if (saved is null) return null;
-                var current = await db.ScheduleEvents.FirstOrDefaultAsync(x => x.Id == saved.Id, cancellationToken);
-                if (current is null) db.ScheduleEvents.Add(saved); else db.Entry(current).CurrentValues.SetValues(saved);
-                return saved;
-            }
-            case TransferRecordKind.Task:
-            {
-                var saved = JsonSerializer.Deserialize<TodoTask>(json, JsonOptions);
-                if (saved is null) return null;
-                var current = await db.TodoTasks.FirstOrDefaultAsync(x => x.Id == saved.Id, cancellationToken);
-                if (current is null) db.TodoTasks.Add(saved); else db.Entry(current).CurrentValues.SetValues(saved);
-                foreach (var segment in await db.FocusTimeSegments.Where(s => s.TaskId == saved.Id).ToListAsync(cancellationToken))
                 {
-                    segment.OwnerAccountId = saved.OwnerAccountId;
+                    var saved = JsonSerializer.Deserialize<ScheduleEvent>(json, JsonOptions);
+                    if (saved is null)
+                        return null;
+                    var current = await db.ScheduleEvents.FirstOrDefaultAsync(x => x.Id == saved.Id, cancellationToken);
+                    if (current is null)
+                        db.ScheduleEvents.Add(saved);
+                    else
+                        db.Entry(current).CurrentValues.SetValues(saved);
+                    return saved;
                 }
-                return saved;
-            }
+            case TransferRecordKind.Task:
+                {
+                    var saved = JsonSerializer.Deserialize<TodoTask>(json, JsonOptions);
+                    if (saved is null)
+                        return null;
+                    var current = await db.TodoTasks.FirstOrDefaultAsync(x => x.Id == saved.Id, cancellationToken);
+                    if (current is null)
+                        db.TodoTasks.Add(saved);
+                    else
+                        db.Entry(current).CurrentValues.SetValues(saved);
+                    foreach (var segment in await db.FocusTimeSegments.Where(s => s.TaskId == saved.Id).ToListAsync(cancellationToken))
+                    {
+                        segment.OwnerAccountId = saved.OwnerAccountId;
+                    }
+                    return saved;
+                }
             case TransferRecordKind.Finance:
-            {
-                var saved = JsonSerializer.Deserialize<FinancialObligation>(json, JsonOptions);
-                if (saved is null) return null;
-                var current = await db.FinancialObligations.FirstOrDefaultAsync(x => x.Id == saved.Id, cancellationToken);
-                if (current is null) db.FinancialObligations.Add(saved); else db.Entry(current).CurrentValues.SetValues(saved);
-                return saved;
-            }
+                {
+                    var saved = JsonSerializer.Deserialize<FinancialObligation>(json, JsonOptions);
+                    if (saved is null)
+                        return null;
+                    var current = await db.FinancialObligations.FirstOrDefaultAsync(x => x.Id == saved.Id, cancellationToken);
+                    if (current is null)
+                        db.FinancialObligations.Add(saved);
+                    else
+                        db.Entry(current).CurrentValues.SetValues(saved);
+                    return saved;
+                }
             case TransferRecordKind.Subscription:
-            {
-                var saved = JsonSerializer.Deserialize<SubscriptionItem>(json, JsonOptions);
-                if (saved is null) return null;
-                var current = await db.Subscriptions.FirstOrDefaultAsync(x => x.Id == saved.Id, cancellationToken);
-                if (current is null) db.Subscriptions.Add(saved); else db.Entry(current).CurrentValues.SetValues(saved);
-                return saved;
-            }
+                {
+                    var saved = JsonSerializer.Deserialize<SubscriptionItem>(json, JsonOptions);
+                    if (saved is null)
+                        return null;
+                    var current = await db.Subscriptions.FirstOrDefaultAsync(x => x.Id == saved.Id, cancellationToken);
+                    if (current is null)
+                        db.Subscriptions.Add(saved);
+                    else
+                        db.Entry(current).CurrentValues.SetValues(saved);
+                    return saved;
+                }
             case TransferRecordKind.Note:
-            {
-                var saved = JsonSerializer.Deserialize<NoteItem>(json, JsonOptions);
-                if (saved is null) return null;
-                var current = await db.Notes.FirstOrDefaultAsync(x => x.Id == saved.Id, cancellationToken);
-                if (current is null) db.Notes.Add(saved); else db.Entry(current).CurrentValues.SetValues(saved);
-                return saved;
-            }
-            default: return null;
+                {
+                    var saved = JsonSerializer.Deserialize<NoteItem>(json, JsonOptions);
+                    if (saved is null)
+                        return null;
+                    var current = await db.Notes.FirstOrDefaultAsync(x => x.Id == saved.Id, cancellationToken);
+                    if (current is null)
+                        db.Notes.Add(saved);
+                    else
+                        db.Entry(current).CurrentValues.SetValues(saved);
+                    return saved;
+                }
+            default:
+                return null;
         }
     }
 
@@ -1070,7 +1111,8 @@ public sealed class GoogleRecordTransferService(
         foreach (var (key, json) in bundle.Records)
         {
             var separator = key.IndexOf('/');
-            if (separator <= 0 || !Guid.TryParse(key[(separator + 1)..], out var id)) continue;
+            if (separator <= 0 || !Guid.TryParse(key[(separator + 1)..], out var id))
+                continue;
             switch (key[..separator])
             {
                 case "PaymentAccount":
@@ -1096,11 +1138,16 @@ public sealed class GoogleRecordTransferService(
         foreach (var (key, json) in bundle.Records.Where(pair => pair.Key.StartsWith("SubscriptionNote/", StringComparison.Ordinal)))
         {
             var separator = key.IndexOf('/');
-            if (separator <= 0 || !Guid.TryParse(key[(separator + 1)..], out var id)) continue;
+            if (separator <= 0 || !Guid.TryParse(key[(separator + 1)..], out var id))
+                continue;
             var saved = JsonSerializer.Deserialize<SubscriptionNote>(json, JsonOptions);
-            if (saved is null) continue;
+            if (saved is null)
+                continue;
             var current = await db.SubscriptionNotes.FirstOrDefaultAsync(n => n.Id == id, cancellationToken);
-            if (current is null) db.SubscriptionNotes.Add(saved); else db.Entry(current).CurrentValues.SetValues(saved);
+            if (current is null)
+                db.SubscriptionNotes.Add(saved);
+            else
+                db.Entry(current).CurrentValues.SetValues(saved);
         }
     }
 
@@ -1112,9 +1159,13 @@ public sealed class GoogleRecordTransferService(
         CancellationToken cancellationToken) where TEntity : class
     {
         var saved = JsonSerializer.Deserialize<TEntity>(json, JsonOptions);
-        if (saved is null) return;
+        if (saved is null)
+            return;
         var current = await set.FindAsync([id], cancellationToken);
-        if (current is null) set.Add(saved); else db.Entry(current).CurrentValues.SetValues(saved);
+        if (current is null)
+            set.Add(saved);
+        else
+            db.Entry(current).CurrentValues.SetValues(saved);
     }
 
     private static string ComparableContent(TransferRecordKind kind, string json)
@@ -1140,7 +1191,8 @@ public sealed class GoogleRecordTransferService(
     {
         var original = JsonSerializer.Deserialize<PrivateTransferBundle>(originalBundleJson, JsonOptions)?.Records;
         var current = JsonSerializer.Deserialize<PrivateTransferBundle>(currentBundleJson, JsonOptions)?.Records;
-        if (original is null || current is null) return true;
+        if (original is null || current is null)
+            return true;
         var originalRecords = original.Where(pair => !pair.Key.StartsWith("PaymentAccount/", StringComparison.Ordinal))
             .ToDictionary(pair => pair.Key, pair => NormalizeFinancialRecord(pair.Value), StringComparer.Ordinal);
         var currentRecords = current.Where(pair => !pair.Key.StartsWith("PaymentAccount/", StringComparison.Ordinal))

@@ -115,7 +115,8 @@ public sealed class TrayAndNotificationService : INotificationChannel, IDisposab
     public Task DeliverFloatingBannerAsync(AlertItem alert, bool genericMode, CancellationToken cancellationToken = default)
     {
         var dispatcher = System.Windows.Application.Current?.Dispatcher;
-        if (dispatcher is null) return Task.CompletedTask;
+        if (dispatcher is null)
+            return Task.CompletedTask;
 
         dispatcher.Invoke(() =>
         {

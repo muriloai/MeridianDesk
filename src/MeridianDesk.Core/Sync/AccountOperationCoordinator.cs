@@ -2,7 +2,9 @@ using System.Collections.Concurrent;
 
 namespace MeridianDesk.Core.Sync;
 
-/// <summary>Serializes sync, transfer and local account removal by stable local account IDs.</summary>
+/// <summary>
+/// Serializes sync, transfer and local account removal by stable local account IDs.
+/// </summary>
 public sealed class AccountOperationCoordinator
 {
     private static readonly ConcurrentDictionary<Guid, SemaphoreSlim> AccountGates = new();
@@ -23,7 +25,8 @@ public sealed class AccountOperationCoordinator
         }
         catch
         {
-            for (var index = acquired.Count - 1; index >= 0; index--) acquired[index].Release();
+            for (var index = acquired.Count - 1; index >= 0; index--)
+                acquired[index].Release();
             throw;
         }
     }
@@ -36,7 +39,8 @@ public sealed class AccountOperationCoordinator
         {
             if (Interlocked.Exchange(ref _disposed, 1) == 0)
             {
-                for (var index = acquired.Count - 1; index >= 0; index--) acquired[index].Release();
+                for (var index = acquired.Count - 1; index >= 0; index--)
+                    acquired[index].Release();
             }
             return ValueTask.CompletedTask;
         }

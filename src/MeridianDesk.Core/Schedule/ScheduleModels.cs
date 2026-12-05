@@ -35,13 +35,17 @@ public sealed class ConnectedAccount
     public string? EncryptedRefreshToken { get; set; }
     public DateTimeOffset? TokenExpiresAtUtc { get; set; }
     public string GrantedScopes { get; set; } = string.Empty;
-    /// <summary>OAuth profile used to authorize and refresh this account's tokens.</summary>
+    /// <summary>
+    /// OAuth profile used to authorize and refresh this account's tokens.
+    /// </summary>
     public Guid? OAuthProfileId { get; set; }
     public string? PeopleSyncToken { get; set; }
     public bool EnableContactsSync { get; set; } = true;
     public bool EnableCalendarSync { get; set; } = true;
     public bool EnableTasksSync { get; set; } = true;
-    /// <summary>Whether Meridian-only encrypted records are copied to this account's appDataFolder.</summary>
+    /// <summary>
+    /// Whether Meridian-only encrypted records are copied to this account's appDataFolder.
+    /// </summary>
     public bool EnableMeridianDataBackup { get; set; } = true;
     public bool EnableFinanceBackup { get; set; } = true;
     public bool EnableSubscriptionsBackup { get; set; } = true;

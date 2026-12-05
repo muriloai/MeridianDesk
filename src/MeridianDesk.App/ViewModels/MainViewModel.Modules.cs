@@ -28,11 +28,13 @@ public partial class MainViewModel
 
     public Task SaveSelectedPersonAsync()
     {
-        if (SelectedPerson is null) return Task.CompletedTask;
+        if (SelectedPerson is null)
+            return Task.CompletedTask;
         var personId = SelectedPerson.Id;
         return _actionGate.TryRunAsync($"person:save:{personId:N}", async () =>
         {
-            if (SelectedPerson is null || SelectedPerson.Id != personId) return;
+            if (SelectedPerson is null || SelectedPerson.Id != personId)
+                return;
 
             int? bdayDay = SelectedPerson.BirthdayDay;
             int? bdayMonth = SelectedPerson.BirthdayMonth;
@@ -67,7 +69,8 @@ public partial class MainViewModel
             var person = await InActiveContext(db.People)
                 .Include(p => p.Provenances)
                 .FirstOrDefaultAsync(p => p.Id == personId);
-            if (person is null) return;
+            if (person is null)
+                return;
             if (person.UpdatedAtUtc != SelectedPerson.UpdatedAtUtc)
             {
                 StatusMessage = "Este contato foi alterado desde que foi carregado. Atualize a tela e reaplique suas mudanças.";
@@ -105,7 +108,8 @@ public partial class MainViewModel
     public void RequestDeletePerson(Person? person)
     {
         var target = person ?? SelectedPerson;
-        if (target is null) return;
+        if (target is null)
+            return;
         OpenConfirmActionModal(
             "Excluir contato",
             $"Deseja excluir permanentemente o contato '{target.FullName}'?",
@@ -131,16 +135,19 @@ public partial class MainViewModel
         await using var recordMutation = await AcquireRecordMutationAsync(TransferRecordKind.Contact, personId);
         using var db = _vaultSession.CreateDbContext();
         var person = await InActiveContext(db.People).FirstOrDefaultAsync(p => p.Id == personId);
-        if (person is null) return;
+        if (person is null)
+            return;
 
         var alerts = await InActiveContext(db.AlertItems)
             .Where(a => a.SourceKind == AlertSourceKind.Birthday && a.SourceEntityId == personId)
             .ToListAsync();
-        if (alerts.Count > 0) db.AlertItems.RemoveRange(alerts);
+        if (alerts.Count > 0)
+            db.AlertItems.RemoveRange(alerts);
 
         db.People.Remove(person);
         await db.SaveChangesAsync();
-        if (SelectedPerson?.Id == personId) SelectedPerson = null;
+        if (SelectedPerson?.Id == personId)
+            SelectedPerson = null;
         await LoadPeopleAsync();
         await RefreshDashboardIndicatorsAsync();
         StatusMessage = $"Contato '{person.FullName}' excluído.";
@@ -148,7 +155,8 @@ public partial class MainViewModel
 
     public async Task ToggleMuteSelectedPersonAsync()
     {
-        if (SelectedPerson is null) return;
+        if (SelectedPerson is null)
+            return;
         var id = SelectedPerson.Id;
         var next = !SelectedPerson.MuteBirthdays;
         await _alertEngine.MutePersonBirthdaysAsync(id, next);
@@ -160,7 +168,8 @@ public partial class MainViewModel
     [RelayCommand]
     public async Task ToggleSelectedPersonMuteBirthdaysAsync()
     {
-        if (SelectedPerson is null) return;
+        if (SelectedPerson is null)
+            return;
         var id = SelectedPerson.Id;
         var next = SelectedPerson.MuteBirthdays;
         await _alertEngine.MutePersonBirthdaysAsync(id, next);
@@ -175,13 +184,15 @@ public partial class MainViewModel
     [RelayCommand]
     public async Task ToggleSelectedPersonExcludeGoogleSyncAsync()
     {
-        if (SelectedPerson is null) return;
+        if (SelectedPerson is null)
+            return;
         var id = SelectedPerson.Id;
         var exclude = SelectedPerson.ExcludeFromGoogleSync;
         await using var recordMutation = await AcquireRecordMutationAsync(TransferRecordKind.Contact, id);
         using var db = _vaultSession.CreateDbContext();
         var person = await InActiveContext(db.People).FirstOrDefaultAsync(p => p.Id == id);
-        if (person is null) return;
+        if (person is null)
+            return;
 
         person.ExcludeFromGoogleSync = exclude;
         person.UpdatedAtUtc = _timeProvider.GetUtcNow();
@@ -241,10 +252,12 @@ public partial class MainViewModel
     [RelayCommand]
     public Task MergeSelectedImportAsync()
     {
-        if (SelectedImportEvaluation is null || SelectedImportEvaluation.MatchedPersonIds.Count == 0) return Task.CompletedTask;
+        if (SelectedImportEvaluation is null || SelectedImportEvaluation.MatchedPersonIds.Count == 0)
+            return Task.CompletedTask;
         return _actionGate.TryRunAsync("import:review-action", async () =>
         {
-            if (SelectedImportEvaluation is null || SelectedImportEvaluation.MatchedPersonIds.Count == 0) return;
+            if (SelectedImportEvaluation is null || SelectedImportEvaluation.MatchedPersonIds.Count == 0)
+                return;
             var targetId = SelectedImportEvaluation.MatchedPersonIds[0];
             var cand = SelectedImportEvaluation.Candidate;
 
@@ -279,10 +292,12 @@ public partial class MainViewModel
     [RelayCommand]
     public Task KeepSeparateSelectedImportAsync()
     {
-        if (SelectedImportEvaluation is null) return Task.CompletedTask;
+        if (SelectedImportEvaluation is null)
+            return Task.CompletedTask;
         return _actionGate.TryRunAsync("import:review-action", async () =>
         {
-            if (SelectedImportEvaluation is null) return;
+            if (SelectedImportEvaluation is null)
+                return;
             await _importService.KeepSeparateAsync(SelectedImportEvaluation.Candidate);
             PendingImportEvaluations.Remove(SelectedImportEvaluation);
             SelectedImportEvaluation = PendingImportEvaluations.FirstOrDefault();
@@ -295,7 +310,8 @@ public partial class MainViewModel
 
     public async Task AddEventAsync(string title, DateOnly date, TimeOnly startTime, bool isAllDay)
     {
-        if (string.IsNullOrWhiteSpace(title)) return;
+        if (string.IsNullOrWhiteSpace(title))
+            return;
         var tz = Settings.ResolveTimeZone();
         var startLocal = date.ToDateTime(isAllDay ? TimeOnly.MinValue : startTime);
         var startUtc = new DateTimeOffset(startLocal, tz.GetUtcOffset(startLocal)).ToUniversalTime();
@@ -334,7 +350,8 @@ public partial class MainViewModel
             await using var recordMutation = await AcquireRecordMutationAsync(TransferRecordKind.Task, taskId);
             using var db = _vaultSession.CreateDbContext();
             var task = await InActiveContext(db.TodoTasks).FirstOrDefaultAsync(t => t.Id == taskId);
-            if (task is null) return;
+            if (task is null)
+                return;
 
             var now = _timeProvider.GetUtcNow();
             var today = DateOnly.FromDateTime(_timeProvider.GetLocalNow().DateTime);
@@ -344,7 +361,8 @@ public partial class MainViewModel
                 var nextDate = FocusTaskCompletion.Complete(task, now, today);
                 await db.SaveChangesAsync();
                 await LoadScheduleAsync();
-                if (SelectedTask?.Id == taskId) SelectedTask = TasksList.FirstOrDefault(t => t.Id == taskId);
+                if (SelectedTask?.Id == taskId)
+                    SelectedTask = TasksList.FirstOrDefault(t => t.Id == taskId);
                 await RefreshDashboardIndicatorsAsync();
                 await RefreshSyncAuditIndicatorsAsync();
                 StatusMessage = nextDate is DateOnly date
@@ -378,7 +396,8 @@ public partial class MainViewModel
             await using var recordMutation = await AcquireRecordMutationAsync(TransferRecordKind.Task, taskId);
             using var db = _vaultSession.CreateDbContext();
             var task = await InActiveContext(db.TodoTasks).FirstOrDefaultAsync(t => t.Id == taskId);
-            if (task is null) return;
+            if (task is null)
+                return;
 
             task.IsStarred = !task.IsStarred;
             task.UpdatedAtUtc = _timeProvider.GetUtcNow();
@@ -394,7 +413,8 @@ public partial class MainViewModel
     [RelayCommand]
     public async Task SaveSelectedTaskAsync()
     {
-        if (SelectedTask is null) return;
+        if (SelectedTask is null)
+            return;
         if (string.IsNullOrWhiteSpace(SelectedTask.Title))
         {
             StatusMessage = "Informe o título da tarefa.";
@@ -420,7 +440,8 @@ public partial class MainViewModel
         await using var recordMutation = await AcquireRecordMutationAsync(TransferRecordKind.Task, id);
         using var db = _vaultSession.CreateDbContext();
         var task = await InActiveContext(db.TodoTasks).FirstOrDefaultAsync(t => t.Id == id);
-        if (task is null) return;
+        if (task is null)
+            return;
         if (task.UpdatedAtUtc != SelectedTask.UpdatedAtUtc)
         {
             StatusMessage = "Esta tarefa foi alterada desde que foi carregada. Atualize a tela e reaplique suas mudanças.";
@@ -454,7 +475,8 @@ public partial class MainViewModel
     [RelayCommand]
     public void RequestDeleteEvent(ScheduleEvent? ev)
     {
-        if (ev is null) return;
+        if (ev is null)
+            return;
         OpenConfirmActionModal(
             "Excluir compromisso",
             $"Deseja excluir o compromisso '{ev.Title}'?",
@@ -480,16 +502,19 @@ public partial class MainViewModel
         var now = _timeProvider.GetUtcNow();
         using var db = _vaultSession.CreateDbContext();
         var ev = await InActiveContext(db.ScheduleEvents).FirstOrDefaultAsync(e => e.Id == eventId);
-        if (ev is null) return;
+        if (ev is null)
+            return;
 
         var alerts = await InActiveContext(db.AlertItems)
             .Where(a => a.SourceKind == AlertSourceKind.Event && a.SourceEntityId == eventId)
             .ToListAsync();
-        if (alerts.Count > 0) db.AlertItems.RemoveRange(alerts);
+        if (alerts.Count > 0)
+            db.AlertItems.RemoveRange(alerts);
 
         db.ScheduleEvents.Remove(ev);
         await db.SaveChangesAsync();
-        if (SelectedEvent?.Id == eventId) SelectedEvent = null;
+        if (SelectedEvent?.Id == eventId)
+            SelectedEvent = null;
         await LoadScheduleAsync();
         await RefreshDashboardIndicatorsAsync();
         await RefreshSyncAuditIndicatorsAsync();
@@ -500,7 +525,8 @@ public partial class MainViewModel
     public void RequestDeleteTask(TodoTask? task)
     {
         var target = task ?? SelectedTask;
-        if (target is null) return;
+        if (target is null)
+            return;
         OpenConfirmActionModal(
             "Excluir tarefa",
             $"Deseja excluir a tarefa '{target.Title}'?",
@@ -527,16 +553,19 @@ public partial class MainViewModel
         var now = _timeProvider.GetUtcNow();
         using var db = _vaultSession.CreateDbContext();
         var task = await InActiveContext(db.TodoTasks).FirstOrDefaultAsync(t => t.Id == taskId);
-        if (task is null) return;
+        if (task is null)
+            return;
 
         var alerts = await InActiveContext(db.AlertItems)
             .Where(a => a.SourceKind == AlertSourceKind.Task && a.SourceEntityId == taskId)
             .ToListAsync();
-        if (alerts.Count > 0) db.AlertItems.RemoveRange(alerts);
+        if (alerts.Count > 0)
+            db.AlertItems.RemoveRange(alerts);
 
         db.TodoTasks.Remove(task);
         await db.SaveChangesAsync();
-        if (SelectedTask?.Id == taskId) SelectedTask = null;
+        if (SelectedTask?.Id == taskId)
+            SelectedTask = null;
         await LoadScheduleAsync();
         await RefreshDashboardIndicatorsAsync();
         await RefreshSyncAuditIndicatorsAsync();
@@ -545,21 +574,25 @@ public partial class MainViewModel
 
     private async Task PresentGoogleRecordDeletionReviewAsync(GoogleRecordDeletionReview? review)
     {
-        if (review is null) return;
+        if (review is null)
+            return;
         await RefreshSyncAuditIndicatorsAsync();
         if (review.IsComplete)
         {
             switch (review.RecordKind)
             {
                 case TransferRecordKind.Contact:
-                    if (SelectedPerson?.Id == review.RecordId) SelectedPerson = null;
+                    if (SelectedPerson?.Id == review.RecordId)
+                        SelectedPerson = null;
                     await LoadPeopleAsync();
                     await RefreshDashboardIndicatorsAsync();
                     break;
                 case TransferRecordKind.Event:
                 case TransferRecordKind.Task:
-                    if (SelectedEvent?.Id == review.RecordId) SelectedEvent = null;
-                    if (SelectedTask?.Id == review.RecordId) SelectedTask = null;
+                    if (SelectedEvent?.Id == review.RecordId)
+                        SelectedEvent = null;
+                    if (SelectedTask?.Id == review.RecordId)
+                        SelectedTask = null;
                     await LoadScheduleAsync();
                     await RefreshDashboardIndicatorsAsync();
                     break;
@@ -631,7 +664,8 @@ public partial class MainViewModel
     public Task ResumeGoogleRecordDeletionAsync(SyncAuditEntry? entry)
     {
         var target = entry ?? SelectedSyncAuditEntry;
-        if (target?.DeletionOperationId is not Guid operationId) return Task.CompletedTask;
+        if (target?.DeletionOperationId is not Guid operationId)
+            return Task.CompletedTask;
         return _actionGate.TryRunAsync($"deletion:resume:{operationId:N}", async () =>
         {
             var review = await _googleSync.RefreshRecordDeletionAsync(operationId);
@@ -642,7 +676,8 @@ public partial class MainViewModel
     [RelayCommand]
     public void CopySelectedGoogleDeletionLocalData()
     {
-        if (SelectedSyncAuditEntry is not { IsRecordDeletion: true } entry) return;
+        if (SelectedSyncAuditEntry is not { IsRecordDeletion: true } entry)
+            return;
         var changedFields = entry.FieldDiffs.Where(diff => diff.IsChangedLocal).ToList();
         if (changedFields.Count == 0)
         {
@@ -666,7 +701,8 @@ public partial class MainViewModel
     public void RequestCancelGoogleRecordDeletion(SyncAuditEntry? entry)
     {
         var target = entry ?? SelectedSyncAuditEntry;
-        if (target?.DeletionOperationId is not Guid operationId) return;
+        if (target?.DeletionOperationId is not Guid operationId)
+            return;
         OpenConfirmActionModal(
             "Cancelar solicitação de exclusão?",
             $"'{target.Title}' continuará no Meridian e nenhuma nova tentativa de exclusão será enviada.",
@@ -833,7 +869,8 @@ public partial class MainViewModel
         int closingValue,
         ClosingDayPurchaseRule closingDayBehavior)
     {
-        if (string.IsNullOrWhiteSpace(name)) return;
+        if (string.IsNullOrWhiteSpace(name))
+            return;
         var acc = new PaymentAccount
         {
             OwnerAccountId = await ResolveNewRecordOwnerAsync(),
@@ -866,7 +903,8 @@ public partial class MainViewModel
         int installments = 1,
         DateOnly? explicitDueDate = null)
     {
-        if (string.IsNullOrWhiteSpace(description) || totalCents <= 0) return;
+        if (string.IsNullOrWhiteSpace(description) || totalCents <= 0)
+            return;
         await _financeService.CreatePurchaseAsync(
             description, totalCents, purchaseDate, vendorName, accountId, modality, installments,
             explicitSingleDueDate: explicitDueDate);
@@ -891,7 +929,8 @@ public partial class MainViewModel
 
     public async Task AddExpectedIncomeAsync(string description, long amountCents, DateOnly expectedDate)
     {
-        if (string.IsNullOrWhiteSpace(description) || amountCents <= 0) return;
+        if (string.IsNullOrWhiteSpace(description) || amountCents <= 0)
+            return;
         using var db = _vaultSession.CreateDbContext();
         db.ExpectedIncomes.Add(new ExpectedIncome
         {
@@ -911,7 +950,8 @@ public partial class MainViewModel
         {
             using var db = _vaultSession.CreateDbContext();
             var ob = await InActiveContext(db.FinancialObligations).AsNoTracking().FirstOrDefaultAsync(o => o.Id == obligationId);
-            if (ob is null || ob.RemainingCents <= 0) return;
+            if (ob is null || ob.RemainingCents <= 0)
+                return;
 
             var res = await _financeService.SettleObligationAsync(
                 obligationId, ob.RemainingCents, DateOnly.FromDateTime(_timeProvider.GetLocalNow().DateTime));
@@ -937,7 +977,8 @@ public partial class MainViewModel
         RecurrenceUnit periodUnit = RecurrenceUnit.Months,
         int periodInterval = 1)
     {
-        if (string.IsNullOrWhiteSpace(serviceName)) return;
+        if (string.IsNullOrWhiteSpace(serviceName))
+            return;
         await _subscriptionService.CreateSubscriptionAsync(
             serviceName, paidBy, isPaidBySelf, amountCents, nextRenewal, periodUnit, periodInterval,
             ownerSelection: IsAllOwnerContext ? SelectedCreationOwnerChoice?.Selection : null);
@@ -947,7 +988,8 @@ public partial class MainViewModel
 
     public async Task AddNoteGroupAsync(string name)
     {
-        if (string.IsNullOrWhiteSpace(name)) return;
+        if (string.IsNullOrWhiteSpace(name))
+            return;
         await _notesService.CreateGroupAsync(name, ownerSelection: IsAllOwnerContext ? SelectedCreationOwnerChoice?.Selection : null);
         await LoadNotesAsync();
         StatusMessage = "Grupo criado.";
@@ -955,7 +997,8 @@ public partial class MainViewModel
 
     public async Task AddNoteAsync(string title, string body, Guid? groupId)
     {
-        if (string.IsNullOrWhiteSpace(title)) return;
+        if (string.IsNullOrWhiteSpace(title))
+            return;
         var note = await _notesService.CreateNoteAsync(title, body, groupId,
             ownerSelection: IsAllOwnerContext ? SelectedCreationOwnerChoice?.Selection : null);
         await LoadNotesAsync();
@@ -966,7 +1009,8 @@ public partial class MainViewModel
     [RelayCommand]
     public Task SaveSelectedNoteAsync()
     {
-        if (SelectedNote is null) return Task.CompletedTask;
+        if (SelectedNote is null)
+            return Task.CompletedTask;
         var note = SelectedNote;
         var id = note.Id;
         return _actionGate.TryRunAsync($"note:save:{id:N}", async () =>
@@ -1003,7 +1047,8 @@ public partial class MainViewModel
                     break;
                 }
             }
-            if (target is null || idx <= 0) return;
+            if (target is null || idx <= 0)
+                return;
 
             await _notesService.MoveAndReorderNoteAsync(noteId, target.GroupId, idx - 1);
             await LoadNotesAsync();
@@ -1024,7 +1069,8 @@ public partial class MainViewModel
                     break;
                 }
             }
-            if (target is null || idx < 0 || idx >= NotesList.Count - 1) return;
+            if (target is null || idx < 0 || idx >= NotesList.Count - 1)
+                return;
 
             await _notesService.MoveAndReorderNoteAsync(noteId, target.GroupId, idx + 1);
             await LoadNotesAsync();
@@ -1032,7 +1078,8 @@ public partial class MainViewModel
 
     public async Task MoveSelectedNoteToGroupAsync(Guid? groupId)
     {
-        if (SelectedNote is null) return;
+        if (SelectedNote is null)
+            return;
         var noteId = SelectedNote.Id;
         await _notesService.MoveAndReorderNoteAsync(noteId, groupId, 0);
         await LoadNotesAsync();
@@ -1044,7 +1091,8 @@ public partial class MainViewModel
     [RelayCommand]
     public void RequestMoveSelectedNoteToGroup()
     {
-        if (SelectedNote is null) return;
+        if (SelectedNote is null)
+            return;
         if (SelectedNoteEditorGroup is null)
         {
             StatusMessage = "Selecione um grupo antes de mover a nota.";
@@ -1068,7 +1116,8 @@ public partial class MainViewModel
     [RelayCommand]
     public void RequestClearSelectedNoteGroup()
     {
-        if (SelectedNote is null || !SelectedNote.GroupId.HasValue) return;
+        if (SelectedNote is null || !SelectedNote.GroupId.HasValue)
+            return;
         var noteTitle = SelectedNote.Title;
         OpenConfirmActionModal(
             "Remover nota do grupo",
@@ -1086,7 +1135,8 @@ public partial class MainViewModel
     public void RequestDeleteNote(NoteItem? note)
     {
         var target = note ?? SelectedNote;
-        if (target is null) return;
+        if (target is null)
+            return;
         OpenConfirmActionModal(
             "Excluir nota",
             $"Deseja excluir permanentemente a nota '{target.Title}'?",
@@ -1107,7 +1157,8 @@ public partial class MainViewModel
             StatusMessage = res.ErrorMessage;
             return;
         }
-        if (SelectedNote?.Id == noteId) SelectedNote = null;
+        if (SelectedNote?.Id == noteId)
+            SelectedNote = null;
         await LoadNotesAsync();
         StatusMessage = "Nota excluída.";
     }
@@ -1122,7 +1173,8 @@ public partial class MainViewModel
         }
 
         var group = NoteGroups.FirstOrDefault(g => g.Id == SelectedNoteGroupFilterId.Value);
-        if (group is null) return;
+        if (group is null)
+            return;
 
         using var db = _vaultSession.CreateDbContext();
         var noteCount = await InActiveContext(db.Notes).CountAsync(n => n.GroupId == group.Id && n.OwnerAccountId == group.OwnerAccountId);
@@ -1170,7 +1222,8 @@ public partial class MainViewModel
     [RelayCommand]
     public void RequestDeleteObligation(FinancialObligation? ob)
     {
-        if (ob is null) return;
+        if (ob is null)
+            return;
         OpenConfirmActionModal(
             "Excluir lançamento financeiro",
             $"Deseja excluir '{ob.Description}' ({DomainPrimitives.FormatBrl(ob.AmountCents)})?",
@@ -1195,7 +1248,8 @@ public partial class MainViewModel
     [RelayCommand]
     public void RequestDeletePaymentAccount(PaymentAccount? acc)
     {
-        if (acc is null) return;
+        if (acc is null)
+            return;
         OpenConfirmActionModal(
             "Excluir conta ou cartão",
             $"Deseja excluir '{acc.Name}'?",
@@ -1217,7 +1271,8 @@ public partial class MainViewModel
     [RelayCommand]
     public void RequestDeleteSubscription(SubscriptionItem? sub)
     {
-        if (sub is null) return;
+        if (sub is null)
+            return;
         OpenConfirmActionModal(
             "Excluir assinatura",
             $"Deseja excluir a assinatura '{sub.ServiceName}'?",
@@ -1232,7 +1287,8 @@ public partial class MainViewModel
     public async Task DeleteSubscriptionAsync(Guid subscriptionId)
     {
         var res = await _subscriptionService.DeleteSubscriptionAsync(subscriptionId);
-        if (SelectedSubscription?.Id == subscriptionId) SelectedSubscription = null;
+        if (SelectedSubscription?.Id == subscriptionId)
+            SelectedSubscription = null;
         StatusMessage = res.IsSuccess ? "Assinatura excluída." : res.ErrorMessage;
         await LoadSubscriptionsAsync();
         await RefreshDashboardIndicatorsAsync();
@@ -1243,7 +1299,8 @@ public partial class MainViewModel
     [RelayCommand]
     public async Task OpenTodayItemAsync(TodayAttentionItem? item)
     {
-        if (item is null) return;
+        if (item is null)
+            return;
         await OpenAlertOriginAsync(new AlertItem
         {
             SourceKind = item.SourceKind,
@@ -1256,7 +1313,8 @@ public partial class MainViewModel
     [RelayCommand]
     public async Task OpenTodayBirthdayAsync(TodayBirthdayCard? card)
     {
-        if (card is null) return;
+        if (card is null)
+            return;
         await NavigateAsync(AppSection.People);
         SelectedPerson = PeopleList.FirstOrDefault(p => p.Id == card.PersonId);
     }
@@ -1345,7 +1403,8 @@ public partial class MainViewModel
                 ]);
             return;
         }
-        if (!HasSavedGoogleOAuthCredentials) return;
+        if (!HasSavedGoogleOAuthCredentials)
+            return;
 
         var bullets = new List<string>
         {
@@ -1459,7 +1518,8 @@ public partial class MainViewModel
     [RelayCommand]
     public async Task ToggleAccountContactsSyncAsync(ConnectedAccount? account)
     {
-        if (account is null) return;
+        if (account is null)
+            return;
         var enabled = !account.EnableContactsSync;
         if (!enabled)
         {
@@ -1472,7 +1532,8 @@ public partial class MainViewModel
     [RelayCommand]
     public async Task ToggleAccountCalendarSyncAsync(ConnectedAccount? account)
     {
-        if (account is null) return;
+        if (account is null)
+            return;
         var enabled = !account.EnableCalendarSync;
         if (!enabled)
         {
@@ -1485,7 +1546,8 @@ public partial class MainViewModel
     [RelayCommand]
     public async Task ToggleAccountTasksSyncAsync(ConnectedAccount? account)
     {
-        if (account is null) return;
+        if (account is null)
+            return;
         var enabled = !account.EnableTasksSync;
         if (!enabled)
         {
@@ -1514,13 +1576,21 @@ public partial class MainViewModel
         using (var db = _vaultSession.CreateDbContext())
         {
             var target = await db.ConnectedAccounts.FirstOrDefaultAsync(item => item.Id == account.Id);
-            if (target is null) return;
+            if (target is null)
+                return;
             switch (domain)
             {
-                case SyncAuditDomainKind.Contact: target.EnableContactsSync = enabled; break;
-                case SyncAuditDomainKind.Event: target.EnableCalendarSync = enabled; break;
-                case SyncAuditDomainKind.Task: target.EnableTasksSync = enabled; break;
-                default: throw new ArgumentOutOfRangeException(nameof(domain));
+                case SyncAuditDomainKind.Contact:
+                    target.EnableContactsSync = enabled;
+                    break;
+                case SyncAuditDomainKind.Event:
+                    target.EnableCalendarSync = enabled;
+                    break;
+                case SyncAuditDomainKind.Task:
+                    target.EnableTasksSync = enabled;
+                    break;
+                default:
+                    throw new ArgumentOutOfRangeException(nameof(domain));
             }
             await db.SaveChangesAsync();
         }
@@ -1554,7 +1624,8 @@ public partial class MainViewModel
 
     public async Task RefreshSyncAuditIndicatorsAsync(SyncAuditOverview? precomputed = null)
     {
-        if (IsLocked || !_vaultSession.IsVaultOpened) return;
+        if (IsLocked || !_vaultSession.IsVaultOpened)
+            return;
         var overview = precomputed ?? await BuildActiveAuditOverviewAsync();
         ApplyOverviewCounters(overview);
         if (CurrentSection == AppSection.SyncAudit)
@@ -1565,7 +1636,8 @@ public partial class MainViewModel
 
     public async Task LoadSyncAuditAsync()
     {
-        if (IsLocked || !_vaultSession.IsVaultOpened) return;
+        if (IsLocked || !_vaultSession.IsVaultOpened)
+            return;
         ShowChangeHistoryTab = false;
         ShowTransferOperationsTab = false;
         var overview = await BuildActiveAuditOverviewAsync();
@@ -1605,7 +1677,8 @@ public partial class MainViewModel
         {
             var list = items.ToList();
             var conflicts = list.Count(e => e.IsConflict);
-            if (conflicts > 0) return $"! {conflicts}";
+            if (conflicts > 0)
+                return $"! {conflicts}";
             var ready = list.Count(e => e.IsReadyToPush);
             return ready > 0 ? ready.ToString(CultureInfo.InvariantCulture) : string.Empty;
         }
@@ -1728,7 +1801,8 @@ public partial class MainViewModel
     [RelayCommand]
     public async Task SyncActiveAuditDomainAsync()
     {
-        if (IsSyncingGoogle) return;
+        if (IsSyncingGoogle)
+            return;
 
         var domain = SyncAuditDomainFilter switch
         {
@@ -1807,7 +1881,8 @@ public partial class MainViewModel
     [RelayCommand]
     public async Task CheckGoogleCloudUpdatesAsync()
     {
-        if (IsSyncingGoogle) return;
+        if (IsSyncingGoogle)
+            return;
         if (ActiveOwnerContext.Kind == OwnerContextKind.Local)
         {
             StatusMessage = "O contexto Local não consulta nem sincroniza dados Google.";
@@ -1854,10 +1929,12 @@ public partial class MainViewModel
     public Task PushSelectedAuditItemAsync(SyncAuditEntry? entry)
     {
         var target = entry ?? SelectedSyncAuditEntry;
-        if (target is null || IsSyncingGoogle) return Task.CompletedTask;
+        if (target is null || IsSyncingGoogle)
+            return Task.CompletedTask;
         return _actionGate.TryRunAsync($"audit:push:{target.Domain}:{target.EntityId:N}", async () =>
         {
-            if (IsSyncingGoogle) return;
+            if (IsSyncingGoogle)
+                return;
             try
             {
                 IsSyncingGoogle = true;
@@ -1878,7 +1955,8 @@ public partial class MainViewModel
     public void RequestRevertAuditItem(SyncAuditEntry? entry)
     {
         var target = entry ?? SelectedSyncAuditEntry;
-        if (target is null || !target.CanRevertToGoogleBase) return;
+        if (target is null || !target.CanRevertToGoogleBase)
+            return;
 
         OpenConfirmActionModal(
             "Descartar alterações locais",
@@ -1903,7 +1981,8 @@ public partial class MainViewModel
     public Task KeepAuditContactLocalOnlyAsync(SyncAuditEntry? entry)
     {
         var target = entry ?? SelectedSyncAuditEntry;
-        if (target is null || target.Domain != SyncAuditDomainKind.Contact) return Task.CompletedTask;
+        if (target is null || target.Domain != SyncAuditDomainKind.Contact)
+            return Task.CompletedTask;
         return _actionGate.TryRunAsync($"audit:exclude:{target.EntityId:N}", async () =>
         {
             var res = await _googleSync.SetContactExcludeFromSyncAsync(target.EntityId, exclude: true);
@@ -1918,7 +1997,8 @@ public partial class MainViewModel
     public Task ResolveConflictKeepLocalAsync(SyncAuditEntry? entry)
     {
         var target = entry ?? SelectedSyncAuditEntry;
-        if (target is null || !target.IsConflict) return Task.CompletedTask;
+        if (target is null || !target.IsConflict)
+            return Task.CompletedTask;
         return _actionGate.TryRunAsync($"audit:resolve:{target.Domain}:{target.EntityId:N}", async () =>
         {
             var res = await _googleSync.ResolveConflictKeepLocalAsync(target.Domain, target.EntityId, target.ConnectedAccountId);
@@ -1933,7 +2013,8 @@ public partial class MainViewModel
     public Task ResolveConflictUseGoogleAsync(SyncAuditEntry? entry)
     {
         var target = entry ?? SelectedSyncAuditEntry;
-        if (target is null || !target.IsConflict) return Task.CompletedTask;
+        if (target is null || !target.IsConflict)
+            return Task.CompletedTask;
         return _actionGate.TryRunAsync($"audit:resolve:{target.Domain}:{target.EntityId:N}", async () =>
         {
             var res = await _googleSync.ResolveConflictUseRemoteAsync(target.Domain, target.EntityId, target.ConnectedAccountId);
@@ -1948,7 +2029,8 @@ public partial class MainViewModel
     public Task ResolveConflictMergeAsync(SyncAuditEntry? entry)
     {
         var target = entry ?? SelectedSyncAuditEntry;
-        if (target is null || !target.IsConflict) return Task.CompletedTask;
+        if (target is null || !target.IsConflict)
+            return Task.CompletedTask;
         return _actionGate.TryRunAsync($"audit:resolve:{target.Domain}:{target.EntityId:N}", async () =>
         {
             var res = await _googleSync.ResolveConflictMergeAsync(target.Domain, target.EntityId, target.ConnectedAccountId);
@@ -1963,7 +2045,8 @@ public partial class MainViewModel
     public async Task OpenAuditItemOriginAsync(SyncAuditEntry? entry)
     {
         var target = entry ?? SelectedSyncAuditEntry;
-        if (target is null) return;
+        if (target is null)
+            return;
 
         switch (target.Domain)
         {
@@ -1991,14 +2074,16 @@ public partial class MainViewModel
     [RelayCommand]
     public async Task RequestDisconnectGoogleAccountAsync(ConnectedAccount? account)
     {
-        if (account is null) return;
+        if (account is null)
+            return;
         if (_accountRemovalService is null)
         {
             StatusMessage = "A remoção segura da conta não está disponível nesta sessão.";
             return;
         }
         var report = await _accountRemovalService.PreviewAsync(account.Id);
-        if (report is not null) PresentGoogleAccountRemovalReview(report);
+        if (report is not null)
+            PresentGoogleAccountRemovalReview(report);
     }
 
     public async Task DisconnectGoogleAccountAsync(Guid accountId)
@@ -2009,7 +2094,8 @@ public partial class MainViewModel
             return;
         }
         var report = await _accountRemovalService.PreviewAsync(accountId);
-        if (report is not null) PresentGoogleAccountRemovalReview(report);
+        if (report is not null)
+            PresentGoogleAccountRemovalReview(report);
     }
 
     private void PresentGoogleAccountRemovalReview(AccountRemovalReport report)
@@ -2034,7 +2120,8 @@ public partial class MainViewModel
 
     private async Task ConfirmGoogleAccountRemovalAsync(AccountRemovalReport approvedReport)
     {
-        if (_accountRemovalService is null) return;
+        if (_accountRemovalService is null)
+            return;
         var result = await _accountRemovalService.RemoveLocallyAsync(
             approvedReport.AccountId,
             discardPending: approvedReport.PendingCount > 0,
@@ -2060,10 +2147,12 @@ public partial class MainViewModel
     [RelayCommand]
     public async Task RenameGoogleAccountAsync(ConnectedAccount? account)
     {
-        if (account is null) return;
+        if (account is null)
+            return;
         using var db = _vaultSession.CreateDbContext();
         var current = await db.ConnectedAccounts.FirstOrDefaultAsync(a => a.Id == account.Id);
-        if (current is null) return;
+        if (current is null)
+            return;
         current.UserLabel = string.IsNullOrWhiteSpace(account.UserLabel) ? null : account.UserLabel.Trim();
         await db.SaveChangesAsync();
         await RefreshOwnerContextsAsync();
@@ -2073,7 +2162,8 @@ public partial class MainViewModel
     [RelayCommand]
     public Task ToggleAccountMeridianBackupAsync(ConnectedAccount? account)
     {
-        if (account is null) return Task.CompletedTask;
+        if (account is null)
+            return Task.CompletedTask;
         var next = !account.EnableMeridianDataBackup;
         var subtitle = next
             ? $"Ativar cópia criptografada dos dados Meridian pertencentes a {account.Email} na nuvem?"
@@ -2100,7 +2190,8 @@ public partial class MainViewModel
             {
                 using var db = _vaultSession.CreateDbContext();
                 var current = await db.ConnectedAccounts.FirstOrDefaultAsync(a => a.Id == account.Id);
-                if (current is null) return;
+                if (current is null)
+                    return;
                 current.EnableMeridianDataBackup = next;
                 await db.SaveChangesAsync();
                 await LoadSettingsAsync();
@@ -2131,10 +2222,12 @@ public partial class MainViewModel
         Func<ConnectedAccount, bool> isEnabled,
         Action<ConnectedAccount, bool> setEnabled)
     {
-        if (account is null) return;
+        if (account is null)
+            return;
         using var db = _vaultSession.CreateDbContext();
         var current = await db.ConnectedAccounts.FirstOrDefaultAsync(x => x.Id == account.Id);
-        if (current is null) return;
+        if (current is null)
+            return;
         var next = !isEnabled(current);
         var count = domainLabel switch
         {
@@ -2169,7 +2262,8 @@ public partial class MainViewModel
             {
                 using var saveDb = _vaultSession.CreateDbContext();
                 var tracked = await saveDb.ConnectedAccounts.FirstOrDefaultAsync(x => x.Id == current.Id);
-                if (tracked is null) return;
+                if (tracked is null)
+                    return;
                 setEnabled(tracked, next);
                 await saveDb.SaveChangesAsync();
                 await LoadSettingsAsync();
@@ -2230,7 +2324,8 @@ public partial class MainViewModel
     public Task SettleAccountGroupFullAsync(AccountGroupSummary group)
     {
         var ids = group.Obligations.Where(o => !o.IsSettled).Select(o => o.Id).ToList();
-        if (ids.Count == 0 || group.TotalRemainingCents <= 0) return Task.CompletedTask;
+        if (ids.Count == 0 || group.TotalRemainingCents <= 0)
+            return Task.CompletedTask;
         return _actionGate.TryRunAsync($"finance:settle-group:{group.PaymentAccountId:N}", async () =>
         {
             var res = await _financeService.SettleInvoiceBatchAsync(
@@ -2246,9 +2341,11 @@ public partial class MainViewModel
     public static bool TryParseBrlToCents(string input, out long cents)
     {
         cents = 0;
-        if (string.IsNullOrWhiteSpace(input)) return false;
+        if (string.IsNullOrWhiteSpace(input))
+            return false;
         var clean = input.Replace("R$", "", StringComparison.OrdinalIgnoreCase).Trim();
-        if (string.IsNullOrWhiteSpace(clean)) return false;
+        if (string.IsNullOrWhiteSpace(clean))
+            return false;
 
         if (clean.Contains(','))
         {

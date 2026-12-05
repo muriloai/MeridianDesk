@@ -3,7 +3,9 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace MeridianDesk.Integrations.Google;
 
-/// <summary>Registers all Google OAuth, REST sync, encrypted Drive backup, and record transfer adapters.</summary>
+/// <summary>
+/// Registers all Google OAuth, REST sync, encrypted Drive backup, and record transfer adapters.
+/// </summary>
 public static class GoogleIntegrationServiceCollectionExtensions
 {
     public static IServiceCollection AddGoogleIntegration(

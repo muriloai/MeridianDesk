@@ -21,11 +21,13 @@ public sealed class OwnerAccountLabelConverter : IMultiValueConverter
     public object Convert(object[] values, Type targetType, object parameter, CultureInfo culture)
     {
         var ownerId = values.Length > 0 && values[0] is Guid id ? id : (Guid?)null;
-        if (ownerId is null) return "Local";
+        if (ownerId is null)
+            return "Local";
         if (values.Length > 1 && values[1] is IEnumerable<ConnectedAccount> accounts)
         {
             var account = accounts.FirstOrDefault(item => item.Id == ownerId.Value);
-            if (account is not null) return string.IsNullOrWhiteSpace(account.UserLabel) ? account.Email : account.UserLabel;
+            if (account is not null)
+                return string.IsNullOrWhiteSpace(account.UserLabel) ? account.Email : account.UserLabel;
         }
         return ownerId.Value.ToString("D");
     }
@@ -398,7 +400,8 @@ public sealed class AlertKindAccentBrushConverter : IValueConverter
     {
         if (value is TodayAttentionItem item)
         {
-            if (item.IsOverdue) return OverdueBrush;
+            if (item.IsOverdue)
+                return OverdueBrush;
             value = item.SourceKind;
         }
 
@@ -430,7 +433,8 @@ public sealed class AlertKindTintBrushConverter : IValueConverter
     {
         if (value is TodayAttentionItem item)
         {
-            if (item.IsOverdue) return OverdueTint;
+            if (item.IsOverdue)
+                return OverdueTint;
             value = item.SourceKind;
         }
 
@@ -552,7 +556,8 @@ public sealed class SubscriptionModalityLabelConverter : IValueConverter
 {
     public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture)
     {
-        if (value is not SubscriptionItem sub) return "Mensal";
+        if (value is not SubscriptionItem sub)
+            return "Mensal";
 
         return (sub.PeriodUnit, Math.Max(1, sub.PeriodInterval)) switch
         {
@@ -580,7 +585,8 @@ public sealed class SubscriptionPayerTooltipConverter : IValueConverter
 {
     public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture)
     {
-        if (value is not SubscriptionItem sub) return string.Empty;
+        if (value is not SubscriptionItem sub)
+            return string.Empty;
         return sub.IsPaidBySelf
             ? "Pago por mim (Eu)"
             : $"Pago por terceiro: {sub.PaidBy}";
@@ -629,7 +635,8 @@ public sealed class PendingRecordStatusVisibilityConverter : IMultiValueConverte
         var syncState = values.Length > 0 && values[0] is SyncState state ? state : SyncState.Synced;
         var recordId = values.Length > 1 && values[1] is Guid id ? id : Guid.Empty;
         var pendingTransfers = values.Length > 2 ? values[2] as IReadOnlySet<Guid> : null;
-        if (recordId != Guid.Empty && pendingTransfers?.Contains(recordId) == true) return Visibility.Visible;
+        if (recordId != Guid.Empty && pendingTransfers?.Contains(recordId) == true)
+            return Visibility.Visible;
         return syncState is SyncState.Pending or SyncState.NeedsAttention ? Visibility.Visible : Visibility.Collapsed;
     }
 
@@ -646,7 +653,8 @@ public sealed class PendingRecordStatusLabelConverter : IMultiValueConverter
         var syncState = values.Length > 0 && values[0] is SyncState state ? state : SyncState.Synced;
         var recordId = values.Length > 1 && values[1] is Guid id ? id : Guid.Empty;
         var pendingTransfers = values.Length > 2 ? values[2] as IReadOnlySet<Guid> : null;
-        if (recordId != Guid.Empty && pendingTransfers?.Contains(recordId) == true) return "Transferência pendente";
+        if (recordId != Guid.Empty && pendingTransfers?.Contains(recordId) == true)
+            return "Transferência pendente";
         return syncState switch
         {
             SyncState.Synced => "Sincronizado",
@@ -667,11 +675,13 @@ public sealed class PendingRecordStatusBrushConverter : IMultiValueConverter
 
     public object Convert(object[] values, Type targetType, object parameter, CultureInfo culture)
     {
-        if (values.Length >= 2 && values[0] is Guid) return TransferBrush;
+        if (values.Length >= 2 && values[0] is Guid)
+            return TransferBrush;
         var syncState = values.Length > 0 && values[0] is SyncState state ? state : SyncState.Synced;
         var recordId = values.Length > 1 && values[1] is Guid id ? id : Guid.Empty;
         var pendingTransfers = values.Length > 2 ? values[2] as IReadOnlySet<Guid> : null;
-        if (recordId != Guid.Empty && pendingTransfers?.Contains(recordId) == true) return TransferBrush;
+        if (recordId != Guid.Empty && pendingTransfers?.Contains(recordId) == true)
+            return TransferBrush;
         return syncState switch
         {
             SyncState.Synced => SyncedBrush,
@@ -692,11 +702,13 @@ public sealed class PendingRecordStatusBgBrushConverter : IMultiValueConverter
 
     public object Convert(object[] values, Type targetType, object parameter, CultureInfo culture)
     {
-        if (values.Length >= 2 && values[0] is Guid) return TransferBg;
+        if (values.Length >= 2 && values[0] is Guid)
+            return TransferBg;
         var syncState = values.Length > 0 && values[0] is SyncState state ? state : SyncState.Synced;
         var recordId = values.Length > 1 && values[1] is Guid id ? id : Guid.Empty;
         var pendingTransfers = values.Length > 2 ? values[2] as IReadOnlySet<Guid> : null;
-        if (recordId != Guid.Empty && pendingTransfers?.Contains(recordId) == true) return TransferBg;
+        if (recordId != Guid.Empty && pendingTransfers?.Contains(recordId) == true)
+            return TransferBg;
         return syncState switch
         {
             SyncState.Synced => SyncedBg,
@@ -883,7 +895,8 @@ public sealed class PhoneDisplayConverter : IValueConverter
 {
     public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture)
     {
-        if (value is not PersonPhone phone) return string.Empty;
+        if (value is not PersonPhone phone)
+            return string.Empty;
         return PhoneNormalizer.FormatBrDisplay(phone.NormalizedE164 ?? phone.RawNumber, phone.Label);
     }
 
@@ -1013,7 +1026,8 @@ public sealed class SubscriptionModalityBrushConverter : IValueConverter
 
     public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture)
     {
-        if (value is not SubscriptionItem sub) return MonthlyBrush;
+        if (value is not SubscriptionItem sub)
+            return MonthlyBrush;
         var interval = Math.Max(1, sub.PeriodInterval);
         if (sub.PeriodUnit == RecurrenceUnit.Years || (sub.PeriodUnit == RecurrenceUnit.Months && interval >= 12))
             return AnnualBrush;
@@ -1037,7 +1051,8 @@ public sealed class SubscriptionModalityBgBrushConverter : IValueConverter
 
     public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture)
     {
-        if (value is not SubscriptionItem sub) return MonthlyBg;
+        if (value is not SubscriptionItem sub)
+            return MonthlyBg;
         var interval = Math.Max(1, sub.PeriodInterval);
         if (sub.PeriodUnit == RecurrenceUnit.Years || (sub.PeriodUnit == RecurrenceUnit.Months && interval >= 12))
             return AnnualBg;
@@ -1056,7 +1071,8 @@ public sealed class SubscriptionRenewalBadgeConverter : IValueConverter
 {
     public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture)
     {
-        if (value is not SubscriptionItem sub) return string.Empty;
+        if (value is not SubscriptionItem sub)
+            return string.Empty;
         var today = DateOnly.FromDateTime(DateTime.Now);
         var diff = sub.NextRenewalDate.DayNumber - today.DayNumber;
         return diff switch

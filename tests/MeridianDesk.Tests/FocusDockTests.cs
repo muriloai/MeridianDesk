@@ -38,7 +38,8 @@ public sealed class FocusDockTests
         focus.Dispose();
         session.Dispose();
         var root = Directory.GetParent(paths.DataDirectory)!.FullName;
-        if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+        if (Directory.Exists(root))
+            Directory.Delete(root, recursive: true);
     }
 
     private static async Task UnlockEditingAsync(FocusDockService focus) =>
@@ -144,8 +145,11 @@ public sealed class FocusDockTests
             {
                 db.TodoTasks.Add(new TodoTask
                 {
-                    Id = id, Title = "Revisão diária", DueDate = new DateOnly(2026, 12, 3),
-                    Recurrence = TaskRecurrenceKind.Daily, UpdatedAtUtc = clock.GetUtcNow()
+                    Id = id,
+                    Title = "Revisão diária",
+                    DueDate = new DateOnly(2026, 12, 3),
+                    Recurrence = TaskRecurrenceKind.Daily,
+                    UpdatedAtUtc = clock.GetUtcNow()
                 });
                 await db.SaveChangesAsync();
             }
@@ -186,8 +190,11 @@ public sealed class FocusDockTests
             {
                 db.TodoTasks.Add(new TodoTask
                 {
-                    Id = id, Title = "Com conflito", ExternalTaskId = "remote-1",
-                    SyncState = SyncState.NeedsAttention, UpdatedAtUtc = clock.GetUtcNow()
+                    Id = id,
+                    Title = "Com conflito",
+                    ExternalTaskId = "remote-1",
+                    SyncState = SyncState.NeedsAttention,
+                    UpdatedAtUtc = clock.GetUtcNow()
                 });
                 await db.SaveChangesAsync();
             }
@@ -241,8 +248,11 @@ public sealed class FocusDockTests
         {
             var account = new ConnectedAccount
             {
-                Id = Guid.NewGuid(), ExternalAccountId = "offline-account", Email = "offline@example.test",
-                DisplayName = "Conta offline", Status = AccountStatus.Revoked
+                Id = Guid.NewGuid(),
+                ExternalAccountId = "offline-account",
+                Email = "offline@example.test",
+                DisplayName = "Conta offline",
+                Status = AccountStatus.Revoked
             };
             using (var db = session.CreateDbContext())
             {

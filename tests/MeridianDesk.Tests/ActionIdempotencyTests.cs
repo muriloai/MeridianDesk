@@ -161,7 +161,8 @@ public sealed class ActionIdempotencyTests
         finally
         {
             session.CloseVault();
-            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+            if (Directory.Exists(root))
+                Directory.Delete(root, recursive: true);
         }
     }
 
@@ -227,7 +228,8 @@ public sealed class ActionIdempotencyTests
         finally
         {
             session.CloseVault();
-            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+            if (Directory.Exists(root))
+                Directory.Delete(root, recursive: true);
         }
     }
 }

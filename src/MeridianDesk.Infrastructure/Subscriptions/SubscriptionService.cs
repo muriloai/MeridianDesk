@@ -37,7 +37,8 @@ public sealed class SubscriptionService(
                     .ToListAsync(cancellationToken);
                 expectedAccounts = transferAccounts.SelectMany(op => new[] { op.SourceAccountId, op.DestinationAccountId })
                     .Where(id => id.HasValue).Select(id => id!.Value).ToHashSet();
-                if (expectedOwner is Guid owner) expectedAccounts.Add(owner);
+                if (expectedOwner is Guid owner)
+                    expectedAccounts.Add(owner);
             }
             var accounts = await _operationCoordinator.AcquireAsync(expectedAccounts, cancellationToken);
             try
@@ -54,8 +55,10 @@ public sealed class SubscriptionService(
                     .ToListAsync(cancellationToken);
                 var currentAccounts = currentTransferAccounts.SelectMany(op => new[] { op.SourceAccountId, op.DestinationAccountId })
                     .Where(id => id.HasValue).Select(id => id!.Value).ToHashSet();
-                if (currentOwner is Guid currentId) currentAccounts.Add(currentId);
-                if (currentAccounts.IsSubsetOf(expectedAccounts)) return new MutationLease(accounts, record);
+                if (currentOwner is Guid currentId)
+                    currentAccounts.Add(currentId);
+                if (currentAccounts.IsSubsetOf(expectedAccounts))
+                    return new MutationLease(accounts, record);
                 await record.DisposeAsync();
             }
             catch
@@ -131,7 +134,8 @@ public sealed class SubscriptionService(
         await using var mutation = await AcquireSubscriptionMutationAsync(subscriptionId, cancellationToken);
         using var db = vaultSession.CreateDbContext();
         var sub = await db.Subscriptions.InContext(Scope).Include(s => s.History).FirstOrDefaultAsync(s => s.Id == subscriptionId, cancellationToken);
-        if (sub is null) return;
+        if (sub is null)
+            return;
 
         sub.History.Add(new SubscriptionNote
         {

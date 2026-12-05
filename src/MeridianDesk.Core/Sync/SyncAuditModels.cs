@@ -104,7 +104,8 @@ public sealed record ContactAuditSnapshot(
 
     public static ContactAuditSnapshot? TryDeserialize(string? json)
     {
-        if (string.IsNullOrWhiteSpace(json)) return null;
+        if (string.IsNullOrWhiteSpace(json))
+            return null;
         try
         {
             return JsonSerializer.Deserialize<ContactAuditSnapshot>(json);
@@ -117,7 +118,8 @@ public sealed record ContactAuditSnapshot(
 
     public static string FormatBirthday(int? day, int? month, int? year)
     {
-        if (!day.HasValue || !month.HasValue) return "(vazio)";
+        if (!day.HasValue || !month.HasValue)
+            return "(vazio)";
         return year.HasValue
             ? $"{day.Value:D2}/{month.Value:D2}/{year.Value:D4}"
             : $"{day.Value:D2}/{month.Value:D2}";
@@ -125,7 +127,8 @@ public sealed record ContactAuditSnapshot(
 
     public static string FormatList(IReadOnlyList<AuditLabeledValue>? items)
     {
-        if (items is null || items.Count == 0) return "(vazio)";
+        if (items is null || items.Count == 0)
+            return "(vazio)";
         return string.Join("; ", items.Select(i => $"{i.Value} ({i.Label})"));
     }
 
@@ -245,8 +248,10 @@ public sealed record EventAuditSnapshot(
 
     public static EventAuditSnapshot? TryDeserialize(string? json)
     {
-        if (string.IsNullOrWhiteSpace(json)) return null;
-        try { return JsonSerializer.Deserialize<EventAuditSnapshot>(json); }
+        if (string.IsNullOrWhiteSpace(json))
+            return null;
+        try
+        { return JsonSerializer.Deserialize<EventAuditSnapshot>(json); }
         catch { return null; }
     }
 
@@ -325,8 +330,10 @@ public sealed record TaskAuditSnapshot(
 
     public static TaskAuditSnapshot? TryDeserialize(string? json)
     {
-        if (string.IsNullOrWhiteSpace(json)) return null;
-        try { return JsonSerializer.Deserialize<TaskAuditSnapshot>(json); }
+        if (string.IsNullOrWhiteSpace(json))
+            return null;
+        try
+        { return JsonSerializer.Deserialize<TaskAuditSnapshot>(json); }
         catch { return null; }
     }
 

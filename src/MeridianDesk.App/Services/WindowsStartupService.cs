@@ -31,7 +31,8 @@ public sealed class WindowsStartupService : IStartupRegistrationService
 
     public void RevalidatePathIfRegistered(string executablePath)
     {
-        if (!IsRegistered()) return;
+        if (!IsRegistered())
+            return;
         SetEnabled(true, executablePath);
     }
 }
