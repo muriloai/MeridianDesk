@@ -5,7 +5,7 @@ using MeridianDesk.Core.Vault;
 using MeridianDesk.Infrastructure.Vault;
 using Microsoft.EntityFrameworkCore;
 
-namespace MeridianDesk.Infrastructure.Google;
+namespace MeridianDesk.Integrations.Google;
 
 /// <summary>Obtains a usable token with the OAuth profile assigned to one connected account.</summary>
 public sealed class GoogleAccountAccessTokenProvider(

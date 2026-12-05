@@ -5,7 +5,6 @@ using MeridianDesk.Core.Finance;
 using MeridianDesk.Core.Schedule;
 using MeridianDesk.Core.Contexts;
 using MeridianDesk.Core.Sync;
-using MeridianDesk.Infrastructure.Google;
 
 namespace MeridianDesk.App.ViewModels;
 
@@ -102,16 +101,16 @@ public sealed record TransferOperationDisplayItem(
 
 public sealed partial class PrivateVaultRecordConflictChoice : ObservableObject
 {
-    public PrivateVaultRecordConflictChoice(GooglePrivateVaultRecordConflict record)
+    public PrivateVaultRecordConflictChoice(PrivateVaultRecordConflict record)
     {
         Record = record;
-        Variants = new ObservableCollection<GooglePrivateVaultConflictVariant>(record.Variants);
+        Variants = new ObservableCollection<PrivateVaultConflictVariant>(record.Variants);
         SelectedVariant = Variants.FirstOrDefault();
     }
 
-    public GooglePrivateVaultRecordConflict Record { get; }
-    public ObservableCollection<GooglePrivateVaultConflictVariant> Variants { get; }
-    [ObservableProperty] private GooglePrivateVaultConflictVariant? _selectedVariant;
+    public PrivateVaultRecordConflict Record { get; }
+    public ObservableCollection<PrivateVaultConflictVariant> Variants { get; }
+    [ObservableProperty] private PrivateVaultConflictVariant? _selectedVariant;
 }
 
 public sealed record TaskRecurrenceOption(TaskRecurrenceKind Kind, string Label);

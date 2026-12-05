@@ -14,35 +14,7 @@ using MeridianDesk.Infrastructure.Persistence;
 using MeridianDesk.Infrastructure.Vault;
 using Microsoft.EntityFrameworkCore;
 
-namespace MeridianDesk.Infrastructure.Google;
-
-public sealed record GooglePrivateVaultSyncResult(int ImportedOrMerged, int PendingUpload, IReadOnlyList<string> Conflicts, string? Notice)
-{
-    public bool HasConflicts => Conflicts.Count > 0;
-}
-
-public sealed record GooglePrivateVaultConflictHead(string CommitId, string Label, DateTimeOffset CreatedAtUtc);
-public sealed record GooglePrivateVaultConflictAccount(Guid AccountId, string Email, string Summary);
-public sealed record GooglePrivateVaultStatus(
-    Guid AccountId,
-    bool BackupEnabled,
-    bool RemoteArchiveExists,
-    DateTimeOffset? LastLocalDownloadAtUtc,
-    DateTimeOffset? LastPublishedAtUtc,
-    DateTimeOffset? LatestRemoteSnapshotAtUtc,
-    int PendingLocalRecords,
-    int PendingDownloadRecords,
-    int LocalRecordsWithBackupDisabled,
-    string? Notice,
-    DateTimeOffset? LastVerifiedAtUtc = null,
-    string? CurrentRevision = null,
-    string? LatestCommitId = null,
-    string StatusLabel = "");
-public sealed record GooglePrivateVaultConflictVariant(string HeadCommitId, string Label, bool Exists, bool IsLocal, string PreviewText);
-public sealed record GooglePrivateVaultRecordConflict(string Key, string RecordType, string RecordId, string DisplayName,
-    bool DomainSyncEnabled, IReadOnlyList<GooglePrivateVaultConflictVariant> Variants);
-public sealed record GooglePrivateVaultConflictPreview(IReadOnlyList<GooglePrivateVaultConflictHead> Heads,
-    IReadOnlyList<GooglePrivateVaultRecordConflict> Records, bool CanResolve, string? Notice);
+namespace MeridianDesk.Integrations.Google;
 
 /// <summary>
 /// Synchronizes Meridian-only records as one encrypted, account-owned archive in Drive appDataFolder.
@@ -51,15 +23,20 @@ public sealed record GooglePrivateVaultConflictPreview(IReadOnlyList<GooglePriva
 public sealed class GooglePrivateVaultSyncService(
     IGooglePrivateVaultDrivePort drivePort,
     IVaultSession vaultSession,
-    TimeProvider timeProvider) : IGooglePrivateVaultTransferPort
+    TimeProvider timeProvider) : IGooglePrivateVaultTransferPort, IPrivateVaultPendingTracker
 {
-    public const string LocalVariantId = "local";
     private const string DataFileName = "meridian-private-vault-v2-";
     private const string KeyFileName = "meridian-private-vault-key-v1.json";
     private const string KeyPurpose = "meridian-desk:google-private-vault-account-key:v1";
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
-    public async Task<GooglePrivateVaultSyncResult> SyncAsync(
+    public async Task<int> CountLocalPendingRecordsAsync(Guid accountId, CancellationToken cancellationToken = default)
+    {
+        using var db = vaultSession.CreateDbContext();
+        return (await GetLocalPendingKeysAsync(db, accountId, cancellationToken)).Count;
+    }
+
+    public async Task<PrivateVaultSyncResult> SyncAsync(
         MeridianDeskDbContext db,
         ConnectedAccount account,
         string accessToken,
@@ -68,11 +45,11 @@ public sealed class GooglePrivateVaultSyncService(
     {
         if (!account.EnableMeridianDataBackup)
         {
-            return new GooglePrivateVaultSyncResult(0, 0, [], "Cópia privada Meridian desativada nesta conta.");
+            return new PrivateVaultSyncResult(0, 0, [], "Cópia privada Meridian desativada nesta conta.");
         }
         if (!account.GrantedScopes.Contains("drive.appdata", StringComparison.OrdinalIgnoreCase))
         {
-            return new GooglePrivateVaultSyncResult(0, 0, [], "A conta ainda não autorizou o acesso à área privada do Meridian. Reconecte-a para habilitar a cópia.");
+            return new PrivateVaultSyncResult(0, 0, [], "A conta ainda não autorizou o acesso à área privada do Meridian. Reconecte-a para habilitar a cópia.");
         }
 
         var state = await db.PrivateVaultSyncStates.FirstOrDefaultAsync(s => s.ConnectedAccountId == account.Id, cancellationToken);
@@ -111,7 +88,7 @@ public sealed class GooglePrivateVaultSyncService(
         {
             if (!allowUpload)
             {
-                return new GooglePrivateVaultSyncResult(0, 0, [], "Ainda não há cópia privada na nuvem; o envio será feito na etapa de saída autorizada.");
+                return new PrivateVaultSyncResult(0, 0, [], "Ainda não há cópia privada na nuvem; o envio será feito na etapa de saída autorizada.");
             }
             key = GooglePrivateVaultCipher.CreateAccountKey();
             state.EncryptedAccountKey = vaultSession.ProtectSecret(Convert.ToBase64String(key), KeyPurpose);
@@ -151,7 +128,7 @@ public sealed class GooglePrivateVaultSyncService(
                     state.ConflictSummary = keyConflict;
                     state.LastError = keyConflict;
                     await db.SaveChangesAsync(cancellationToken);
-                    return new GooglePrivateVaultSyncResult(0, 0, ["multiple-private-vault-keys"], keyConflict);
+                    return new PrivateVaultSyncResult(0, 0, ["multiple-private-vault-keys"], keyConflict);
                 }
             }
             var encrypted = await drivePort.DownloadAsync(accessToken, file.Id, cancellationToken);
@@ -178,7 +155,7 @@ public sealed class GooglePrivateVaultSyncService(
             state.ConflictSummary = "O histórico da cópia privada está incompleto ou inconsistente. Os dados locais foram preservados.";
             state.LastError = state.ConflictSummary;
             await db.SaveChangesAsync(cancellationToken);
-            return new GooglePrivateVaultSyncResult(0, 0, ["invalid-private-snapshot-history"], state.ConflictSummary);
+            return new PrivateVaultSyncResult(0, 0, ["invalid-private-snapshot-history"], state.ConflictSummary);
         }
         var parentIds = activeCommits.SelectMany(item => item.Commit.ParentCommitIds.Where(parent => !compactedIds.Contains(parent))).ToHashSet(StringComparer.Ordinal);
         var heads = activeCommits.Where(item => !parentIds.Contains(item.Commit.CommitId))
@@ -193,7 +170,7 @@ public sealed class GooglePrivateVaultSyncService(
             state.ConflictSummary = $"Há {divergent.Count} registro(s) divergente(s) em {heads.Count} versões privadas. Escolha a versão de cada registro na auditoria.";
             state.LastError = state.ConflictSummary;
             await db.SaveChangesAsync(cancellationToken);
-            return new GooglePrivateVaultSyncResult(0, 0, divergent, state.ConflictSummary);
+            return new PrivateVaultSyncResult(0, 0, divergent, state.ConflictSummary);
         }
         if (dataFile is null && !string.IsNullOrWhiteSpace(state.LastKnownSnapshotJson))
         {
@@ -205,7 +182,7 @@ public sealed class GooglePrivateVaultSyncService(
                 state.ConflictSummary = "A cópia privada anterior não foi encontrada no Google. Os registros locais foram preservados para revisão.";
                 state.LastError = state.ConflictSummary;
                 await db.SaveChangesAsync(cancellationToken);
-                return new GooglePrivateVaultSyncResult(0, 0, missingArchiveKeys, state.ConflictSummary);
+                return new PrivateVaultSyncResult(0, 0, missingArchiveKeys, state.ConflictSummary);
             }
         }
 
@@ -230,7 +207,7 @@ public sealed class GooglePrivateVaultSyncService(
             state.ConflictSummary = $"Há {conflicts.Count} registro(s) alterado(s) localmente e na cópia Google.";
             state.LastError = state.ConflictSummary;
             await db.SaveChangesAsync(cancellationToken);
-            return new GooglePrivateVaultSyncResult(0, 0, conflicts, state.ConflictSummary);
+            return new PrivateVaultSyncResult(0, 0, conflicts, state.ConflictSummary);
         }
 
         var mergedEnabled = MergeMaps(enabledBaseline, localRecords, enabledRemote);
@@ -308,7 +285,7 @@ public sealed class GooglePrivateVaultSyncService(
                 await db.SaveChangesAsync(cancellationToken);
             }
         }
-        return new GooglePrivateVaultSyncResult(importedOrMerged, pendingUpload, [], null);
+        return new PrivateVaultSyncResult(importedOrMerged, pendingUpload, [], null);
         }
         finally
         {
@@ -326,7 +303,7 @@ public sealed class GooglePrivateVaultSyncService(
         return CountDifferences(current, DeserializeRecordMap(state?.LastKnownSnapshotJson), listKeys: true);
     }
 
-    public async Task<GooglePrivateVaultConflictPreview> GetMultiHeadConflictPreviewAsync(
+    public async Task<PrivateVaultConflictPreview> GetMultiHeadConflictPreviewAsync(
         MeridianDeskDbContext db, ConnectedAccount account, string accessToken, CancellationToken cancellationToken = default)
     {
         EnsurePrivateArchiveEnabled(account);
@@ -340,7 +317,7 @@ public sealed class GooglePrivateVaultSyncService(
         finally { CryptographicOperations.ZeroMemory(archive.Key); }
     }
 
-    public async Task<GooglePrivateVaultStatus> GetStatusAsync(
+    public async Task<PrivateVaultStatus> GetStatusAsync(
         MeridianDeskDbContext db, ConnectedAccount account, string accessToken, CancellationToken cancellationToken = default)
     {
         var verifiedAt = timeProvider.GetUtcNow();
@@ -348,7 +325,7 @@ public sealed class GooglePrivateVaultSyncService(
         if (!account.EnableMeridianDataBackup || !account.GrantedScopes.Contains("drive.appdata", StringComparison.OrdinalIgnoreCase))
         {
             var statusLabel = account.EnableMeridianDataBackup ? "Sem permissão drive.appdata" : "Desativada";
-            return new GooglePrivateVaultStatus(account.Id, false, state?.RemoteFileId is not null, state?.LastDownloadedAtUtc,
+            return new PrivateVaultStatus(account.Id, false, state?.RemoteFileId is not null, state?.LastDownloadedAtUtc,
                 state?.LastUploadedAtUtc, null, 0, 0, 0,
                 account.EnableMeridianDataBackup ? "A conta precisa autorizar drive.appdata." : "Cópia privada desabilitada nesta conta.",
                 verifiedAt, state?.RemoteRevision, null, statusLabel);
@@ -375,7 +352,7 @@ public sealed class GooglePrivateVaultSyncService(
                     : localPending > 0 || pendingDownload > 0
                         ? "Alterações pendentes"
                         : "Atualizada";
-            return new GooglePrivateVaultStatus(account.Id, true, archive.Commits.Count > 0,
+            return new PrivateVaultStatus(account.Id, true, archive.Commits.Count > 0,
                 state?.LastDownloadedAtUtc, state?.LastUploadedAtUtc,
                 archive.Heads.Select(head => (DateTimeOffset?)head.Commit.CreatedAtUtc).Max(),
                 localPending, pendingDownload, disabledLocal, state?.ConflictSummary,
@@ -384,7 +361,7 @@ public sealed class GooglePrivateVaultSyncService(
         finally { CryptographicOperations.ZeroMemory(archive.Key); }
     }
 
-    public async Task<GooglePrivateVaultConflictPreview> GetMultiHeadConflictPreviewAsync(
+    public async Task<PrivateVaultConflictPreview> GetMultiHeadConflictPreviewAsync(
         MeridianDeskDbContext db, Guid accountId, ConnectedAccount account, string accessToken, CancellationToken cancellationToken = default)
     {
         if (account.Id != accountId) throw new InvalidOperationException("A conta da auditoria não corresponde ao contexto selecionado.");
@@ -434,7 +411,7 @@ public sealed class GooglePrivateVaultSyncService(
                 foreach (var conflict in preview.Records)
                 {
                     var selected = selections[conflict.Key];
-                    if (selected == LocalVariantId)
+                    if (selected == PrivateVaultConstants.LocalVariantId)
                     {
                         if (local.TryGetValue(conflict.Key, out var localValue)) chosen[conflict.Key] = localValue;
                         else chosen.Remove(conflict.Key);
@@ -860,15 +837,15 @@ public sealed class GooglePrivateVaultSyncService(
         return result;
     }
 
-    private static GooglePrivateVaultConflictPreview BuildMultiHeadConflictPreview(
+    private static PrivateVaultConflictPreview BuildMultiHeadConflictPreview(
         RemotePrivateArchive archive, IReadOnlyDictionary<string, string> local, IReadOnlyDictionary<string, string> baseline,
         IReadOnlySet<string> enabledDomains)
     {
-        var heads = archive.Heads.Select(head => new GooglePrivateVaultConflictHead(
+        var heads = archive.Heads.Select(head => new PrivateVaultConflictHead(
             head.Commit.CommitId,
             $"Snapshot {head.Commit.CreatedAtUtc.ToLocalTime():dd/MM/yyyy HH:mm} · {head.Commit.CommitId[..Math.Min(8, head.Commit.CommitId.Length)]}",
             head.Commit.CreatedAtUtc)).ToList();
-        var conflicts = new List<GooglePrivateVaultRecordConflict>();
+        var conflicts = new List<PrivateVaultRecordConflict>();
         foreach (var key in archive.Heads.SelectMany(head => head.Commit.Records.Keys).Concat(local.Keys).Distinct(StringComparer.Ordinal))
         {
             var values = archive.Heads.Select(head => head.Commit.Records.TryGetValue(key, out var value) ? value : null).ToList();
@@ -881,17 +858,17 @@ public sealed class GooglePrivateVaultSyncService(
             if (!remoteDiverges && !localConflict) continue;
             var separator = key.IndexOf('/');
             var displayName = values.Where(value => value is not null).Select(value => GetRecordDisplayName(value!)).FirstOrDefault(name => !string.IsNullOrWhiteSpace(name)) ?? key;
-            var variants = archive.Heads.Select((head, index) => new GooglePrivateVaultConflictVariant(
+            var variants = archive.Heads.Select((head, index) => new PrivateVaultConflictVariant(
                 head.Commit.CommitId, heads[index].Label, values[index] is not null, false,
                 values[index] is null ? "Registro removido nesta versão" : GetRecordPreviewText(values[index]!))).ToList();
-            variants.Add(new GooglePrivateVaultConflictVariant(LocalVariantId, "Estado local atual", localValue is not null, true,
+            variants.Add(new PrivateVaultConflictVariant(PrivateVaultConstants.LocalVariantId, "Estado local atual", localValue is not null, true,
                 localValue is null ? "Registro ausente no contexto local" : GetRecordPreviewText(localValue)));
-            conflicts.Add(new GooglePrivateVaultRecordConflict(
+            conflicts.Add(new PrivateVaultRecordConflict(
                 key, separator < 0 ? key : key[..separator], separator < 0 ? key : key[(separator + 1)..], displayName,
                 GetPrivateDomain(key) is string domain && enabledDomains.Contains(domain), variants));
         }
         var canResolve = conflicts.All(record => record.DomainSyncEnabled);
-        return new GooglePrivateVaultConflictPreview(heads, conflicts, canResolve,
+        return new PrivateVaultConflictPreview(heads, conflicts, canResolve,
             canResolve
                 ? "Escolha explicitamente a versão de cada registro divergente. Registros iguais entre versões serão mesclados automaticamente."
                 : "Alguns registros pertencem a domínios com cópia desabilitada. Ative esses domínios para resolver sem perder alterações.");

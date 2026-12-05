@@ -7,7 +7,6 @@ using MeridianDesk.Core.Sync;
 using MeridianDesk.Core.Vault;
 using MeridianDesk.Infrastructure.Persistence;
 using MeridianDesk.Infrastructure.Vault;
-using MeridianDesk.Infrastructure.Google;
 using Microsoft.EntityFrameworkCore;
 
 namespace MeridianDesk.Infrastructure.Focus;
@@ -16,10 +15,10 @@ public sealed class FocusDockService(
     IVaultSession vault,
     TimeProvider clock,
     RecordMutationCoordinator? recordMutations = null,
-    GoogleAccountOperationCoordinator? accountCoordinator = null) : IDisposable, IFocusOwnerRemovalGuard
+    AccountOperationCoordinator? accountCoordinator = null) : IDisposable, IFocusOwnerRemovalGuard
 {
     private readonly RecordMutationCoordinator _recordMutations = recordMutations ?? new RecordMutationCoordinator();
-    private readonly GoogleAccountOperationCoordinator _accountCoordinator = accountCoordinator ?? new GoogleAccountOperationCoordinator();
+    private readonly AccountOperationCoordinator _accountCoordinator = accountCoordinator ?? new AccountOperationCoordinator();
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly HashSet<Guid> _quiescedOwnerIds = new();
     private readonly HashSet<Guid> _quiescedTaskIds = new();
@@ -739,7 +738,7 @@ public sealed class FocusDockService(
             }
         }
 
-        // Strict lock order: GoogleAccountOperationCoordinator -> FocusDockService._gate -> RecordMutationCoordinator.
+        // Strict lock order: AccountOperationCoordinator -> FocusDockService._gate -> RecordMutationCoordinator.
         for (var attempt = 0; attempt < 6; attempt++)
         {
             if (!IsAuthorized) throw new InvalidOperationException("A sessão do dock foi encerrada. Desbloqueie o cofre para reabrir.");

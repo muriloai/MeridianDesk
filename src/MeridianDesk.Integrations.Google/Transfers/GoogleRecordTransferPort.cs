@@ -9,7 +9,7 @@ using MeridianDesk.Infrastructure.Persistence;
 using MeridianDesk.Infrastructure.Vault;
 using Microsoft.EntityFrameworkCore;
 
-namespace MeridianDesk.Infrastructure.Google;
+namespace MeridianDesk.Integrations.Google;
 
 /// <summary>Remote executor for Google-native contacts, events and tasks.</summary>
 public sealed class GoogleRecordTransferPort(

@@ -11,19 +11,10 @@ using MeridianDesk.Core.Notes;
 using MeridianDesk.Core.Sync;
 using MeridianDesk.Infrastructure.Persistence;
 using MeridianDesk.Infrastructure.Vault;
+using MeridianDesk.Infrastructure.Sync;
 using Microsoft.EntityFrameworkCore;
 
-namespace MeridianDesk.Infrastructure.Google;
-
-public sealed record TransferCancellationPreview(
-    Guid OperationId,
-    TransferOperationState State,
-    bool LocalEditsWouldBeDiscarded,
-    string OriginalSnapshotJson,
-    string CurrentRecordJson,
-    string Fingerprint);
-
-public sealed record TransferActionResult(bool Succeeded, bool NeedsUserChoice, Guid? OperationId, string Message, IReadOnlyList<string>? MatchingHints = null);
+namespace MeridianDesk.Integrations.Google;
 
 /// <summary>
 /// Journals owner changes separately from ordinary edits. The remote port must implement idempotent
@@ -33,12 +24,12 @@ public sealed class GoogleRecordTransferService(
     IVaultSession vaultSession,
     IGoogleRecordTransferPort remoteTransferPort,
     TimeProvider timeProvider,
-    GoogleAccountOperationCoordinator? operationCoordinator = null,
+    AccountOperationCoordinator? operationCoordinator = null,
     TransferDiagnosticLog? diagnosticLog = null,
-    RecordMutationCoordinator? mutationCoordinator = null)
+    RecordMutationCoordinator? mutationCoordinator = null) : IRecordTransferService
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
-    private readonly GoogleAccountOperationCoordinator _operationCoordinator = operationCoordinator ?? new GoogleAccountOperationCoordinator();
+    private readonly AccountOperationCoordinator _operationCoordinator = operationCoordinator ?? new AccountOperationCoordinator();
     private readonly TransferDiagnosticLog _diagnosticLog = diagnosticLog ?? new TransferDiagnosticLog();
     private readonly RecordMutationCoordinator _mutationCoordinator = mutationCoordinator ?? new RecordMutationCoordinator();
 

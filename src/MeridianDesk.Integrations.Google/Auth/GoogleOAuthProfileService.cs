@@ -1,19 +1,15 @@
 using MeridianDesk.Core.Ports;
-using MeridianDesk.Core.Schedule;
 using MeridianDesk.Core.Sync;
 using MeridianDesk.Core.Vault;
-using MeridianDesk.Infrastructure.Persistence;
 using MeridianDesk.Infrastructure.Vault;
 using Microsoft.EntityFrameworkCore;
 
-namespace MeridianDesk.Infrastructure.Google;
-
-public sealed record GoogleOAuthProfileSummary(Guid Id, string Name, string MaskedClientId, int ConnectedAccounts);
+namespace MeridianDesk.Integrations.Google;
 
 /// <summary>Manages per-person OAuth configurations protected by the local Meridian vault.</summary>
-public sealed class GoogleOAuthProfileService(IVaultSession vaultSession, TimeProvider timeProvider)
+public sealed class GoogleOAuthProfileService(IVaultSession vaultSession, TimeProvider timeProvider) : IOAuthProfileService
 {
-    public async Task<IReadOnlyList<GoogleOAuthProfileSummary>> ListAsync(CancellationToken cancellationToken = default)
+    public async Task<IReadOnlyList<OAuthProfileSummary>> ListAsync(CancellationToken cancellationToken = default)
     {
         using var db = vaultSession.CreateDbContext();
         var profiles = await db.GoogleOAuthProfiles.AsNoTracking().OrderBy(p => p.Name).ToListAsync(cancellationToken);
@@ -26,11 +22,11 @@ public sealed class GoogleOAuthProfileService(IVaultSession vaultSession, TimePr
         {
             var id = vaultSession.UnprotectSecret(profile.EncryptedClientId, VaultCrypto.GoogleOAuthClientIdPurpose) ?? string.Empty;
             var masked = id.Length < 12 ? "••••••••" : $"{id[..6]}…{id[^5..]}";
-            return new GoogleOAuthProfileSummary(profile.Id, profile.Name, masked, accountCounts.GetValueOrDefault(profile.Id));
+            return new OAuthProfileSummary(profile.Id, profile.Name, masked, accountCounts.GetValueOrDefault(profile.Id));
         }).ToList();
     }
 
-    public async Task<GoogleOAuthProfileSummary> SaveAsync(
+    public async Task<OAuthProfileSummary> SaveAsync(
         string name,
         GoogleOAuthClientCredentials credentials,
         CancellationToken cancellationToken = default)
@@ -57,7 +53,7 @@ public sealed class GoogleOAuthProfileService(IVaultSession vaultSession, TimePr
         db.GoogleOAuthProfiles.Add(profile);
         await db.SaveChangesAsync(cancellationToken);
         var masked = clientId.Length < 12 ? "••••••••" : $"{clientId[..6]}…{clientId[^5..]}";
-        return new GoogleOAuthProfileSummary(profile.Id, profile.Name, masked, 0);
+        return new OAuthProfileSummary(profile.Id, profile.Name, masked, 0);
     }
 
     public async Task RenameAsync(Guid profileId, string name, CancellationToken cancellationToken = default)

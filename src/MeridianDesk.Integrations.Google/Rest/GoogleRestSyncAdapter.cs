@@ -5,7 +5,7 @@ using System.Text;
 using System.Text.Json;
 using MeridianDesk.Core.Ports;
 
-namespace MeridianDesk.Infrastructure.Google;
+namespace MeridianDesk.Integrations.Google;
 
 public sealed class GoogleRestSyncAdapter(HttpClient httpClient) : IGoogleSyncPort, IGooglePrivateVaultDrivePort
 {

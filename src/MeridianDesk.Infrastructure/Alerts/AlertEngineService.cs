@@ -6,7 +6,6 @@ using MeridianDesk.Core.Ports;
 using MeridianDesk.Core.Settings;
 using MeridianDesk.Core.Sync;
 using MeridianDesk.Infrastructure.Contexts;
-using MeridianDesk.Infrastructure.Google;
 using MeridianDesk.Infrastructure.Vault;
 using Microsoft.EntityFrameworkCore;
 
@@ -17,10 +16,10 @@ public sealed class AlertEngineService(
     TimeProvider timeProvider,
     INotificationChannel? notificationChannel = null,
     IContextService? contexts = null,
-    GoogleAccountOperationCoordinator? accountCoordinator = null,
+    AccountOperationCoordinator? accountCoordinator = null,
     RecordMutationCoordinator? mutationCoordinator = null)
 {
-    private readonly GoogleAccountOperationCoordinator _accountCoordinator = accountCoordinator ?? new GoogleAccountOperationCoordinator();
+    private readonly AccountOperationCoordinator _accountCoordinator = accountCoordinator ?? new AccountOperationCoordinator();
     private readonly RecordMutationCoordinator _mutationCoordinator = mutationCoordinator ?? new RecordMutationCoordinator();
     private OwnerContext Scope => contexts?.CurrentContext ?? OwnerContext.Local;
     public async Task<IReadOnlyList<AlertItem>> ReconcileAndDeliverAsync(

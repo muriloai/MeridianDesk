@@ -11,11 +11,12 @@ using MeridianDesk.Core.Settings;
 using MeridianDesk.Core.Subscriptions;
 using MeridianDesk.Core.Sync;
 using MeridianDesk.Core.Vault;
+using MeridianDesk.Infrastructure.Accounts;
 using MeridianDesk.Infrastructure.Focus;
 using MeridianDesk.Infrastructure.Contexts;
-using MeridianDesk.Infrastructure.Google;
 using MeridianDesk.Infrastructure.Persistence;
 using MeridianDesk.Infrastructure.Vault;
+using MeridianDesk.Integrations.Google;
 using Microsoft.EntityFrameworkCore;
 
 namespace MeridianDesk.Tests;
@@ -259,7 +260,7 @@ public sealed class GoogleAccountLifecycleTests
             await contexts.InitializeAsync();
             await contexts.SetCurrentAsync(OwnerContext.ForAccount(removed.Id));
             focus = CreateFocus(vault.Session);
-            var removal = new GoogleAccountRemovalService(vault.Session, focus);
+            var removal = new AccountRemovalService(vault.Session, focus);
             var driveCallsBefore = remoteDrive.OperationCount;
             var result = await removal.RemoveLocallyAsync(removed.Id, discardPending: true);
             Assert.IsTrue(result.Removed, result.Message);
@@ -297,7 +298,7 @@ public sealed class GoogleAccountLifecycleTests
         {
             var account = await AddAccountAsync(vault.Session, "sub-removal-review", "review@example.test");
             focus = CreateFocus(vault.Session);
-            var removal = new GoogleAccountRemovalService(vault.Session, focus);
+            var removal = new AccountRemovalService(vault.Session, focus);
             var approvedReport = await removal.PreviewAsync(account.Id);
             Assert.IsNotNull(approvedReport);
             Assert.AreEqual(0, approvedReport.PendingCount);
@@ -350,7 +351,7 @@ public sealed class GoogleAccountLifecycleTests
             var focus = CreateFocus(vault.Session);
             try
             {
-                var removal = new GoogleAccountRemovalService(vault.Session, focus, privateSync);
+                var removal = new AccountRemovalService(vault.Session, focus, privateSync);
                 var report = await removal.PreviewAsync(account.Id);
                 Assert.IsNotNull(report);
                 Assert.AreEqual(1, report.MeridianOnlyRecords);
@@ -393,7 +394,7 @@ public sealed class GoogleAccountLifecycleTests
             var focus = CreateFocus(vault.Session);
             try
             {
-                var removal = new GoogleAccountRemovalService(vault.Session, focus, privateSync);
+                var removal = new AccountRemovalService(vault.Session, focus, privateSync);
                 var report = await removal.PreviewAsync(account.Id);
                 Assert.IsNotNull(report);
                 Assert.IsTrue(report.PendingPrivateRecords > 0);
@@ -423,7 +424,7 @@ public sealed class GoogleAccountLifecycleTests
                 db.Subscriptions.Add(AddSubscription(account.Id, "Keep after guard failure"));
                 await db.SaveChangesAsync();
             }
-            var removal = new GoogleAccountRemovalService(vault.Session, new RejectingRemovalGuard());
+            var removal = new AccountRemovalService(vault.Session, new RejectingRemovalGuard());
             await Assert.ThrowsAsync<IOException>(() => removal.RemoveLocallyAsync(account.Id, discardPending: true));
             using var after = vault.Session.CreateDbContext();
             Assert.IsTrue(await after.ConnectedAccounts.AnyAsync(item => item.Id == account.Id));

@@ -8,11 +8,11 @@ using MeridianDesk.Core.Ports;
 using MeridianDesk.Core.Schedule;
 using MeridianDesk.Core.Sync;
 using MeridianDesk.Core.Vault;
-using MeridianDesk.Infrastructure.Google;
 using MeridianDesk.Infrastructure.Contexts;
 using MeridianDesk.Infrastructure.Import;
 using MeridianDesk.Infrastructure.People;
 using MeridianDesk.Infrastructure.Vault;
+using MeridianDesk.Integrations.Google;
 using Microsoft.EntityFrameworkCore;
 
 namespace MeridianDesk.Tests;

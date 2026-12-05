@@ -10,15 +10,17 @@ using MeridianDesk.Core.Schedule;
 using MeridianDesk.Core.Subscriptions;
 using MeridianDesk.Core.Sync;
 using MeridianDesk.Core.Vault;
+using MeridianDesk.Infrastructure.Accounts;
 using MeridianDesk.Infrastructure.Alerts;
 using MeridianDesk.Infrastructure.Contexts;
 using MeridianDesk.Infrastructure.Finance;
 using MeridianDesk.Infrastructure.Focus;
-using MeridianDesk.Infrastructure.Google;
 using MeridianDesk.Infrastructure.Notes;
 using MeridianDesk.Infrastructure.Persistence;
 using MeridianDesk.Infrastructure.Subscriptions;
+using MeridianDesk.Infrastructure.Sync;
 using MeridianDesk.Infrastructure.Vault;
+using MeridianDesk.Integrations.Google;
 using Microsoft.EntityFrameworkCore;
 
 namespace MeridianDesk.Tests;
@@ -90,7 +92,7 @@ public sealed class GoogleRecordTransferTests
             var auth = new FakeGoogleAuthPort();
             var executor = new GoogleRecordTransferPort(session, sync,
                 new GoogleAccountAccessTokenProvider(session, auth, time), new PrivateTransferPort());
-            var service = new GoogleRecordTransferService(session, executor, time, new GoogleAccountOperationCoordinator(),
+            var service = new GoogleRecordTransferService(session, executor, time, new AccountOperationCoordinator(),
                 new TransferDiagnosticLog(Path.Combine(root, "diag.log")));
 
             var result = await service.StartOnlineAsync(TransferRecordKind.Task, task.Id, owner.Id, list.Id);
@@ -244,7 +246,7 @@ public sealed class GoogleRecordTransferTests
             var sync = new FakeGoogleSyncPort();
             var executor = new GoogleRecordTransferPort(session, sync,
                 new GoogleAccountAccessTokenProvider(session, new FakeGoogleAuthPort(), time), new PrivateTransferPort());
-            var service = new GoogleRecordTransferService(session, executor, time, new GoogleAccountOperationCoordinator(),
+            var service = new GoogleRecordTransferService(session, executor, time, new AccountOperationCoordinator(),
                 new TransferDiagnosticLog(Path.Combine(root, "diag.log")));
 
             var result = await service.StartOnlineAsync(TransferRecordKind.Event, ev.Id, destination.Id, destinationCalendar.Id);
@@ -819,7 +821,7 @@ public sealed class GoogleRecordTransferTests
         var executor = new GoogleRecordTransferPort(session, sync,
             new GoogleAccountAccessTokenProvider(session, new FakeGoogleAuthPort(), time), new PrivateTransferPort());
         var diagDir = Path.GetDirectoryName(session.Paths.DataDirectory) ?? Path.GetTempPath();
-        return new GoogleRecordTransferService(session, executor, time, new GoogleAccountOperationCoordinator(),
+        return new GoogleRecordTransferService(session, executor, time, new AccountOperationCoordinator(),
             new TransferDiagnosticLog(Path.Combine(diagDir, "diag.log")));
     }
 
@@ -1139,7 +1141,7 @@ public sealed class GoogleRecordTransferTests
 
             var port = new GoogleRecordTransferPort(session, new FakeGoogleSyncPort(),
                 new GoogleAccountAccessTokenProvider(session, new FakeGoogleAuthPort(), time), privateVault);
-            var service = new GoogleRecordTransferService(session, port, time, new GoogleAccountOperationCoordinator(),
+            var service = new GoogleRecordTransferService(session, port, time, new AccountOperationCoordinator(),
                 new TransferDiagnosticLog(Path.Combine(root, "diag.log")));
 
             var noteDeferred = await service.StartDeferredAsync(TransferRecordKind.Note, note.Id, destination.Id, destGroup.Id);
@@ -1261,7 +1263,7 @@ public sealed class GoogleRecordTransferTests
             var contextService = new ContextService(session);
             await contextService.InitializeAsync();
             await contextService.SetCurrentAsync(OwnerContext.All);
-            var accountCoordinator = new GoogleAccountOperationCoordinator();
+            var accountCoordinator = new AccountOperationCoordinator();
             var mutationCoordinator = new RecordMutationCoordinator();
             var orchestrator = new GoogleSyncOrchestrator(session, new FakeGoogleAuthPort(), syncPort, time,
                 operationCoordinator: accountCoordinator, recordMutationCoordinator: mutationCoordinator);
@@ -1335,7 +1337,7 @@ public sealed class GoogleRecordTransferTests
                 await db.SaveChangesAsync();
             }
 
-            var accountCoordinator = new GoogleAccountOperationCoordinator();
+            var accountCoordinator = new AccountOperationCoordinator();
             var mutationCoordinator = new RecordMutationCoordinator();
             using var dock = new FocusDockService(session, time, mutationCoordinator, accountCoordinator);
             await dock.ActivateAsync();
@@ -1359,7 +1361,7 @@ public sealed class GoogleRecordTransferTests
             Assert.IsFalse(dock.IsEditingUnlocked, "CheckpointAsync must preserve checkpoint without extending UI edit inactivity lock.");
             await dock.PauseAsync();
 
-            var removal = new GoogleAccountRemovalService(session, dock, null, accountCoordinator);
+            var removal = new AccountRemovalService(session, dock, null, accountCoordinator);
             var orchestrator = new GoogleSyncOrchestrator(session, new FakeGoogleAuthPort(), new FakeGoogleSyncPort(), time,
                 operationCoordinator: accountCoordinator, recordMutationCoordinator: mutationCoordinator);
 
@@ -1426,7 +1428,7 @@ public sealed class GoogleRecordTransferTests
 
             var port = new GoogleRecordTransferPort(session, new FakeGoogleSyncPort(),
                 new GoogleAccountAccessTokenProvider(session, new FakeGoogleAuthPort(), time), new PrivateTransferPort());
-            var service = new GoogleRecordTransferService(session, port, time, new GoogleAccountOperationCoordinator(), distLog);
+            var service = new GoogleRecordTransferService(session, port, time, new AccountOperationCoordinator(), distLog);
 
             var failed = await service.CompleteOnlineAsync(op.Id);
             Assert.IsFalse(failed.Succeeded);

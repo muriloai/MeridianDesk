@@ -2,7 +2,7 @@ using System.Text.RegularExpressions;
 using MeridianDesk.Core.Sync;
 using MeridianDesk.Core.Vault;
 
-namespace MeridianDesk.Infrastructure.Google;
+namespace MeridianDesk.Infrastructure.Sync;
 
 /// <summary>Writes minimal diagnostic metadata for unexpected transfer failures, never record payloads or tokens.</summary>
 public sealed partial class TransferDiagnosticLog

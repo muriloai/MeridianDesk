@@ -1,0 +1,321 @@
+using MeridianDesk.Core.Common;
+using MeridianDesk.Core.Schedule;
+using MeridianDesk.Core.Sync;
+
+namespace MeridianDesk.Core.Ports;
+
+/// <summary>
+/// Provider-specific integration plugin registered per <see cref="AccountProviderKind"/>.
+/// New account providers implement this contract without altering Core domain rules or App ViewModels.
+/// </summary>
+public interface IAccountProviderIntegration
+{
+    AccountProviderKind Provider { get; }
+
+    bool TryParseClientSecretsJson(string json, out string clientId, out string? clientSecret);
+
+    Task<Result<ConnectedAccount>> ConnectAccountAsync(
+        AccountConnectionRequest request,
+        CancellationToken cancellationToken = default);
+
+    Task RemoveOAuthCredentialsAsync(CancellationToken cancellationToken = default);
+
+    Task<AccountSyncReport> SyncSingleAccountAsync(
+        Guid accountId,
+        CancellationToken cancellationToken = default);
+
+    Task<AccountSyncReport> SyncDomainForAccountAsync(
+        Guid accountId,
+        SyncAuditDomainKind domain,
+        CancellationToken cancellationToken = default);
+
+    Task<AccountSyncReport> CheckAccountCloudUpdatesOnlyAsync(
+        Guid accountId,
+        CancellationToken cancellationToken = default);
+
+    Task<AccountSyncReport> SyncContactsForAccountAsync(
+        Guid accountId,
+        bool pushUnlinkedLocals = false,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Executes pull or full sync assuming the caller already holds <see cref="AccountOperationCoordinator"/> lock for <paramref name="accountId"/>.
+    /// </summary>
+    Task<AccountSyncReport> SyncSingleAccountUnderLockAsync(
+        Guid accountId,
+        bool pullOnly,
+        SyncAuditDomainKind? domainFilter = null,
+        CancellationToken cancellationToken = default);
+
+    Task<SyncAuditOverview> BuildAuditOverviewAsync(
+        Guid accountId,
+        CancellationToken cancellationToken = default);
+
+    Task<SyncAuditOverview> BuildProviderAuditOverviewAsync(
+        CancellationToken cancellationToken = default);
+
+    Task<Result> ResolveConflictKeepLocalAsync(
+        SyncAuditDomainKind domain,
+        Guid entityId,
+        Guid accountId,
+        CancellationToken cancellationToken = default);
+
+    Task<Result> ResolveConflictUseRemoteAsync(
+        SyncAuditDomainKind domain,
+        Guid entityId,
+        Guid accountId,
+        CancellationToken cancellationToken = default);
+
+    Task<Result> ResolveConflictMergeAsync(
+        SyncAuditDomainKind domain,
+        Guid entityId,
+        Guid accountId,
+        CancellationToken cancellationToken = default);
+
+    Task<Result> RevertLocalChangesToBaseAsync(
+        SyncAuditDomainKind domain,
+        Guid entityId,
+        Guid accountId,
+        CancellationToken cancellationToken = default);
+
+    Task<Result> SetContactExcludeFromSyncAsync(
+        Guid personId,
+        bool exclude,
+        CancellationToken cancellationToken = default);
+
+    Task<Result> PushSingleAuditEntryAsync(
+        SyncAuditEntry entry,
+        CancellationToken cancellationToken = default);
+
+    Task<GoogleRecordDeletionReview?> BeginRecordDeletionAsync(
+        TransferRecordKind kind,
+        Guid recordId,
+        CancellationToken cancellationToken = default);
+
+    Task<GoogleRecordDeletionReview?> RefreshRecordDeletionAsync(
+        Guid operationId,
+        CancellationToken cancellationToken = default);
+
+    Task<GoogleRecordDeletionReview?> AcceptRemoteVersionForDeletionAsync(
+        Guid operationId,
+        string confirmationFingerprint,
+        CancellationToken cancellationToken = default);
+
+    Task<GoogleRecordDeletionReview?> ConfirmRecordDeletionAsync(
+        Guid operationId,
+        string confirmationFingerprint,
+        CancellationToken cancellationToken = default);
+
+    Task CancelRecordDeletionAsync(
+        Guid operationId,
+        CancellationToken cancellationToken = default);
+
+    Task<PrivateVaultConflictPreview> GetPrivateVaultConflictPreviewAsync(
+        Guid accountId,
+        CancellationToken cancellationToken = default);
+
+    Task<PrivateVaultStatus> GetPrivateVaultStatusAsync(
+        Guid accountId,
+        CancellationToken cancellationToken = default);
+
+    Task<PrivateVaultSyncResult> SyncPrivateVaultNowAsync(
+        Guid accountId,
+        CancellationToken cancellationToken = default);
+
+    Task<int> ResolvePrivateVaultConflictsAsync(
+        Guid accountId,
+        IReadOnlyDictionary<string, string> selections,
+        CancellationToken cancellationToken = default);
+}
+
+/// <summary>
+/// Provider-agnostic sync, audit, conflict resolution, and deletion facade consumed by UI/ViewModels.
+/// </summary>
+public interface IAccountSyncService
+{
+    bool TryParseClientSecretsJson(
+        AccountProviderKind provider,
+        string json,
+        out string clientId,
+        out string? clientSecret);
+
+    Task<Result<ConnectedAccount>> ConnectAccountAsync(
+        AccountConnectionRequest request,
+        CancellationToken cancellationToken = default);
+
+    Task RemoveOAuthCredentialsAsync(
+        AccountProviderKind provider = AccountProviderKind.Google,
+        CancellationToken cancellationToken = default);
+
+    Task<IReadOnlyList<AccountSyncReport>> SyncAllAccountsAsync(CancellationToken cancellationToken = default);
+
+    Task<IReadOnlyList<AccountSyncReport>> SyncDomainAsync(
+        SyncAuditDomainKind domain,
+        CancellationToken cancellationToken = default);
+
+    Task<IReadOnlyList<AccountSyncReport>> CheckCloudUpdatesOnlyAsync(CancellationToken cancellationToken = default);
+
+    Task<AccountSyncReport> SyncSingleAccountAsync(
+        Guid accountId,
+        CancellationToken cancellationToken = default);
+
+    Task<AccountSyncReport> SyncDomainForAccountAsync(
+        Guid accountId,
+        SyncAuditDomainKind domain,
+        CancellationToken cancellationToken = default);
+
+    Task<AccountSyncReport> CheckAccountCloudUpdatesOnlyAsync(
+        Guid accountId,
+        CancellationToken cancellationToken = default);
+
+    Task<AccountSyncReport> SyncContactsForAccountAsync(
+        Guid accountId,
+        bool pushUnlinkedLocals = false,
+        CancellationToken cancellationToken = default);
+
+    Task<SyncAuditOverview> BuildAuditOverviewAsync(CancellationToken cancellationToken = default);
+
+    Task<SyncAuditOverview> BuildAuditOverviewAsync(
+        Guid accountId,
+        CancellationToken cancellationToken = default);
+
+    Task<Result> ResolveConflictKeepLocalAsync(
+        SyncAuditDomainKind domain,
+        Guid entityId,
+        Guid accountId,
+        CancellationToken cancellationToken = default);
+
+    Task<Result> ResolveConflictUseRemoteAsync(
+        SyncAuditDomainKind domain,
+        Guid entityId,
+        Guid accountId,
+        CancellationToken cancellationToken = default);
+
+    Task<Result> ResolveConflictMergeAsync(
+        SyncAuditDomainKind domain,
+        Guid entityId,
+        Guid accountId,
+        CancellationToken cancellationToken = default);
+
+    Task<Result> RevertLocalChangesToBaseAsync(
+        SyncAuditDomainKind domain,
+        Guid entityId,
+        Guid accountId,
+        CancellationToken cancellationToken = default);
+
+    Task<Result> SetContactExcludeFromSyncAsync(
+        Guid personId,
+        bool exclude,
+        CancellationToken cancellationToken = default);
+
+    Task<Result> PushSingleAuditEntryAsync(
+        SyncAuditEntry entry,
+        CancellationToken cancellationToken = default);
+
+    Task<GoogleRecordDeletionReview?> BeginRecordDeletionAsync(
+        TransferRecordKind kind,
+        Guid recordId,
+        CancellationToken cancellationToken = default);
+
+    Task<GoogleRecordDeletionReview?> RefreshRecordDeletionAsync(
+        Guid operationId,
+        CancellationToken cancellationToken = default);
+
+    Task<GoogleRecordDeletionReview?> AcceptRemoteVersionForDeletionAsync(
+        Guid operationId,
+        string confirmationFingerprint,
+        CancellationToken cancellationToken = default);
+
+    Task<GoogleRecordDeletionReview?> ConfirmRecordDeletionAsync(
+        Guid operationId,
+        string confirmationFingerprint,
+        CancellationToken cancellationToken = default);
+
+    Task CancelRecordDeletionAsync(
+        Guid operationId,
+        CancellationToken cancellationToken = default);
+
+    Task<IReadOnlyList<PrivateVaultConflictAccount>> GetPrivateVaultConflictAccountsAsync(CancellationToken cancellationToken = default);
+
+    Task<PrivateVaultConflictPreview> GetPrivateVaultConflictPreviewAsync(
+        Guid accountId,
+        CancellationToken cancellationToken = default);
+
+    Task<PrivateVaultStatus> GetPrivateVaultStatusAsync(
+        Guid accountId,
+        CancellationToken cancellationToken = default);
+
+    Task<PrivateVaultSyncResult> SyncPrivateVaultNowAsync(
+        Guid accountId,
+        CancellationToken cancellationToken = default);
+
+    Task<int> ResolvePrivateVaultConflictsAsync(
+        Guid accountId,
+        IReadOnlyDictionary<string, string> selections,
+        CancellationToken cancellationToken = default);
+}
+
+public interface IAccountRemovalService
+{
+    Task<AccountRemovalReport?> PreviewAsync(Guid accountId, CancellationToken cancellationToken = default);
+
+    Task<AccountRemovalResult> RemoveLocallyAsync(
+        Guid accountId,
+        bool discardPending = false,
+        AccountRemovalReport? approvedReport = null,
+        CancellationToken cancellationToken = default);
+}
+
+public interface IRecordTransferService
+{
+    Task<TransferActionResult> StartDeferredAsync(
+        TransferRecordKind kind,
+        Guid recordId,
+        Guid? destinationAccountId,
+        Guid? destinationContainerId,
+        CancellationToken cancellationToken = default);
+
+    Task<TransferActionResult> StartOnlineAsync(
+        TransferRecordKind kind,
+        Guid recordId,
+        Guid? destinationAccountId,
+        Guid? destinationContainerId,
+        bool proceedDespitePossibleDuplicate = false,
+        CancellationToken cancellationToken = default);
+
+    Task<TransferActionResult> CompleteOnlineAsync(
+        Guid operationId,
+        bool proceedDespitePossibleDuplicate = false,
+        CancellationToken cancellationToken = default);
+
+    Task<TransferCancellationPreview> PreviewCancellationAsync(
+        Guid operationId,
+        CancellationToken cancellationToken = default);
+
+    Task<TransferActionResult> CancelAsync(
+        Guid operationId,
+        bool discardEditedDestinationData = false,
+        string? expectedPreviewFingerprint = null,
+        CancellationToken cancellationToken = default);
+}
+
+public interface IOAuthProfileService
+{
+    Task<IReadOnlyList<OAuthProfileSummary>> ListAsync(CancellationToken cancellationToken = default);
+
+    Task<OAuthProfileSummary> SaveAsync(
+        string name,
+        GoogleOAuthClientCredentials credentials,
+        CancellationToken cancellationToken = default);
+
+    Task RenameAsync(Guid profileId, string name, CancellationToken cancellationToken = default);
+
+    Task DeleteAsync(Guid profileId, CancellationToken cancellationToken = default);
+
+    Task<GoogleOAuthClientCredentials> GetCredentialsAsync(Guid profileId, CancellationToken cancellationToken = default);
+}
+
+public interface IPrivateVaultPendingTracker
+{
+    Task<int> CountLocalPendingRecordsAsync(Guid accountId, CancellationToken cancellationToken = default);
+}

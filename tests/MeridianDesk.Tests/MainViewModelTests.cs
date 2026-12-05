@@ -12,17 +12,18 @@ using MeridianDesk.Core.Schedule;
 using MeridianDesk.Core.Subscriptions;
 using MeridianDesk.Core.Sync;
 using MeridianDesk.Core.Vault;
+using MeridianDesk.Infrastructure.Accounts;
 using MeridianDesk.Infrastructure.Alerts;
 using MeridianDesk.Infrastructure.Contexts;
 using MeridianDesk.Infrastructure.Finance;
 using MeridianDesk.Infrastructure.Focus;
-using MeridianDesk.Infrastructure.Google;
 using MeridianDesk.Infrastructure.Notes;
 using MeridianDesk.Infrastructure.People;
 using MeridianDesk.Infrastructure.Subscriptions;
 using MeridianDesk.Infrastructure.Sync;
 using MeridianDesk.Infrastructure.Today;
 using MeridianDesk.Infrastructure.Vault;
+using MeridianDesk.Integrations.Google;
 using Microsoft.EntityFrameworkCore;
 
 namespace MeridianDesk.Tests;
@@ -46,8 +47,9 @@ public sealed class MainViewModelTests
         var subs = new SubscriptionService(session, time);
         var notes = new NotesService(session, time);
         var google = new GoogleSyncOrchestrator(session, authPort ?? new FakeGoogleAuthPort(), new FakeGoogleSyncPort(), time);
+        var accountSync = new AccountSyncRouter(session, [google]);
 
-        var vm = new MainViewModel(session, today, alertEngine, import, finance, subs, notes, google, time);
+        var vm = new MainViewModel(session, today, alertEngine, import, finance, subs, notes, accountSync, time);
         return (vm, session, root);
     }
 
@@ -287,6 +289,7 @@ public sealed class MainViewModelTests
             var auth = new FakeGoogleAuthPort();
             var syncPort = new FakeGoogleSyncPort();
             var orchestrator = new GoogleSyncOrchestrator(session, auth, syncPort, time);
+            var accountSync = new AccountSyncRouter(session, [orchestrator]);
             var contexts = new ContextService(session);
             var alertEngine = new AlertEngineService(session, time);
             var today = new TodayQueryService(session, time);
@@ -294,7 +297,7 @@ public sealed class MainViewModelTests
             var finance = new FinanceService(session, time, contexts);
             var subs = new SubscriptionService(session, time, contexts);
             var notes = new NotesService(session, time, contexts);
-            var vm = new MainViewModel(session, today, alertEngine, import, finance, subs, notes, orchestrator, time, contexts);
+            var vm = new MainViewModel(session, today, alertEngine, import, finance, subs, notes, accountSync, time, contexts);
             Assert.IsTrue((await vm.UnlockVaultAsync("SenhaScope123")).IsSuccess);
 
             var accountA = (await orchestrator.ConnectAccountAsync(["contacts", "calendar", "tasks"])).Value!;
@@ -346,11 +349,12 @@ public sealed class MainViewModelTests
             var notes = new NotesService(session, time);
             var contexts = new ContextService(session);
             var google = new GoogleSyncOrchestrator(session, new FakeGoogleAuthPort(), new FakeGoogleSyncPort(), time);
+            var accountSync = new AccountSyncRouter(session, [google]);
             focus = new FocusDockService(session, time);
             await focus.ActivateAsync();
-            var removal = new GoogleAccountRemovalService(session, focus);
+            var removal = new AccountRemovalService(session, focus);
             var vm = new MainViewModel(session, today, alertEngine, import, finance, subscriptions, notes,
-                google, time, contexts, accountRemovalService: removal);
+                accountSync, time, contexts, accountRemovalService: removal);
             vm.HasConfirmedRecoverySaved = true;
             await vm.ConfirmRecoveryKeySavedCommand.ExecuteAsync(null);
             await vm.ConnectGoogleAccountCommand.ExecuteAsync(null);
@@ -705,7 +709,7 @@ public sealed class MainViewModelTests
         var fakeAuth = new FakeGoogleAuthPort();
         var (vm, session, root) = CreateVm(new DateTimeOffset(2026, 11, 15, 12, 0, 0, TimeSpan.Zero), fakeAuth);
         using var focusDock = new FocusDockService(session, new FakeTimeProvider(new DateTimeOffset(2026, 11, 15, 12, 0, 0, TimeSpan.Zero)));
-        var accountRemoval = new GoogleAccountRemovalService(session, focusDock);
+        var accountRemoval = new AccountRemovalService(session, focusDock);
         try
         {
             await vm.CreateVaultAsync("SenhaTasks123", "SenhaTasks123", Argon2Parameters.FastForTests);
@@ -917,8 +921,9 @@ public sealed class MainViewModelTests
         var fakeAuth = new FakeGoogleAuthPort();
         var fakeSync = new FakeGoogleSyncPort();
         var google = new GoogleSyncOrchestrator(session, fakeAuth, fakeSync, time);
+        var accountSync = new AccountSyncRouter(session, [google]);
         var contexts = new ContextService(session);
-        var vm = new MainViewModel(session, today, alertEngine, import, finance, subs, notes, google, time, contexts);
+        var vm = new MainViewModel(session, today, alertEngine, import, finance, subs, notes, accountSync, time, contexts);
 
         try
         {
@@ -1138,8 +1143,9 @@ public sealed class MainViewModelTests
         var fakeAuth = new FakeGoogleAuthPort();
         var fakeSync = new FakeGoogleSyncPort();
         var google = new GoogleSyncOrchestrator(session, fakeAuth, fakeSync, time);
+        var accountSync = new AccountSyncRouter(session, [google]);
         var contexts = new ContextService(session);
-        var vm = new MainViewModel(session, today, alertEngine, import, finance, subs, notes, google, time, contexts);
+        var vm = new MainViewModel(session, today, alertEngine, import, finance, subs, notes, accountSync, time, contexts);
 
         try
         {
@@ -1468,8 +1474,9 @@ public sealed class MainViewModelTests
         var fakeAuth = new FakeGoogleAuthPort();
         var fakeSync = new FakeGoogleSyncPort();
         var google = new GoogleSyncOrchestrator(session, fakeAuth, fakeSync, time);
+        var accountSync = new AccountSyncRouter(session, [google]);
         var contexts = new ContextService(session);
-        var vm = new MainViewModel(session, today, alertEngine, import, finance, subs, notes, google, time, contexts);
+        var vm = new MainViewModel(session, today, alertEngine, import, finance, subs, notes, accountSync, time, contexts);
         try
         {
             await vm.CreateVaultAsync("SenhaUX123", "SenhaUX123", Argon2Parameters.FastForTests);
@@ -1618,7 +1625,7 @@ public sealed class MainViewModelTests
                 ? "account-b"
                 : "account-a");
         var contextService = new ContextService(session);
-        var accountCoordinator = new GoogleAccountOperationCoordinator();
+        var accountCoordinator = new AccountOperationCoordinator();
         var mutationCoordinator = new RecordMutationCoordinator();
         var tokenProvider = new GoogleAccountAccessTokenProvider(session, authPort, time);
         var privateVault = new GooglePrivateVaultSyncService(drive, session, time);
@@ -1626,7 +1633,7 @@ public sealed class MainViewModelTests
         var diagnosticLog = new TransferDiagnosticLog(Path.Combine(root, "diag.log"));
         var transferService = new GoogleRecordTransferService(session, transferPort, time, accountCoordinator, diagnosticLog, mutationCoordinator);
         var focusDock = new FocusDockService(session, time, mutationCoordinator, accountCoordinator);
-        var removalService = new GoogleAccountRemovalService(session, focusDock, privateVault, accountCoordinator);
+        var removalService = new AccountRemovalService(session, focusDock, privateVault, accountCoordinator);
         var changeHistory = new ChangeHistoryService(session, time);
         var alertEngine = new AlertEngineService(session, time, null, contextService, accountCoordinator, mutationCoordinator);
         var today = new TodayQueryService(session, time, contextService);
@@ -1636,8 +1643,9 @@ public sealed class MainViewModelTests
         var notes = new NotesService(session, time, contextService, accountCoordinator, mutationCoordinator);
         var google = new GoogleSyncOrchestrator(session, authPort, syncPort, time,
             privateVaultSync: privateVault, operationCoordinator: accountCoordinator, recordMutationCoordinator: mutationCoordinator);
+        var accountSync = new AccountSyncRouter(session, [google], accountCoordinator);
 
-        var vm = new MainViewModel(session, today, alertEngine, import, finance, subs, notes, google, time,
+        var vm = new MainViewModel(session, today, alertEngine, import, finance, subs, notes, accountSync, time,
             contextService: contextService, accountRemovalService: removalService, changeHistoryService: changeHistory,
             recordTransferService: transferService, recordMutationCoordinator: mutationCoordinator, accountOperationCoordinator: accountCoordinator);
         vm.HasConfirmedRecoverySaved = true;

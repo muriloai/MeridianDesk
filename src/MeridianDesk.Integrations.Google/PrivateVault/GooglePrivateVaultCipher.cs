@@ -1,7 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 
-namespace MeridianDesk.Infrastructure.Google;
+namespace MeridianDesk.Integrations.Google;
 
 /// <summary>AEAD envelope for the Meridian-only account archive.</summary>
 public static class GooglePrivateVaultCipher
@@ -67,5 +67,6 @@ public static class GooglePrivateVaultCipher
         if (string.IsNullOrWhiteSpace(stableGoogleAccountId)) throw new ArgumentException("Identificador Google estável obrigatório.", nameof(stableGoogleAccountId));
         return Encoding.UTF8.GetBytes($"meridian-private-vault:v1:{stableGoogleAccountId}");
     }
+
     private sealed record RecoveryMaterial(int Version, string GoogleAccountId, string KeyBase64);
 }

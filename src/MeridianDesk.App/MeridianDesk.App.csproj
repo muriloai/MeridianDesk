@@ -3,6 +3,7 @@
   <ItemGroup>
     <ProjectReference Include="..\MeridianDesk.Core\MeridianDesk.Core.csproj" />
     <ProjectReference Include="..\MeridianDesk.Infrastructure\MeridianDesk.Infrastructure.csproj" />
+    <ProjectReference Include="..\MeridianDesk.Integrations.Google\MeridianDesk.Integrations.Google.csproj" />
   </ItemGroup>
 
   <ItemGroup>

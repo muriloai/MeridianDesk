@@ -14,7 +14,6 @@ using MeridianDesk.Core.People;
 using MeridianDesk.Core.Schedule;
 using MeridianDesk.Core.Subscriptions;
 using MeridianDesk.Core.Sync;
-using MeridianDesk.Infrastructure.Google;
 using Microsoft.EntityFrameworkCore;
 
 namespace MeridianDesk.App.ViewModels;

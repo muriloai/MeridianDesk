@@ -10,6 +10,7 @@ using MeridianDesk.Core.Contexts;
 using MeridianDesk.Core.Finance;
 using MeridianDesk.Core.Notes;
 using MeridianDesk.Core.People;
+using MeridianDesk.Core.Ports;
 using MeridianDesk.Core.Schedule;
 using MeridianDesk.Core.Settings;
 using MeridianDesk.Core.Subscriptions;
@@ -19,7 +20,6 @@ using MeridianDesk.Infrastructure.Alerts;
 using MeridianDesk.Infrastructure.Contexts;
 using MeridianDesk.Infrastructure.Sync;
 using MeridianDesk.Infrastructure.Finance;
-using MeridianDesk.Infrastructure.Google;
 using MeridianDesk.Infrastructure.Import;
 using MeridianDesk.Infrastructure.Notes;
 using MeridianDesk.Infrastructure.People;
@@ -60,15 +60,15 @@ public partial class MainViewModel : ObservableObject
     private readonly FinanceService _financeService;
     private readonly SubscriptionService _subscriptionService;
     private readonly NotesService _notesService;
-    private readonly GoogleSyncOrchestrator _googleSync;
+    private readonly IAccountSyncService _googleSync;
     private readonly TimeProvider _timeProvider;
     private readonly IContextService? _contextService;
-    private readonly GoogleOAuthProfileService? _oauthProfileService;
-    private readonly GoogleAccountRemovalService? _accountRemovalService;
+    private readonly IOAuthProfileService? _oauthProfileService;
+    private readonly IAccountRemovalService? _accountRemovalService;
     private readonly ChangeHistoryService? _changeHistoryService;
-    private readonly GoogleRecordTransferService? _recordTransferService;
+    private readonly IRecordTransferService? _recordTransferService;
     private readonly RecordMutationCoordinator _recordMutationCoordinator;
-    private readonly GoogleAccountOperationCoordinator _accountOperationCoordinator;
+    private readonly AccountOperationCoordinator _accountOperationCoordinator;
 
     public MainViewModel(
         IVaultSession vaultSession,
@@ -78,15 +78,15 @@ public partial class MainViewModel : ObservableObject
         FinanceService financeService,
         SubscriptionService subscriptionService,
         NotesService notesService,
-        GoogleSyncOrchestrator googleSync,
+        IAccountSyncService googleSync,
         TimeProvider timeProvider,
         IContextService? contextService = null,
-        GoogleOAuthProfileService? oauthProfileService = null,
-        GoogleAccountRemovalService? accountRemovalService = null,
+        IOAuthProfileService? oauthProfileService = null,
+        IAccountRemovalService? accountRemovalService = null,
         ChangeHistoryService? changeHistoryService = null,
-        GoogleRecordTransferService? recordTransferService = null,
+        IRecordTransferService? recordTransferService = null,
         RecordMutationCoordinator? recordMutationCoordinator = null,
-        GoogleAccountOperationCoordinator? accountOperationCoordinator = null)
+        AccountOperationCoordinator? accountOperationCoordinator = null)
     {
         _vaultSession = vaultSession;
         _todayService = todayService;
@@ -103,7 +103,7 @@ public partial class MainViewModel : ObservableObject
         _changeHistoryService = changeHistoryService;
         _recordTransferService = recordTransferService;
         _recordMutationCoordinator = recordMutationCoordinator ?? new RecordMutationCoordinator();
-        _accountOperationCoordinator = accountOperationCoordinator ?? new GoogleAccountOperationCoordinator();
+        _accountOperationCoordinator = accountOperationCoordinator ?? new AccountOperationCoordinator();
         PropertyChanged += OnModalDraftPropertyChanged;
 
         VaultExists = _vaultSession.Paths.VaultExists();
@@ -279,8 +279,8 @@ public partial class MainViewModel : ObservableObject
     [ObservableProperty] private string _privateVaultConflictMessage = string.Empty;
     [ObservableProperty] private string _privateVaultConflictNotice = string.Empty;
     [ObservableProperty] private bool _isLoadingPrivateVaultConflicts;
-    [ObservableProperty] private GooglePrivateVaultConflictPreview? _privateVaultConflictPreview;
-    [ObservableProperty] private GooglePrivateVaultStatus? _privateVaultStatus;
+    [ObservableProperty] private PrivateVaultConflictPreview? _privateVaultConflictPreview;
+    [ObservableProperty] private PrivateVaultStatus? _privateVaultStatus;
     [ObservableProperty] private string _changeHistorySearchText = string.Empty;
     [ObservableProperty] private string _changeHistoryKindFilter = "Todos";
     [ObservableProperty] private string _changeHistoryPeriodFilter = "Todos";
@@ -338,7 +338,7 @@ public partial class MainViewModel : ObservableObject
         OnPropertyChanged(nameof(PrivateVaultRevisionIdentityText));
     }
 
-    partial void OnPrivateVaultStatusChanged(GooglePrivateVaultStatus? value)
+    partial void OnPrivateVaultStatusChanged(PrivateVaultStatus? value)
     {
         OnPropertyChanged(nameof(PrivateVaultLastPublishedText));
         OnPropertyChanged(nameof(PrivateVaultLastDownloadedText));
@@ -474,7 +474,7 @@ public partial class MainViewModel : ObservableObject
         var accountId = SelectedPrivateVaultAccount.Id;
         var selections = PrivateVaultConflictChoices.ToDictionary(
             choice => choice.Record.Key,
-            choice => choice.SelectedVariant!.IsLocal ? GooglePrivateVaultSyncService.LocalVariantId : choice.SelectedVariant.HeadCommitId);
+            choice => choice.SelectedVariant!.IsLocal ? PrivateVaultConstants.LocalVariantId : choice.SelectedVariant.HeadCommitId);
         IsLoadingPrivateVaultConflicts = true;
         try
         {
@@ -2611,8 +2611,8 @@ public partial class MainViewModel : ObservableObject
         await RefreshOAuthProfilesAsync();
     }
 
-    public ObservableCollection<GoogleOAuthProfileSummary> OAuthProfileChoices { get; } = [];
-    [ObservableProperty] private GoogleOAuthProfileSummary? _selectedOAuthProfile;
+    public ObservableCollection<OAuthProfileSummary> OAuthProfileChoices { get; } = [];
+    [ObservableProperty] private OAuthProfileSummary? _selectedOAuthProfile;
     [ObservableProperty] private string _newOAuthProfileName = "Meu Google";
     [ObservableProperty] private string _accountLabelDraft = string.Empty;
 

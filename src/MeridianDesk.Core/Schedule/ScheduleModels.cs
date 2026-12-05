@@ -22,7 +22,7 @@ public enum SyncOutcomeKind
 
 public sealed class ConnectedAccount
 {
-    public const int MaxGoogleAccountsPerVault = 20;
+    public const int MaxAccountsPerProvider = 20;
 
     public Guid Id { get; set; } = Guid.NewGuid();
     public AccountProviderKind Provider { get; set; } = AccountProviderKind.Google;

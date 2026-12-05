@@ -1,9 +1,9 @@
 using System.Collections.Concurrent;
 
-namespace MeridianDesk.Infrastructure.Google;
+namespace MeridianDesk.Core.Sync;
 
 /// <summary>Serializes sync, transfer and local account removal by stable local account IDs.</summary>
-public sealed class GoogleAccountOperationCoordinator
+public sealed class AccountOperationCoordinator
 {
     private static readonly ConcurrentDictionary<Guid, SemaphoreSlim> AccountGates = new();
 

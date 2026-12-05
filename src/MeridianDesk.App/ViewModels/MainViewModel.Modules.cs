@@ -9,12 +9,12 @@ using MeridianDesk.Core.Finance;
 using MeridianDesk.Core.Focus;
 using MeridianDesk.Core.Notes;
 using MeridianDesk.Core.People;
+using MeridianDesk.Core.Ports;
 using MeridianDesk.Core.Schedule;
 using MeridianDesk.Core.Subscriptions;
 using MeridianDesk.Core.Sync;
 using MeridianDesk.Core.Vault;
 using MeridianDesk.Infrastructure.Finance;
-using MeridianDesk.Infrastructure.Google;
 using MeridianDesk.Infrastructure.Import;
 using MeridianDesk.Infrastructure.People;
 using MeridianDesk.Infrastructure.Today;
@@ -1351,7 +1351,7 @@ public partial class MainViewModel
     public async Task ImportGoogleOAuthJsonAsync(string filePath)
     {
         var json = await System.IO.File.ReadAllTextAsync(filePath);
-        if (!MeridianDesk.Infrastructure.Google.GoogleOAuthDesktopAdapter.TryParseClientSecretsJson(json, out var clientId, out var clientSecret))
+        if (!_googleSync.TryParseClientSecretsJson(AccountProviderKind.Google, json, out var clientId, out var clientSecret))
         {
             StatusMessage = "Arquivo JSON OAuth inválido. Use o JSON baixado do Google Cloud Console (Desktop App).";
             return;
@@ -1381,24 +1381,20 @@ public partial class MainViewModel
         }
 
         var pendingCredentials = !string.IsNullOrWhiteSpace(_pendingGoogleOAuthClientId)
-            ? new MeridianDesk.Core.Ports.GoogleOAuthClientCredentials(_pendingGoogleOAuthClientId, _pendingGoogleOAuthClientSecret)
+            ? new GoogleOAuthClientCredentials(_pendingGoogleOAuthClientId, _pendingGoogleOAuthClientSecret)
             : null;
 
         try
         {
-            var scopes = new List<string> { "openid", "email", "profile" };
-            if (ConnectGoogleScopeContacts) scopes.Add("https://www.googleapis.com/auth/contacts");
-            if (ConnectGoogleScopeCalendar) scopes.Add("https://www.googleapis.com/auth/calendar");
-            if (ConnectGoogleScopeTasks) scopes.Add("https://www.googleapis.com/auth/tasks");
-
             var res = await _googleSync.ConnectAccountAsync(
-                scopes,
-                enableContacts: ConnectGoogleScopeContacts,
-                enableCalendar: ConnectGoogleScopeCalendar,
-                enableTasks: ConnectGoogleScopeTasks,
-                pendingCredentials: pendingCredentials,
-                enableMeridianDataBackup: ConnectGoogleEnableMeridianDataBackup,
-                oauthProfileId: pendingCredentials is null ? SelectedOAuthProfile?.Id : null);
+                new AccountConnectionRequest(
+                    AccountProviderKind.Google,
+                    ConnectGoogleScopeContacts,
+                    ConnectGoogleScopeCalendar,
+                    ConnectGoogleScopeTasks,
+                    ConnectGoogleEnableMeridianDataBackup,
+                    PendingCredentials: pendingCredentials,
+                    OAuthProfileId: pendingCredentials is null ? SelectedOAuthProfile?.Id : null));
 
             if (!res.IsSuccess)
             {
@@ -1880,7 +1876,7 @@ public partial class MainViewModel
         var target = entry ?? SelectedSyncAuditEntry;
         if (target is null || target.Domain != SyncAuditDomainKind.Contact) return;
 
-        var res = await _googleSync.SetContactExcludeFromGoogleAsync(target.EntityId, exclude: true);
+        var res = await _googleSync.SetContactExcludeFromSyncAsync(target.EntityId, exclude: true);
         await LoadSyncAuditAsync();
         StatusMessage = res.IsSuccess
             ? $"Contato '{target.Title}' marcado para permanecer apenas no cofre local."
@@ -1979,7 +1975,7 @@ public partial class MainViewModel
         if (report is not null) PresentGoogleAccountRemovalReview(report);
     }
 
-    private void PresentGoogleAccountRemovalReview(GoogleAccountRemovalReport report)
+    private void PresentGoogleAccountRemovalReview(AccountRemovalReport report)
     {
         var impact = new List<string>
         {
@@ -1999,7 +1995,7 @@ public partial class MainViewModel
             async () => await ConfirmGoogleAccountRemovalAsync(report));
     }
 
-    private async Task ConfirmGoogleAccountRemovalAsync(GoogleAccountRemovalReport approvedReport)
+    private async Task ConfirmGoogleAccountRemovalAsync(AccountRemovalReport approvedReport)
     {
         if (_accountRemovalService is null) return;
         var result = await _accountRemovalService.RemoveLocallyAsync(

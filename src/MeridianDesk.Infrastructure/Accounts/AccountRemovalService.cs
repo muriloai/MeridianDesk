@@ -1,80 +1,55 @@
-using MeridianDesk.Core.Sync;
 using MeridianDesk.Core.Focus;
+using MeridianDesk.Core.People;
+using MeridianDesk.Core.Ports;
+using MeridianDesk.Core.Sync;
 using MeridianDesk.Infrastructure.Focus;
 using MeridianDesk.Infrastructure.Persistence;
 using MeridianDesk.Infrastructure.Vault;
 using Microsoft.EntityFrameworkCore;
 
-namespace MeridianDesk.Infrastructure.Google;
-
-public sealed record GoogleAccountRemovalReport(
-    Guid AccountId,
-    string Email,
-    bool ContactsSyncEnabled,
-    bool CalendarSyncEnabled,
-    bool TasksSyncEnabled,
-    bool PrivateBackupEnabled,
-    bool DriveAppDataScopeGranted,
-    int OwnedContacts,
-    int PendingContacts,
-    int OwnedEvents,
-    int PendingEvents,
-    int OwnedTasks,
-    int PendingTasks,
-    int MeridianOnlyRecords,
-    int PendingPrivateRecords,
-    int FocusTimeSegments,
-    int PendingFocusTimeSegments,
-    int PendingTransfers,
-    int PendingOutboxItems,
-    int PendingRecordDeletions)
-{
-    public int PendingCount => PendingContacts + PendingEvents + PendingTasks + PendingFocusTimeSegments + PendingPrivateRecords + PendingTransfers + PendingOutboxItems + PendingRecordDeletions;
-}
-
-public sealed record GoogleAccountRemovalResult(bool Removed, bool NeedsDiscardConfirmation, GoogleAccountRemovalReport? Report, string? Message);
+namespace MeridianDesk.Infrastructure.Accounts;
 
 /// <summary>
-/// Removes only this account's local cache and credentials. This service deliberately has no Google
-/// API dependency: removal never revokes tokens or deletes anything from Google.
+/// Removes only the connected account's local cache and credentials. This service has no remote
+/// provider dependency: removal never revokes remote tokens or deletes anything from the provider cloud.
 /// </summary>
-public sealed class GoogleAccountRemovalService(
+public sealed class AccountRemovalService(
     IVaultSession vaultSession,
     IFocusOwnerRemovalGuard focusRemovalGuard,
-    GooglePrivateVaultSyncService? privateVaultSync = null,
-    GoogleAccountOperationCoordinator? operationCoordinator = null)
+    IPrivateVaultPendingTracker? privateVaultTracker = null,
+    AccountOperationCoordinator? operationCoordinator = null) : IAccountRemovalService
 {
-    public async Task<GoogleAccountRemovalReport?> PreviewAsync(Guid accountId, CancellationToken cancellationToken = default)
+    public async Task<AccountRemovalReport?> PreviewAsync(Guid accountId, CancellationToken cancellationToken = default)
     {
         using var db = vaultSession.CreateDbContext();
         return await BuildReportAsync(db, accountId, cancellationToken);
     }
 
-    public async Task<GoogleAccountRemovalResult> RemoveLocallyAsync(
+    public async Task<AccountRemovalResult> RemoveLocallyAsync(
         Guid accountId,
-        bool discardPending,
-        CancellationToken cancellationToken = default,
-        GoogleAccountRemovalReport? approvedReport = null)
+        bool discardPending = false,
+        AccountRemovalReport? approvedReport = null,
+        CancellationToken cancellationToken = default)
     {
-        await using var accountOperation = await (operationCoordinator ?? new GoogleAccountOperationCoordinator())
+        await using var accountOperation = await (operationCoordinator ?? new AccountOperationCoordinator())
             .AcquireAsync([accountId], cancellationToken);
-        GoogleAccountRemovalReport? report;
+        AccountRemovalReport? report;
         using (var previewDb = vaultSession.CreateDbContext())
         {
             report = await BuildReportAsync(previewDb, accountId, cancellationToken);
         }
         if (report is null)
         {
-            return new GoogleAccountRemovalResult(false, false, null, "Conta Google não encontrada.");
+            return new AccountRemovalResult(false, false, null, "Conta conectada não encontrada.");
         }
         if (approvedReport is not null && report != approvedReport)
         {
-            return new GoogleAccountRemovalResult(false, true, report,
+            return new AccountRemovalResult(false, true, report,
                 "O estado ou as pendências da conta mudaram desde a revisão. Confira o impacto atualizado antes de remover.");
         }
         if (report.PendingCount > 0 && !discardPending)
         {
-            return new GoogleAccountRemovalResult(
+            return new AccountRemovalResult(
                 false,
                 true,
                 report,
@@ -84,15 +59,15 @@ public sealed class GoogleAccountRemovalService(
         await using var focusLease = await focusRemovalGuard.QuiesceOwnerAsync(accountId, cancellationToken);
         using var db = vaultSession.CreateDbContext();
         report = await BuildReportAsync(db, accountId, cancellationToken);
-        if (report is null) return new GoogleAccountRemovalResult(false, false, null, "Conta Google não encontrada.");
+        if (report is null) return new AccountRemovalResult(false, false, null, "Conta conectada não encontrada.");
         if (approvedReport is not null && report != approvedReport)
         {
-            return new GoogleAccountRemovalResult(false, true, report,
+            return new AccountRemovalResult(false, true, report,
                 "O estado ou as pendências da conta mudaram antes da confirmação final. Confira o impacto atualizado antes de remover.");
         }
         if (report.PendingCount > 0 && !discardPending)
         {
-            return new GoogleAccountRemovalResult(false, true, report, "Surgiram pendências durante a remoção. Revise o relatório antes de confirmar o descarte.");
+            return new AccountRemovalResult(false, true, report, "Surgiram pendências durante a remoção. Revise o relatório antes de confirmar o descarte.");
         }
 
         // All writes, including account credentials and cached records, commit together. There is no
@@ -105,11 +80,11 @@ public sealed class GoogleAccountRemovalService(
 
         var people = await db.People.Where(p => p.OwnerAccountId == accountId).ToListAsync(cancellationToken);
         var accountProvenances = await db.PersonProvenances
-            .Where(p => p.SourceKind == MeridianDesk.Core.People.ContactSourceKind.GooglePeople && p.ExternalAccountId == accountIdText)
+            .Where(p => p.SourceKind == ContactSourceKind.GooglePeople && p.ExternalAccountId == accountIdText)
             .ToListAsync(cancellationToken);
         var deletedOwnerPersonIds = people.Select(p => p.Id).ToHashSet();
-        var otherGoogleSources = await db.PersonProvenances
-            .Where(p => deletedOwnerPersonIds.Contains(p.PersonId) && p.SourceKind == MeridianDesk.Core.People.ContactSourceKind.GooglePeople && p.ExternalAccountId != accountIdText)
+        var otherSources = await db.PersonProvenances
+            .Where(p => deletedOwnerPersonIds.Contains(p.PersonId) && p.SourceKind == ContactSourceKind.GooglePeople && p.ExternalAccountId != accountIdText)
             .Select(p => p.ExternalAccountId)
             .Distinct()
             .ToListAsync(cancellationToken);
@@ -118,12 +93,12 @@ public sealed class GoogleAccountRemovalService(
         // be pulled again from their owners after removal.
         db.People.RemoveRange(people);
         db.PersonProvenances.RemoveRange(accountProvenances.Where(p => !people.Any(person => person.Id == p.PersonId)));
-        var otherAccountIds = otherGoogleSources.Select(value => Guid.TryParse(value, out var id) ? id : Guid.Empty).Where(id => id != Guid.Empty).ToHashSet();
+        var otherAccountIds = otherSources.Select(value => Guid.TryParse(value, out var id) ? id : Guid.Empty).Where(id => id != Guid.Empty).ToHashSet();
         if (otherAccountIds.Count > 0)
         {
             foreach (var other in await db.ConnectedAccounts.Where(a => otherAccountIds.Contains(a.Id)).ToListAsync(cancellationToken))
             {
-                // Reimport from the intact Google source after the merged local contact is removed.
+                // Reimport from the intact source after the merged local contact is removed.
                 other.PeopleSyncToken = null;
             }
         }
@@ -132,10 +107,10 @@ public sealed class GoogleAccountRemovalService(
         var tasks = await db.TodoTasks.Where(t => t.OwnerAccountId == accountId || (t.TaskListSourceId.HasValue && taskListIds.Contains(t.TaskListSourceId.Value))).ToListAsync(cancellationToken);
         db.ScheduleEvents.RemoveRange(events);
         db.TodoTasks.RemoveRange(tasks);
-        var googleTaskIds = tasks.Select(t => t.Id).ToHashSet();
-        if (googleTaskIds.Count > 0)
+        var accountTaskIds = tasks.Select(t => t.Id).ToHashSet();
+        if (accountTaskIds.Count > 0)
         {
-            db.FocusTimeEntries.RemoveRange(await db.FocusTimeEntries.Where(x => googleTaskIds.Contains(x.TaskId)).ToListAsync(cancellationToken));
+            db.FocusTimeEntries.RemoveRange(await db.FocusTimeEntries.Where(x => accountTaskIds.Contains(x.TaskId)).ToListAsync(cancellationToken));
         }
         db.FocusTimeSegments.RemoveRange(await db.FocusTimeSegments.Where(x => x.OwnerAccountId == accountId).ToListAsync(cancellationToken));
         await focusRemovalGuard.ClearOwnerFromDockStateAsync(db, accountId, cancellationToken);
@@ -183,10 +158,10 @@ public sealed class GoogleAccountRemovalService(
         await db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         focusLease.MarkCommitted();
-        return new GoogleAccountRemovalResult(true, false, report, "Conta e dados locais removidos. Nenhuma alteração foi feita na conta Google.");
+        return new AccountRemovalResult(true, false, report, "Conta e dados locais removidos. Nenhuma alteração foi feita no provedor externo.");
     }
 
-    private async Task<GoogleAccountRemovalReport?> BuildReportAsync(
+    private async Task<AccountRemovalReport?> BuildReportAsync(
         MeridianDeskDbContext db,
         Guid accountId,
         CancellationToken cancellationToken)
@@ -196,19 +171,19 @@ public sealed class GoogleAccountRemovalService(
         var accountIdText = accountId.ToString();
         var calendarIds = await db.CalendarSources.AsNoTracking().Where(c => c.ConnectedAccountId == accountId).Select(c => c.Id).ToListAsync(cancellationToken);
         var taskListIds = await db.TaskListSources.AsNoTracking().Where(l => l.ConnectedAccountId == accountId).Select(l => l.Id).ToListAsync(cancellationToken);
-        var pendingContacts = await db.PersonProvenances.CountAsync(p => p.SourceKind == MeridianDesk.Core.People.ContactSourceKind.GooglePeople && p.ExternalAccountId == accountIdText && p.SyncState != MeridianDesk.Core.People.SyncState.Synced, cancellationToken);
+        var pendingContacts = await db.PersonProvenances.CountAsync(p => p.SourceKind == ContactSourceKind.GooglePeople && p.ExternalAccountId == accountIdText && p.SyncState != SyncState.Synced, cancellationToken);
         var ownedContacts = await db.People.CountAsync(p => p.OwnerAccountId == accountId, cancellationToken);
         var ownedContactsWithoutRemote = await db.People.CountAsync(p => p.OwnerAccountId == accountId &&
-            !db.PersonProvenances.Any(prov => prov.PersonId == p.Id && prov.SourceKind == MeridianDesk.Core.People.ContactSourceKind.GooglePeople && prov.ExternalAccountId == accountIdText), cancellationToken);
+            !db.PersonProvenances.Any(prov => prov.PersonId == p.Id && prov.SourceKind == ContactSourceKind.GooglePeople && prov.ExternalAccountId == accountIdText), cancellationToken);
         pendingContacts += ownedContactsWithoutRemote;
         var eventQuery = db.ScheduleEvents.Where(e => e.OwnerAccountId == accountId || (e.CalendarSourceId.HasValue && calendarIds.Contains(e.CalendarSourceId.Value)));
         var taskQuery = db.TodoTasks.Where(t => t.OwnerAccountId == accountId || (t.TaskListSourceId.HasValue && taskListIds.Contains(t.TaskListSourceId.Value)));
-        var pendingEvents = await eventQuery.CountAsync(e => e.SyncState != MeridianDesk.Core.People.SyncState.Synced, cancellationToken);
-        var pendingTasks = await taskQuery.CountAsync(t => t.SyncState != MeridianDesk.Core.People.SyncState.Synced, cancellationToken);
+        var pendingEvents = await eventQuery.CountAsync(e => e.SyncState != SyncState.Synced, cancellationToken);
+        var pendingTasks = await taskQuery.CountAsync(t => t.SyncState != SyncState.Synced, cancellationToken);
         var ownedEvents = await eventQuery.CountAsync(cancellationToken);
         var ownedTasks = await taskQuery.CountAsync(cancellationToken);
         var focusSegments = await db.FocusTimeSegments.Where(x => x.OwnerAccountId == accountId).ToListAsync(cancellationToken);
-        var pendingFocusSegments = focusSegments.Count(x => x.SyncState != MeridianDesk.Core.People.SyncState.Synced);
+        var pendingFocusSegments = focusSegments.Count(x => x.SyncState != SyncState.Synced);
         var pendingTransfers = await db.RecordTransferOperations.CountAsync(o => (o.SourceAccountId == accountId || o.DestinationAccountId == accountId) &&
             o.State != TransferOperationState.Completed && o.State != TransferOperationState.Cancelled, cancellationToken);
         var pendingOutbox = await db.SyncOutboxItems.CountAsync(o => o.ConnectedAccountId == accountId && o.Status != MeridianDesk.Core.Schedule.OutboxStatus.Completed, cancellationToken);
@@ -225,10 +200,10 @@ public sealed class GoogleAccountRemovalService(
             await db.SubscriptionNotes.CountAsync(x => x.OwnerAccountId == accountId, cancellationToken) +
             await db.NoteGroups.CountAsync(x => x.OwnerAccountId == accountId, cancellationToken) +
             await db.Notes.CountAsync(x => x.OwnerAccountId == accountId, cancellationToken);
-        var pendingPrivateRecords = privateVaultSync is null
+        var pendingPrivateRecords = privateVaultTracker is null
             ? meridianOnly
-            : (await privateVaultSync.GetLocalPendingKeysAsync(db, accountId, cancellationToken)).Count;
-        return new GoogleAccountRemovalReport(
+            : await privateVaultTracker.CountLocalPendingRecordsAsync(accountId, cancellationToken);
+        return new AccountRemovalReport(
             accountId,
             account.Email,
             account.EnableContactsSync,

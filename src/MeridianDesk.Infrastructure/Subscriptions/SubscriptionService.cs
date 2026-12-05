@@ -4,7 +4,6 @@ using MeridianDesk.Core.Finance;
 using MeridianDesk.Core.Subscriptions;
 using MeridianDesk.Core.Sync;
 using MeridianDesk.Infrastructure.Contexts;
-using MeridianDesk.Infrastructure.Google;
 using MeridianDesk.Infrastructure.Vault;
 using Microsoft.EntityFrameworkCore;
 
@@ -14,10 +13,10 @@ public sealed class SubscriptionService(
     IVaultSession vaultSession,
     TimeProvider timeProvider,
     IContextService? contexts = null,
-    GoogleAccountOperationCoordinator? operationCoordinator = null,
+    AccountOperationCoordinator? operationCoordinator = null,
     RecordMutationCoordinator? mutationCoordinator = null)
 {
-    private readonly GoogleAccountOperationCoordinator _operationCoordinator = operationCoordinator ?? new GoogleAccountOperationCoordinator();
+    private readonly AccountOperationCoordinator _operationCoordinator = operationCoordinator ?? new AccountOperationCoordinator();
     private readonly RecordMutationCoordinator _mutationCoordinator = mutationCoordinator ?? new RecordMutationCoordinator();
     private OwnerContext Scope => contexts?.CurrentContext ?? OwnerContext.Local;
 

@@ -6,9 +6,10 @@ using System.Text;
 using System.Text.Json;
 using MeridianDesk.Core.Ports;
 using MeridianDesk.Core.Vault;
+using MeridianDesk.Infrastructure.Vault;
 using Microsoft.EntityFrameworkCore;
 
-namespace MeridianDesk.Infrastructure.Google;
+namespace MeridianDesk.Integrations.Google;
 
 public sealed record GoogleOAuthClientOptions(string ClientId, string? ClientSecret = null);
 
@@ -16,7 +17,7 @@ public sealed class GoogleOAuthDesktopAdapter(
     GoogleOAuthClientOptions options,
     HttpClient httpClient,
     Action<Uri>? openBrowser = null,
-    Vault.IVaultSession? vaultSession = null) : IGoogleAuthPort
+    MeridianDesk.Infrastructure.Vault.IVaultSession? vaultSession = null) : IGoogleAuthPort
 {
     public Task<OAuthTokenResult> AuthorizeInteractiveAsync(
         IReadOnlyList<string> scopes,

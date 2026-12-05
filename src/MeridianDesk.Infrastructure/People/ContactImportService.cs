@@ -5,7 +5,6 @@ using MeridianDesk.Core.Schedule;
 using MeridianDesk.Core.Sync;
 using MeridianDesk.Infrastructure.Persistence;
 using MeridianDesk.Infrastructure.Contexts;
-using MeridianDesk.Infrastructure.Google;
 using MeridianDesk.Infrastructure.Vault;
 using Microsoft.EntityFrameworkCore;
 
@@ -39,10 +38,10 @@ public sealed class ContactImportService(
     IVaultSession vaultSession,
     TimeProvider timeProvider,
     IContextService? contexts = null,
-    GoogleAccountOperationCoordinator? operationCoordinator = null,
+    AccountOperationCoordinator? operationCoordinator = null,
     RecordMutationCoordinator? mutationCoordinator = null)
 {
-    private readonly GoogleAccountOperationCoordinator _operationCoordinator = operationCoordinator ?? new GoogleAccountOperationCoordinator();
+    private readonly AccountOperationCoordinator _operationCoordinator = operationCoordinator ?? new AccountOperationCoordinator();
     private readonly RecordMutationCoordinator _mutationCoordinator = mutationCoordinator ?? new RecordMutationCoordinator();
     private OwnerContext Scope => contexts?.CurrentContext ?? OwnerContext.Local;
     public async Task<ImportPreviewSummary> EvaluateImportAsync(
