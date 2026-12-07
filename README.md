@@ -1,53 +1,65 @@
 # Meridian Desk
 
-Meridian Desk é um organizador pessoal portátil contando com gerenciamento de contatos, agendamentos e financeiro, focado em Windows e com cofre local criptografado.
+_English · [Português (Brasil)](README.pt-BR.md)_
 
-![Painel Hoje do Meridian Desk](docs/images/meridian-desk-preview.jpg)
+Meridian Desk is a local-first personal organizer for Windows. It keeps your contacts, schedule, tasks with focus & time tracking, finances, subscriptions, and notes inside a single encrypted `.mdvault` file on your machine, with no middleman server and no background cloud sync.
 
-## Recursos
+You can run it from a portable folder or USB drive, or install it in your Windows user profile.
 
-- **Cofre local criptografado**</br>
-  Criação no primeiro uso, desbloqueio com foco imediato, bloqueio por inatividade ou bloqueio do Windows, recuperação por chave independente, backup criptografado, restauração e migração automática com verificação de integridade.
+![Meridian Desk Today dashboard](docs/images/meridian-desk-preview.jpg)
 
-- **Hoje e Central de alertas**</br>
-  Navegação diária dentro do horizonte configurável (7, 15 ou 30 dias), visão consolidada do período, cartões diferenciados por categoria (aniversários incluindo 29 de fevereiro, compromissos, tarefas, vencimentos e renovações), confirmação antes de remover alertas, dispensa por ocorrência e histórico rastreável com restauração.
+---
 
-- **Agenda e Tarefas**</br>
-  Calendário mensal interativo com visão diária de compromissos e aba dedicada de tarefas inspirada no Google Tasks, suportando listas personalizadas, destaque com estrela, prazo opcional, lembrete de horário, repetição automática e checklist de subtarefas.
+## How Meridian Desk fits together
 
-- **Pessoas e importação**</br>
-  Cadastro de contatos, filtros por aniversários e silenciados, normalização para WhatsApp (`https://wa.me/`), importadores locais JSON e ZIP da Meta, revisão de duplicados e mesclagem com preservação de observações e procedência.
-
-- **Integração Google (opcional)**</br>
-  OAuth 2.0 desktop com PKCE, configuração de Client ID/Secret ou importação do JSON OAuth do Google Cloud diretamente em Configurações, suporte a múltiplas contas por cofre e sincronização incremental para People, Calendar e Tasks.
-
-- **Financeiro, Assinaturas e Notas**</br>
-  Compras à vista, parceladas com distribuição exata de centavos e recorrentes, ciclos de fatura configuráveis, gráfico mensal de volumetria diária e liquidez, agrupamento por quem recebe, baixa parcial ou em lote de fatura, projeção mensal com primeira data de insuficiência, exportação CSV e JSON, assinaturas com controle de pagador e notas organizadas em grupos.
-
-## Requisitos e compilação
-
-- Windows 10 ou 11 x64
-- .NET 10 SDK (`global.json`)
-- Visual Studio Build Tools C++ x64 e Tcl (somente caso deseje recompilar `native/sqlcipher/win-x64/e_sqlcipher.dll`)
-
-Para compilar o binário nativo do SQLCipher Community:
-
-```powershell
-.\native\sqlcipher\build-sqlcipher.ps1
+```mermaid
+flowchart LR
+    User["You (Windows 10/11)"] --> App["Meridian Desk\nDesktop App · Focus Dock · Tray"]
+    App --> Vault[("Single .mdvault File\nSQLCipher · Argon2id · AES-256-GCM")]
+    App -.->|Manual sync only| Google["Google Cloud\nContacts · Calendar · Tasks · Private Vault"]
+    App -.->|100% offline| Meta["Meta Export\n(.json / .zip)"]
 ```
 
-Para executar os testes MSTest:
+Your data lives in one encrypted file. Google sync only runs when you click sync, using your own Google Cloud desktop credentials. Meta contact imports read the exported `.zip` or `.json` directly in memory on your PC.
+
+![Meridian Desk local-first architecture](docs/images/hero-ecosystem.png)
+
+## What you can manage
+
+| Area                               | What it does                                                                                                                                                                                                                                                     |
+| :--------------------------------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Encrypted `.mdvault`**           | Unlocks with a password or 160-bit recovery key, locks on idle or Windows lock (`Ctrl+Shift+L`), creates verified `.bkp` backups before schema upgrades, and blocks opening newer vault formats without altering the file.                                       |
+| **Today & Alerts**                 | Consolidates birthdays, events, tasks, bills, and renewals over a 7, 15, or 30-day horizon, with tray notifications, floating banners, and a restorable history.                                                                                                 |
+| **Schedule & Tasks**               | Pairs a monthly calendar with custom task lists, stars, due dates, reminders, recurrence, and subtask checklists.                                                                                                                                                |
+| **Focus Dock & Time Tracking**     | Tracks worked time directly on your local or Google tasks from a compact always-on-top bar (one active task at a time), stacking interruptions (`A → B → C`), saving checkpoints every 15 seconds, and optionally following you across Windows virtual desktops. |
+| **Contacts & Meta Import**         | Stores people and companies with instant accent-insensitive search, direct WhatsApp links, offline Meta JSON/ZIP import, and guided duplicate merging.                                                                                                           |
+| **Finance, Subscriptions & Notes** | Tracks cash, installment (exact cent distribution), and recurring expenses, billing cycles, daily cash-flow projection, CSV/JSON export, renewals, and grouped notes.                                                                                            |
+| **Optional Google Sync**           | Connects via OAuth 2.0 PKCE with per-account service toggles, field-by-field diffing before upload, Git-style conflict blocking, cross-account transfers, and encrypted private vault backup on Drive.                                                           |
+
+---
+
+## Download or build from source
+
+**Prebuilt portable package:** download the latest `MeridianDesk-<version>-win-x64.zip` and its `.sha256` file from the **Releases** page, verify the checksum, unzip, and run `MeridianDesk.exe`.
+
+> Windows Defender SmartScreen may warn on first launch because the community binary is unsigned. Verify the `.sha256` hash against the release before running it.
+
+**Build from source (Windows 10/11 x64 + .NET 10 SDK):**
 
 ```powershell
-dotnet test
+dotnet build MeridianDesk.slnx
+dotnet test MeridianDesk.slnx
 ```
 
-Para gerar o pacote ZIP autocontido para `win-x64`:
+To package a self-contained `win-x64` ZIP with automated tests and smoke verification:
 
 ```powershell
 .\scripts\publish-win-x64.ps1
 ```
 
-## Licença
+---
 
-Código próprio sob a [Licença MIT](LICENSE). Os avisos dos componentes de terceiros estão em [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt) e na tela Sobre do aplicativo.
+## License
+
+First-party code is licensed under the [MIT License](LICENSE). Third-party notices are listed in [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt) and inside the app's **About** screen.
+
