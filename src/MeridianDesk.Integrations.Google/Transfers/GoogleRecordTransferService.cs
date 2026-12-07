@@ -28,12 +28,14 @@ public sealed class GoogleRecordTransferService(
     TimeProvider timeProvider,
     AccountOperationCoordinator? operationCoordinator = null,
     TransferDiagnosticLog? diagnosticLog = null,
-    RecordMutationCoordinator? mutationCoordinator = null) : IRecordTransferService
+    RecordMutationCoordinator? mutationCoordinator = null,
+    IRecordVersionedCodec? recordCodec = null) : IRecordTransferService
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
     private readonly AccountOperationCoordinator _operationCoordinator = operationCoordinator ?? new AccountOperationCoordinator();
     private readonly TransferDiagnosticLog _diagnosticLog = diagnosticLog ?? new TransferDiagnosticLog();
     private readonly RecordMutationCoordinator _mutationCoordinator = mutationCoordinator ?? new RecordMutationCoordinator();
+    private readonly IRecordVersionedCodec _recordCodec = recordCodec ?? new RecordVersionedCodec();
 
     public async Task<TransferActionResult> StartDeferredAsync(
         TransferRecordKind kind,
@@ -964,10 +966,10 @@ public sealed class GoogleRecordTransferService(
         _ => null
     };
 
-    private static Task<string> SerializeRecordAsync(MeridianDeskDbContext db, TransferRecordKind kind, object entity, CancellationToken cancellationToken) =>
-        Task.FromResult(JsonSerializer.Serialize(entity, JsonOptions));
+    private Task<string> SerializeRecordAsync(MeridianDeskDbContext db, TransferRecordKind kind, object entity, CancellationToken cancellationToken) =>
+        Task.FromResult(_recordCodec.SerializeEntity(entity));
 
-    private static async Task<string?> SerializePrivateBundleAsync(
+    private async Task<string?> SerializePrivateBundleAsync(
         MeridianDeskDbContext db,
         RecordTransferOperation operation,
         object entity,
@@ -982,13 +984,13 @@ public sealed class GoogleRecordTransferService(
                 var history = await db.SubscriptionNotes.AsNoTracking()
                     .Where(n => n.SubscriptionItemId == subscription.Id).ToListAsync(cancellationToken);
                 subscription.History = history;
-                records[$"SubscriptionItem/{subscription.Id:D}"] = JsonSerializer.Serialize(subscription, JsonOptions);
+                records[$"SubscriptionItem/{subscription.Id:D}"] = _recordCodec.SerializeEntity(subscription);
                 foreach (var note in history)
-                    records[$"SubscriptionNote/{note.Id:D}"] = JsonSerializer.Serialize(note, JsonOptions);
+                    records[$"SubscriptionNote/{note.Id:D}"] = _recordCodec.SerializeEntity(note);
                 break;
             case NoteItem note:
                 bundleKind = "Note";
-                records[$"NoteItem/{note.Id:D}"] = JsonSerializer.Serialize(note, JsonOptions);
+                records[$"NoteItem/{note.Id:D}"] = _recordCodec.SerializeEntity(note);
                 break;
             case FinancialObligation obligation:
                 {
@@ -999,12 +1001,12 @@ public sealed class GoogleRecordTransferService(
                     var ids = obligations.Select(o => o.Id).ToArray();
                     var settlements = await db.SettlementEntries.AsNoTracking()
                         .Where(s => s.FinancialObligationId.HasValue && ids.Contains(s.FinancialObligationId.Value)).ToListAsync(cancellationToken);
-                    records[$"PaymentAccount/{account.Id:D}"] = JsonSerializer.Serialize(account, JsonOptions);
-                    records[$"Purchase/{purchase.Id:D}"] = JsonSerializer.Serialize(purchase, JsonOptions);
+                    records[$"PaymentAccount/{account.Id:D}"] = _recordCodec.SerializeEntity(account);
+                    records[$"Purchase/{purchase.Id:D}"] = _recordCodec.SerializeEntity(purchase);
                     foreach (var item in obligations)
-                        records[$"FinancialObligation/{item.Id:D}"] = JsonSerializer.Serialize(item, JsonOptions);
+                        records[$"FinancialObligation/{item.Id:D}"] = _recordCodec.SerializeEntity(item);
                     foreach (var item in settlements)
-                        records[$"SettlementEntry/{item.Id:D}"] = JsonSerializer.Serialize(item, JsonOptions);
+                        records[$"SettlementEntry/{item.Id:D}"] = _recordCodec.SerializeEntity(item);
                     break;
                 }
             default:

@@ -23,18 +23,18 @@ public sealed class GoogleAccountAccessTokenProvider(
             account.TokenExpiresAtUtc.HasValue &&
             account.TokenExpiresAtUtc.Value > timeProvider.GetUtcNow().AddMinutes(2))
         {
-            var access = DecryptToken(account.EncryptedAccessToken, VaultCrypto.GoogleAccountAccessTokenPurpose);
+            var access = DecryptToken(account.EncryptedAccessToken, VaultCrypto.AccountAccessTokenPurpose);
             if (!string.IsNullOrWhiteSpace(access))
                 return access;
         }
 
         var refresh = !string.IsNullOrWhiteSpace(account.EncryptedRefreshToken)
-            ? DecryptToken(account.EncryptedRefreshToken, VaultCrypto.GoogleAccountRefreshTokenPurpose)
+            ? DecryptToken(account.EncryptedRefreshToken, VaultCrypto.AccountRefreshTokenPurpose)
             : null;
         if (string.IsNullOrWhiteSpace(refresh))
             throw new HttpRequestException(Strings.GoogleAuth_MissingRefreshToken, null, HttpStatusCode.Unauthorized);
 
-        GoogleOAuthClientCredentials credentials;
+        OAuthClientCredentials credentials;
         if (account.OAuthProfileId is Guid profileId)
         {
             using var db = vaultSession.CreateDbContext();
@@ -42,11 +42,11 @@ public sealed class GoogleAccountAccessTokenProvider(
                 .FirstOrDefaultAsync(p => p.Id == profileId, cancellationToken);
             if (profile is null)
                 throw new UserSafeException(Strings.GoogleAuth_ProfileMissing);
-            var clientId = vaultSession.UnprotectSecret(profile.EncryptedClientId, VaultCrypto.GoogleOAuthClientIdPurpose);
-            var clientSecret = vaultSession.UnprotectSecret(profile.EncryptedClientSecret, VaultCrypto.GoogleOAuthClientSecretPurpose);
+            var clientId = vaultSession.UnprotectSecret(profile.EncryptedClientId, VaultCrypto.OAuthClientIdPurpose);
+            var clientSecret = vaultSession.UnprotectSecret(profile.EncryptedClientSecret, VaultCrypto.OAuthClientSecretPurpose);
             if (string.IsNullOrWhiteSpace(clientId))
                 throw new UserSafeException(Strings.GoogleAuth_ProfileDecryptFailed);
-            credentials = new GoogleOAuthClientCredentials(clientId, clientSecret);
+            credentials = new OAuthClientCredentials(clientId, clientSecret);
         }
         else
         {
@@ -55,12 +55,13 @@ public sealed class GoogleAccountAccessTokenProvider(
         }
 
         var refreshed = await authPort.RefreshTokenAsync(refresh, credentials, cancellationToken);
-        account.EncryptedAccessToken = vaultSession.ProtectSecret(refreshed.AccessToken, VaultCrypto.GoogleAccountAccessTokenPurpose);
+        account.EncryptedAccessToken = vaultSession.ProtectSecret(refreshed.AccessToken, VaultCrypto.AccountAccessTokenPurpose);
         account.TokenExpiresAtUtc = refreshed.ExpiresAtUtc;
         return refreshed.AccessToken;
     }
 
-    private string? DecryptToken(string value, string purpose) => value.StartsWith(VaultCrypto.SecretCipherPrefix, StringComparison.Ordinal)
-        ? vaultSession.UnprotectSecret(value, purpose)
-        : value;
+    private string? DecryptToken(string value, string purpose) =>
+        value.StartsWith(VaultCrypto.SecretCipherPrefix, StringComparison.Ordinal)
+            ? vaultSession.UnprotectSecret(value, purpose)
+            : null;
 }

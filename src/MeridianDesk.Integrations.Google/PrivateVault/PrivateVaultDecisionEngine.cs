@@ -90,7 +90,9 @@ public static class PrivateVaultDecisionEngine
 
         var cutoff = nowUtc - retentionWindow;
         var newlyExpired = commits
-            .Where(item => item.CreatedAtUtc < cutoff && !priorCompacted.Contains(item.CommitId))
+            .Where(item => item.CreatedAtUtc < cutoff &&
+                           !priorCompacted.Contains(item.CommitId) &&
+                           !GoogleRemoteManifestCodec.IsProtectedCloudFile(item.CommitId))
             .Select(item => item.CommitId)
             .Distinct(StringComparer.Ordinal)
             .ToArray();

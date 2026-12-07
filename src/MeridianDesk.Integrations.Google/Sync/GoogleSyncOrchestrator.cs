@@ -62,7 +62,7 @@ public sealed partial class GoogleSyncOrchestrator(
         bool? enableContacts = null,
         bool? enableCalendar = null,
         bool? enableTasks = null,
-        GoogleOAuthClientCredentials? pendingCredentials = null,
+        OAuthClientCredentials? pendingCredentials = null,
         bool enableMeridianDataBackup = true,
         Guid? oauthProfileId = null,
         CancellationToken cancellationToken = default)
@@ -77,7 +77,7 @@ public sealed partial class GoogleSyncOrchestrator(
                 Strings.Format(Strings.Sync_MaxAccountsReached, ConnectedAccount.MaxAccountsPerProvider));
         }
 
-        GoogleOAuthClientCredentials? selectedCredentials = pendingCredentials;
+        OAuthClientCredentials? selectedCredentials = pendingCredentials;
         if (oauthProfileId.HasValue)
         {
             if (pendingCredentials is not null)
@@ -88,11 +88,11 @@ public sealed partial class GoogleSyncOrchestrator(
                 .FirstOrDefaultAsync(p => p.Id == oauthProfileId.Value, cancellationToken);
             if (profile is null)
                 return Result<ConnectedAccount>.Fail(Strings.GoogleAuth_ProfileNotFound);
-            var profileClientId = vaultSession.UnprotectSecret(profile.EncryptedClientId, VaultCrypto.GoogleOAuthClientIdPurpose);
-            var profileClientSecret = vaultSession.UnprotectSecret(profile.EncryptedClientSecret, VaultCrypto.GoogleOAuthClientSecretPurpose);
+            var profileClientId = vaultSession.UnprotectSecret(profile.EncryptedClientId, VaultCrypto.OAuthClientIdPurpose);
+            var profileClientSecret = vaultSession.UnprotectSecret(profile.EncryptedClientSecret, VaultCrypto.OAuthClientSecretPurpose);
             if (string.IsNullOrWhiteSpace(profileClientId))
                 return Result<ConnectedAccount>.Fail(Strings.Sync_ProfileCredsUnreadable);
-            selectedCredentials = new GoogleOAuthClientCredentials(profileClientId, profileClientSecret);
+            selectedCredentials = new OAuthClientCredentials(profileClientId, profileClientSecret);
         }
 
         var requestedScopes = scopes.ToList();
@@ -120,10 +120,10 @@ public sealed partial class GoogleSyncOrchestrator(
 
         var encryptedAccess = string.IsNullOrWhiteSpace(tokenResult.AccessToken)
             ? null
-            : vaultSession.ProtectSecret(tokenResult.AccessToken, VaultCrypto.GoogleAccountAccessTokenPurpose);
+            : vaultSession.ProtectSecret(tokenResult.AccessToken, VaultCrypto.AccountAccessTokenPurpose);
         var encryptedRefresh = string.IsNullOrWhiteSpace(tokenResult.RefreshToken)
             ? null
-            : vaultSession.ProtectSecret(tokenResult.RefreshToken, VaultCrypto.GoogleAccountRefreshTokenPurpose);
+            : vaultSession.ProtectSecret(tokenResult.RefreshToken, VaultCrypto.AccountRefreshTokenPurpose);
 
         var existing = await dbCheck.ConnectedAccounts.FirstOrDefaultAsync(
             a => a.Provider == AccountProviderKind.Google && a.ExternalAccountId == tokenResult.ExternalAccountId,
@@ -179,7 +179,7 @@ public sealed partial class GoogleSyncOrchestrator(
 
     private async Task<Guid?> ResolveOrCreateOAuthProfileAsync(
         MeridianDeskDbContext db,
-        GoogleOAuthClientCredentials? credentials,
+        OAuthClientCredentials? credentials,
         CancellationToken cancellationToken)
     {
         var profiles = await db.GoogleOAuthProfiles.ToListAsync(cancellationToken);
@@ -193,8 +193,8 @@ public sealed partial class GoogleSyncOrchestrator(
         // Reuse an identical profile across this person's Google accounts, avoiding duplicate secrets.
         foreach (var profile in profiles)
         {
-            var existingId = vaultSession.UnprotectSecret(profile.EncryptedClientId, VaultCrypto.GoogleOAuthClientIdPurpose);
-            var existingSecret = vaultSession.UnprotectSecret(profile.EncryptedClientSecret, VaultCrypto.GoogleOAuthClientSecretPurpose);
+            var existingId = vaultSession.UnprotectSecret(profile.EncryptedClientId, VaultCrypto.OAuthClientIdPurpose);
+            var existingSecret = vaultSession.UnprotectSecret(profile.EncryptedClientSecret, VaultCrypto.OAuthClientSecretPurpose);
             if (string.Equals(existingId, clientId.Trim(), StringComparison.Ordinal) &&
                 string.Equals(existingSecret, string.IsNullOrWhiteSpace(clientSecret) ? null : clientSecret.Trim(), StringComparison.Ordinal))
             {
@@ -206,10 +206,10 @@ public sealed partial class GoogleSyncOrchestrator(
         var created = new GoogleOAuthProfile
         {
             Name = Strings.Format(Strings.Sync_OAuthDefaultProfileFormat, profiles.Count + 1),
-            EncryptedClientId = vaultSession.ProtectSecret(clientId.Trim(), VaultCrypto.GoogleOAuthClientIdPurpose),
+            EncryptedClientId = vaultSession.ProtectSecret(clientId.Trim(), VaultCrypto.OAuthClientIdPurpose),
             EncryptedClientSecret = string.IsNullOrWhiteSpace(clientSecret)
                 ? null
-                : vaultSession.ProtectSecret(clientSecret.Trim(), VaultCrypto.GoogleOAuthClientSecretPurpose),
+                : vaultSession.ProtectSecret(clientSecret.Trim(), VaultCrypto.OAuthClientSecretPurpose),
             CreatedAtUtc = now,
             UpdatedAtUtc = now
         };

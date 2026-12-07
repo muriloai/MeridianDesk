@@ -19,7 +19,7 @@ namespace MeridianDesk.Integrations.Google;
 
 public sealed partial class GoogleSyncOrchestrator
 {
-    public async Task<GoogleRecordDeletionReview?> BeginRecordDeletionAsync(
+    public async Task<RecordDeletionReview?> BeginRecordDeletionAsync(
         TransferRecordKind kind, Guid recordId, CancellationToken cancellationToken = default)
     {
         using var lookup = vaultSession.CreateDbContext();
@@ -95,7 +95,7 @@ public sealed partial class GoogleSyncOrchestrator
         return await RefreshDeletionReviewCoreAsync(db, operation, details.Title, cancellationToken);
     }
 
-    public async Task<GoogleRecordDeletionReview?> RefreshRecordDeletionAsync(Guid operationId, CancellationToken cancellationToken = default)
+    public async Task<RecordDeletionReview?> RefreshRecordDeletionAsync(Guid operationId, CancellationToken cancellationToken = default)
     {
         using var lookup = vaultSession.CreateDbContext();
         var identity = await lookup.GoogleRecordDeletionOperations.AsNoTracking().FirstOrDefaultAsync(item => item.Id == operationId, cancellationToken);
@@ -120,7 +120,7 @@ public sealed partial class GoogleSyncOrchestrator
         return await RefreshDeletionReviewCoreAsync(db, operation, details.Title, cancellationToken);
     }
 
-    public async Task<GoogleRecordDeletionReview?> AcceptRemoteVersionForDeletionAsync(
+    public async Task<RecordDeletionReview?> AcceptRemoteVersionForDeletionAsync(
         Guid operationId, string expectedFingerprint, CancellationToken cancellationToken = default)
     {
         using var lookup = vaultSession.CreateDbContext();
@@ -167,7 +167,7 @@ public sealed partial class GoogleSyncOrchestrator
             Strings.Del_LocalMatchesGoogleConfirmCloud);
     }
 
-    public async Task<GoogleRecordDeletionReview?> ConfirmRecordDeletionAsync(
+    public async Task<RecordDeletionReview?> ConfirmRecordDeletionAsync(
         Guid operationId, string expectedFingerprint, CancellationToken cancellationToken = default)
     {
         using var lookup = vaultSession.CreateDbContext();
@@ -459,7 +459,7 @@ public sealed partial class GoogleSyncOrchestrator
         }
     }
 
-    private async Task<GoogleRecordDeletionReview> RefreshDeletionReviewCoreAsync(
+    private async Task<RecordDeletionReview> RefreshDeletionReviewCoreAsync(
         MeridianDeskDbContext db, GoogleRecordDeletionOperation operation, string title, CancellationToken cancellationToken)
     {
         var now = timeProvider.GetUtcNow();
@@ -634,7 +634,7 @@ public sealed partial class GoogleSyncOrchestrator
     }
 
     private bool TryApplyDeletionRemoteSnapshot(
-        MeridianDeskDbContext db, GoogleRecordDeletionOperation operation, GoogleRecordDeletionReview review, DateTimeOffset now)
+        MeridianDeskDbContext db, GoogleRecordDeletionOperation operation, RecordDeletionReview review, DateTimeOffset now)
     {
         if (string.IsNullOrWhiteSpace(operation.ExpectedRemoteSnapshotJson))
             return false;
@@ -787,12 +787,12 @@ public sealed partial class GoogleSyncOrchestrator
         !string.IsNullOrWhiteSpace(expected) && !string.IsNullOrWhiteSpace(actual) &&
         CryptographicOperations.FixedTimeEquals(Encoding.ASCII.GetBytes(expected), Encoding.ASCII.GetBytes(actual));
 
-    private static GoogleRecordDeletionReview BuildDeletionReview(
+    private static RecordDeletionReview BuildDeletionReview(
         GoogleRecordDeletionOperation operation, string title, IReadOnlyList<SyncFieldDiff> differences, string? message) =>
         new(operation.Id, operation.RecordKind, operation.RecordId, operation.ConnectedAccountId, title, operation.State,
             operation.ConfirmationFingerprint ?? string.Empty, differences, message ?? operation.LastError ?? string.Empty);
 
-    private static GoogleRecordDeletionReview BuildTransferBlockedDeletionReview(
+    private static RecordDeletionReview BuildTransferBlockedDeletionReview(
         TransferRecordKind kind, Guid recordId, RecordTransferOperation transfer) =>
         new(Guid.Empty, kind, recordId, transfer.SourceAccountId ?? transfer.DestinationAccountId ?? Guid.Empty,
             Strings.Del_RecordInTransferTitle, GoogleRecordDeletionState.BlockedByTransfer, string.Empty, [],

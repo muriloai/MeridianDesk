@@ -24,7 +24,7 @@ public sealed class GoogleOAuthProfileService(IVaultSession vaultSession, TimePr
             .ToDictionaryAsync(x => x.Id, x => x.Count, cancellationToken);
         return profiles.Select(profile =>
         {
-            var id = vaultSession.UnprotectSecret(profile.EncryptedClientId, VaultCrypto.GoogleOAuthClientIdPurpose) ?? string.Empty;
+            var id = vaultSession.UnprotectSecret(profile.EncryptedClientId, VaultCrypto.OAuthClientIdPurpose) ?? string.Empty;
             var masked = id.Length < 12 ? "••••••••" : $"{id[..6]}…{id[^5..]}";
             return new OAuthProfileSummary(profile.Id, profile.Name, masked, accountCounts.GetValueOrDefault(profile.Id));
         }).ToList();
@@ -32,7 +32,7 @@ public sealed class GoogleOAuthProfileService(IVaultSession vaultSession, TimePr
 
     public async Task<OAuthProfileSummary> SaveAsync(
         string name,
-        GoogleOAuthClientCredentials credentials,
+        OAuthClientCredentials credentials,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(credentials);
@@ -52,8 +52,8 @@ public sealed class GoogleOAuthProfileService(IVaultSession vaultSession, TimePr
         var profile = new GoogleOAuthProfile
         {
             Name = cleanName,
-            EncryptedClientId = vaultSession.ProtectSecret(clientId, VaultCrypto.GoogleOAuthClientIdPurpose),
-            EncryptedClientSecret = clientSecret is null ? null : vaultSession.ProtectSecret(clientSecret, VaultCrypto.GoogleOAuthClientSecretPurpose),
+            EncryptedClientId = vaultSession.ProtectSecret(clientId, VaultCrypto.OAuthClientIdPurpose),
+            EncryptedClientSecret = clientSecret is null ? null : vaultSession.ProtectSecret(clientSecret, VaultCrypto.OAuthClientSecretPurpose),
             CreatedAtUtc = now,
             UpdatedAtUtc = now
         };
@@ -89,15 +89,15 @@ public sealed class GoogleOAuthProfileService(IVaultSession vaultSession, TimePr
         await db.SaveChangesAsync(cancellationToken);
     }
 
-    public async Task<GoogleOAuthClientCredentials> GetCredentialsAsync(Guid profileId, CancellationToken cancellationToken = default)
+    public async Task<OAuthClientCredentials> GetCredentialsAsync(Guid profileId, CancellationToken cancellationToken = default)
     {
         using var db = vaultSession.CreateDbContext();
         var profile = await db.GoogleOAuthProfiles.AsNoTracking().FirstOrDefaultAsync(p => p.Id == profileId, cancellationToken)
             ?? throw new UserSafeException(Strings.GoogleAuth_ProfileNotFound);
-        var id = vaultSession.UnprotectSecret(profile.EncryptedClientId, VaultCrypto.GoogleOAuthClientIdPurpose);
-        var secret = vaultSession.UnprotectSecret(profile.EncryptedClientSecret, VaultCrypto.GoogleOAuthClientSecretPurpose);
+        var id = vaultSession.UnprotectSecret(profile.EncryptedClientId, VaultCrypto.OAuthClientIdPurpose);
+        var secret = vaultSession.UnprotectSecret(profile.EncryptedClientSecret, VaultCrypto.OAuthClientSecretPurpose);
         if (string.IsNullOrWhiteSpace(id))
             throw new UserSafeException(Strings.GoogleAuth_ProfileCredsDecryptFailed);
-        return new GoogleOAuthClientCredentials(id, secret);
+        return new OAuthClientCredentials(id, secret);
     }
 }

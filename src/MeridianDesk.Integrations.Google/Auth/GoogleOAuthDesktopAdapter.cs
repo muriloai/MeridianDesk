@@ -19,8 +19,11 @@ public sealed class GoogleOAuthDesktopAdapter(
     GoogleOAuthClientOptions options,
     HttpClient httpClient,
     Action<Uri>? openBrowser = null,
-    MeridianDesk.Infrastructure.Vault.IVaultSession? vaultSession = null) : IGoogleAuthPort
+    MeridianDesk.Infrastructure.Vault.IVaultSession? vaultSession = null,
+    IAppDeploymentEnvironment? deploymentEnvironment = null) : IGoogleAuthPort
 {
+    public static readonly TimeSpan LoopbackCallbackTimeout = TimeSpan.FromMinutes(3);
+
     public Task<OAuthTokenResult> AuthorizeInteractiveAsync(
         IReadOnlyList<string> scopes,
         CancellationToken cancellationToken = default) =>
@@ -28,7 +31,7 @@ public sealed class GoogleOAuthDesktopAdapter(
 
     public async Task<OAuthTokenResult> AuthorizeInteractiveAsync(
         IReadOnlyList<string> scopes,
-        GoogleOAuthClientCredentials? credentialOverride,
+        OAuthClientCredentials? credentialOverride,
         CancellationToken cancellationToken = default)
     {
         var (clientId, clientSecret) = credentialOverride is not null && !string.IsNullOrWhiteSpace(credentialOverride.ClientId)
@@ -61,7 +64,17 @@ public sealed class GoogleOAuthDesktopAdapter(
 
         (openBrowser ?? DefaultOpenBrowser)(new Uri(authUrl));
 
-        var context = await listener.GetContextAsync().WaitAsync(cancellationToken);
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeoutCts.CancelAfter(LoopbackCallbackTimeout);
+        HttpListenerContext context;
+        try
+        {
+            context = await listener.GetContextAsync().WaitAsync(timeoutCts.Token);
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            throw new UserSafeException(Strings.GoogleAuth_CallbackTimedOut);
+        }
         var query = context.Request.QueryString;
         var returnedState = query["state"];
         var code = query["code"];
@@ -98,7 +111,7 @@ public sealed class GoogleOAuthDesktopAdapter(
 
     public Task<OAuthTokenResult> RefreshTokenAsync(
         string refreshToken,
-        GoogleOAuthClientCredentials? credentialOverride,
+        OAuthClientCredentials? credentialOverride,
         CancellationToken cancellationToken = default)
     {
         if (credentialOverride is not null && !string.IsNullOrWhiteSpace(credentialOverride.ClientId))
@@ -197,8 +210,8 @@ public sealed class GoogleOAuthDesktopAdapter(
                 .FirstOrDefault();
             if (profile is not null)
             {
-                var decId = vaultSession.UnprotectSecret(profile.EncryptedClientId, VaultCrypto.GoogleOAuthClientIdPurpose);
-                var decSecret = vaultSession.UnprotectSecret(profile.EncryptedClientSecret, VaultCrypto.GoogleOAuthClientSecretPurpose);
+                var decId = vaultSession.UnprotectSecret(profile.EncryptedClientId, VaultCrypto.OAuthClientIdPurpose);
+                var decSecret = vaultSession.UnprotectSecret(profile.EncryptedClientSecret, VaultCrypto.OAuthClientSecretPurpose);
                 if (!string.IsNullOrWhiteSpace(decId))
                 {
                     return (decId.Trim(), string.IsNullOrWhiteSpace(decSecret) ? null : decSecret.Trim());
@@ -206,11 +219,12 @@ public sealed class GoogleOAuthDesktopAdapter(
             }
         }
 
-        var envOrOptionId = Environment.GetEnvironmentVariable("MERIDIAN_GOOGLE_CLIENT_ID");
+        var allowHostEnvFallback = deploymentEnvironment?.IsZeroResidueActive(vaultSession?.Paths.VaultFilePath) != true;
+        var envOrOptionId = allowHostEnvFallback ? Environment.GetEnvironmentVariable("MERIDIAN_GOOGLE_CLIENT_ID") : null;
         var clientId = !string.IsNullOrWhiteSpace(options.ClientId) ? options.ClientId : envOrOptionId ?? string.Empty;
         var clientSecret = !string.IsNullOrWhiteSpace(options.ClientSecret)
             ? options.ClientSecret
-            : Environment.GetEnvironmentVariable("MERIDIAN_GOOGLE_CLIENT_SECRET");
+            : (allowHostEnvFallback ? Environment.GetEnvironmentVariable("MERIDIAN_GOOGLE_CLIENT_SECRET") : null);
         return (clientId.Trim(), string.IsNullOrWhiteSpace(clientSecret) ? null : clientSecret.Trim());
     }
 
