@@ -112,18 +112,6 @@
                         </StackPanel>
                         <StackPanel Grid.Column="2" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="8,0,0,0">
                             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
-                                <Border Background="{DynamicResource SurfaceMutedBrush}"
-                                        BorderBrush="{DynamicResource BorderBrushLight}"
-                                        BorderThickness="1"
-                                        CornerRadius="6"
-                                        Padding="6,2"
-                                        Margin="0,0,6,0"
-                                        VerticalAlignment="Center">
-                                    <TextBlock Text="{Binding Gate.DeploymentBadgeText}"
-                                               FontSize="9.5"
-                                               FontWeight="SemiBold"
-                                               Foreground="{DynamicResource TextSecondaryBrush}" />
-                                </Border>
                                 <Button Content="EN"
                                         Style="{StaticResource SubtleLinkButtonStyle}"
                                         FontSize="10.5"
@@ -264,7 +252,7 @@
                                 <Viewbox Width="13" Height="13" Margin="0,0,6,0" VerticalAlignment="Center">
                                     <Path Data="{StaticResource GeomFolder}" Width="24" Height="24" Stroke="{DynamicResource TextMutedBrush}" StrokeThickness="2" />
                                 </Viewbox>
-                                <TextBlock Text="{Binding VaultFolderName, StringFormat={x:Static res:Strings.Login_SelectedVaultFormat}}"
+                                <TextBlock Text="{Binding Gate.VaultDisplayName, StringFormat={x:Static res:Strings.Login_SelectedVaultFormat}}"
                                            FontSize="11.5"
                                            Foreground="{DynamicResource TextMutedBrush}"
                                            VerticalAlignment="Center"
@@ -316,6 +304,11 @@
                         <TextBox Text="{Binding Gate.VaultNameInput, UpdateSourceTrigger=PropertyChanged}"
                                  conv:InputAssist.Placeholder="{x:Static res:Strings.Gate_VaultNamePlaceholder}"
                                  Margin="0,0,0,10" />
+                        <TextBlock Text="{x:Static res:Strings.Gate_VaultNamePublicNote}"
+                                   FontSize="10.5"
+                                   Foreground="{DynamicResource TextMutedBrush}"
+                                   TextWrapping="Wrap"
+                                   Margin="0,-6,0,10" />
 
                         <TextBlock Text="{x:Static res:Strings.Login_PasswordMinCharsLabel}" Style="{StaticResource FormLabelStyle}" />
                         <PasswordBox x:Name="CreatePasswordBox" Margin="0,0,0,12" />
@@ -4474,6 +4467,26 @@
 <StackPanel VerticalAlignment="Center">
                                                             <TextBlock Text="{x:Static res:Strings.Settings_VaultStorageTitle}" FontWeight="SemiBold" FontSize="12.5" Foreground="{DynamicResource TextPrimaryBrush}" />
                                                             <TextBlock Text="{Binding VaultFolderName, StringFormat={x:Static res:Strings.Settings_VaultFolderFormat}}" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" />
+                                                            <TextBlock Text="{Binding Gate.DeploymentModeLabel, StringFormat={x:Static res:Strings.Deployment_ModeFormat}}"
+                                                                       FontSize="11.5"
+                                                                       Foreground="{DynamicResource TextMutedBrush}"
+                                                                       Visibility="{Binding Gate.HasKnownDeploymentMode, Converter={StaticResource BoolToVis}}" />
+                                                        </StackPanel>
+                                                        <StackPanel Margin="0,8,0,0">
+                                                            <TextBlock Text="{x:Static res:Strings.Gate_VaultNameLabel}" Style="{StaticResource FormLabelStyle}" />
+                                                            <DockPanel>
+                                                                <Button DockPanel.Dock="Right"
+                                                                        Content="{x:Static res:Strings.Settings_RenameVaultButton}"
+                                                                        Style="{StaticResource SecondaryButtonStyle}"
+                                                                        Click="OnRenameVaultClick"
+                                                                        Margin="8,0,0,0" />
+                                                                <TextBox Text="{Binding VaultRenameInput, UpdateSourceTrigger=PropertyChanged}" />
+                                                            </DockPanel>
+                                                            <TextBlock Text="{Binding VaultIdDisplay, StringFormat={x:Static res:Strings.Settings_VaultIdFormat}}"
+                                                                       FontSize="10.5"
+                                                                       Foreground="{DynamicResource TextMutedBrush}"
+                                                                       TextWrapping="Wrap"
+                                                                       Margin="0,5,0,0" />
                                                         </StackPanel>
 <WrapPanel Margin="0,8,0,0">
                                                             <Button Content="{x:Static res:Strings.Settings_ShowPathButton}" Style="{StaticResource SubtleLinkButtonStyle}" Command="{Binding ToggleVaultPathVisibilityCommand}" Margin="0,0,6,0" />
@@ -4667,6 +4680,11 @@
                                         <StackPanel Grid.Column="1" VerticalAlignment="Center">
                                             <TextBlock Text="{x:Static res:Strings.App_Name}" FontSize="17" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" />
                                             <TextBlock Text="{x:Static res:Strings.App_AboutTagline}" FontSize="12.5" Foreground="{DynamicResource TextMutedBrush}" Margin="0,3,0,0" />
+                                            <TextBlock Text="{Binding Gate.DeploymentModeLabel, StringFormat={x:Static res:Strings.Deployment_ModeFormat}}"
+                                                       FontSize="11.5"
+                                                       Foreground="{DynamicResource TextMutedBrush}"
+                                                       Margin="0,3,0,0"
+                                                       Visibility="{Binding Gate.HasKnownDeploymentMode, Converter={StaticResource BoolToVis}}" />
                                         </StackPanel>
                                         <Border Grid.Column="2" Background="{DynamicResource PrimarySubtleBrush}" BorderBrush="{DynamicResource PrimaryBorderBrush}" BorderThickness="1" CornerRadius="{StaticResource ControlCornerRadius}" Padding="12,5" VerticalAlignment="Center">
                                             <TextBlock Text="{Binding AboutVersionDisplay}" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource PrimaryBrush}" />

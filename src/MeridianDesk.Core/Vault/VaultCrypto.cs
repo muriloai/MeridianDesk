@@ -25,7 +25,8 @@ public sealed record VaultMetadata(
     KeyEnvelope PasswordEnvelope,
     KeyEnvelope RecoveryEnvelope,
     DateTimeOffset CreatedAtUtc,
-    DateTimeOffset UpdatedAtUtc);
+    DateTimeOffset UpdatedAtUtc,
+    string DisplayName = "");
 
 public static class VaultCrypto
 {
@@ -116,7 +117,8 @@ public static class VaultCrypto
         DateTimeOffset nowUtc,
         Argon2Parameters? kdf = null,
         string? currencyCode = null,
-        string? defaultPhoneCountryCode = null)
+        string? defaultPhoneCountryCode = null,
+        string? displayName = null)
     {
         var (metadata, recoveryKey) = CreateVaultMetadata(masterKey, password, schemaVersion, nowUtc, kdf);
         var header = new MdVaultHeaderData(
@@ -133,7 +135,8 @@ public static class VaultCrypto
             PasswordEnvelope: metadata.PasswordEnvelope,
             RecoveryEnvelope: metadata.RecoveryEnvelope,
             CurrencyCode: Common.DomainPrimitives.NormalizeCurrencyCode(currencyCode),
-            DefaultPhoneCountryCode: People.CountryCallingCodeCatalog.NormalizeDialCode(defaultPhoneCountryCode));
+            DefaultPhoneCountryCode: People.CountryCallingCodeCatalog.NormalizeDialCode(defaultPhoneCountryCode),
+            DisplayName: displayName?.Trim() ?? string.Empty);
         return (header, recoveryKey);
     }
 

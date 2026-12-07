@@ -120,6 +120,8 @@ public static class Strings
     public static string Vault_InUseByAnotherProcess => Get();
     public static string Vault_AlreadyOpenElsewhere => Get();
     public static string Vault_CreateFailed => Get();
+    public static string Vault_InvalidName => Get();
+    public static string Vault_RenameFailed => Get();
     public static string Vault_NoneFoundInSelectedFolder => Get();
     public static string Vault_InvalidOrCorruptedMetadata => Get();
     public static string Vault_IncorrectPassword => Get();
@@ -1525,6 +1527,9 @@ public static class Strings
     public static string Settings_EncryptedBackupDesc => Get();
     public static string Settings_VaultStorageTitle => Get();
     public static string Settings_VaultFolderFormat => Get();
+    public static string Settings_RenameVaultButton => Get();
+    public static string Settings_VaultIdFormat => Get();
+    public static string Settings_VaultNameUpdated => Get();
     public static string Settings_ShowPathButton => Get();
     public static string Settings_ChangePasswordTitle => Get();
     public static string Settings_CurrentPasswordLabel => Get();
@@ -1548,6 +1553,7 @@ public static class Strings
     public static string About_Card3Header => Get();
     public static string About_Card3Title => Get();
     public static string About_Card3Desc => Get();
+    public static string Deployment_ModeFormat => Get();
     public static string About_ThirdPartyLicenses => Get();
     public static string Form_OriginPrefix => Get();
     public static string Form_PersonNameLabel => Get();
@@ -1720,8 +1726,8 @@ public static class Strings
     public static string Gate_InstallAppMenuItem => Get();
     public static string Gate_ImportVaultMenuItem => Get();
     public static string Gate_RestoreBackupMenuItem => Get();
-    public static string Gate_PortableModeBadge => Get();
-    public static string Gate_InstalledModeBadge => Get();
+    public static string Deployment_PortableLabel => Get();
+    public static string Deployment_InstalledLabel => Get();
     public static string Gate_PremiereTitle => Get();
     public static string Gate_PremiereBodyFormat => Get();
     public static string Gate_PremiereBackupNoteFormat => Get();
@@ -1742,6 +1748,7 @@ public static class Strings
     public static string Gate_VaultImportedFormat => Get();
     public static string Gate_VaultNameLabel => Get();
     public static string Gate_VaultNamePlaceholder => Get();
+    public static string Gate_VaultNamePublicNote => Get();
     public static string Settings_VaultHistoryTitle => Get();
     public static string Settings_VaultHistoryDesc => Get();
     public static string Settings_VaultHistoryEmpty => Get();

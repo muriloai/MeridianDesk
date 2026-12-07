@@ -639,6 +639,12 @@ public partial class MainWindow : Window
         await _vm.ChangePasswordAsync(current, next);
     });
 
+    private async void OnRenameVaultClick(object sender, RoutedEventArgs e) => await RunButtonActionAsync(sender, "settings:rename-vault", () =>
+    {
+        _vm.RenameVault(_vm.VaultRenameInput);
+        return Task.CompletedTask;
+    });
+
     private async void OnSaveSettingsClick(object sender, RoutedEventArgs e) => await RunButtonActionAsync(sender, "settings:save", () => _vm.SaveSettingsAsync(_vm.Settings));
     private void OnOpenDockClick(object sender, RoutedEventArgs e) => _openDock?.Invoke();
     private async void OnCreateBackupClick(object sender, RoutedEventArgs e) => await RunButtonActionAsync(sender, "backup:create", () => _vm.CreateBackupAsync());

@@ -11,6 +11,7 @@ public sealed partial record VaultPaths(
     public const string BackupExtension = ".bkp";
     public const string DefaultVaultBaseName = "vault";
     public const string CurrentDefaultSeriesLabel = "v1.0";
+    public const int MaxVaultDisplayNameLength = 100;
 
     public string VaultFilePath => !string.IsNullOrWhiteSpace(ExplicitVaultFilePath)
         ? Path.GetFullPath(ExplicitVaultFilePath)
@@ -67,6 +68,13 @@ public sealed partial record VaultPaths(
         var cleanBase = StripVersionSuffix(SanitizeBaseName(baseName));
         var cleanSeries = NormalizeSeriesLabel(seriesLabel);
         return Path.Combine(Path.GetFullPath(directory), $"{cleanBase}.{cleanSeries}{VaultExtension}");
+    }
+
+    public static bool TryNormalizeVaultDisplayName(string? value, out string displayName)
+    {
+        displayName = value?.Trim() ?? string.Empty;
+        return displayName.Length is > 0 and <= MaxVaultDisplayNameLength &&
+               !displayName.Any(char.IsControl);
     }
 
     public static string BuildSiblingBackupPath(string vaultFilePath, string seriesLabel, DateTimeOffset? collisionTimestampUtc = null)
@@ -157,8 +165,26 @@ public sealed partial record VaultPaths(
     {
         if (string.IsNullOrWhiteSpace(name))
             return DefaultVaultBaseName;
-        var invalid = Path.GetInvalidFileNameChars();
-        var cleaned = new string(name.Trim().Where(ch => !invalid.Contains(ch)).ToArray()).Trim('.');
+
+        var invalid = Path.GetInvalidFileNameChars().ToHashSet();
+        invalid.UnionWith("<>:\"/\\|?*");
+        var cleaned = new string(name.Trim()
+            .Select(ch => invalid.Contains(ch) || char.IsControl(ch) ? '_' : ch)
+            .ToArray())
+            .TrimEnd(' ', '.');
+        var deviceName = cleaned.Split('.')[0].Trim().ToUpperInvariant();
+        if (deviceName is "CON" or "PRN" or "AUX" or "NUL" or "CONIN$" or "CONOUT$" or
+            "COM1" or "COM2" or "COM3" or "COM4" or "COM5" or "COM6" or "COM7" or "COM8" or "COM9" or
+            "LPT1" or "LPT2" or "LPT3" or "LPT4" or "LPT5" or "LPT6" or "LPT7" or "LPT8" or "LPT9")
+        {
+            cleaned = $"_{cleaned}";
+        }
+        if (cleaned.Length > MaxVaultDisplayNameLength)
+        {
+            cleaned = cleaned[..MaxVaultDisplayNameLength];
+            if (char.IsHighSurrogate(cleaned[^1]))
+                cleaned = cleaned[..^1];
+        }
         return string.IsNullOrWhiteSpace(cleaned) ? DefaultVaultBaseName : cleaned;
     }
 

@@ -68,7 +68,7 @@
     <value>Seu espaço pessoal</value>
   </data>
   <data name="App_AboutTagline" xml:space="preserve">
-    <value>Organizador pessoal portátil para Windows x64 com banco cifrado localmente.</value>
+    <value>Organizador pessoal para Windows x64 com banco cifrado localmente.</value>
   </data>
   <data name="App_VersionBadgeFormat" xml:space="preserve">
     <value>Versão {0} · win-x64</value>
@@ -360,6 +360,12 @@
   </data>
   <data name="Vault_CreateFailed" xml:space="preserve">
     <value>Não foi possível criar o cofre na pasta selecionada.</value>
+  </data>
+  <data name="Vault_InvalidName" xml:space="preserve">
+    <value>Informe um nome de 1 a 100 caracteres, sem caracteres de controle.</value>
+  </data>
+  <data name="Vault_RenameFailed" xml:space="preserve">
+    <value>Não foi possível atualizar o nome do cofre.</value>
   </data>
   <data name="Vault_NoneFoundInSelectedFolder" xml:space="preserve">
     <value>Nenhum cofre encontrado na pasta selecionada.</value>
@@ -4587,6 +4593,15 @@ Saldo projetado: {3}</value>
   <data name="Settings_VaultFolderFormat" xml:space="preserve">
     <value>Pasta: {0}</value>
   </data>
+  <data name="Settings_RenameVaultButton" xml:space="preserve">
+    <value>Renomear</value>
+  </data>
+  <data name="Settings_VaultIdFormat" xml:space="preserve">
+    <value>ID do cofre: {0}</value>
+  </data>
+  <data name="Settings_VaultNameUpdated" xml:space="preserve">
+    <value>Nome do cofre atualizado.</value>
+  </data>
   <data name="Settings_ShowPathButton" xml:space="preserve">
     <value>Exibir caminho</value>
   </data>
@@ -4654,7 +4669,10 @@ Saldo projetado: {3}</value>
     <value>Sem dependência de nuvem</value>
   </data>
   <data name="About_Card3Desc" xml:space="preserve">
-    <value>Execução portátil sem telemetria e com sincronização opcional sob demanda.</value>
+    <value>Os recursos locais funcionam sem nuvem; a sincronização Google roda sob demanda.</value>
+  </data>
+  <data name="Deployment_ModeFormat" xml:space="preserve">
+    <value>Modo de execução: {0}</value>
   </data>
   <data name="About_ThirdPartyLicenses" xml:space="preserve">
     <value>Licenças de terceiros</value>
@@ -5172,10 +5190,10 @@ Saldo projetado: {3}</value>
   <data name="Gate_RestoreBackupMenuItem" xml:space="preserve">
     <value>Restaurar Backup (.bkp)...</value>
   </data>
-  <data name="Gate_PortableModeBadge" xml:space="preserve">
-    <value>Portátil (Zero Resíduo)</value>
+  <data name="Deployment_PortableLabel" xml:space="preserve">
+    <value>Portátil</value>
   </data>
-  <data name="Gate_InstalledModeBadge" xml:space="preserve">
+  <data name="Deployment_InstalledLabel" xml:space="preserve">
     <value>Instalado</value>
   </data>
   <data name="Gate_PremiereTitle" xml:space="preserve">
@@ -5237,6 +5255,9 @@ Saldo projetado: {3}</value>
   </data>
   <data name="Gate_VaultNamePlaceholder" xml:space="preserve">
     <value>vault</value>
+  </data>
+  <data name="Gate_VaultNamePublicNote" xml:space="preserve">
+    <value>Esse nome fica visível antes de desbloquear o cofre.</value>
   </data>
   <data name="Settings_VaultHistoryTitle" xml:space="preserve">
     <value>Histórico de Versões do Cofre</value>

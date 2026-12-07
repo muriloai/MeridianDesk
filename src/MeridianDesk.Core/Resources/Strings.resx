@@ -68,7 +68,7 @@
     <value>Your personal space</value>
   </data>
   <data name="App_AboutTagline" xml:space="preserve">
-    <value>Portable personal organizer for Windows x64 with a locally encrypted database.</value>
+    <value>Personal organizer for Windows x64 with a locally encrypted database.</value>
   </data>
   <data name="App_VersionBadgeFormat" xml:space="preserve">
     <value>Version {0} · win-x64</value>
@@ -360,6 +360,12 @@
   </data>
   <data name="Vault_CreateFailed" xml:space="preserve">
     <value>Could not create the vault in the selected folder.</value>
+  </data>
+  <data name="Vault_InvalidName" xml:space="preserve">
+    <value>Enter a vault name of 1 to 100 characters without control characters.</value>
+  </data>
+  <data name="Vault_RenameFailed" xml:space="preserve">
+    <value>The vault name could not be updated.</value>
   </data>
   <data name="Vault_NoneFoundInSelectedFolder" xml:space="preserve">
     <value>No vault was found in the selected folder.</value>
@@ -4587,6 +4593,15 @@ Projected balance: {3}</value>
   <data name="Settings_VaultFolderFormat" xml:space="preserve">
     <value>Folder: {0}</value>
   </data>
+  <data name="Settings_RenameVaultButton" xml:space="preserve">
+    <value>Rename</value>
+  </data>
+  <data name="Settings_VaultIdFormat" xml:space="preserve">
+    <value>Vault ID: {0}</value>
+  </data>
+  <data name="Settings_VaultNameUpdated" xml:space="preserve">
+    <value>Vault name updated.</value>
+  </data>
   <data name="Settings_ShowPathButton" xml:space="preserve">
     <value>Show path</value>
   </data>
@@ -4654,7 +4669,10 @@ Projected balance: {3}</value>
     <value>No cloud dependency</value>
   </data>
   <data name="About_Card3Desc" xml:space="preserve">
-    <value>Portable execution with zero telemetry and optional on-demand sync.</value>
+    <value>Local workflows need no cloud connection; Google sync runs on demand.</value>
+  </data>
+  <data name="Deployment_ModeFormat" xml:space="preserve">
+    <value>Execution mode: {0}</value>
   </data>
   <data name="About_ThirdPartyLicenses" xml:space="preserve">
     <value>Third-party licenses</value>
@@ -5172,10 +5190,10 @@ Projected balance: {3}</value>
   <data name="Gate_RestoreBackupMenuItem" xml:space="preserve">
     <value>Restore Backup (.bkp)...</value>
   </data>
-  <data name="Gate_PortableModeBadge" xml:space="preserve">
-    <value>Portable (Zero-Residue)</value>
+  <data name="Deployment_PortableLabel" xml:space="preserve">
+    <value>Portable</value>
   </data>
-  <data name="Gate_InstalledModeBadge" xml:space="preserve">
+  <data name="Deployment_InstalledLabel" xml:space="preserve">
     <value>Installed</value>
   </data>
   <data name="Gate_PremiereTitle" xml:space="preserve">
@@ -5237,6 +5255,9 @@ Projected balance: {3}</value>
   </data>
   <data name="Gate_VaultNamePlaceholder" xml:space="preserve">
     <value>vault</value>
+  </data>
+  <data name="Gate_VaultNamePublicNote" xml:space="preserve">
+    <value>This name is visible before the vault is unlocked.</value>
   </data>
   <data name="Settings_VaultHistoryTitle" xml:space="preserve">
     <value>Vault Schema History</value>

@@ -2219,6 +2219,31 @@ public partial class MainViewModel
         return res;
     }
 
+    public Result RenameVault(string displayName)
+    {
+        var res = _vaultSession.RenameVault(displayName);
+        if (!res.IsSuccess)
+        {
+            StatusMessage = res.ErrorMessage;
+            return res;
+        }
+
+        RefreshVaultIdentityDisplay();
+        Gate.RefreshPathDisplay();
+        StatusMessage = Strings.Settings_VaultNameUpdated;
+        return Result.Ok();
+    }
+
+    private void RefreshVaultIdentityDisplay()
+    {
+        var metadata = _vaultSession.CurrentMetadata;
+        VaultDisplayName = string.IsNullOrWhiteSpace(metadata?.DisplayName)
+            ? VaultPaths.ExtractBaseName(_vaultSession.Paths.VaultFilePath)
+            : metadata.DisplayName;
+        VaultRenameInput = VaultDisplayName;
+        VaultIdDisplay = metadata?.VaultId.ToString("D") ?? string.Empty;
+    }
+
     [RelayCommand]
     public async Task PromptRemoteUpgradePremiereAsync(Guid accountId)
     {

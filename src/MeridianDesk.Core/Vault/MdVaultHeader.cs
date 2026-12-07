@@ -6,7 +6,7 @@ using System.Text.Json;
 namespace MeridianDesk.Core.Vault;
 
 /// <summary>
-/// Public (non-secret) metadata and key envelopes stored in a dual-slot 4 KB binary header
+/// Public (non-secret) metadata, including the display name, and key envelopes stored in a dual-slot 4 KB binary header
 /// at offset 0 of every single-file .mdvault / .bkp container.
 /// Encrypted SQLCipher pages start immediately at byte 4096.
 /// </summary>
@@ -24,7 +24,8 @@ public sealed record MdVaultHeaderData(
     KeyEnvelope PasswordEnvelope,
     KeyEnvelope RecoveryEnvelope,
     string CurrencyCode = Common.DomainPrimitives.DefaultCurrencyCode,
-    string DefaultPhoneCountryCode = People.CountryCallingCodeCatalog.DefaultDialCode)
+    string DefaultPhoneCountryCode = People.CountryCallingCodeCatalog.DefaultDialCode,
+    string DisplayName = "")
 {
     public VaultMetadata ToVaultMetadata() =>
         new(
@@ -34,7 +35,8 @@ public sealed record MdVaultHeaderData(
             PasswordEnvelope: PasswordEnvelope,
             RecoveryEnvelope: RecoveryEnvelope,
             CreatedAtUtc: CreatedAtUtc,
-            UpdatedAtUtc: UpdatedAtUtc);
+            UpdatedAtUtc: UpdatedAtUtc,
+            DisplayName: DisplayName);
 }
 
 public static class MdVaultHeader
@@ -70,7 +72,8 @@ public static class MdVaultHeader
         KeyEnvelope RecoveryEnvelope,
         long UpdatedAtUnixMs,
         string? CurrencyCode = null,
-        string? DefaultPhoneCountryCode = null);
+        string? DefaultPhoneCountryCode = null,
+        string? DisplayName = null);
 
     public static bool HasMagic(string filePath)
     {
@@ -254,7 +257,8 @@ public static class MdVaultHeader
                 PasswordEnvelope: payload.PasswordEnvelope,
                 RecoveryEnvelope: payload.RecoveryEnvelope,
                 CurrencyCode: Common.DomainPrimitives.NormalizeCurrencyCode(payload.CurrencyCode),
-                DefaultPhoneCountryCode: People.CountryCallingCodeCatalog.NormalizeDialCode(payload.DefaultPhoneCountryCode));
+                DefaultPhoneCountryCode: People.CountryCallingCodeCatalog.NormalizeDialCode(payload.DefaultPhoneCountryCode),
+                DisplayName: payload.DisplayName?.Trim() ?? string.Empty);
         }
         catch
         {
@@ -273,7 +277,8 @@ public static class MdVaultHeader
             header.RecoveryEnvelope,
             header.UpdatedAtUtc.ToUnixTimeMilliseconds(),
             Common.DomainPrimitives.NormalizeCurrencyCode(header.CurrencyCode),
-            People.CountryCallingCodeCatalog.NormalizeDialCode(header.DefaultPhoneCountryCode));
+            People.CountryCallingCodeCatalog.NormalizeDialCode(header.DefaultPhoneCountryCode),
+            header.DisplayName);
         var payloadBytes = JsonSerializer.SerializeToUtf8Bytes(payload, JsonOptions);
         if (payloadBytes.Length > MaxPayloadBytes)
             throw new InvalidOperationException($"Vault header envelope payload ({payloadBytes.Length} B) exceeds {MaxPayloadBytes} B limit.");

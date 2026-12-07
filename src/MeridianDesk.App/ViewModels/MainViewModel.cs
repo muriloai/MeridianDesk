@@ -130,6 +130,7 @@ public partial class MainViewModel : ObservableObject
         IsLocked = _vaultSession.IsUiLocked || !_vaultSession.IsVaultOpened;
         VaultDirectoryDisplay = _vaultSession.Paths.VaultFilePath;
         VaultFolderName = _vaultSession.Paths.GetFolderLabel();
+        RefreshVaultIdentityDisplay();
 
         var nowLocal = _timeProvider.GetLocalNow().DateTime;
         var now = DateOnly.FromDateTime(nowLocal);
@@ -269,6 +270,9 @@ public partial class MainViewModel : ObservableObject
     [ObservableProperty] private bool _hasConfirmedRecoverySaved;
     [ObservableProperty] private string _vaultDirectoryDisplay = string.Empty;
     [ObservableProperty] private string _vaultFolderName = Strings.Common_DefaultVaultName;
+    [ObservableProperty] private string _vaultDisplayName = Strings.Common_DefaultVaultName;
+    [ObservableProperty] private string _vaultRenameInput = Strings.Common_DefaultVaultName;
+    [ObservableProperty] private string _vaultIdDisplay = string.Empty;
     [ObservableProperty] private bool _isVaultPathRevealed;
     [ObservableProperty] private bool _isLoginVaultPathRevealed;
     [ObservableProperty] private string? _recoveryKeyBanner;
@@ -1327,7 +1331,12 @@ public partial class MainViewModel : ObservableObject
             return Result.Fail(StatusMessage);
         }
 
-        var chosenName = string.IsNullOrWhiteSpace(Gate.VaultNameInput) ? null : Gate.VaultNameInput;
+        if (!VaultPaths.TryNormalizeVaultDisplayName(Gate.VaultNameInput, out var chosenName))
+        {
+            StatusMessage = Strings.Vault_InvalidName;
+            return Result.Fail(Strings.Vault_InvalidName);
+        }
+
         var res = await _vaultSession.CreateVaultAsync(
             password,
             chosenName,
@@ -1344,6 +1353,7 @@ public partial class MainViewModel : ObservableObject
         VaultExists = true;
         VaultDirectoryDisplay = _vaultSession.Paths.VaultFilePath;
         VaultFolderName = _vaultSession.Paths.GetFolderLabel();
+        RefreshVaultIdentityDisplay();
         Gate.RefreshPathDisplay();
         await RefreshOwnerContextsAsync();
         PendingRecoveryKey = res.Value ?? string.Empty;
@@ -1391,6 +1401,7 @@ public partial class MainViewModel : ObservableObject
         VaultExists = _vaultSession.Paths.VaultExists();
         VaultDirectoryDisplay = _vaultSession.Paths.VaultFilePath;
         VaultFolderName = _vaultSession.Paths.GetFolderLabel();
+        RefreshVaultIdentityDisplay();
 
         if (_vaultSession is VaultSessionService concrete &&
             (Gate.HasUserOverriddenLanguage || Gate.HasUserOverriddenCurrency || Gate.HasUserOverriddenCountry))

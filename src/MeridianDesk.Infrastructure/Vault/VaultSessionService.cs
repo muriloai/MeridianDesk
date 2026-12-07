@@ -36,6 +36,7 @@ public interface IVaultSession : IVaultSessionState, IUnlockedVaultSession, IDis
     Task<Result> UnlockWithRecoveryKeyAsync(string recoveryKey, string newPassword, Argon2Parameters? kdfOverride = null, CancellationToken cancellationToken = default);
     Task<Result> UnlockUiWithPasswordAsync(string password, CancellationToken cancellationToken = default);
     Task<Result> RestoreBackupAsync(string backupFilePath, VaultPaths targetPaths, CancellationToken cancellationToken = default);
+    Result RenameVault(string displayName) => Result.Fail(Strings.Vault_NotOpen);
 }
 
 public sealed class VaultSessionService(
@@ -73,6 +74,15 @@ public sealed class VaultSessionService(
     }
 
     public void SelectVaultPath(VaultPaths paths) => UpdatePaths(paths);
+
+    private void PinCurrentFilePath()
+    {
+        lock (_sync)
+        {
+            if (string.IsNullOrWhiteSpace(Paths.ExplicitVaultFilePath) && Paths.VaultExists())
+                Paths = Paths with { ExplicitVaultFilePath = Paths.VaultFilePath };
+        }
+    }
 
     public void UpdatePaths(VaultPaths newPaths)
     {
@@ -152,10 +162,17 @@ public sealed class VaultSessionService(
             return Result<string>.Fail(Strings.Vault_PasswordMinLength);
         }
 
-        var targetDir = Paths.DataDirectory;
-        if (!string.IsNullOrWhiteSpace(vaultName))
+        var displayName = VaultPaths.ExtractBaseName(Paths.VaultFilePath);
+        if (vaultName is not null)
         {
-            var versionedPath = VaultPaths.BuildVersionedVaultFilePath(targetDir, vaultName, VaultPaths.CurrentDefaultSeriesLabel);
+            if (!VaultPaths.TryNormalizeVaultDisplayName(vaultName, out displayName))
+                return Result<string>.Fail(Strings.Vault_InvalidName);
+        }
+
+        var targetDir = Paths.DataDirectory;
+        if (vaultName is not null)
+        {
+            var versionedPath = VaultPaths.BuildVersionedVaultFilePath(targetDir, displayName, VaultPaths.CurrentDefaultSeriesLabel);
             Paths = VaultPaths.ForFile(versionedPath);
         }
 
@@ -198,7 +215,8 @@ public sealed class VaultSessionService(
                 now,
                 kdfOverride,
                 currency,
-                dialCode);
+                dialCode,
+                displayName);
 
             DomainPrimitives.SetActiveCurrency(currency);
             MeridianDesk.Core.People.PhoneNormalizer.SetDefaultCountryCallingCode(dialCode);
@@ -276,6 +294,7 @@ public sealed class VaultSessionService(
             return await UnlockUiWithPasswordAsync(password, cancellationToken);
         }
 
+        PinCurrentFilePath();
         var inspection = _inspector.InspectFile(Paths.VaultFilePath);
         if (inspection.Status == VaultInspectionStatus.NewerThanApp)
         {
@@ -369,6 +388,7 @@ public sealed class VaultSessionService(
             return Result.Fail(Strings.Vault_NoneFoundInSelectedFolder);
         }
 
+        PinCurrentFilePath();
         var inspection = _inspector.InspectFile(Paths.VaultFilePath);
         if (inspection.Status == VaultInspectionStatus.NewerThanApp)
         {
@@ -457,10 +477,19 @@ public sealed class VaultSessionService(
         }
     }
 
+    public Task<VaultUpgradeResult> UpgradeAndOpenAsync(
+        string sourceVaultPath,
+        string secret,
+        bool isRecoveryKey,
+        IProgress<VaultUpgradeProgress>? progress = null,
+        CancellationToken cancellationToken = default)
+        => UpgradeAndOpenAsync(sourceVaultPath, secret, isRecoveryKey, null, progress, cancellationToken);
+
     public async Task<VaultUpgradeResult> UpgradeAndOpenAsync(
         string sourceVaultPath,
         string secret,
         bool isRecoveryKey,
+        string? newPasswordForRecovery,
         IProgress<VaultUpgradeProgress>? progress = null,
         CancellationToken cancellationToken = default)
     {
@@ -472,11 +501,15 @@ public sealed class VaultSessionService(
             return res;
 
         Paths = VaultPaths.ForFile(res.NewVaultFilePath);
+        // Só anuncia sucesso depois de autenticar o banco resultante.
+        // Recuperação por chave exige nova senha; sem ela a sessão não abre.
         var unlock = isRecoveryKey
-            ? await UnlockWithPasswordAsync(secret, cancellationToken) // when recovery key was used during upgrade, caller can prompt or use recovery
+            ? (string.IsNullOrEmpty(newPasswordForRecovery)
+                ? Result.Fail(Strings.Vault_InvalidRecoveryKey)
+                : await UnlockWithRecoveryKeyAsync(secret, newPasswordForRecovery, null, cancellationToken))
             : await UnlockWithPasswordAsync(secret, cancellationToken);
 
-        if (!unlock.IsSuccess && !isRecoveryKey)
+        if (!unlock.IsSuccess)
         {
             return res with { Succeeded = false, ErrorMessage = unlock.ErrorMessage };
         }
@@ -585,6 +618,43 @@ public sealed class VaultSessionService(
             CurrentMetadata = updatedHeader.ToVaultMetadata();
         }
         return Result.Ok();
+    }
+
+    public Result RenameVault(string displayName)
+    {
+        if (!IsVaultOpened || IsUiLocked || _currentHeader is null)
+            return Result.Fail(Strings.Vault_NotOpen);
+
+        if (!VaultPaths.TryNormalizeVaultDisplayName(displayName, out var normalizedName))
+            return Result.Fail(Strings.Vault_InvalidName);
+
+        try
+        {
+            lock (_sync)
+            {
+                if (_currentHeader is null || _masterKey is null)
+                    return Result.Fail(Strings.Vault_NotOpen);
+
+                if (string.Equals(_currentHeader.DisplayName, normalizedName, StringComparison.Ordinal))
+                    return Result.Ok();
+
+                var updated = MdVaultHeader.WriteUpdatedSlot(Paths.VaultFilePath, _currentHeader with
+                {
+                    DisplayName = normalizedName,
+                    UpdatedAtUtc = timeProvider.GetUtcNow()
+                });
+                _currentHeader = updated;
+                CurrentMetadata = updated.ToVaultMetadata();
+            }
+
+            StateChanged?.Invoke(this, EventArgs.Empty);
+            return Result.Ok();
+        }
+        catch (Exception ex)
+        {
+            AppDiagnosticLog.Default.RecordException(nameof(VaultSessionService), "RenameVault", ex);
+            return Result.Fail(ErrorSanitizer.ToUserSafeMessage(ex, Strings.Vault_RenameFailed));
+        }
     }
 
     public void UpdateHeaderUiLanguage(string uiLanguage) =>

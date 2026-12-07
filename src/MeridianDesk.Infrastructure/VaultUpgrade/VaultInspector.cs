@@ -100,7 +100,10 @@ public sealed class VaultInspector(
             fileLength,
             ErrorMessage: null,
             CurrencyCode: header.CurrencyCode,
-            DefaultPhoneCountryCode: header.DefaultPhoneCountryCode);
+            DefaultPhoneCountryCode: header.DefaultPhoneCountryCode,
+            DisplayName: string.IsNullOrWhiteSpace(header.DisplayName)
+                ? VaultPaths.ExtractBaseName(fileName)
+                : header.DisplayName);
     }
 
     public VaultDiscoveryReport DiscoverAroundApplication(IEnumerable<string> searchDirectories)
@@ -192,7 +195,7 @@ public sealed class VaultInspector(
 
             var delta = main.LastDataWriteAtUtc.Value - b.LastDataWriteAtUtc.Value;
             string summary;
-            if (delta.TotalMinutes < 1 && delta.TotalMinutes > -1)
+            if (delta == TimeSpan.Zero)
             {
                 summary = Strings.Format(Strings.Restore_CompareSameTime, main.FileName);
             }

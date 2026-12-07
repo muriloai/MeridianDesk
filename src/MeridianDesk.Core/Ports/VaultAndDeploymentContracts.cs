@@ -73,7 +73,8 @@ public sealed record VaultInspectionResult(
     long FileSizeBytes,
     string? ErrorMessage = null,
     string? CurrencyCode = null,
-    string? DefaultPhoneCountryCode = null);
+    string? DefaultPhoneCountryCode = null,
+    string? DisplayName = null);
 
 public sealed record VaultBackupDiscoveryItem(
     string FilePath,

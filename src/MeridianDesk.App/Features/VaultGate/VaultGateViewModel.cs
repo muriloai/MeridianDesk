@@ -52,6 +52,7 @@ public sealed partial class VaultGateViewModel : ObservableObject
     [ObservableProperty] private bool _vaultExists;
     [ObservableProperty] private string _vaultDirectoryDisplay = string.Empty;
     [ObservableProperty] private string _vaultFolderName = Strings.Common_DefaultVaultName;
+    [ObservableProperty] private string _vaultDisplayName = Strings.Common_DefaultVaultName;
     [ObservableProperty] private string _vaultNameInput = VaultPaths.DefaultVaultBaseName;
 
     // Discreet Public Settings & Comparative Restore View
@@ -73,8 +74,9 @@ public sealed partial class VaultGateViewModel : ObservableObject
 
     // Deployment Mode
     [ObservableProperty] private bool _isInstalledMode;
-    [ObservableProperty] private bool _isZeroResidueMode = true;
-    [ObservableProperty] private string _deploymentBadgeText = Strings.Gate_PortableModeBadge;
+    [ObservableProperty] private bool _hasKnownDeploymentMode;
+    [ObservableProperty] private bool _isZeroResidueMode;
+    [ObservableProperty] private string _deploymentModeLabel = string.Empty;
 
     public IReadOnlyList<CurrencyOption> AvailableCurrencies => DomainPrimitives.SupportedCurrencies;
     public ObservableCollection<CountryCallingCode> FilteredCountries { get; } = [];
@@ -120,6 +122,10 @@ public sealed partial class VaultGateViewModel : ObservableObject
         VaultExists = _gateFacade.VaultExists;
         VaultDirectoryDisplay = _gateFacade.CurrentPaths.VaultFilePath;
         VaultFolderName = _gateFacade.CurrentPaths.GetFolderLabel();
+        var inspection = _gateFacade.InspectCurrent();
+        VaultDisplayName = string.IsNullOrWhiteSpace(inspection.DisplayName)
+            ? VaultPaths.ExtractBaseName(inspection.FileName)
+            : inspection.DisplayName;
         RefreshDeploymentState();
     }
 
@@ -128,14 +134,16 @@ public sealed partial class VaultGateViewModel : ObservableObject
         if (_deployment is null)
         {
             IsInstalledMode = false;
-            IsZeroResidueMode = true;
-            DeploymentBadgeText = Strings.Gate_PortableModeBadge;
+            HasKnownDeploymentMode = false;
+            IsZeroResidueMode = false;
+            DeploymentModeLabel = string.Empty;
             return;
         }
 
+        HasKnownDeploymentMode = true;
         IsInstalledMode = _deployment.Mode == DeploymentMode.Installed;
         IsZeroResidueMode = _deployment.IsZeroResidueActive(_gateFacade.CurrentPaths.VaultFilePath);
-        DeploymentBadgeText = IsInstalledMode ? Strings.Gate_InstalledModeBadge : Strings.Gate_PortableModeBadge;
+        DeploymentModeLabel = IsInstalledMode ? Strings.Deployment_InstalledLabel : Strings.Deployment_PortableLabel;
     }
 
     [RelayCommand]

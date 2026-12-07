@@ -92,7 +92,8 @@ public sealed class VaultUpgradeService(
                 "1.0.0",
                 "en",
                 legacyMeta.PasswordEnvelope,
-                legacyMeta.RecoveryEnvelope);
+                legacyMeta.RecoveryEnvelope,
+                DisplayName: legacyMeta.DisplayName);
             fullSourcePath = Path.Combine(targetDir, "vault.db");
         }
         else
@@ -199,7 +200,9 @@ public sealed class VaultUpgradeService(
             }
             SqliteConnection.ClearAllPools();
 
-            File.Move(siblingBackupTmpPath, siblingBackupPath, overwrite: true);
+            if (File.Exists(siblingBackupPath))
+                throw new IOException("Backup file already exists; refusing to overwrite.");
+            File.Move(siblingBackupTmpPath, siblingBackupPath, overwrite: false);
 
             // ------------------------------------------------------------------
             // STEP 2: Convert into isolated .upgrading.tmp alongside
@@ -339,7 +342,9 @@ public sealed class VaultUpgradeService(
 
             if (!string.Equals(fullSourcePath, newVaultPath, StringComparison.OrdinalIgnoreCase))
             {
-                File.Move(upgradingTmpPath, newVaultPath, overwrite: true);
+                if (File.Exists(newVaultPath))
+                    throw new IOException("Destination vault file already exists; refusing to overwrite.");
+                File.Move(upgradingTmpPath, newVaultPath, overwrite: false);
                 if (!isLegacyFlat && File.Exists(fullSourcePath))
                 {
                     SqlCipherConnectionFactory.CheckpointAndClearPools(fullSourcePath, masterKey, useMdVaultVfs: true);
