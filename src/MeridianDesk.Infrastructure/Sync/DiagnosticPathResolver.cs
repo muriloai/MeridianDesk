@@ -8,6 +8,11 @@ namespace MeridianDesk.Infrastructure.Sync;
 /// </summary>
 public static class DiagnosticPathResolver
 {
+    /// <summary>
+    /// When true (portable/USB zero-residue execution), disk log writing is disabled so no files are left on host machines.
+    /// </summary>
+    public static bool IsZeroResidueEnabled { get; set; }
+
     public static string ResolveLogFilePath(
         string fileName,
         string? explicitPath = null,

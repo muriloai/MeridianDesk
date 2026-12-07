@@ -194,7 +194,7 @@ public sealed class AccountSyncRouter : IAccountSyncService
         }
     }
 
-    public async Task<GoogleRecordDeletionReview?> BeginRecordDeletionAsync(
+    public async Task<RecordDeletionReview?> BeginRecordDeletionAsync(
         TransferRecordKind kind,
         Guid recordId,
         CancellationToken cancellationToken = default)
@@ -215,7 +215,7 @@ public sealed class AccountSyncRouter : IAccountSyncService
         return await integration.BeginRecordDeletionAsync(kind, recordId, cancellationToken);
     }
 
-    public async Task<GoogleRecordDeletionReview?> RefreshRecordDeletionAsync(
+    public async Task<RecordDeletionReview?> RefreshRecordDeletionAsync(
         Guid operationId,
         CancellationToken cancellationToken = default)
     {
@@ -223,7 +223,7 @@ public sealed class AccountSyncRouter : IAccountSyncService
         return await integration.RefreshRecordDeletionAsync(operationId, cancellationToken);
     }
 
-    public async Task<GoogleRecordDeletionReview?> AcceptRemoteVersionForDeletionAsync(
+    public async Task<RecordDeletionReview?> AcceptRemoteVersionForDeletionAsync(
         Guid operationId,
         string confirmationFingerprint,
         CancellationToken cancellationToken = default)
@@ -232,7 +232,7 @@ public sealed class AccountSyncRouter : IAccountSyncService
         return await integration.AcceptRemoteVersionForDeletionAsync(operationId, confirmationFingerprint, cancellationToken);
     }
 
-    public async Task<GoogleRecordDeletionReview?> ConfirmRecordDeletionAsync(
+    public async Task<RecordDeletionReview?> ConfirmRecordDeletionAsync(
         Guid operationId,
         string confirmationFingerprint,
         CancellationToken cancellationToken = default)

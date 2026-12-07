@@ -41,6 +41,7 @@ public sealed class ChangeHistoryService(IVaultSession vaultSession, TimeProvide
             RecordId = recordId,
             ChangeKind = changeKind,
             SnapshotJson = snapshotJson,
+            PayloadSchemaVersion = RecordVersionedCodec.DefaultPayloadSchemaVersion,
             OccurredAtUtc = now,
             ExpiresAtUtc = now.AddMonths(1)
         };

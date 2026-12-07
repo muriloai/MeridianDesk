@@ -1,12 +1,15 @@
-using System.IO.Compression;
+using System.Reflection;
 using System.Security.Cryptography;
 using MeridianDesk.Core.Common;
+using MeridianDesk.Core.Ports;
 using MeridianDesk.Core.Resources;
 using MeridianDesk.Core.Settings;
 using MeridianDesk.Core.Vault;
 using MeridianDesk.Infrastructure.Persistence;
 using MeridianDesk.Infrastructure.Sync;
+using MeridianDesk.Infrastructure.VaultUpgrade;
 using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
 
 namespace MeridianDesk.Infrastructure.Vault;
 
@@ -23,35 +26,53 @@ public interface IVaultSessionState
     event EventHandler? StateChanged;
 }
 
-public interface IVaultSession : IVaultSessionState, IDisposable
+public interface IVaultSession : IVaultSessionState, IUnlockedVaultSession, IDisposable
 {
     MeridianDeskDbContext CreateDbContext();
-    string ProtectSecret(string plaintext, string purpose);
-    string? UnprotectSecret(string? protectedValue, string purpose);
     void UpdatePaths(VaultPaths newPaths);
     Task<Result<string>> CreateVaultAsync(string password, Argon2Parameters? kdfOverride = null, CancellationToken cancellationToken = default);
+    Task<Result<string>> CreateVaultAsync(string password, string? vaultName, Argon2Parameters? kdfOverride = null, string? uiLanguage = null, CancellationToken cancellationToken = default);
     Task<Result> UnlockWithPasswordAsync(string password, CancellationToken cancellationToken = default);
     Task<Result> UnlockWithRecoveryKeyAsync(string recoveryKey, string newPassword, Argon2Parameters? kdfOverride = null, CancellationToken cancellationToken = default);
-    Task<Result> ChangePasswordAsync(string currentPassword, string newPassword, Argon2Parameters? kdfOverride = null, CancellationToken cancellationToken = default);
-    void LockUi();
     Task<Result> UnlockUiWithPasswordAsync(string password, CancellationToken cancellationToken = default);
-    Task<Result<string>> CreateEncryptedBackupAsync(string? destinationDirectory = null, CancellationToken cancellationToken = default);
-    Task<Result> RestoreBackupAsync(string backupZipPath, VaultPaths targetPaths, CancellationToken cancellationToken = default);
-    void CloseVault();
+    Task<Result> RestoreBackupAsync(string backupFilePath, VaultPaths targetPaths, CancellationToken cancellationToken = default);
 }
 
-public sealed class VaultSessionService(TimeProvider timeProvider, VaultPaths? initialPaths = null) : IVaultSession
+public sealed class VaultSessionService(
+    TimeProvider timeProvider,
+    VaultPaths? initialPaths = null,
+    IAppDeploymentEnvironment? deploymentEnvironment = null)
+    : IVaultSession, IVaultGateFacade
 {
     private readonly object _sync = new();
+    private readonly VaultInspector _inspector = new();
+    private readonly VaultUpgradeService _upgrader = new(timeProvider);
     private byte[]? _masterKey;
     private FileStream? _lockStream;
+    private MdVaultHeaderData? _currentHeader;
 
     public VaultPaths Paths { get; private set; } = initialPaths ?? VaultPaths.CreateDefault();
+    public VaultPaths CurrentPaths => Paths;
+    public bool VaultExists => Paths.VaultExists();
     public bool IsVaultOpened => _masterKey is not null;
     public bool IsUiLocked { get; private set; } = true;
     public bool HasUnlockedOnce { get; private set; }
     public VaultMetadata? CurrentMetadata { get; private set; }
+    public MdVaultHeaderData? CurrentHeader => _currentHeader;
     public event EventHandler? StateChanged;
+
+    public VaultInspectionResult InspectCurrent() => _inspector.InspectFile(Paths.VaultFilePath);
+
+    public VaultInspectionResult InspectFile(string filePath) => _inspector.InspectFile(filePath);
+
+    public VaultDiscoveryReport DiscoverVaultsAndBackups()
+    {
+        var dirs = deploymentEnvironment?.GetVaultDiscoveryDirectories(Paths.VaultFilePath)
+            ?? [Paths.DataDirectory, Paths.BackupDirectory, AppContext.BaseDirectory];
+        return _inspector.DiscoverAroundApplication(dirs);
+    }
+
+    public void SelectVaultPath(VaultPaths paths) => UpdatePaths(paths);
 
     public void UpdatePaths(VaultPaths newPaths)
     {
@@ -74,7 +95,11 @@ public sealed class VaultSessionService(TimeProvider timeProvider, VaultPaths? i
             {
                 throw new UserSafeException(Strings.Vault_NotOpen);
             }
-            return SqlCipherConnectionFactory.CreateDbContext(Paths.DatabasePath, _masterKey);
+            return SqlCipherConnectionFactory.CreateDbContext(
+                Paths.VaultFilePath,
+                _masterKey,
+                onDataCommitted: StampLastDataWrite,
+                useMdVaultVfs: true);
         }
     }
 
@@ -107,14 +132,29 @@ public sealed class VaultSessionService(TimeProvider timeProvider, VaultPaths? i
         }
     }
 
-    public async Task<Result<string>> CreateVaultAsync(
+    public Task<Result<string>> CreateVaultAsync(
         string password,
         Argon2Parameters? kdfOverride = null,
+        CancellationToken cancellationToken = default) =>
+        CreateVaultAsync(password, vaultName: null, kdfOverride: kdfOverride, uiLanguage: null, cancellationToken: cancellationToken);
+
+    public async Task<Result<string>> CreateVaultAsync(
+        string password,
+        string? vaultName = null,
+        Argon2Parameters? kdfOverride = null,
+        string? uiLanguage = null,
         CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(password) || password.Length < 6)
         {
             return Result<string>.Fail(Strings.Vault_PasswordMinLength);
+        }
+
+        var targetDir = Paths.DataDirectory;
+        if (!string.IsNullOrWhiteSpace(vaultName))
+        {
+            var versionedPath = VaultPaths.BuildVersionedVaultFilePath(targetDir, vaultName, VaultPaths.CurrentDefaultSeriesLabel);
+            Paths = VaultPaths.ForFile(versionedPath);
         }
 
         if (Paths.VaultExists())
@@ -128,7 +168,6 @@ public sealed class VaultSessionService(TimeProvider timeProvider, VaultPaths? i
         }
 
         Directory.CreateDirectory(Paths.DataDirectory);
-        Directory.CreateDirectory(Paths.BackupDirectory);
 
         if (!TryAcquireLock())
         {
@@ -136,36 +175,67 @@ public sealed class VaultSessionService(TimeProvider timeProvider, VaultPaths? i
         }
 
         var masterKey = VaultCrypto.GenerateMasterKey();
+        var lang = string.IsNullOrWhiteSpace(uiLanguage)
+            ? (Strings.Culture?.Name is { Length: > 0 } c ? c : "en")
+            : uiLanguage;
+
         try
         {
             var now = timeProvider.GetUtcNow();
-            var (metadata, recoveryKey) = VaultCrypto.CreateVaultMetadata(
+            var appVersion = ResolveAppVersion();
+            var (header, recoveryKey) = VaultCrypto.CreateVaultHeader(
                 masterKey,
                 password,
-                VaultSchemaMigrator.CurrentSchemaVersion,
+                VaultUpgradeService.CurrentSchemaVersionValue,
+                VaultPaths.CurrentDefaultSeriesLabel,
+                appVersion,
+                lang,
                 now,
                 kdfOverride);
 
-            using (var db = SqlCipherConnectionFactory.CreateDbContext(Paths.DatabasePath, masterKey))
+            MdVaultHeader.InitializeNewFileHeader(Paths.VaultFilePath, header);
+
+            using (var db = SqlCipherConnectionFactory.CreateDbContext(Paths.VaultFilePath, masterKey, useMdVaultVfs: true))
             {
                 await db.Database.EnsureCreatedAsync(cancellationToken);
+
+                var conn = (SqliteConnection)db.Database.GetDbConnection();
+                VaultSchemaSignatureHelper.WriteUserVersion(conn, null, VaultUpgradeService.CurrentSchemaVersionValue);
+                var sig = VaultSchemaSignatureHelper.ComputeSchemaSignature(conn);
+                var tableCount = VaultIntegrityAuditor.CaptureSnapshot(conn).Tables.Count;
+
                 db.Settings.Add(new VaultSettings
                 {
                     Id = 1,
                     TimeZoneId = TimeZoneInfo.Local.Id,
                     FirstDayOfWeek = DayOfWeek.Monday,
                     TodayHorizonDays = 7,
-                    BackupDirectory = Paths.BackupDirectory
+                    BackupDirectory = Paths.DataDirectory,
+                    UiLanguage = lang
                 });
+
+                db.VaultSchemaHistory.Add(new VaultSchemaHistoryRecord
+                {
+                    FromSchemaVersion = 0,
+                    ToSchemaVersion = VaultUpgradeService.CurrentSchemaVersionValue,
+                    SeriesLabel = VaultPaths.CurrentDefaultSeriesLabel,
+                    AppVersion = appVersion,
+                    EngineUsed = "InitialCreate",
+                    StepKey = "InitialCreate",
+                    AppliedAtUtc = now.ToString("O"),
+                    DurationMs = 0,
+                    VerifiedTablesCount = tableCount,
+                    SchemaSignatureSha256 = sig
+                });
+
                 await db.SaveChangesAsync(cancellationToken);
             }
-
-            await File.WriteAllTextAsync(Paths.MetadataPath, VaultCrypto.SerializeMetadata(metadata), cancellationToken);
 
             lock (_sync)
             {
                 _masterKey = masterKey;
-                CurrentMetadata = metadata;
+                _currentHeader = header;
+                CurrentMetadata = header.ToVaultMetadata();
                 IsUiLocked = false;
                 HasUnlockedOnce = true;
             }
@@ -176,6 +246,8 @@ public sealed class VaultSessionService(TimeProvider timeProvider, VaultPaths? i
         catch (Exception ex)
         {
             AppDiagnosticLog.Default.RecordException(nameof(VaultSessionService), "CreateVaultAsync", ex);
+            SqliteConnection.ClearAllPools();
+            try { if (File.Exists(Paths.VaultFilePath)) File.Delete(Paths.VaultFilePath); } catch { }
             CryptographicOperations.ZeroMemory(masterKey);
             ReleaseLock();
             return Result<string>.Fail(ErrorSanitizer.ToUserSafeMessage(ex, Strings.Vault_CreateFailed, Strings.Error_Cancelled));
@@ -194,6 +266,31 @@ public sealed class VaultSessionService(TimeProvider timeProvider, VaultPaths? i
             return await UnlockUiWithPasswordAsync(password, cancellationToken);
         }
 
+        var inspection = _inspector.InspectFile(Paths.VaultFilePath);
+        if (inspection.Status == VaultInspectionStatus.NewerThanApp)
+        {
+            var lastWriteDisplay = inspection.LastDataWriteAtUtc?.ToLocalTime().ToString("dd/MM/yyyy HH:mm") ?? "-";
+            return Result.Fail(Strings.Format(
+                Strings.Vault_SchemaNewerShort,
+                inspection.FileSeriesLabel,
+                lastWriteDisplay,
+                inspection.FileSeriesLabel));
+        }
+
+        if (inspection.Status is VaultInspectionStatus.NeedsUpgrade or VaultInspectionStatus.LegacyFlatNeedsUpgrade)
+        {
+            return Result.Fail(Strings.Format(
+                Strings.Vault_SchemaIncompatible,
+                Paths.GetFolderLabel(),
+                inspection.FileSchemaVersion,
+                VaultUpgradeService.CurrentSchemaVersionValue));
+        }
+
+        if (inspection.Status != VaultInspectionStatus.ValidCompatible)
+        {
+            return Result.Fail(inspection.ErrorMessage ?? Strings.Vault_InvalidOrCorruptedMetadata);
+        }
+
         if (!TryAcquireLock())
         {
             return Result.Fail(Strings.Vault_AlreadyOpenElsewhere);
@@ -201,40 +298,33 @@ public sealed class VaultSessionService(TimeProvider timeProvider, VaultPaths? i
 
         try
         {
-            var metaJson = await File.ReadAllTextAsync(Paths.MetadataPath, cancellationToken);
-            var metadata = VaultCrypto.DeserializeMetadata(metaJson);
-            if (metadata is null)
+            var header = await Task.Run(() => MdVaultHeader.TryRead(Paths.VaultFilePath), cancellationToken);
+            if (header is null)
             {
                 ReleaseLock();
                 return Result.Fail(Strings.Vault_InvalidOrCorruptedMetadata);
             }
 
-            var masterKey = VaultCrypto.TryUnprotectWithPassword(metadata, password);
+            var meta = header.ToVaultMetadata();
+            var masterKey = await Task.Run(() => VaultCrypto.TryUnprotectWithPassword(meta, password), cancellationToken);
             if (masterKey is null)
             {
                 ReleaseLock();
                 return Result.Fail(Strings.Vault_IncorrectPassword);
             }
 
-            if (!VerifyDatabaseCanOpen(Paths.DatabasePath, masterKey))
+            if (!VerifyDatabaseCanOpenAndMatchVersion(Paths.VaultFilePath, masterKey, header.SchemaVersion))
             {
                 CryptographicOperations.ZeroMemory(masterKey);
                 ReleaseLock();
                 return Result.Fail(Strings.Vault_CannotOpenSelectedFile);
             }
 
-            var migrationResult = VaultSchemaMigrator.MigrateIfNeeded(Paths, metadata, masterKey, timeProvider);
-            if (!migrationResult.IsSuccess)
-            {
-                CryptographicOperations.ZeroMemory(masterKey);
-                ReleaseLock();
-                return Result.Fail(migrationResult.ErrorMessage ?? Strings.Vault_MigrationFailedGeneric);
-            }
-
             lock (_sync)
             {
                 _masterKey = masterKey;
-                CurrentMetadata = migrationResult.Value;
+                _currentHeader = header;
+                CurrentMetadata = meta;
                 IsUiLocked = false;
                 HasUnlockedOnce = true;
             }
@@ -266,6 +356,26 @@ public sealed class VaultSessionService(TimeProvider timeProvider, VaultPaths? i
             return Result.Fail(Strings.Vault_NoneFoundInSelectedFolder);
         }
 
+        var inspection = _inspector.InspectFile(Paths.VaultFilePath);
+        if (inspection.Status == VaultInspectionStatus.NewerThanApp)
+        {
+            var lastWriteDisplay = inspection.LastDataWriteAtUtc?.ToLocalTime().ToString("dd/MM/yyyy HH:mm") ?? "-";
+            return Result.Fail(Strings.Format(
+                Strings.Vault_SchemaNewerShort,
+                inspection.FileSeriesLabel,
+                lastWriteDisplay,
+                inspection.FileSeriesLabel));
+        }
+
+        if (inspection.Status is VaultInspectionStatus.NeedsUpgrade or VaultInspectionStatus.LegacyFlatNeedsUpgrade)
+        {
+            return Result.Fail(Strings.Format(
+                Strings.Vault_SchemaIncompatible,
+                Paths.GetFolderLabel(),
+                inspection.FileSchemaVersion,
+                VaultUpgradeService.CurrentSchemaVersionValue));
+        }
+
         var acquiredHere = false;
         if (_lockStream is null)
         {
@@ -278,16 +388,16 @@ public sealed class VaultSessionService(TimeProvider timeProvider, VaultPaths? i
 
         try
         {
-            var metaJson = await File.ReadAllTextAsync(Paths.MetadataPath, cancellationToken);
-            var metadata = VaultCrypto.DeserializeMetadata(metaJson);
-            if (metadata is null)
+            var header = await Task.Run(() => MdVaultHeader.TryRead(Paths.VaultFilePath), cancellationToken);
+            if (header is null)
             {
                 if (acquiredHere)
                     ReleaseLock();
                 return Result.Fail(Strings.Vault_InvalidOrCorruptedMetadata);
             }
 
-            var masterKey = VaultCrypto.TryUnprotectWithRecoveryKey(metadata, recoveryKey);
+            var meta = header.ToVaultMetadata();
+            var masterKey = await Task.Run(() => VaultCrypto.TryUnprotectWithRecoveryKey(meta, recoveryKey), cancellationToken);
             if (masterKey is null)
             {
                 if (acquiredHere)
@@ -295,7 +405,7 @@ public sealed class VaultSessionService(TimeProvider timeProvider, VaultPaths? i
                 return Result.Fail(Strings.Vault_InvalidRecoveryKey);
             }
 
-            if (!VerifyDatabaseCanOpen(Paths.DatabasePath, masterKey))
+            if (!VerifyDatabaseCanOpenAndMatchVersion(Paths.VaultFilePath, masterKey, header.SchemaVersion))
             {
                 CryptographicOperations.ZeroMemory(masterKey);
                 if (acquiredHere)
@@ -303,32 +413,21 @@ public sealed class VaultSessionService(TimeProvider timeProvider, VaultPaths? i
                 return Result.Fail(Strings.Vault_VerifyRecoveryIntegrityFailed);
             }
 
-            var migrationResult = VaultSchemaMigrator.MigrateIfNeeded(Paths, metadata, masterKey, timeProvider);
-            if (!migrationResult.IsSuccess)
+            var now = timeProvider.GetUtcNow();
+            var rewrappedMeta = VaultCrypto.RewrapPassword(meta, masterKey, newPassword, now, kdfOverride);
+            var updatedHeader = MdVaultHeader.WriteUpdatedSlot(Paths.VaultFilePath, header with
             {
-                CryptographicOperations.ZeroMemory(masterKey);
-                if (acquiredHere)
-                    ReleaseLock();
-                return Result.Fail(migrationResult.ErrorMessage ?? Strings.Vault_MigrationFailedGeneric);
-            }
-
-            var rewrapped = VaultCrypto.RewrapPassword(
-                migrationResult.Value!,
-                masterKey,
-                newPassword,
-                timeProvider.GetUtcNow(),
-                kdfOverride);
-
-            await File.WriteAllTextAsync(Paths.MetadataPath, VaultCrypto.SerializeMetadata(rewrapped), cancellationToken);
+                PasswordEnvelope = rewrappedMeta.PasswordEnvelope,
+                UpdatedAtUtc = now
+            });
 
             lock (_sync)
             {
                 if (_masterKey is not null)
-                {
                     CryptographicOperations.ZeroMemory(_masterKey);
-                }
                 _masterKey = masterKey;
-                CurrentMetadata = rewrapped;
+                _currentHeader = updatedHeader;
+                CurrentMetadata = updatedHeader.ToVaultMetadata();
                 IsUiLocked = false;
                 HasUnlockedOnce = true;
             }
@@ -345,6 +444,97 @@ public sealed class VaultSessionService(TimeProvider timeProvider, VaultPaths? i
         }
     }
 
+    public async Task<VaultUpgradeResult> UpgradeAndOpenAsync(
+        string sourceVaultPath,
+        string secret,
+        bool isRecoveryKey,
+        IProgress<VaultUpgradeProgress>? progress = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (IsVaultOpened)
+            CloseVault();
+
+        var res = await _upgrader.UpgradeVaultAsync(sourceVaultPath, secret, isRecoveryKey, progress, cancellationToken);
+        if (!res.Succeeded || string.IsNullOrWhiteSpace(res.NewVaultFilePath))
+            return res;
+
+        Paths = VaultPaths.ForFile(res.NewVaultFilePath);
+        var unlock = isRecoveryKey
+            ? await UnlockWithPasswordAsync(secret, cancellationToken) // when recovery key was used during upgrade, caller can prompt or use recovery
+            : await UnlockWithPasswordAsync(secret, cancellationToken);
+
+        if (!unlock.IsSuccess && !isRecoveryKey)
+        {
+            return res with { Succeeded = false, ErrorMessage = unlock.ErrorMessage };
+        }
+
+        return res;
+    }
+
+    public async Task<VaultRestoreResult> RestoreBackupAsync(
+        string backupFilePath,
+        string? secret = null,
+        bool isRecoveryKey = false,
+        CancellationToken cancellationToken = default)
+    {
+        var destDir = Paths.DataDirectory;
+        var res = await _upgrader.RestoreFromBackupAsync(backupFilePath, destDir, secret, isRecoveryKey, cancellationToken);
+        if (res.Succeeded && !string.IsNullOrWhiteSpace(res.RestoredVaultFilePath))
+        {
+            Paths = VaultPaths.ForFile(res.RestoredVaultFilePath);
+            StateChanged?.Invoke(this, EventArgs.Empty);
+        }
+        return res;
+    }
+
+    public async Task<Result> RestoreBackupAsync(
+        string backupFilePath,
+        VaultPaths targetPaths,
+        CancellationToken cancellationToken = default)
+    {
+        if (!File.Exists(backupFilePath))
+            return Result.Fail(Strings.Vault_BackupFileNotFound);
+
+        var destDir = targetPaths.DataDirectory;
+        var res = await _upgrader.RestoreFromBackupAsync(backupFilePath, destDir, secret: null, isRecoveryKey: false, cancellationToken);
+        if (!res.Succeeded || string.IsNullOrWhiteSpace(res.RestoredVaultFilePath))
+            return Result.Fail(res.ErrorMessage ?? Strings.Vault_BackupRestoreFailed);
+
+        if (targetPaths.ExplicitVaultFilePath is string explicitPath &&
+            !string.Equals(res.RestoredVaultFilePath, explicitPath, StringComparison.OrdinalIgnoreCase) &&
+            !File.Exists(explicitPath))
+        {
+            File.Move(res.RestoredVaultFilePath, explicitPath, overwrite: false);
+        }
+
+        return Result.Ok();
+    }
+
+    public async Task<IReadOnlyList<VaultSchemaHistoryEntry>> GetSchemaHistoryAsync(CancellationToken cancellationToken = default)
+    {
+        if (!IsVaultOpened)
+            return [];
+
+        using var db = CreateDbContext();
+        var rows = await db.VaultSchemaHistory
+            .AsNoTracking()
+            .OrderByDescending(r => r.Id)
+            .ToListAsync(cancellationToken);
+
+        return rows.Select(r => new VaultSchemaHistoryEntry(
+            r.Id,
+            r.FromSchemaVersion,
+            r.ToSchemaVersion,
+            r.SeriesLabel,
+            r.AppVersion,
+            r.EngineUsed,
+            r.StepKey,
+            DateTimeOffset.TryParse(r.AppliedAtUtc, out var dt) ? dt : DateTimeOffset.UtcNow,
+            r.DurationMs,
+            r.VerifiedTablesCount,
+            r.SchemaSignatureSha256)).ToList();
+    }
+
     public async Task<Result> ChangePasswordAsync(
         string currentPassword,
         string newPassword,
@@ -356,7 +546,7 @@ public sealed class VaultSessionService(TimeProvider timeProvider, VaultPaths? i
             return Result.Fail(Strings.Vault_NewPasswordMinLength);
         }
 
-        if (CurrentMetadata is null || _masterKey is null)
+        if (CurrentMetadata is null || _currentHeader is null || _masterKey is null)
         {
             return Result.Fail(Strings.Vault_MustBeOpenToChangePassword);
         }
@@ -368,27 +558,54 @@ public sealed class VaultSessionService(TimeProvider timeProvider, VaultPaths? i
         }
         CryptographicOperations.ZeroMemory(check);
 
-        var updated = VaultCrypto.RewrapPassword(
-            CurrentMetadata,
-            _masterKey,
-            newPassword,
-            timeProvider.GetUtcNow(),
-            kdfOverride);
+        var now = timeProvider.GetUtcNow();
+        var updatedMeta = VaultCrypto.RewrapPassword(CurrentMetadata, _masterKey, newPassword, now, kdfOverride);
+        var updatedHeader = MdVaultHeader.WriteUpdatedSlot(Paths.VaultFilePath, _currentHeader with
+        {
+            PasswordEnvelope = updatedMeta.PasswordEnvelope,
+            UpdatedAtUtc = now
+        });
 
-        await File.WriteAllTextAsync(Paths.MetadataPath, VaultCrypto.SerializeMetadata(updated), cancellationToken);
         lock (_sync)
         {
-            CurrentMetadata = updated;
+            _currentHeader = updatedHeader;
+            CurrentMetadata = updatedHeader.ToVaultMetadata();
         }
         return Result.Ok();
+    }
+
+    public void UpdateHeaderUiLanguage(string uiLanguage)
+    {
+        if (string.IsNullOrWhiteSpace(uiLanguage) || _currentHeader is null || !File.Exists(Paths.VaultFilePath))
+            return;
+        if (string.Equals(_currentHeader.UiLanguage, uiLanguage, StringComparison.OrdinalIgnoreCase))
+            return;
+
+        lock (_sync)
+        {
+            if (_currentHeader is null)
+                return;
+            var updated = MdVaultHeader.WriteUpdatedSlot(Paths.VaultFilePath, _currentHeader with
+            {
+                UiLanguage = uiLanguage.Trim(),
+                UpdatedAtUtc = timeProvider.GetUtcNow()
+            });
+            _currentHeader = updated;
+            CurrentMetadata = updated.ToVaultMetadata();
+        }
     }
 
     public void LockUi()
     {
         if (!IsVaultOpened)
+            return;
+
+        if (deploymentEnvironment?.IsRemovableMediaPath(Paths.VaultFilePath) == true)
         {
+            CloseVault();
             return;
         }
+
         IsUiLocked = true;
         StateChanged?.Invoke(this, EventArgs.Empty);
     }
@@ -416,13 +633,13 @@ public sealed class VaultSessionService(TimeProvider timeProvider, VaultPaths? i
         string? destinationDirectory = null,
         CancellationToken cancellationToken = default)
     {
-        if (!IsVaultOpened || _masterKey is null)
+        if (!IsVaultOpened || _masterKey is null || _currentHeader is null)
         {
             return Result<string>.Fail(Strings.Vault_MustBeOpenForBackup);
         }
 
         var targetDir = string.IsNullOrWhiteSpace(destinationDirectory)
-            ? Paths.BackupDirectory
+            ? Paths.DataDirectory
             : Path.GetFullPath(destinationDirectory);
 
         if (!VaultPaths.CanWriteToDirectory(targetDir))
@@ -431,14 +648,19 @@ public sealed class VaultSessionService(TimeProvider timeProvider, VaultPaths? i
         }
 
         var stamp = timeProvider.GetUtcNow().ToString("yyyyMMdd-HHmmss");
-        var tempDbPath = Path.Combine(targetDir, $".tmp-backup-{Guid.NewGuid():N}.db");
-        var zipPath = Path.Combine(targetDir, $"meridian-backup-{stamp}.mdvault.zip");
+        var baseName = VaultPaths.ExtractBaseName(Paths.VaultFilePath);
+        var bkpPath = Path.Combine(targetDir, $"{baseName}.{_currentHeader.SeriesLabel}.{stamp}{VaultPaths.VaultExtension}{VaultPaths.BackupExtension}");
+        var tempBkpPath = bkpPath + ".tmp";
 
         try
         {
             await Task.Run(() =>
             {
-                using (var sourceConn = SqlCipherConnectionFactory.OpenEncryptedConnection(Paths.DatabasePath, _masterKey))
+                var currentHeader = MdVaultHeader.TryRead(Paths.VaultFilePath) ?? _currentHeader;
+                MdVaultHeader.InitializeNewFileHeader(tempBkpPath, currentHeader);
+
+                using (var sourceConn = SqlCipherConnectionFactory.OpenEncryptedConnection(
+                    Paths.VaultFilePath, _masterKey, readOnly: false, useMdVaultVfs: true, synchronousFull: true))
                 {
                     using (var chk = sourceConn.CreateCommand())
                     {
@@ -446,18 +668,29 @@ public sealed class VaultSessionService(TimeProvider timeProvider, VaultPaths? i
                         chk.ExecuteNonQuery();
                     }
 
-                    using var destConn = SqlCipherConnectionFactory.OpenEncryptedConnection(tempDbPath, _masterKey);
+                    using var destConn = SqlCipherConnectionFactory.OpenEncryptedConnection(
+                        tempBkpPath, _masterKey, readOnly: false, useMdVaultVfs: true, synchronousFull: true);
                     sourceConn.BackupDatabase(destConn);
                 }
 
+                SqlCipherConnectionFactory.CheckpointAndClearPools(tempBkpPath, _masterKey, useMdVaultVfs: true);
+                DeleteSidecars(tempBkpPath);
+                using (var fs = new FileStream(tempBkpPath, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite))
+                {
+                    fs.Flush(flushToDisk: true);
+                }
+
+                using (var verifyConn = SqlCipherConnectionFactory.OpenEncryptedConnection(
+                    tempBkpPath, _masterKey, readOnly: true, useMdVaultVfs: true))
+                {
+                    VaultIntegrityAuditor.VerifyLowLevelDatabaseIntegrity(verifyConn);
+                }
                 SqliteConnection.ClearAllPools();
 
-                using var archive = ZipFile.Open(zipPath, ZipArchiveMode.Create);
-                archive.CreateEntryFromFile(tempDbPath, "vault.db");
-                archive.CreateEntryFromFile(Paths.MetadataPath, "vault.meta.json");
+                File.Move(tempBkpPath, bkpPath, overwrite: false);
             }, cancellationToken);
 
-            return Result<string>.Ok(zipPath);
+            return Result<string>.Ok(bkpPath);
         }
         catch (Exception ex)
         {
@@ -467,56 +700,11 @@ public sealed class VaultSessionService(TimeProvider timeProvider, VaultPaths? i
         finally
         {
             SqliteConnection.ClearAllPools();
-            if (File.Exists(tempDbPath))
+            if (File.Exists(tempBkpPath))
             {
-                File.Delete(tempDbPath);
+                try { File.Delete(tempBkpPath); } catch { }
             }
-        }
-    }
-
-    public async Task<Result> RestoreBackupAsync(
-        string backupZipPath,
-        VaultPaths targetPaths,
-        CancellationToken cancellationToken = default)
-    {
-        if (!File.Exists(backupZipPath))
-        {
-            return Result.Fail(Strings.Vault_BackupFileNotFound);
-        }
-
-        if (!VaultPaths.CanWriteToDirectory(targetPaths.DataDirectory))
-        {
-            return Result.Fail(Strings.Vault_NoWritePermissionDestination);
-        }
-
-        if (targetPaths.VaultExists())
-        {
-            return Result.Fail(Strings.Vault_DestinationAlreadyHasVault);
-        }
-
-        try
-        {
-            await Task.Run(() =>
-            {
-                using var archive = ZipFile.OpenRead(backupZipPath);
-                var dbEntry = archive.GetEntry("vault.db")
-                    ?? throw new UserSafeException(Strings.Vault_InvalidBackupMissingDb);
-                var metaEntry = archive.GetEntry("vault.meta.json")
-                    ?? throw new UserSafeException(Strings.Vault_InvalidBackupMissingMeta);
-
-                Directory.CreateDirectory(targetPaths.DataDirectory);
-                Directory.CreateDirectory(targetPaths.BackupDirectory);
-
-                dbEntry.ExtractToFile(targetPaths.DatabasePath, overwrite: false);
-                metaEntry.ExtractToFile(targetPaths.MetadataPath, overwrite: false);
-            }, cancellationToken);
-
-            return Result.Ok();
-        }
-        catch (Exception ex)
-        {
-            AppDiagnosticLog.Default.RecordException(nameof(VaultSessionService), "RestoreBackupAsync", ex);
-            return Result.Fail(ErrorSanitizer.ToUserSafeMessage(ex, Strings.Vault_BackupRestoreFailed, Strings.Error_Cancelled));
+            DeleteSidecars(tempBkpPath);
         }
     }
 
@@ -524,12 +712,29 @@ public sealed class VaultSessionService(TimeProvider timeProvider, VaultPaths? i
     {
         lock (_sync)
         {
-            SqliteConnection.ClearAllPools();
+            if (_masterKey is not null && File.Exists(Paths.VaultFilePath))
+            {
+                try
+                {
+                    SqlCipherConnectionFactory.CheckpointAndClearPools(Paths.VaultFilePath, _masterKey, useMdVaultVfs: true);
+                }
+                catch
+                {
+                    SqliteConnection.ClearAllPools();
+                }
+                DeleteSidecars(Paths.VaultFilePath);
+            }
+            else
+            {
+                SqliteConnection.ClearAllPools();
+            }
+
             if (_masterKey is not null)
             {
                 CryptographicOperations.ZeroMemory(_masterKey);
                 _masterKey = null;
             }
+            _currentHeader = null;
             CurrentMetadata = null;
             IsUiLocked = true;
             ReleaseLock();
@@ -538,6 +743,21 @@ public sealed class VaultSessionService(TimeProvider timeProvider, VaultPaths? i
     }
 
     public void Dispose() => CloseVault();
+
+    private void StampLastDataWrite()
+    {
+        lock (_sync)
+        {
+            if (_masterKey is null || !MdVaultHeader.HasMagic(Paths.VaultFilePath))
+                return;
+
+            var now = timeProvider.GetUtcNow();
+            MdVaultHeader.UpdateLastDataWriteTimestamp(Paths.VaultFilePath, now);
+            _currentHeader = MdVaultHeader.TryRead(Paths.VaultFilePath);
+            if (_currentHeader is not null)
+                CurrentMetadata = _currentHeader.ToVaultMetadata();
+        }
+    }
 
     private bool TryAcquireLock()
     {
@@ -574,15 +794,30 @@ public sealed class VaultSessionService(TimeProvider timeProvider, VaultPaths? i
         }
     }
 
-    private static bool VerifyDatabaseCanOpen(string dbPath, byte[] masterKey)
+    private static void DeleteSidecars(string basePath)
+    {
+        foreach (var suffix in new[] { "-wal", "-shm", "-journal" })
+        {
+            try
+            {
+                var p = basePath + suffix;
+                if (File.Exists(p))
+                    File.Delete(p);
+            }
+            catch { }
+        }
+    }
+
+    private static bool VerifyDatabaseCanOpenAndMatchVersion(string dbPath, byte[] masterKey, int expectedSchemaVersion)
     {
         try
         {
-            using var conn = SqlCipherConnectionFactory.OpenEncryptedConnection(dbPath, masterKey, readOnly: true);
+            using var conn = SqlCipherConnectionFactory.OpenEncryptedConnection(dbPath, masterKey, readOnly: true, useMdVaultVfs: true);
             using var cmd = conn.CreateCommand();
             cmd.CommandText = "SELECT count(*) FROM sqlite_master;";
             _ = cmd.ExecuteScalar();
-            return true;
+            var userVersion = VaultSchemaSignatureHelper.ReadUserVersion(conn);
+            return userVersion == expectedSchemaVersion;
         }
         catch
         {
@@ -592,5 +827,18 @@ public sealed class VaultSessionService(TimeProvider timeProvider, VaultPaths? i
         {
             SqliteConnection.ClearAllPools();
         }
+    }
+
+    private static string ResolveAppVersion()
+    {
+        var info = Assembly.GetEntryAssembly()?
+            .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?
+            .InformationalVersion;
+        if (!string.IsNullOrWhiteSpace(info))
+        {
+            var plusIdx = info.IndexOf('+');
+            return plusIdx >= 0 ? info[..plusIdx] : info;
+        }
+        return typeof(VaultSessionService).Assembly.GetName().Version?.ToString(3) ?? "1.0.0";
     }
 }

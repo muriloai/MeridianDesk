@@ -13,10 +13,53 @@ using Microsoft.EntityFrameworkCore;
 
 namespace MeridianDesk.Infrastructure.Persistence;
 
+public sealed class VaultSchemaHistoryRecord
+{
+    public long Id { get; set; }
+    public int FromSchemaVersion { get; set; }
+    public int ToSchemaVersion { get; set; }
+    public string SeriesLabel { get; set; } = string.Empty;
+    public string AppVersion { get; set; } = string.Empty;
+    public string EngineUsed { get; set; } = string.Empty;
+    public string StepKey { get; set; } = string.Empty;
+    public string AppliedAtUtc { get; set; } = string.Empty;
+    public long DurationMs { get; set; }
+    public int VerifiedTablesCount { get; set; }
+    public string SchemaSignatureSha256 { get; set; } = string.Empty;
+}
+
 public sealed class MeridianDeskDbContext(
     DbContextOptions<MeridianDeskDbContext> options,
-    SqliteConnection? ownedConnection = null) : DbContext(options)
+    SqliteConnection? ownedConnection = null,
+    Action? onDataCommitted = null) : DbContext(options)
 {
+    private bool _suppressDataWriteStamp;
+
+    public IDisposable SuppressDataWriteStamp() => new StampSuppressionScope(this);
+
+    public override int SaveChanges(bool acceptAllChangesOnSuccess)
+    {
+        var hasDataChanges = !_suppressDataWriteStamp && HasPendingDataMutations();
+        var count = base.SaveChanges(acceptAllChangesOnSuccess);
+        if (hasDataChanges && count > 0)
+            onDataCommitted?.Invoke();
+        return count;
+    }
+
+    public override async Task<int> SaveChangesAsync(bool acceptAllChangesOnSuccess, CancellationToken cancellationToken = default)
+    {
+        var hasDataChanges = !_suppressDataWriteStamp && HasPendingDataMutations();
+        var count = await base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
+        if (hasDataChanges && count > 0)
+            onDataCommitted?.Invoke();
+        return count;
+    }
+
+    private bool HasPendingDataMutations() =>
+        ChangeTracker.Entries().Any(e =>
+            e.State is EntityState.Added or EntityState.Modified or EntityState.Deleted &&
+            e.Entity is not VaultSchemaHistoryRecord);
+
     public override void Dispose()
     {
         base.Dispose();
@@ -31,6 +74,8 @@ public sealed class MeridianDeskDbContext(
             await ownedConnection.DisposeAsync();
         }
     }
+
+    public DbSet<VaultSchemaHistoryRecord> VaultSchemaHistory => Set<VaultSchemaHistoryRecord>();
     public DbSet<VaultSettings> Settings => Set<VaultSettings>();
     public DbSet<FocusDockState> FocusDockStates => Set<FocusDockState>();
     public DbSet<FocusTimeEntry> FocusTimeEntries => Set<FocusTimeEntry>();
@@ -76,11 +121,39 @@ public sealed class MeridianDeskDbContext(
     {
         base.OnModelCreating(modelBuilder);
 
+        modelBuilder.Entity<VaultSchemaHistoryRecord>(e =>
+        {
+            e.ToTable("_vault_schema_history");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Id).ValueGeneratedOnAdd();
+            e.Property(x => x.SeriesLabel).HasMaxLength(32).IsRequired();
+            e.Property(x => x.AppVersion).HasMaxLength(32).IsRequired();
+            e.Property(x => x.EngineUsed).HasMaxLength(32).IsRequired();
+            e.Property(x => x.StepKey).HasMaxLength(128).IsRequired();
+            e.Property(x => x.AppliedAtUtc).HasMaxLength(64).IsRequired();
+            e.Property(x => x.SchemaSignatureSha256).HasMaxLength(64).IsRequired();
+        });
+
         modelBuilder.ApplyFocusAndSettingsConfigurations();
         modelBuilder.ApplyPeopleConfigurations();
         modelBuilder.ApplyScheduleAndSyncConfigurations();
         modelBuilder.ApplyAlertsAndSubscriptionsConfigurations();
         modelBuilder.ApplyFinanceConfigurations();
         modelBuilder.ApplyNotesConfigurations();
+    }
+
+    private sealed class StampSuppressionScope : IDisposable
+    {
+        private readonly MeridianDeskDbContext _ctx;
+        private readonly bool _previous;
+
+        public StampSuppressionScope(MeridianDeskDbContext ctx)
+        {
+            _ctx = ctx;
+            _previous = ctx._suppressDataWriteStamp;
+            ctx._suppressDataWriteStamp = true;
+        }
+
+        public void Dispose() => _ctx._suppressDataWriteStamp = _previous;
     }
 }

@@ -18,14 +18,18 @@ public sealed class AppDiagnosticLog
     public static AppDiagnosticLog Default => DefaultInstance.Value;
 
     public string PathName { get; }
+    private readonly bool _hasExplicitPath;
 
     public AppDiagnosticLog(
         string? path = null,
         string? baseDirectory = null,
         string? fallbackDirectory = null,
-        Func<string, string?>? getEnvironmentVariable = null) =>
+        Func<string, string?>? getEnvironmentVariable = null)
+    {
+        _hasExplicitPath = !string.IsNullOrWhiteSpace(path);
         PathName = DiagnosticPathResolver.ResolveLogFilePath(
             "meridian-diagnostics.log", path, baseDirectory, fallbackDirectory, getEnvironmentVariable);
+    }
 
     public void RecordException(string component, string stage, Exception exception, string? correlationId = null)
     {
@@ -52,6 +56,9 @@ public sealed class AppDiagnosticLog
 
     private void TryAppendLine(string line)
     {
+        if (DiagnosticPathResolver.IsZeroResidueEnabled && !_hasExplicitPath)
+            return;
+
         try
         {
             lock (WriteGate)

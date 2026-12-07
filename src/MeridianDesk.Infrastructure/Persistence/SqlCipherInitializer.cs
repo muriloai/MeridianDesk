@@ -25,6 +25,7 @@ public static class SqlCipherInitializer
             var handle = System.Runtime.InteropServices.NativeLibrary.Load(nativePath);
             SQLite3Provider_dynamic_cdecl.Setup("e_sqlcipher", new NativeFunctionResolver(handle));
             raw.SetProvider(new SQLite3Provider_dynamic_cdecl());
+            MdVaultVfs.Register(handle);
 
             Volatile.Write(ref _initialized, 1);
         }

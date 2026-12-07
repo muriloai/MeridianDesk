@@ -13,19 +13,26 @@ namespace MeridianDesk.Infrastructure.Sync;
 public sealed partial class TransferDiagnosticLog
 {
     private readonly string _path;
+    private readonly bool _hasExplicitPath;
 
     public TransferDiagnosticLog(
         string? path = null,
         string? baseDirectory = null,
         string? fallbackDirectory = null,
-        Func<string, string?>? getEnvironmentVariable = null) =>
+        Func<string, string?>? getEnvironmentVariable = null)
+    {
+        _hasExplicitPath = !string.IsNullOrWhiteSpace(path);
         _path = DiagnosticPathResolver.ResolveLogFilePath(
             "meridian-contextos.log", path, baseDirectory, fallbackDirectory, getEnvironmentVariable);
+    }
 
     public string PathName => _path;
 
     public async Task TryWriteAsync(RecordTransferOperation operation, string stage, Exception exception, CancellationToken cancellationToken = default)
     {
+        if (DiagnosticPathResolver.IsZeroResidueEnabled && !_hasExplicitPath)
+            return;
+
         try
         {
             var dir = Path.GetDirectoryName(_path);
