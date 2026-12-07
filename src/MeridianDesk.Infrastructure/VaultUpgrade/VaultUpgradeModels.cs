@@ -93,6 +93,14 @@ public static class VaultSchemaSignatureHelper
 
     public static void EnsureSchemaHistoryTable(SqliteConnection connection, SqliteTransaction? transaction = null)
     {
+        using (var exists = connection.CreateCommand())
+        {
+            exists.Transaction = transaction;
+            exists.CommandText = "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = '_vault_schema_history' LIMIT 1;";
+            if (exists.ExecuteScalar() is not null)
+                return;
+        }
+
         using var cmd = connection.CreateCommand();
         cmd.Transaction = transaction;
         cmd.CommandText = """

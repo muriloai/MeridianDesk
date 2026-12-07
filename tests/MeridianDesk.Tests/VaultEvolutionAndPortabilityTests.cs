@@ -10,6 +10,7 @@ using MeridianDesk.Core.People;
 using MeridianDesk.Core.Ports;
 using MeridianDesk.Core.Resources;
 using MeridianDesk.Core.Schedule;
+using MeridianDesk.Core.Settings;
 using MeridianDesk.Core.Sync;
 using MeridianDesk.Core.Vault;
 using MeridianDesk.Infrastructure.Alerts;
@@ -48,6 +49,430 @@ public sealed class VaultEvolutionAndPortabilityTests
                 Directory.Delete(dir, recursive: true);
         }
         catch { }
+    }
+
+    [TestMethod]
+    public async Task DataWriteTimestampTracksDomainDataOnlyAfterTransactionCommit()
+    {
+        var root = CreateTempRoot("data_stamp");
+        var time = new FakeTimeProvider(new DateTimeOffset(2026, 12, 7, 10, 0, 0, TimeSpan.Zero));
+        try
+        {
+            var paths = VaultPaths.CreateDefault(root);
+            using var session = new VaultSessionService(time, paths);
+            Assert.IsTrue((await session.CreateVaultAsync("SenhaTimestamp123", "timing", Argon2Parameters.FastForTests)).IsSuccess);
+            var vaultPath = session.Paths.VaultFilePath;
+            var initialHeader = MdVaultHeader.TryRead(vaultPath);
+            Assert.IsNotNull(initialHeader);
+
+            time.SetUtcNow(time.GetUtcNow().AddHours(1));
+            using (var db = session.CreateDbContext())
+            {
+                var settings = await db.Settings.SingleAsync();
+                settings.DailySummaryTime = new TimeOnly(9, 15);
+                await db.SaveChangesAsync();
+                db.ConnectedAccounts.Add(new ConnectedAccount
+                {
+                    ExternalAccountId = "timestamp-account",
+                    Email = "timestamp@example.test",
+                    DisplayName = "Timestamp account",
+                    PeopleSyncToken = "cursor-1"
+                });
+                await db.SaveChangesAsync();
+            }
+
+            var afterOperationalChanges = MdVaultHeader.TryRead(vaultPath);
+            Assert.IsNotNull(afterOperationalChanges);
+            Assert.AreEqual(initialHeader.SequenceNumber, afterOperationalChanges.SequenceNumber);
+            Assert.AreEqual(initialHeader.LastDataWriteAtUtc, afterOperationalChanges.LastDataWriteAtUtc);
+
+            time.SetUtcNow(time.GetUtcNow().AddHours(1));
+            using (var db = session.CreateDbContext())
+            {
+                await using var transaction = await db.Database.BeginTransactionAsync();
+                db.People.Add(new Person
+                {
+                    FullName = "Pessoa revertida",
+                    CreatedAtUtc = time.GetUtcNow(),
+                    UpdatedAtUtc = time.GetUtcNow()
+                });
+                await db.SaveChangesAsync();
+                var beforeRollback = MdVaultHeader.TryRead(vaultPath);
+                Assert.IsNotNull(beforeRollback);
+                Assert.AreEqual(initialHeader.SequenceNumber, beforeRollback.SequenceNumber);
+                await transaction.RollbackAsync();
+            }
+
+            var afterRollback = MdVaultHeader.TryRead(vaultPath);
+            Assert.IsNotNull(afterRollback);
+            Assert.AreEqual(initialHeader.SequenceNumber, afterRollback.SequenceNumber);
+            Assert.AreEqual(initialHeader.LastDataWriteAtUtc, afterRollback.LastDataWriteAtUtc);
+
+            time.SetUtcNow(time.GetUtcNow().AddHours(1));
+            using (var db = session.CreateDbContext())
+            {
+                await using var transaction = await db.Database.BeginTransactionAsync();
+                db.People.Add(new Person
+                {
+                    FullName = "Pessoa confirmada",
+                    CreatedAtUtc = time.GetUtcNow(),
+                    UpdatedAtUtc = time.GetUtcNow()
+                });
+                await db.SaveChangesAsync();
+                db.People.Add(new Person
+                {
+                    FullName = "Outra pessoa confirmada",
+                    CreatedAtUtc = time.GetUtcNow(),
+                    UpdatedAtUtc = time.GetUtcNow()
+                });
+                await db.SaveChangesAsync();
+
+                var beforeCommit = MdVaultHeader.TryRead(vaultPath);
+                Assert.IsNotNull(beforeCommit);
+                Assert.AreEqual(initialHeader.SequenceNumber, beforeCommit.SequenceNumber);
+                await transaction.CommitAsync();
+            }
+
+            var afterCommit = MdVaultHeader.TryRead(vaultPath);
+            Assert.IsNotNull(afterCommit);
+            Assert.AreEqual(initialHeader.SequenceNumber + 1, afterCommit.SequenceNumber);
+            Assert.AreEqual(time.GetUtcNow(), afterCommit.LastDataWriteAtUtc);
+
+            time.SetUtcNow(time.GetUtcNow().AddHours(-1));
+            using (var db = session.CreateDbContext())
+            {
+                db.People.Add(new Person
+                {
+                    FullName = "Pessoa após recuo do relógio",
+                    CreatedAtUtc = time.GetUtcNow(),
+                    UpdatedAtUtc = time.GetUtcNow()
+                });
+                await db.SaveChangesAsync();
+            }
+            var afterClockRollback = MdVaultHeader.TryRead(vaultPath);
+            Assert.IsNotNull(afterClockRollback);
+            Assert.AreEqual(afterCommit.SequenceNumber, afterClockRollback.SequenceNumber);
+            Assert.AreEqual(afterCommit.LastDataWriteAtUtc, afterClockRollback.LastDataWriteAtUtc);
+
+            var visibleHistory = await session.GetSchemaHistoryAsync();
+            Assert.IsFalse(visibleHistory.Any(entry => entry.StepKey == MeridianDeskDbContext.DataWriteMarkerStepKey));
+        }
+        finally
+        {
+            SafeDeleteDir(root);
+        }
+    }
+
+    [TestMethod]
+    public async Task DataWriteMarkerReconcilesHeaderAfterHeaderWriteFailure()
+    {
+        var root = CreateTempRoot("data_stamp_reconcile");
+        var time = new FakeTimeProvider(new DateTimeOffset(2026, 12, 7, 10, 0, 0, TimeSpan.Zero));
+        try
+        {
+            var paths = VaultPaths.CreateDefault(root);
+            string vaultPath;
+            MdVaultHeaderData originalHeader;
+            DateTimeOffset committedMarkerAtUtc;
+            string recoveryKey;
+            using (var session = new VaultSessionService(
+                time,
+                paths,
+                headerTimestampWriter: (_, _) => throw new IOException("simulated header write failure")))
+            {
+                var created = await session.CreateVaultAsync("SenhaReconcile123", "reconcile", Argon2Parameters.FastForTests);
+                Assert.IsTrue(created.IsSuccess, created.ErrorMessage);
+                recoveryKey = created.Value!;
+                vaultPath = session.Paths.VaultFilePath;
+                originalHeader = MdVaultHeader.TryRead(vaultPath)!;
+                time.SetUtcNow(time.GetUtcNow().AddHours(2));
+                using (var db = session.CreateDbContext())
+                {
+                    db.People.Add(new Person
+                    {
+                        FullName = "Pessoa após falha de cabeçalho",
+                        CreatedAtUtc = time.GetUtcNow(),
+                        UpdatedAtUtc = time.GetUtcNow()
+                    });
+                    await db.SaveChangesAsync();
+                }
+
+                var headerAfterFailedWrite = MdVaultHeader.TryRead(vaultPath);
+                Assert.IsNotNull(headerAfterFailedWrite);
+                Assert.AreEqual(originalHeader.SequenceNumber, headerAfterFailedWrite.SequenceNumber);
+                committedMarkerAtUtc = time.GetUtcNow();
+
+                time.SetUtcNow(time.GetUtcNow().AddHours(-1));
+                using (var db = session.CreateDbContext())
+                {
+                    db.People.Add(new Person
+                    {
+                        FullName = "Pessoa após recuo do relógio",
+                        CreatedAtUtc = time.GetUtcNow(),
+                        UpdatedAtUtc = time.GetUtcNow()
+                    });
+                    await db.SaveChangesAsync();
+                }
+                session.CloseVault();
+            }
+
+            using (var rejectedPasswordUnlock = new VaultSessionService(
+                       time,
+                       VaultPaths.ForFile(vaultPath),
+                       headerTimestampWriter: (_, _) => throw new IOException("simulated reconciliation failure")))
+            {
+                var passwordUnlockResult = await rejectedPasswordUnlock.UnlockWithPasswordAsync("SenhaReconcile123");
+                Assert.IsFalse(passwordUnlockResult.IsSuccess);
+                Assert.AreEqual(Strings.Vault_DataTimestampReconcileFailed, passwordUnlockResult.ErrorMessage);
+                Assert.IsFalse(rejectedPasswordUnlock.IsVaultOpened);
+                Assert.AreEqual(originalHeader.SequenceNumber, MdVaultHeader.TryRead(vaultPath)!.SequenceNumber);
+            }
+
+            using (var rejectedRecoveryUnlock = new VaultSessionService(
+                       time,
+                       VaultPaths.ForFile(vaultPath),
+                       headerTimestampWriter: (_, _) => throw new IOException("simulated reconciliation failure")))
+            {
+                var recoveryUnlockResult = await rejectedRecoveryUnlock.UnlockWithRecoveryKeyAsync(
+                    recoveryKey,
+                    "NovaSenhaReconcile123",
+                    Argon2Parameters.FastForTests);
+                Assert.IsFalse(recoveryUnlockResult.IsSuccess);
+                Assert.AreEqual(Strings.Vault_DataTimestampReconcileFailed, recoveryUnlockResult.ErrorMessage);
+                Assert.IsFalse(rejectedRecoveryUnlock.IsVaultOpened);
+            }
+
+            using var reopened = new VaultSessionService(time, VaultPaths.ForFile(vaultPath));
+            var unlock = await reopened.UnlockWithPasswordAsync("SenhaReconcile123");
+            Assert.IsTrue(unlock.IsSuccess, unlock.ErrorMessage);
+            var reconciledHeader = MdVaultHeader.TryRead(vaultPath);
+            Assert.IsNotNull(reconciledHeader);
+            Assert.IsGreaterThan(originalHeader.SequenceNumber, reconciledHeader.SequenceNumber);
+            Assert.AreEqual(committedMarkerAtUtc, reconciledHeader.LastDataWriteAtUtc);
+            using var verify = reopened.CreateDbContext();
+            Assert.AreEqual(2, await verify.People.CountAsync());
+        }
+        finally
+        {
+            SafeDeleteDir(root);
+        }
+    }
+
+    [TestMethod]
+    public async Task SyncCursorsSnapshotsOutboxAndOperationJournalsDoNotAdvanceDataTimestamp()
+    {
+        var root = CreateTempRoot("sync_metadata_timestamp");
+        var time = new FakeTimeProvider(new DateTimeOffset(2026, 12, 7, 10, 0, 0, TimeSpan.Zero));
+        try
+        {
+            var paths = VaultPaths.CreateDefault(root);
+            using var session = new VaultSessionService(time, paths);
+            Assert.IsTrue((await session.CreateVaultAsync("SenhaSyncMetadata123", "sync-metadata", Argon2Parameters.FastForTests)).IsSuccess);
+            var vaultPath = session.Paths.VaultFilePath;
+            var original = MdVaultHeader.TryRead(vaultPath);
+            Assert.IsNotNull(original);
+
+            var accountId = Guid.NewGuid();
+            var personId = Guid.NewGuid();
+            var eventId = Guid.NewGuid();
+            var provenanceId = Guid.NewGuid();
+            var calendarSourceId = Guid.NewGuid();
+            time.SetUtcNow(time.GetUtcNow().AddMinutes(1));
+            using (var db = session.CreateDbContext())
+            {
+                db.ConnectedAccounts.Add(new ConnectedAccount
+                {
+                    Id = accountId,
+                    ExternalAccountId = "sync-metadata-account",
+                    Email = "sync-metadata@example.test",
+                    DisplayName = "Sync metadata account",
+                    PeopleSyncToken = "cursor-before"
+                });
+                db.People.Add(new Person
+                {
+                    Id = personId,
+                    FullName = "Contato sincronizado",
+                    CreatedAtUtc = time.GetUtcNow(),
+                    UpdatedAtUtc = time.GetUtcNow()
+                });
+                db.ScheduleEvents.Add(new ScheduleEvent
+                {
+                    Id = eventId,
+                    OwnerAccountId = accountId,
+                    CalendarSourceId = calendarSourceId,
+                    ExternalEventId = "remote-event-1",
+                    Title = "Evento sincronizado",
+                    StartAtUtc = time.GetUtcNow(),
+                    EndAtUtc = time.GetUtcNow().AddHours(1),
+                    UpdatedAtUtc = time.GetUtcNow()
+                });
+                await db.SaveChangesAsync();
+            }
+
+            var afterDomainWrite = MdVaultHeader.TryRead(vaultPath);
+            Assert.IsNotNull(afterDomainWrite);
+            Assert.IsGreaterThan(original.SequenceNumber, afterDomainWrite.SequenceNumber);
+
+            time.SetUtcNow(time.GetUtcNow().AddHours(1));
+            using (var db = session.CreateDbContext())
+            {
+                db.PersonProvenances.Add(new PersonProvenance
+                {
+                    Id = provenanceId,
+                    PersonId = personId,
+                    SourceKind = ContactSourceKind.GooglePeople,
+                    ExternalAccountId = "sync-metadata-account",
+                    ExternalRecordId = "remote-person-1",
+                    SyncState = SyncState.Pending
+                });
+                await db.SaveChangesAsync();
+            }
+
+            var afterProvenanceAdded = MdVaultHeader.TryRead(vaultPath);
+            Assert.IsNotNull(afterProvenanceAdded);
+            Assert.AreEqual(afterDomainWrite.SequenceNumber, afterProvenanceAdded.SequenceNumber);
+            Assert.AreEqual(afterDomainWrite.LastDataWriteAtUtc, afterProvenanceAdded.LastDataWriteAtUtc);
+
+            using (var db = session.CreateDbContext())
+            {
+                var account = await db.ConnectedAccounts.SingleAsync(item => item.Id == accountId);
+                account.PeopleSyncToken = "cursor-after";
+                db.CalendarSources.Add(new CalendarSource
+                {
+                    Id = calendarSourceId,
+                    ConnectedAccountId = accountId,
+                    ExternalCalendarId = "remote-calendar-1",
+                    Name = "Calendar",
+                    SyncToken = "calendar-cursor"
+                });
+
+                var provenance = await db.PersonProvenances.SingleAsync(item => item.Id == provenanceId);
+                provenance.RemoteETag = "etag-2";
+                provenance.SyncState = SyncState.Synced;
+                provenance.BaseSnapshotJson = "{\"remote\":true}";
+                provenance.RemoteConflictSnapshotJson = "{\"conflict\":true}";
+                provenance.LastSyncedAtUtc = time.GetUtcNow();
+
+                var scheduleEvent = await db.ScheduleEvents.SingleAsync(item => item.Id == eventId);
+                scheduleEvent.SyncState = SyncState.Synced;
+                scheduleEvent.RemoteETag = "event-etag-2";
+                scheduleEvent.BaseSnapshotJson = "{\"remote\":true}";
+                scheduleEvent.RemoteConflictSnapshotJson = "{\"conflict\":true}";
+
+                db.SyncOutboxItems.Add(new SyncOutboxItem
+                {
+                    ConnectedAccountId = accountId,
+                    OperationKind = OutboxOperationKind.UpsertEvent,
+                    EntityType = "ScheduleEvent",
+                    EntityId = eventId,
+                    PayloadJson = "{\"event\":true}",
+                    CreatedAtUtc = time.GetUtcNow(),
+                    UpdatedAtUtc = time.GetUtcNow()
+                });
+                db.RecordTransferOperations.Add(new RecordTransferOperation
+                {
+                    RecordKind = TransferRecordKind.Event,
+                    RecordId = eventId,
+                    State = TransferOperationState.Validating,
+                    CreatedAtUtc = time.GetUtcNow(),
+                    UpdatedAtUtc = time.GetUtcNow()
+                });
+                db.GoogleRecordDeletionOperations.Add(new GoogleRecordDeletionOperation
+                {
+                    RecordKind = TransferRecordKind.Event,
+                    RecordId = eventId,
+                    ConnectedAccountId = accountId,
+                    ContainerExternalId = "remote-calendar-1",
+                    ExternalRecordId = "remote-event-1",
+                    CreatedAtUtc = time.GetUtcNow(),
+                    UpdatedAtUtc = time.GetUtcNow()
+                });
+                await db.SaveChangesAsync();
+            }
+
+            var afterOperationalWrites = MdVaultHeader.TryRead(vaultPath);
+            Assert.IsNotNull(afterOperationalWrites);
+            Assert.AreEqual(afterDomainWrite.SequenceNumber, afterOperationalWrites.SequenceNumber);
+            Assert.AreEqual(afterDomainWrite.LastDataWriteAtUtc, afterOperationalWrites.LastDataWriteAtUtc);
+
+            using (var db = session.CreateDbContext())
+            {
+                var provenance = await db.PersonProvenances.SingleAsync(item => item.Id == provenanceId);
+                db.PersonProvenances.Remove(provenance);
+                await db.SaveChangesAsync();
+            }
+
+            var afterProvenanceRemoved = MdVaultHeader.TryRead(vaultPath);
+            Assert.IsNotNull(afterProvenanceRemoved);
+            Assert.AreEqual(afterDomainWrite.SequenceNumber, afterProvenanceRemoved.SequenceNumber);
+            Assert.AreEqual(afterDomainWrite.LastDataWriteAtUtc, afterProvenanceRemoved.LastDataWriteAtUtc);
+        }
+        finally
+        {
+            SafeDeleteDir(root);
+        }
+    }
+
+    [TestMethod]
+    public async Task OwnerTransfersAndContactPreferencesAdvanceDataTimestamp()
+    {
+        var root = CreateTempRoot("data_owner");
+        var time = new FakeTimeProvider(new DateTimeOffset(2026, 12, 7, 10, 0, 0, TimeSpan.Zero));
+        try
+        {
+            var paths = VaultPaths.CreateDefault(root);
+            using var session = new VaultSessionService(time, paths);
+            Assert.IsTrue((await session.CreateVaultAsync("SenhaOwnerData123", "owner-data", Argon2Parameters.FastForTests)).IsSuccess);
+            var vaultPath = session.Paths.VaultFilePath;
+            var original = MdVaultHeader.TryRead(vaultPath);
+            Assert.IsNotNull(original);
+            var personId = Guid.NewGuid();
+            var noteId = Guid.NewGuid();
+            time.SetUtcNow(time.GetUtcNow().AddMinutes(1));
+
+            using (var db = session.CreateDbContext())
+            {
+                db.People.Add(new Person
+                {
+                    Id = personId,
+                    FullName = "Pessoa transferida",
+                    CreatedAtUtc = time.GetUtcNow(),
+                    UpdatedAtUtc = time.GetUtcNow()
+                });
+                db.Notes.Add(new NoteItem
+                {
+                    Id = noteId,
+                    Title = "Nota transferida",
+                    Body = "Conteúdo",
+                    CreatedAtUtc = time.GetUtcNow(),
+                    UpdatedAtUtc = time.GetUtcNow()
+                });
+                db.SaveChanges();
+            }
+
+            var afterCreate = MdVaultHeader.TryRead(vaultPath);
+            Assert.IsNotNull(afterCreate);
+            Assert.AreEqual(original.SequenceNumber + 1, afterCreate.SequenceNumber);
+
+            time.SetUtcNow(time.GetUtcNow().AddHours(1));
+            using (var db = session.CreateDbContext())
+            {
+                var person = await db.People.SingleAsync(item => item.Id == personId);
+                person.MuteBirthdays = true;
+                var note = await db.Notes.SingleAsync(item => item.Id == noteId);
+                note.OwnerAccountId = Guid.NewGuid();
+                await db.SaveChangesAsync();
+            }
+
+            var afterOwnerAndPreferenceChange = MdVaultHeader.TryRead(vaultPath);
+            Assert.IsNotNull(afterOwnerAndPreferenceChange);
+            Assert.AreEqual(afterCreate.SequenceNumber + 1, afterOwnerAndPreferenceChange.SequenceNumber);
+            Assert.AreEqual(time.GetUtcNow(), afterOwnerAndPreferenceChange.LastDataWriteAtUtc);
+        }
+        finally
+        {
+            SafeDeleteDir(root);
+        }
     }
 
     [TestMethod]
@@ -187,6 +612,282 @@ public sealed class VaultEvolutionAndPortabilityTests
         {
             SafeDeleteDir(root);
         }
+    }
+
+    [TestMethod]
+    public async Task VaultUpgradeCollision_PreviewAndCancelLeaveBothFilesByteIdentical()
+    {
+        var root = CreateTempRoot("upgrade_collision_cancel");
+        try
+        {
+            var (sourcePath, destinationPath, _, upgrader, _) = await CreatePromotionCollisionFixtureAsync(root);
+            var sourceBefore = await File.ReadAllBytesAsync(sourcePath);
+            var destinationBefore = await File.ReadAllBytesAsync(destinationPath);
+
+            var preview = await upgrader.PreviewUpgradeCollisionAsync(sourcePath);
+
+            Assert.IsNotNull(preview);
+            Assert.IsTrue(preview.DestinationExists);
+            Assert.AreEqual(sourcePath, preview.Source.FilePath);
+            Assert.AreEqual(destinationPath, preview.Destination.FilePath);
+            Assert.AreNotEqual(preview.Source.VaultId, preview.Destination.VaultId);
+            Assert.IsFalse(string.IsNullOrWhiteSpace(preview.DestinationSha256));
+
+            var result = await upgrader.UpgradeVaultAsync(sourcePath, "SenhaColisao123", isRecoveryKey: false);
+
+            Assert.IsNotNull(result.CollisionPreview, "Promotion must wait for an explicit Replace decision.");
+            CollectionAssert.AreEqual(sourceBefore, await File.ReadAllBytesAsync(sourcePath));
+            CollectionAssert.AreEqual(destinationBefore, await File.ReadAllBytesAsync(destinationPath));
+            Assert.HasCount(2, Directory.GetFiles(Path.GetDirectoryName(destinationPath)!));
+        }
+        finally
+        {
+            SafeDeleteDir(root);
+        }
+    }
+
+    [TestMethod]
+    public async Task VaultUpgradeCollision_ConfirmedReplaceKeepsSourceIdentityAndVerifiedUniqueBackup()
+    {
+        var root = CreateTempRoot("upgrade_collision_replace");
+        try
+        {
+            var (sourcePath, destinationPath, _, upgrader, _) = await CreatePromotionCollisionFixtureAsync(root);
+            var sourceHeader = MdVaultHeader.TryRead(sourcePath)!;
+            var destinationBefore = await File.ReadAllBytesAsync(destinationPath);
+            var preview = await upgrader.PreviewUpgradeCollisionAsync(sourcePath);
+            Assert.IsNotNull(preview);
+            var oldConfirmation = preview.ToConfirmation();
+
+            var result = await upgrader.UpgradeVaultAsync(
+                sourcePath, "SenhaColisao123", isRecoveryKey: false, promotionConfirmation: oldConfirmation);
+
+            Assert.IsTrue(result.Succeeded, result.ErrorMessage);
+            Assert.IsFalse(File.Exists(sourcePath));
+            Assert.IsTrue(File.Exists(destinationPath));
+            Assert.IsNotNull(result.DestinationBackupFilePath);
+            Assert.IsTrue(File.Exists(result.DestinationBackupFilePath));
+            Assert.EndsWith(".bkp", result.DestinationBackupFilePath!, StringComparison.OrdinalIgnoreCase);
+            CollectionAssert.AreEqual(destinationBefore, await File.ReadAllBytesAsync(result.DestinationBackupFilePath!));
+            var promotedHeader = MdVaultHeader.TryRead(destinationPath)!;
+            Assert.AreEqual(sourceHeader.VaultId, promotedHeader.VaultId);
+            Assert.AreEqual(sourceHeader.DisplayName, promotedHeader.DisplayName);
+            Assert.AreEqual(2, promotedHeader.SchemaVersion);
+        }
+        finally
+        {
+            SafeDeleteDir(root);
+        }
+    }
+
+    [TestMethod]
+    public async Task VaultUpgradeCollision_StaleConfirmationReopensPreviewWithoutReplacingDestination()
+    {
+        var root = CreateTempRoot("upgrade_collision_stale");
+        try
+        {
+            var (sourcePath, destinationPath, _, upgrader, _) = await CreatePromotionCollisionFixtureAsync(root);
+            var preview = await upgrader.PreviewUpgradeCollisionAsync(sourcePath);
+            Assert.IsNotNull(preview);
+            var confirmation = preview.ToConfirmation();
+
+            var destinationHeader = MdVaultHeader.TryRead(destinationPath)!;
+            MdVaultHeader.WriteUpdatedSlot(destinationPath, destinationHeader with { DisplayName = "Changed after preview" });
+            var destinationAfterExternalChange = await File.ReadAllBytesAsync(destinationPath);
+            var sourceBeforeAttempt = await File.ReadAllBytesAsync(sourcePath);
+
+            var result = await upgrader.UpgradeVaultAsync(
+                sourcePath, "SenhaColisao123", isRecoveryKey: false, promotionConfirmation: confirmation);
+
+            Assert.IsNotNull(result.CollisionPreview);
+            Assert.IsTrue(result.CollisionPreview.DestinationChangedSinceReview);
+            CollectionAssert.AreEqual(sourceBeforeAttempt, await File.ReadAllBytesAsync(sourcePath));
+            CollectionAssert.AreEqual(destinationAfterExternalChange!, await File.ReadAllBytesAsync(destinationPath));
+
+            var freshResult = await upgrader.UpgradeVaultAsync(
+                sourcePath,
+                "SenhaColisao123",
+                isRecoveryKey: false,
+                promotionConfirmation: result.CollisionPreview.ToConfirmation());
+            Assert.IsTrue(freshResult.Succeeded, freshResult.ErrorMessage);
+            CollectionAssert.AreEqual(destinationAfterExternalChange, await File.ReadAllBytesAsync(freshResult.DestinationBackupFilePath!));
+        }
+        finally
+        {
+            SafeDeleteDir(root);
+        }
+    }
+
+    [TestMethod]
+    public async Task VaultUpgradeCollision_DestinationChangedDuringConversionStopsBeforeBackupAndPromotion()
+    {
+        var root = CreateTempRoot("upgrade_collision_late_change");
+        try
+        {
+            var (sourcePath, destinationPath, _, upgrader, getDestinationAfterExternalChange) = await CreatePromotionCollisionFixtureAsync(root, mutateDestinationDuringMigration: true);
+            var preview = await upgrader.PreviewUpgradeCollisionAsync(sourcePath);
+            Assert.IsNotNull(preview);
+            var sourceBeforeAttempt = await File.ReadAllBytesAsync(sourcePath);
+
+            var result = await upgrader.UpgradeVaultAsync(
+                sourcePath,
+                "SenhaColisao123",
+                isRecoveryKey: false,
+                promotionConfirmation: preview.ToConfirmation());
+
+            var destinationAfterExternalChange = getDestinationAfterExternalChange();
+            Assert.IsNotNull(destinationAfterExternalChange, "The migration fixture must change the destination during conversion.");
+            Assert.IsNotNull(result.CollisionPreview);
+            Assert.IsTrue(result.CollisionPreview.DestinationChangedSinceReview);
+            Assert.IsNull(result.DestinationBackupFilePath);
+            CollectionAssert.AreEqual(destinationAfterExternalChange, await File.ReadAllBytesAsync(destinationPath));
+            CollectionAssert.AreEqual(sourceBeforeAttempt, await File.ReadAllBytesAsync(sourcePath));
+            Assert.AreEqual(
+                Convert.ToHexString(SHA256.HashData(destinationAfterExternalChange!)),
+                result.CollisionPreview.DestinationSha256);
+        }
+        finally
+        {
+            SafeDeleteDir(root);
+        }
+    }
+
+    [TestMethod]
+    public async Task VaultUpgradeCollision_ChangeAfterFinalCompareIsCapturedAndRestoredByteForByte()
+    {
+        var root = CreateTempRoot("upgrade_collision_atomic_rollback");
+        try
+        {
+            var (sourcePath, destinationPath, _, upgrader, getDestinationAfterExternalChange) =
+                await CreatePromotionCollisionFixtureAsync(root, mutateDestinationImmediatelyBeforePromotion: true);
+            var preview = await upgrader.PreviewUpgradeCollisionAsync(sourcePath);
+            Assert.IsNotNull(preview);
+            var sourceBefore = await File.ReadAllBytesAsync(sourcePath);
+
+            var result = await upgrader.UpgradeVaultAsync(
+                sourcePath,
+                "SenhaColisao123",
+                isRecoveryKey: false,
+                promotionConfirmation: preview.ToConfirmation());
+
+            var changedBytes = getDestinationAfterExternalChange();
+            Assert.IsNotNull(changedBytes, "The hook must change the destination after the final fingerprint check.");
+            Assert.IsFalse(result.Succeeded);
+            Assert.IsNotNull(result.CollisionPreview);
+            Assert.IsTrue(result.CollisionPreview.DestinationChangedSinceReview);
+            Assert.IsTrue(File.Exists(result.DestinationBackupFilePath));
+            CollectionAssert.AreEqual(changedBytes!, await File.ReadAllBytesAsync(destinationPath));
+            CollectionAssert.AreEqual(changedBytes!, await File.ReadAllBytesAsync(result.DestinationBackupFilePath!));
+            CollectionAssert.AreEqual(sourceBefore, await File.ReadAllBytesAsync(sourcePath));
+        }
+        finally
+        {
+            SafeDeleteDir(root);
+        }
+    }
+
+    [TestMethod]
+    public async Task VaultUpgradeCollision_RollbackFailurePreservesCapturedBackupAndReportsItsPath()
+    {
+        var root = CreateTempRoot("upgrade_collision_rollback_failure");
+        try
+        {
+            var (sourcePath, destinationPath, _, upgrader, getDestinationAfterExternalChange) =
+                await CreatePromotionCollisionFixtureAsync(root,
+                    mutateDestinationImmediatelyBeforePromotion: true,
+                    removePromotedDestinationBeforeRollback: true);
+            var preview = await upgrader.PreviewUpgradeCollisionAsync(sourcePath);
+            Assert.IsNotNull(preview);
+            var sourceBefore = await File.ReadAllBytesAsync(sourcePath);
+
+            var result = await upgrader.UpgradeVaultAsync(
+                sourcePath,
+                "SenhaColisao123",
+                isRecoveryKey: false,
+                promotionConfirmation: preview.ToConfirmation());
+
+            var changedBytes = getDestinationAfterExternalChange();
+            Assert.IsNotNull(changedBytes);
+            Assert.IsFalse(result.Succeeded);
+            Assert.IsNull(result.CollisionPreview);
+            Assert.IsNotNull(result.ErrorMessage);
+            Assert.IsNotNull(result.DestinationBackupFilePath);
+            Assert.IsTrue(result.ErrorMessage!.Contains(result.DestinationBackupFilePath!, StringComparison.Ordinal));
+            Assert.IsTrue(File.Exists(result.DestinationBackupFilePath));
+            CollectionAssert.AreEqual(changedBytes!, await File.ReadAllBytesAsync(result.DestinationBackupFilePath!));
+            Assert.IsTrue(File.Exists(sourcePath));
+            CollectionAssert.AreEqual(sourceBefore, await File.ReadAllBytesAsync(sourcePath));
+            Assert.IsFalse(File.Exists(destinationPath));
+        }
+        finally
+        {
+            SafeDeleteDir(root);
+        }
+    }
+
+    private static async Task<(string SourcePath, string DestinationPath, FakeTimeProvider Time, VaultUpgradeService Upgrader, Func<byte[]?> DestinationChangedBytes)> CreatePromotionCollisionFixtureAsync(
+        string root,
+        bool mutateDestinationDuringMigration = false,
+        bool mutateDestinationImmediatelyBeforePromotion = false,
+        bool removePromotedDestinationBeforeRollback = false)
+    {
+        var time = new FakeTimeProvider(new DateTimeOffset(2026, 12, 7, 12, 0, 0, TimeSpan.Zero));
+        var sourceDir = Path.Combine(root, "source");
+        var destinationSeedDir = Path.Combine(root, "destination-seed");
+        Directory.CreateDirectory(sourceDir);
+        Directory.CreateDirectory(destinationSeedDir);
+        var sourcePath = Path.Combine(sourceDir, "collision.v1.0.mdvault");
+        var destinationSeedPath = Path.Combine(destinationSeedDir, "seed.v1.0.mdvault");
+        var destinationPath = VaultPaths.BuildVersionedVaultFilePath(sourceDir, "collision", "v2.0");
+        byte[]? destinationChangedBytes = null;
+        var password = "SenhaColisao123";
+        using (var sourceSession = new VaultSessionService(time, VaultPaths.ForFile(sourcePath)))
+            Assert.IsTrue((await sourceSession.CreateVaultAsync(password, vaultName: null, kdfOverride: Argon2Parameters.FastForTests)).IsSuccess);
+        using (var seedSession = new VaultSessionService(time, VaultPaths.ForFile(destinationSeedPath)))
+            Assert.IsTrue((await seedSession.CreateVaultAsync(password, vaultName: null, kdfOverride: Argon2Parameters.FastForTests)).IsSuccess);
+
+        var step = new CustomMigrationStep(1, 2, "v2.0", "CollisionFixtureV2", false, (connection, transaction, _) =>
+        {
+            using var command = connection.CreateCommand();
+            command.Transaction = transaction;
+            command.CommandText = "CREATE TABLE IF NOT EXISTS CollisionFixture (Id INTEGER PRIMARY KEY);";
+            command.ExecuteNonQuery();
+            if (mutateDestinationDuringMigration && File.Exists(destinationPath))
+            {
+                var header = MdVaultHeader.TryRead(destinationPath)!;
+                MdVaultHeader.WriteUpdatedSlot(destinationPath, header with { DisplayName = "Changed during migration" });
+                destinationChangedBytes = File.ReadAllBytes(destinationPath);
+            }
+        });
+        var upgrader = new VaultUpgradeService(
+            time,
+            [step],
+            targetSchemaVersionOverride: 2,
+            targetSeriesLabelOverride: "v2.0",
+            beforeAtomicDestinationPromotion: candidatePath =>
+            {
+                if (!mutateDestinationImmediatelyBeforePromotion ||
+                    !string.Equals(Path.GetFullPath(candidatePath), Path.GetFullPath(destinationPath), StringComparison.OrdinalIgnoreCase))
+                {
+                    return;
+                }
+
+                var header = MdVaultHeader.TryRead(destinationPath)!;
+                MdVaultHeader.WriteUpdatedSlot(destinationPath, header with { DisplayName = "Changed after final fingerprint" });
+                destinationChangedBytes = File.ReadAllBytes(destinationPath);
+            },
+            afterAtomicDestinationPromotion: promotedPath =>
+            {
+                if (removePromotedDestinationBeforeRollback &&
+                    string.Equals(Path.GetFullPath(promotedPath), Path.GetFullPath(destinationPath), StringComparison.OrdinalIgnoreCase))
+                {
+                    File.Delete(promotedPath);
+                }
+            });
+        var seedUpgrade = await upgrader.UpgradeVaultAsync(destinationSeedPath, password, isRecoveryKey: false);
+        Assert.IsTrue(seedUpgrade.Succeeded, seedUpgrade.ErrorMessage);
+        File.Copy(seedUpgrade.NewVaultFilePath!, destinationPath);
+        return (sourcePath, destinationPath, time, upgrader, () => destinationChangedBytes);
     }
 
     [TestMethod]

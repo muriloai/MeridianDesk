@@ -1,5 +1,6 @@
 using System.Reflection;
 using System.Security.Cryptography;
+using System.Globalization;
 using MeridianDesk.Core.Common;
 using MeridianDesk.Core.Ports;
 using MeridianDesk.Core.Resources;
@@ -42,12 +43,15 @@ public interface IVaultSession : IVaultSessionState, IUnlockedVaultSession, IDis
 public sealed class VaultSessionService(
     TimeProvider timeProvider,
     VaultPaths? initialPaths = null,
-    IAppDeploymentEnvironment? deploymentEnvironment = null)
+    IAppDeploymentEnvironment? deploymentEnvironment = null,
+    Action<string, DateTimeOffset>? headerTimestampWriter = null)
     : IVaultSession, IVaultGateFacade
 {
     private readonly object _sync = new();
     private readonly VaultInspector _inspector = new();
     private readonly VaultUpgradeService _upgrader = new(timeProvider);
+    private readonly Action<string, DateTimeOffset> _headerTimestampWriter =
+        headerTimestampWriter ?? MdVaultHeader.UpdateLastDataWriteTimestamp;
     private byte[]? _masterKey;
     private FileStream? _lockStream;
     private MdVaultHeaderData? _currentHeader;
@@ -109,7 +113,8 @@ public sealed class VaultSessionService(
                 Paths.VaultFilePath,
                 _masterKey,
                 onDataCommitted: StampLastDataWrite,
-                useMdVaultVfs: true);
+                useMdVaultVfs: true,
+                dataWriteTimeProvider: timeProvider.GetUtcNow);
         }
     }
 
@@ -298,6 +303,8 @@ public sealed class VaultSessionService(
         var inspection = _inspector.InspectFile(Paths.VaultFilePath);
         if (inspection.Status == VaultInspectionStatus.NewerThanApp)
         {
+            if (!string.IsNullOrWhiteSpace(inspection.ErrorMessage))
+                return Result.Fail(inspection.ErrorMessage);
             var lastWriteDisplay = inspection.LastDataWriteAtUtc?.ToLocalTime().ToString("dd/MM/yyyy HH:mm") ?? "-";
             return Result.Fail(Strings.Format(
                 Strings.Vault_SchemaNewerShort,
@@ -325,6 +332,7 @@ public sealed class VaultSessionService(
             return Result.Fail(Strings.Vault_AlreadyOpenElsewhere);
         }
 
+        byte[]? verifiedMasterKey = null;
         try
         {
             var header = await Task.Run(() => MdVaultHeader.TryRead(Paths.VaultFilePath), cancellationToken);
@@ -335,23 +343,28 @@ public sealed class VaultSessionService(
             }
 
             var meta = header.ToVaultMetadata();
-            var masterKey = await Task.Run(() => VaultCrypto.TryUnprotectWithPassword(meta, password), cancellationToken);
-            if (masterKey is null)
+            verifiedMasterKey = await Task.Run(() => VaultCrypto.TryUnprotectWithPassword(meta, password), cancellationToken);
+            if (verifiedMasterKey is null)
             {
                 ReleaseLock();
                 return Result.Fail(Strings.Vault_IncorrectPassword);
             }
 
-            if (!VerifyDatabaseCanOpenAndMatchVersion(Paths.VaultFilePath, masterKey, header.SchemaVersion))
+            if (!VerifyDatabaseCanOpenAndMatchVersion(Paths.VaultFilePath, verifiedMasterKey, header.SchemaVersion))
             {
-                CryptographicOperations.ZeroMemory(masterKey);
+                CryptographicOperations.ZeroMemory(verifiedMasterKey);
+                verifiedMasterKey = null;
                 ReleaseLock();
                 return Result.Fail(Strings.Vault_CannotOpenSelectedFile);
             }
 
+            header = ReconcileLastDataWriteFromDatabase(Paths.VaultFilePath, verifiedMasterKey, header);
+            meta = header.ToVaultMetadata();
+
             lock (_sync)
             {
-                _masterKey = masterKey;
+                _masterKey = verifiedMasterKey;
+                verifiedMasterKey = null;
                 _currentHeader = header;
                 CurrentMetadata = meta;
                 IsUiLocked = false;
@@ -367,8 +380,12 @@ public sealed class VaultSessionService(
         catch (Exception ex)
         {
             AppDiagnosticLog.Default.RecordException(nameof(VaultSessionService), "UnlockWithPasswordAsync", ex);
+            if (verifiedMasterKey is not null)
+                CryptographicOperations.ZeroMemory(verifiedMasterKey);
             ReleaseLock();
-            return Result.Fail(ErrorSanitizer.ToUserSafeMessage(ex, Strings.Vault_UnlockFailed, Strings.Error_Cancelled));
+            return Result.Fail(ex is DataTimestampReconciliationException
+                ? Strings.Vault_DataTimestampReconcileFailed
+                : ErrorSanitizer.ToUserSafeMessage(ex, Strings.Vault_UnlockFailed, Strings.Error_Cancelled));
         }
     }
 
@@ -392,6 +409,8 @@ public sealed class VaultSessionService(
         var inspection = _inspector.InspectFile(Paths.VaultFilePath);
         if (inspection.Status == VaultInspectionStatus.NewerThanApp)
         {
+            if (!string.IsNullOrWhiteSpace(inspection.ErrorMessage))
+                return Result.Fail(inspection.ErrorMessage);
             var lastWriteDisplay = inspection.LastDataWriteAtUtc?.ToLocalTime().ToString("dd/MM/yyyy HH:mm") ?? "-";
             return Result.Fail(Strings.Format(
                 Strings.Vault_SchemaNewerShort,
@@ -419,6 +438,7 @@ public sealed class VaultSessionService(
             acquiredHere = true;
         }
 
+        byte[]? verifiedMasterKey = null;
         try
         {
             var header = await Task.Run(() => MdVaultHeader.TryRead(Paths.VaultFilePath), cancellationToken);
@@ -430,24 +450,28 @@ public sealed class VaultSessionService(
             }
 
             var meta = header.ToVaultMetadata();
-            var masterKey = await Task.Run(() => VaultCrypto.TryUnprotectWithRecoveryKey(meta, recoveryKey), cancellationToken);
-            if (masterKey is null)
+            verifiedMasterKey = await Task.Run(() => VaultCrypto.TryUnprotectWithRecoveryKey(meta, recoveryKey), cancellationToken);
+            if (verifiedMasterKey is null)
             {
                 if (acquiredHere)
                     ReleaseLock();
                 return Result.Fail(Strings.Vault_InvalidRecoveryKey);
             }
 
-            if (!VerifyDatabaseCanOpenAndMatchVersion(Paths.VaultFilePath, masterKey, header.SchemaVersion))
+            if (!VerifyDatabaseCanOpenAndMatchVersion(Paths.VaultFilePath, verifiedMasterKey, header.SchemaVersion))
             {
-                CryptographicOperations.ZeroMemory(masterKey);
+                CryptographicOperations.ZeroMemory(verifiedMasterKey);
+                verifiedMasterKey = null;
                 if (acquiredHere)
                     ReleaseLock();
                 return Result.Fail(Strings.Vault_VerifyRecoveryIntegrityFailed);
             }
 
+            header = ReconcileLastDataWriteFromDatabase(Paths.VaultFilePath, verifiedMasterKey, header);
+            meta = header.ToVaultMetadata();
+
             var now = timeProvider.GetUtcNow();
-            var rewrappedMeta = VaultCrypto.RewrapPassword(meta, masterKey, newPassword, now, kdfOverride);
+            var rewrappedMeta = VaultCrypto.RewrapPassword(meta, verifiedMasterKey, newPassword, now, kdfOverride);
             var updatedHeader = MdVaultHeader.WriteUpdatedSlot(Paths.VaultFilePath, header with
             {
                 PasswordEnvelope = rewrappedMeta.PasswordEnvelope,
@@ -458,7 +482,8 @@ public sealed class VaultSessionService(
             {
                 if (_masterKey is not null)
                     CryptographicOperations.ZeroMemory(_masterKey);
-                _masterKey = masterKey;
+                _masterKey = verifiedMasterKey;
+                verifiedMasterKey = null;
                 _currentHeader = updatedHeader;
                 CurrentMetadata = updatedHeader.ToVaultMetadata();
                 IsUiLocked = false;
@@ -471,9 +496,13 @@ public sealed class VaultSessionService(
         catch (Exception ex)
         {
             AppDiagnosticLog.Default.RecordException(nameof(VaultSessionService), "UnlockWithRecoveryKeyAsync", ex);
+            if (verifiedMasterKey is not null)
+                CryptographicOperations.ZeroMemory(verifiedMasterKey);
             if (acquiredHere)
                 ReleaseLock();
-            return Result.Fail(ErrorSanitizer.ToUserSafeMessage(ex, Strings.Vault_RecoveryFailed, Strings.Error_Cancelled));
+            return Result.Fail(ex is DataTimestampReconciliationException
+                ? Strings.Vault_DataTimestampReconcileFailed
+                : ErrorSanitizer.ToUserSafeMessage(ex, Strings.Vault_RecoveryFailed, Strings.Error_Cancelled));
         }
     }
 
@@ -482,8 +511,9 @@ public sealed class VaultSessionService(
         string secret,
         bool isRecoveryKey,
         IProgress<VaultUpgradeProgress>? progress = null,
-        CancellationToken cancellationToken = default)
-        => UpgradeAndOpenAsync(sourceVaultPath, secret, isRecoveryKey, null, progress, cancellationToken);
+        CancellationToken cancellationToken = default,
+        VaultPromotionConfirmation? promotionConfirmation = null)
+        => UpgradeAndOpenAsync(sourceVaultPath, secret, isRecoveryKey, null, progress, cancellationToken, promotionConfirmation);
 
     public async Task<VaultUpgradeResult> UpgradeAndOpenAsync(
         string sourceVaultPath,
@@ -491,12 +521,13 @@ public sealed class VaultSessionService(
         bool isRecoveryKey,
         string? newPasswordForRecovery,
         IProgress<VaultUpgradeProgress>? progress = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        VaultPromotionConfirmation? promotionConfirmation = null)
     {
         if (IsVaultOpened)
             CloseVault();
 
-        var res = await _upgrader.UpgradeVaultAsync(sourceVaultPath, secret, isRecoveryKey, progress, cancellationToken);
+        var res = await _upgrader.UpgradeVaultAsync(sourceVaultPath, secret, isRecoveryKey, progress, cancellationToken, promotionConfirmation);
         if (!res.Succeeded || string.IsNullOrWhiteSpace(res.NewVaultFilePath))
             return res;
 
@@ -516,6 +547,11 @@ public sealed class VaultSessionService(
 
         return res;
     }
+
+    public Task<VaultUpgradeCollisionPreview?> PreviewUpgradeCollisionAsync(
+        string sourceVaultPath,
+        CancellationToken cancellationToken = default) =>
+        _upgrader.PreviewUpgradeCollisionAsync(sourceVaultPath, cancellationToken);
 
     public async Task<VaultRestoreResult> RestoreBackupAsync(
         string backupFilePath,
@@ -564,6 +600,7 @@ public sealed class VaultSessionService(
         using var db = CreateDbContext();
         var rows = await db.VaultSchemaHistory
             .AsNoTracking()
+            .Where(r => r.StepKey != MeridianDeskDbContext.DataWriteMarkerStepKey)
             .OrderByDescending(r => r.Id)
             .ToListAsync(cancellationToken);
 
@@ -851,18 +888,79 @@ public sealed class VaultSessionService(
 
     public void Dispose() => CloseVault();
 
-    private void StampLastDataWrite()
+    private void StampLastDataWrite(DateTimeOffset committedAtUtc)
     {
         lock (_sync)
         {
             if (_masterKey is null || !MdVaultHeader.HasMagic(Paths.VaultFilePath))
                 return;
 
-            var now = timeProvider.GetUtcNow();
-            MdVaultHeader.UpdateLastDataWriteTimestamp(Paths.VaultFilePath, now);
+            _headerTimestampWriter(Paths.VaultFilePath, committedAtUtc);
             _currentHeader = MdVaultHeader.TryRead(Paths.VaultFilePath);
             if (_currentHeader is not null)
                 CurrentMetadata = _currentHeader.ToVaultMetadata();
+        }
+    }
+
+    private MdVaultHeaderData ReconcileLastDataWriteFromDatabase(
+        string vaultPath,
+        byte[] masterKey,
+        MdVaultHeaderData header)
+    {
+        try
+        {
+            using var connection = SqlCipherConnectionFactory.OpenEncryptedConnection(
+                vaultPath,
+                masterKey,
+                readOnly: true,
+                useMdVaultVfs: true);
+            using var command = connection.CreateCommand();
+            command.CommandText = "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = $table LIMIT 1;";
+            command.Parameters.AddWithValue("$table", "_vault_schema_history");
+            if (command.ExecuteScalar() is null)
+                return header;
+
+            command.Parameters.Clear();
+            command.CommandText = """
+                SELECT "AppliedAtUtc"
+                FROM "_vault_schema_history"
+                WHERE "Id" = $id AND "StepKey" = $step;
+                """;
+            command.Parameters.AddWithValue("$id", -1L);
+            command.Parameters.AddWithValue("$step", MeridianDeskDbContext.DataWriteMarkerStepKey);
+            var markerText = command.ExecuteScalar();
+            if (markerText is null or DBNull)
+                return header;
+
+            if (markerText is not string value || !DateTimeOffset.TryParse(
+                    value,
+                    CultureInfo.InvariantCulture,
+                    DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal,
+                    out var markerAtUtc))
+                throw new InvalidDataException("Vault data timestamp marker is invalid.");
+
+            if (markerAtUtc <= header.LastDataWriteAtUtc)
+                return header;
+
+            _headerTimestampWriter(vaultPath, markerAtUtc);
+            var reconciled = MdVaultHeader.TryRead(vaultPath);
+            if (reconciled is null || reconciled.VaultId != header.VaultId || reconciled.LastDataWriteAtUtc < markerAtUtc)
+                throw new InvalidDataException("Vault data timestamp could not be reconciled into the public header.");
+
+            return reconciled;
+        }
+        catch (Exception ex)
+        {
+            AppDiagnosticLog.Default.RecordException(nameof(VaultSessionService), "ReconcileLastDataWriteFromDatabase", ex);
+            throw new DataTimestampReconciliationException(ex);
+        }
+    }
+
+    private sealed class DataTimestampReconciliationException : InvalidOperationException
+    {
+        public DataTimestampReconciliationException(Exception innerException)
+            : base(Strings.Vault_DataTimestampReconcileFailed, innerException)
+        {
         }
     }
 

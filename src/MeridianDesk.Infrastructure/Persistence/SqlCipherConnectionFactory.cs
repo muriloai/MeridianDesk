@@ -1,4 +1,5 @@
 using MeridianDesk.Core.Vault;
+using MeridianDesk.Infrastructure.VaultUpgrade;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 
@@ -50,15 +51,20 @@ public static class SqlCipherConnectionFactory
     public static MeridianDeskDbContext CreateDbContext(
         string databasePath,
         byte[] masterKey,
-        Action? onDataCommitted = null,
-        bool? useMdVaultVfs = null)
+        Action<DateTimeOffset>? onDataCommitted = null,
+        bool? useMdVaultVfs = null,
+        Func<DateTimeOffset>? dataWriteTimeProvider = null)
     {
         var conn = OpenEncryptedConnection(databasePath, masterKey, readOnly: false, useMdVaultVfs: useMdVaultVfs);
-        var options = new DbContextOptionsBuilder<MeridianDeskDbContext>()
-            .UseSqlite(conn)
-            .Options;
+        if (onDataCommitted is not null)
+            VaultSchemaSignatureHelper.EnsureSchemaHistoryTable(conn);
 
-        return new MeridianDeskDbContext(options, conn, onDataCommitted);
+        var builder = new DbContextOptionsBuilder<MeridianDeskDbContext>().UseSqlite(conn);
+        if (onDataCommitted is not null)
+            builder.AddInterceptors(new DataWriteTransactionInterceptor());
+        var options = builder.Options;
+
+        return new MeridianDeskDbContext(options, conn, onDataCommitted, dataWriteTimeProvider);
     }
 
     public static void CheckpointAndClearPools(string databasePath, byte[] masterKey, bool? useMdVaultVfs = null)

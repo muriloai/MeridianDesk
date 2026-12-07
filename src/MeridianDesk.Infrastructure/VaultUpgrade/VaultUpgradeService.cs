@@ -15,7 +15,9 @@ public sealed class VaultUpgradeService(
     TimeProvider timeProvider,
     IReadOnlyList<IVaultMigrationStep>? customSteps = null,
     int? targetSchemaVersionOverride = null,
-    string? targetSeriesLabelOverride = null) : IVaultUpgrader
+    string? targetSeriesLabelOverride = null,
+    Action<string>? beforeAtomicDestinationPromotion = null,
+    Action<string>? afterAtomicDestinationPromotion = null) : IVaultUpgrader
 {
     public const int CurrentSchemaVersionValue = 1;
     public static readonly IReadOnlyList<IVaultMigrationStep> ProductionSteps = [];
@@ -28,10 +30,17 @@ public sealed class VaultUpgradeService(
         string secret,
         bool isRecoveryKey,
         IProgress<VaultUpgradeProgress>? progress = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        VaultPromotionConfirmation? promotionConfirmation = null)
     {
-        return await Task.Run(() => UpgradeVaultCore(sourceVaultFilePath, secret, isRecoveryKey, progress, cancellationToken), cancellationToken);
+        return await Task.Run(() => UpgradeVaultCore(
+            sourceVaultFilePath, secret, isRecoveryKey, progress, cancellationToken, promotionConfirmation), cancellationToken);
     }
+
+    public Task<VaultUpgradeCollisionPreview?> PreviewUpgradeCollisionAsync(
+        string sourceVaultFilePath,
+        CancellationToken cancellationToken = default) =>
+        Task.Run(() => PreviewUpgradeCollisionCore(sourceVaultFilePath, destinationChangedSinceReview: false), cancellationToken);
 
     public async Task<VaultRestoreResult> RestoreFromBackupAsync(
         string backupFilePath,
@@ -48,7 +57,8 @@ public sealed class VaultUpgradeService(
         string secret,
         bool isRecoveryKey,
         IProgress<VaultUpgradeProgress>? progress,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        VaultPromotionConfirmation? promotionConfirmation)
     {
         var fullSourcePath = Path.GetFullPath(sourceVaultFilePath);
         var targetDir = Path.GetDirectoryName(fullSourcePath) ?? AppContext.BaseDirectory;
@@ -68,14 +78,30 @@ public sealed class VaultUpgradeService(
 
         if (inspection.Status == VaultInspectionStatus.NewerThanApp)
         {
+            var error = inspection.ErrorMessage ?? Strings.Format(Strings.Vault_SchemaNewerShort, inspection.FileSeriesLabel,
+                inspection.LastDataWriteAtUtc?.ToLocalTime().ToString("dd/MM/yyyy HH:mm") ?? "-",
+                inspection.FileSeriesLabel);
             return new VaultUpgradeResult(false, null, null, inspection.FileSchemaVersion, CurrentSchemaVersion,
-                inspection.FileSeriesLabel, CurrentSeriesLabel, 0,
-                Strings.Format(Strings.Vault_SchemaNewerShort, inspection.FileSeriesLabel,
-                    inspection.LastDataWriteAtUtc?.ToLocalTime().ToString("dd/MM/yyyy HH:mm") ?? "-",
-                    inspection.FileSeriesLabel));
+                inspection.FileSeriesLabel, CurrentSeriesLabel, 0, error);
         }
 
         var sourceHeader = MdVaultHeader.TryRead(fullSourcePath)!;
+        var baseName = VaultPaths.ExtractBaseName(fullSourcePath);
+        var newVaultPath = VaultPaths.BuildVersionedVaultFilePath(targetDir, baseName, CurrentSeriesLabel);
+        var isInPlaceUpgrade = string.Equals(fullSourcePath, newVaultPath, StringComparison.OrdinalIgnoreCase);
+
+        if (!isInPlaceUpgrade)
+        {
+            if (promotionConfirmation is null && File.Exists(newVaultPath))
+            {
+                return CollisionOrErrorResult(sourceHeader, fullSourcePath, destinationChangedSinceReview: false);
+            }
+
+            if (promotionConfirmation is not null && !PromotionConfirmationMatches(newVaultPath, promotionConfirmation))
+            {
+                return CollisionOrErrorResult(sourceHeader, fullSourcePath, destinationChangedSinceReview: true);
+            }
+        }
 
         progress?.Report(new VaultUpgradeProgress(VaultUpgradePhase.ValidatingPassword, Strings.Upgrade_ProgressValidating));
         if (!inspector.TryVerifyCredentialsReadOnly(fullSourcePath, secret, isRecoveryKey, out var masterKey) || masterKey is null)
@@ -108,25 +134,28 @@ public sealed class VaultUpgradeService(
         var now = timeProvider.GetUtcNow();
         var siblingBackupPath = VaultPaths.BuildSiblingBackupPath(fullSourcePath, sourceHeader.SeriesLabel, now);
         var siblingBackupTmpPath = siblingBackupPath + ".tmp";
-        var baseName = VaultPaths.ExtractBaseName(fullSourcePath);
-        var newVaultPath = VaultPaths.BuildVersionedVaultFilePath(targetDir, baseName, CurrentSeriesLabel);
         var upgradingTmpPath = newVaultPath + ".upgrading.tmp";
         var lockPath = fullSourcePath + ".lock";
+        var destinationLockPath = newVaultPath + ".lock";
 
         FileStream? lockStream = null;
+        FileStream? destinationLockStream = null;
+        var migrationLocksAcquired = false;
         try
         {
             lockStream = AcquireExclusiveLockOrThrow(lockPath);
-        }
-        catch (Exception ex)
-        {
-            CryptographicOperations.ZeroMemory(masterKey);
-            return new VaultUpgradeResult(false, null, null, sourceHeader.SchemaVersion, CurrentSchemaVersion,
-                sourceHeader.SeriesLabel, CurrentSeriesLabel, 0, MapActionableIoError(ex, targetDir, requiredBytes));
-        }
-
-        try
-        {
+            if (!isInPlaceUpgrade && promotionConfirmation?.DestinationExists == true)
+            {
+                destinationLockStream = AcquireExclusiveLockOrThrow(destinationLockPath);
+            }
+            migrationLocksAcquired = true;
+            if (!isInPlaceUpgrade && promotionConfirmation?.DestinationExists == true)
+            {
+                if (!PromotionConfirmationMatches(newVaultPath, promotionConfirmation))
+                {
+                    return CollisionOrErrorResult(sourceHeader, fullSourcePath, destinationChangedSinceReview: true);
+                }
+            }
             cancellationToken.ThrowIfCancellationRequested();
 
             // ------------------------------------------------------------------
@@ -302,11 +331,119 @@ public sealed class VaultUpgradeService(
             }
             SqliteConnection.ClearAllPools();
 
-            if (!string.Equals(fullSourcePath, newVaultPath, StringComparison.OrdinalIgnoreCase))
+            string? destinationBackupFilePath = null;
+            if (!isInPlaceUpgrade)
             {
                 if (File.Exists(newVaultPath))
-                    throw new IOException("Destination vault file already exists; refusing to overwrite.");
-                File.Move(upgradingTmpPath, newVaultPath, overwrite: false);
+                {
+                    if (promotionConfirmation is null || !PromotionConfirmationMatches(newVaultPath, promotionConfirmation))
+                    {
+                        return CollisionOrErrorResult(sourceHeader, fullSourcePath, destinationChangedSinceReview: true);
+                    }
+
+                    if (HasDatabaseSidecars(newVaultPath))
+                    {
+                        throw new IOException(Strings.Upgrade_DestinationHasPendingWrites);
+                    }
+
+                    // Keep the pre-promotion comparison, then make the replacement itself capture
+                    // exactly the file removed. File.Replace's backup argument closes the race
+                    // between hashing the destination and replacing it.
+                    if (!PromotionConfirmationMatches(newVaultPath, promotionConfirmation))
+                    {
+                        return CollisionOrErrorResult(sourceHeader, fullSourcePath, destinationChangedSinceReview: true);
+                    }
+
+                    beforeAtomicDestinationPromotion?.Invoke(newVaultPath);
+                    if (HasDatabaseSidecars(newVaultPath))
+                    {
+                        throw new IOException(Strings.Upgrade_DestinationHasPendingWrites);
+                    }
+
+                    var promotedCandidateSha256 = ComputeSha256(upgradingTmpPath);
+                    destinationBackupFilePath = CreateUniqueDestinationBackupPath(newVaultPath);
+                    try
+                    {
+                        File.Replace(upgradingTmpPath, newVaultPath, destinationBackupFilePath, ignoreMetadataErrors: true);
+                    }
+                    catch (IOException) when (!File.Exists(newVaultPath))
+                    {
+                        var missingResult = CollisionOrErrorResult(sourceHeader, fullSourcePath, destinationChangedSinceReview: true);
+                        return File.Exists(destinationBackupFilePath)
+                            ? missingResult with { DestinationBackupFilePath = destinationBackupFilePath }
+                            : missingResult;
+                    }
+
+                    afterAtomicDestinationPromotion?.Invoke(newVaultPath);
+                    string capturedDestinationSha256;
+                    try
+                    {
+                        FlushFileToDisk(destinationBackupFilePath);
+                        capturedDestinationSha256 = ComputeSha256(destinationBackupFilePath);
+                    }
+                    catch (Exception verificationException)
+                    {
+                        AppDiagnosticLog.Default.RecordException(nameof(VaultUpgradeService), "VerifyAtomicDestinationBackup", verificationException);
+                        return new VaultUpgradeResult(
+                            Succeeded: false,
+                            NewVaultFilePath: null,
+                            SiblingBackupFilePath: null,
+                            FromSchemaVersion: sourceHeader.SchemaVersion,
+                            ToSchemaVersion: CurrentSchemaVersion,
+                            FromSeriesLabel: sourceHeader.SeriesLabel,
+                            ToSeriesLabel: CurrentSeriesLabel,
+                            VerifiedTableCount: 0,
+                            ErrorMessage: Strings.Format(Strings.Upgrade_DestinationPromotionUnverified, destinationBackupFilePath),
+                            DestinationBackupFilePath: destinationBackupFilePath);
+                    }
+
+                    if (!string.Equals(capturedDestinationSha256, promotionConfirmation.DestinationSha256, StringComparison.OrdinalIgnoreCase))
+                    {
+                        try
+                        {
+                            RestoreCapturedDestinationAtomically(
+                                newVaultPath,
+                                destinationBackupFilePath,
+                                capturedDestinationSha256,
+                                promotedCandidateSha256);
+                        }
+                        catch (Exception rollbackException)
+                        {
+                            AppDiagnosticLog.Default.RecordException(nameof(VaultUpgradeService), "RestoreCapturedDestinationAtomically", rollbackException);
+                            return new VaultUpgradeResult(
+                                Succeeded: false,
+                                NewVaultFilePath: null,
+                                SiblingBackupFilePath: null,
+                                FromSchemaVersion: sourceHeader.SchemaVersion,
+                                ToSchemaVersion: CurrentSchemaVersion,
+                                FromSeriesLabel: sourceHeader.SeriesLabel,
+                                ToSeriesLabel: CurrentSeriesLabel,
+                                VerifiedTableCount: 0,
+                                ErrorMessage: Strings.Format(Strings.Upgrade_DestinationRollbackFailed, destinationBackupFilePath),
+                                DestinationBackupFilePath: destinationBackupFilePath);
+                        }
+
+                        var changedPreview = CollisionOrErrorResult(sourceHeader, fullSourcePath, destinationChangedSinceReview: true);
+                        return changedPreview with { DestinationBackupFilePath = destinationBackupFilePath };
+                    }
+                }
+                else
+                {
+                    if (promotionConfirmation?.DestinationExists == true)
+                    {
+                        return CollisionOrErrorResult(sourceHeader, fullSourcePath, destinationChangedSinceReview: true);
+                    }
+
+                    try
+                    {
+                        File.Move(upgradingTmpPath, newVaultPath, overwrite: false);
+                    }
+                    catch (IOException) when (File.Exists(newVaultPath))
+                    {
+                        return CollisionOrErrorResult(sourceHeader, fullSourcePath, destinationChangedSinceReview: true);
+                    }
+                }
+
                 if (File.Exists(fullSourcePath))
                 {
                     SqlCipherConnectionFactory.CheckpointAndClearPools(fullSourcePath, masterKey, useMdVaultVfs: true);
@@ -329,15 +466,19 @@ public sealed class VaultUpgradeService(
                 FromSeriesLabel: sourceHeader.SeriesLabel,
                 ToSeriesLabel: CurrentSeriesLabel,
                 VerifiedTableCount: verifiedTables,
-                ErrorMessage: null);
+                ErrorMessage: null,
+                DestinationBackupFilePath: destinationBackupFilePath);
         }
         catch (Exception ex)
         {
             AppDiagnosticLog.Default.RecordException(nameof(VaultUpgradeService), "UpgradeVaultCore", ex);
-            SqliteConnection.ClearAllPools();
-            TryDeleteFileQuietly(upgradingTmpPath);
-            TryDeleteSidecarFiles(upgradingTmpPath);
-            TryDeleteFileQuietly(siblingBackupTmpPath);
+            if (migrationLocksAcquired)
+            {
+                SqliteConnection.ClearAllPools();
+                TryDeleteFileQuietly(upgradingTmpPath);
+                TryDeleteSidecarFiles(upgradingTmpPath);
+                TryDeleteFileQuietly(siblingBackupTmpPath);
+            }
 
             var msg = MapActionableIoError(ex, targetDir, requiredBytes);
             return new VaultUpgradeResult(false, null, null, sourceHeader.SchemaVersion, CurrentSchemaVersion,
@@ -347,8 +488,180 @@ public sealed class VaultUpgradeService(
         {
             CryptographicOperations.ZeroMemory(masterKey);
             lockStream?.Dispose();
-            TryDeleteFileQuietly(lockPath);
+            if (lockStream is not null)
+                TryDeleteFileQuietly(lockPath);
+            destinationLockStream?.Dispose();
+            if (destinationLockStream is not null)
+                TryDeleteFileQuietly(destinationLockPath);
         }
+    }
+
+    private VaultUpgradeCollisionPreview? PreviewUpgradeCollisionCore(string sourceVaultFilePath, bool destinationChangedSinceReview)
+    {
+        var fullSourcePath = Path.GetFullPath(sourceVaultFilePath);
+        var inspector = new VaultInspector(CurrentSchemaVersion, CurrentSeriesLabel);
+        var source = inspector.InspectFile(fullSourcePath);
+        if (source.Status != VaultInspectionStatus.NeedsUpgrade)
+            return null;
+
+        var targetDir = Path.GetDirectoryName(fullSourcePath) ?? AppContext.BaseDirectory;
+        var baseName = VaultPaths.ExtractBaseName(fullSourcePath);
+        var destinationPath = VaultPaths.BuildVersionedVaultFilePath(targetDir, baseName, CurrentSeriesLabel);
+        if (string.Equals(fullSourcePath, destinationPath, StringComparison.OrdinalIgnoreCase))
+            return null;
+
+        var destinationExists = File.Exists(destinationPath);
+        if (!destinationExists && !destinationChangedSinceReview)
+            return null;
+
+        var destination = inspector.InspectFile(destinationPath);
+        string? fingerprint = null;
+        if (destinationExists)
+        {
+            try
+            {
+                fingerprint = ComputeSha256(destinationPath);
+            }
+            catch (FileNotFoundException)
+            {
+                destinationExists = false;
+                destination = inspector.InspectFile(destinationPath);
+                destinationChangedSinceReview = true;
+            }
+        }
+        if (destinationExists && !File.Exists(destinationPath))
+        {
+            destinationExists = false;
+            fingerprint = null;
+            destination = inspector.InspectFile(destinationPath);
+            destinationChangedSinceReview = true;
+        }
+        return new VaultUpgradeCollisionPreview(source, destination, destinationExists, fingerprint, destinationChangedSinceReview);
+    }
+
+    private VaultUpgradeResult CollisionResult(MdVaultHeaderData sourceHeader, VaultUpgradeCollisionPreview preview) =>
+        new(
+            Succeeded: false,
+            NewVaultFilePath: null,
+            SiblingBackupFilePath: null,
+            FromSchemaVersion: sourceHeader.SchemaVersion,
+            ToSchemaVersion: CurrentSchemaVersion,
+            FromSeriesLabel: sourceHeader.SeriesLabel,
+            ToSeriesLabel: CurrentSeriesLabel,
+            VerifiedTableCount: 0,
+            ErrorMessage: null,
+            CollisionPreview: preview);
+
+    private VaultUpgradeResult CollisionOrErrorResult(
+        MdVaultHeaderData sourceHeader,
+        string sourceVaultFilePath,
+        bool destinationChangedSinceReview)
+    {
+        try
+        {
+            var preview = PreviewUpgradeCollisionCore(sourceVaultFilePath, destinationChangedSinceReview);
+            if (preview is not null)
+                return CollisionResult(sourceHeader, preview);
+        }
+        catch (Exception ex)
+        {
+            AppDiagnosticLog.Default.RecordException(nameof(VaultUpgradeService), "PreviewUpgradeCollisionCore", ex);
+        }
+
+        return new VaultUpgradeResult(
+            Succeeded: false,
+            NewVaultFilePath: null,
+            SiblingBackupFilePath: null,
+            FromSchemaVersion: sourceHeader.SchemaVersion,
+            ToSchemaVersion: CurrentSchemaVersion,
+            FromSeriesLabel: sourceHeader.SeriesLabel,
+            ToSeriesLabel: CurrentSeriesLabel,
+            VerifiedTableCount: 0,
+            ErrorMessage: Strings.Upgrade_DestinationPreviewFailed);
+    }
+
+    private bool PromotionConfirmationMatches(string destinationPath, VaultPromotionConfirmation confirmation)
+    {
+        try
+        {
+            if (!string.Equals(Path.GetFullPath(destinationPath), Path.GetFullPath(confirmation.DestinationPath), StringComparison.OrdinalIgnoreCase))
+                return false;
+
+            var exists = File.Exists(destinationPath);
+            if (exists != confirmation.DestinationExists)
+                return false;
+            if (!exists)
+                return string.IsNullOrWhiteSpace(confirmation.DestinationSha256);
+
+            return !string.IsNullOrWhiteSpace(confirmation.DestinationSha256) &&
+                   string.Equals(ComputeSha256(destinationPath), confirmation.DestinationSha256, StringComparison.OrdinalIgnoreCase);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private string CreateUniqueDestinationBackupPath(string destinationPath)
+    {
+        var directory = Path.GetDirectoryName(destinationPath) ?? AppContext.BaseDirectory;
+        var timestamp = timeProvider.GetUtcNow().ToString("yyyyMMdd-HHmmss");
+        var baseName = Path.GetFileNameWithoutExtension(destinationPath);
+        string backupPath;
+        do
+        {
+            backupPath = Path.Combine(directory, $"{baseName}.replaced-{timestamp}-{Guid.NewGuid():N}.bkp");
+        }
+        while (File.Exists(backupPath) || File.Exists(backupPath + ".tmp"));
+        return backupPath;
+    }
+
+    private static void RestoreCapturedDestinationAtomically(
+        string destinationPath,
+        string capturedDestinationBackupPath,
+        string capturedDestinationSha256,
+        string promotedCandidateSha256)
+    {
+        var restoreTempPath = capturedDestinationBackupPath + ".restore.tmp";
+        try
+        {
+            if (!File.Exists(destinationPath) ||
+                !string.Equals(ComputeSha256(destinationPath), promotedCandidateSha256, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new IOException(Strings.Upgrade_DestinationRollbackFailed);
+            }
+
+            using (var source = new FileStream(capturedDestinationBackupPath, FileMode.Open, FileAccess.Read, FileShare.Read))
+            using (var target = new FileStream(restoreTempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                source.CopyTo(target);
+                target.Flush(flushToDisk: true);
+            }
+
+            if (!string.Equals(ComputeSha256(restoreTempPath), capturedDestinationSha256, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException(Strings.Upgrade_DestinationBackupVerificationFailed);
+
+            if (!string.Equals(ComputeSha256(destinationPath), promotedCandidateSha256, StringComparison.OrdinalIgnoreCase))
+                throw new IOException(Strings.Upgrade_DestinationRollbackFailed);
+
+            File.Replace(restoreTempPath, destinationPath, null, ignoreMetadataErrors: true);
+            FlushFileToDisk(destinationPath);
+            if (!string.Equals(ComputeSha256(destinationPath), capturedDestinationSha256, StringComparison.OrdinalIgnoreCase))
+                throw new IOException(Strings.Upgrade_DestinationRollbackFailed);
+        }
+        finally
+        {
+            TryDeleteFileQuietly(restoreTempPath);
+        }
+    }
+
+    private static bool HasDatabaseSidecars(string vaultPath) =>
+        File.Exists(vaultPath + "-wal") || File.Exists(vaultPath + "-shm") || File.Exists(vaultPath + "-journal");
+
+    private static string ComputeSha256(string path)
+    {
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        return Convert.ToHexString(SHA256.HashData(stream));
     }
 
     private VaultRestoreResult RestoreFromBackupCore(

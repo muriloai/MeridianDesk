@@ -73,7 +73,9 @@ public sealed record VaultInspectionResult(
     string? ErrorMessage = null,
     string? CurrencyCode = null,
     string? DefaultPhoneCountryCode = null,
-    string? DisplayName = null);
+    string? DisplayName = null,
+    ushort? ContainerFormatVersion = null,
+    string? MinAppVersion = null);
 
 public sealed record VaultBackupDiscoveryItem(
     string FilePath,
@@ -88,7 +90,9 @@ public sealed record VaultBackupDiscoveryItem(
     bool IsCompatibleWithCurrentApp,
     bool NeedsUpgradeInCurrentApp,
     bool IsNewerThanCurrentApp,
-    string? ComparisonSummary);
+    string? ComparisonSummary,
+    ushort? ContainerFormatVersion = null,
+    string? MinAppVersion = null);
 
 public sealed record VaultDiscoveryReport(
     IReadOnlyList<VaultBackupDiscoveryItem> MainVaults,
@@ -106,6 +110,28 @@ public enum VaultUpgradePhase
 
 public sealed record VaultUpgradeProgress(VaultUpgradePhase Phase, string Message);
 
+public sealed record VaultUpgradeCollisionPreview(
+    VaultInspectionResult Source,
+    VaultInspectionResult Destination,
+    bool DestinationExists,
+    string? DestinationSha256,
+    bool DestinationChangedSinceReview = false)
+{
+    public string SourceDisplayName =>
+        string.IsNullOrWhiteSpace(Source.DisplayName) ? Source.FileName : Source.DisplayName!;
+
+    public string DestinationDisplayName =>
+        string.IsNullOrWhiteSpace(Destination.DisplayName) ? Destination.FileName : Destination.DisplayName!;
+
+    public VaultPromotionConfirmation ToConfirmation() =>
+        new(Destination.FilePath, DestinationExists, DestinationSha256);
+}
+
+public sealed record VaultPromotionConfirmation(
+    string DestinationPath,
+    bool DestinationExists,
+    string? DestinationSha256);
+
 public sealed record VaultUpgradeResult(
     bool Succeeded,
     string? NewVaultFilePath,
@@ -115,7 +141,9 @@ public sealed record VaultUpgradeResult(
     string? FromSeriesLabel,
     string? ToSeriesLabel,
     int VerifiedTableCount,
-    string? ErrorMessage);
+    string? ErrorMessage,
+    VaultUpgradeCollisionPreview? CollisionPreview = null,
+    string? DestinationBackupFilePath = null);
 
 public sealed record VaultRestoreResult(
     bool Succeeded,
@@ -155,7 +183,13 @@ public interface IVaultUpgrader
         string secret,
         bool isRecoveryKey,
         IProgress<VaultUpgradeProgress>? progress = null,
-        CancellationToken cancellationToken = default);
+        CancellationToken cancellationToken = default,
+        VaultPromotionConfirmation? promotionConfirmation = null);
+
+    Task<VaultUpgradeCollisionPreview?> PreviewUpgradeCollisionAsync(
+        string sourceVaultFilePath,
+        CancellationToken cancellationToken = default) =>
+        Task.FromResult<VaultUpgradeCollisionPreview?>(null);
 
     Task<VaultRestoreResult> RestoreFromBackupAsync(
         string backupFilePath,
@@ -180,7 +214,17 @@ public interface IVaultGateFacade
     Task<Result<string>> CreateVaultAsync(string password, string? vaultName = null, Argon2Parameters? kdfOverride = null, string? uiLanguage = null, string? currencyCode = null, string? defaultPhoneCountryCode = null, CancellationToken cancellationToken = default);
     Task<Result> UnlockWithPasswordAsync(string password, CancellationToken cancellationToken = default);
     Task<Result> UnlockWithRecoveryKeyAsync(string recoveryKey, string newPassword, Argon2Parameters? kdfOverride = null, CancellationToken cancellationToken = default);
-    Task<VaultUpgradeResult> UpgradeAndOpenAsync(string sourceVaultPath, string secret, bool isRecoveryKey, IProgress<VaultUpgradeProgress>? progress = null, CancellationToken cancellationToken = default);
+    Task<VaultUpgradeResult> UpgradeAndOpenAsync(
+        string sourceVaultPath,
+        string secret,
+        bool isRecoveryKey,
+        IProgress<VaultUpgradeProgress>? progress = null,
+        CancellationToken cancellationToken = default,
+        VaultPromotionConfirmation? promotionConfirmation = null);
+    Task<VaultUpgradeCollisionPreview?> PreviewUpgradeCollisionAsync(
+        string sourceVaultPath,
+        CancellationToken cancellationToken = default) =>
+        Task.FromResult<VaultUpgradeCollisionPreview?>(null);
     Task<VaultRestoreResult> RestoreBackupAsync(string backupFilePath, string? secret = null, bool isRecoveryKey = false, CancellationToken cancellationToken = default);
 }
 

@@ -373,6 +373,12 @@
   <data name="Vault_InvalidOrCorruptedMetadata" xml:space="preserve">
     <value>The metadata for the selected vault is invalid or corrupted.</value>
   </data>
+  <data name="Vault_UnsupportedContainerFormat" xml:space="preserve">
+    <value>This vault uses an unsupported container format (version {0}).</value>
+  </data>
+  <data name="Vault_RequiresNewerApp" xml:space="preserve">
+    <value>This vault requires Meridian Desk {0} or later; this installation is {1}.</value>
+  </data>
   <data name="Vault_IncorrectPassword" xml:space="preserve">
     <value>Incorrect password.</value>
   </data>
@@ -387,6 +393,9 @@
   </data>
   <data name="Vault_UnlockFailed" xml:space="preserve">
     <value>Could not unlock the selected vault.</value>
+  </data>
+  <data name="Vault_DataTimestampReconcileFailed" xml:space="preserve">
+    <value>Could not reconcile the vault data timestamp. The vault was not opened; try again.</value>
   </data>
   <data name="Vault_InvalidRecoveryKey" xml:space="preserve">
     <value>Invalid recovery key.</value>
@@ -5139,6 +5148,35 @@ Projected balance: {3}</value>
   <data name="Upgrade_ErrorFileInUse" xml:space="preserve">
     <value>The vault file is in use by another program or cloud sync tool. Close the other program and try again.</value>
   </data>
+  <data name="Upgrade_CollisionTitle" xml:space="preserve"><value>Destination vault already exists</value></data>
+  <data name="Upgrade_CollisionIntro" xml:space="preserve"><value>Review both vaults before replacing the destination. The destination will be copied to a verified, uniquely named .bkp file.</value></data>
+  <data name="Upgrade_CollisionSource" xml:space="preserve"><value>Source vault</value></data>
+  <data name="Upgrade_CollisionDestination" xml:space="preserve"><value>Destination vault</value></data>
+  <data name="Upgrade_CollisionMissingDestination" xml:space="preserve"><value>The destination file is currently missing. Confirm again to create it.</value></data>
+  <data name="Upgrade_CollisionReplace" xml:space="preserve"><value>Replace</value></data>
+  <data name="Upgrade_CollisionCreate" xml:space="preserve"><value>Create at destination</value></data>
+  <data name="Upgrade_CollisionCancel" xml:space="preserve"><value>Cancel</value></data>
+  <data name="Upgrade_CollisionPath" xml:space="preserve"><value>Path: {0}</value></data>
+  <data name="Upgrade_CollisionName" xml:space="preserve"><value>Name: {0}</value></data>
+  <data name="Upgrade_CollisionVaultId" xml:space="preserve"><value>VaultId: {0}</value></data>
+  <data name="Upgrade_CollisionSeries" xml:space="preserve"><value>Series: {0}</value></data>
+  <data name="Upgrade_CollisionSchema" xml:space="preserve"><value>Schema version: {0}</value></data>
+  <data name="Upgrade_CollisionContainerFormat" xml:space="preserve"><value>Container format: {0}</value></data>
+  <data name="Upgrade_CollisionMinAppVersion" xml:space="preserve"><value>Minimum reader: {0}</value></data>
+  <data name="Upgrade_CollisionCreated" xml:space="preserve"><value>Created: {0}</value></data>
+  <data name="Upgrade_CollisionLastWrite" xml:space="preserve"><value>Last data write: {0}</value></data>
+  <data name="Upgrade_DestinationPreviewFailed" xml:space="preserve"><value>Could not inspect the destination vault. No upgrade was started.</value></data>
+  <data name="Upgrade_DestinationChangedReviewAgain" xml:space="preserve"><value>The destination changed after your review. Check the updated details and confirm again to continue.</value></data>
+  <data name="Upgrade_DestinationHasPendingWrites" xml:space="preserve"><value>The destination has pending database writes. Close the other program or sync process and try again.</value></data>
+  <data name="Upgrade_DestinationBackupVerificationFailed" xml:space="preserve"><value>The destination backup could not be verified. The destination was not replaced.</value></data>
+  <data name="Upgrade_DestinationRollbackFailed" xml:space="preserve"><value>The destination changed during promotion and could not be restored automatically. The captured file is preserved at {0}. Keep the source vault and recover or inspect this backup before continuing.</value></data>
+  <data name="Upgrade_DestinationPromotionUnverified" xml:space="preserve"><value>The replacement backup could not be verified, so the upgrade was stopped and the source was kept. The captured destination is preserved at {0}. Inspect it before continuing.</value></data>
+  <data name="Upgrade_CollisionDestinationStatus" xml:space="preserve"><value>Status: {0}</value></data>
+  <data name="Upgrade_CollisionStatusCompatible" xml:space="preserve"><value>Compatible Meridian vault</value></data>
+  <data name="Upgrade_CollisionStatusNeedsUpgrade" xml:space="preserve"><value>Meridian vault needs an upgrade</value></data>
+  <data name="Upgrade_CollisionStatusNewer" xml:space="preserve"><value>Meridian vault requires a newer app</value></data>
+  <data name="Upgrade_CollisionStatusCorrupted" xml:space="preserve"><value>Meridian vault header is corrupted or unsupported</value></data>
+  <data name="Upgrade_CollisionStatusUnknown" xml:space="preserve"><value>Unknown or unsupported file format</value></data>
   <data name="Deploy_ExistingInstallDetected" xml:space="preserve">
     <value>Meridian Desk {0} is already installed on this computer. Confirm replacing it with version {1} (your vaults will be preserved).</value>
   </data>

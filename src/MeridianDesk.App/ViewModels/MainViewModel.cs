@@ -3103,7 +3103,13 @@ public partial class MainViewModel : ObservableObject
             session.UnlockWithPasswordAsync(password, cancellationToken);
         public Task<Result> UnlockWithRecoveryKeyAsync(string recoveryKey, string newPassword, Argon2Parameters? kdfOverride = null, CancellationToken cancellationToken = default) =>
             session.UnlockWithRecoveryKeyAsync(recoveryKey, newPassword, kdfOverride, cancellationToken);
-        public Task<VaultUpgradeResult> UpgradeAndOpenAsync(string sourceVaultPath, string secret, bool isRecoveryKey, IProgress<VaultUpgradeProgress>? progress = null, CancellationToken cancellationToken = default) =>
+        public Task<VaultUpgradeResult> UpgradeAndOpenAsync(
+            string sourceVaultPath,
+            string secret,
+            bool isRecoveryKey,
+            IProgress<VaultUpgradeProgress>? progress = null,
+            CancellationToken cancellationToken = default,
+            VaultPromotionConfirmation? promotionConfirmation = null) =>
             Task.FromResult(new VaultUpgradeResult(false, null, null, 0, 0, null, null, 0, Strings.Common_UnavailableParen));
         public Task<VaultRestoreResult> RestoreBackupAsync(string backupFilePath, string? secret = null, bool isRecoveryKey = false, CancellationToken cancellationToken = default) =>
             Task.FromResult(new VaultRestoreResult(false, false, null, 0, null, null, Strings.Common_UnavailableParen));

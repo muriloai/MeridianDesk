@@ -1,6 +1,8 @@
+using System.Buffers.Binary;
 using System.Globalization;
 using System.Reflection;
 using System.Resources;
+using System.Security.Cryptography;
 using System.Text.RegularExpressions;
 using MeridianDesk.Core.Common;
 using MeridianDesk.Core.Contexts;
@@ -214,4 +216,108 @@ public sealed partial class CoreDomainTests
         Assert.AreEqual("BRL", parsed.CurrencyCode);
         Assert.AreEqual("+55", parsed.DefaultPhoneCountryCode);
     }
+
+    [TestMethod]
+    public void MdVaultHeader_RejectsInvalidIdentityVersionsDatesAndTruncatedFields()
+    {
+        var masterKey = VaultCrypto.GenerateMasterKey();
+        var now = new DateTimeOffset(2026, 12, 7, 11, 0, 0, TimeSpan.Zero);
+        var (header, _) = VaultCrypto.CreateVaultHeader(
+            masterKey,
+            "StrongPass123",
+            schemaVersion: 1,
+            seriesLabel: "v1.0",
+            minAppVersion: "1.0.0",
+            uiLanguage: "pt-BR",
+            nowUtc: now,
+            kdf: Argon2Parameters.FastForTests);
+        var validSlot = MdVaultHeader.EncodeSlot(header);
+
+        Assert.IsNotNull(MdVaultHeader.TryParseSlot(validSlot));
+        Assert.IsNull(MdVaultHeader.TryParseSlot(MutateInt32(validSlot, 20, 0)));
+        Assert.IsNull(MdVaultHeader.TryParseSlot(MutateUInt64(validSlot, 12, 0)));
+        Assert.IsNull(MdVaultHeader.TryParseSlot(MutateBytes(validSlot, 24, new byte[16])));
+        Assert.IsNull(MdVaultHeader.TryParseSlot(MutateInt64(validSlot, 40, now.AddSeconds(1).ToUnixTimeMilliseconds())));
+
+        var futureFormatSlot = MutateUInt16(validSlot, 8, (ushort)(MdVaultHeader.CurrentContainerFormatVersion + 1));
+        Assert.AreEqual((ushort)(MdVaultHeader.CurrentContainerFormatVersion + 1), MdVaultHeader.TryParseSlot(futureFormatSlot)?.ContainerFormatVersion);
+
+        Assert.Throws<InvalidDataException>(() => MdVaultHeader.EncodeSlot(header with { SchemaVersion = 0 }));
+        Assert.Throws<InvalidDataException>(() => MdVaultHeader.EncodeSlot(header with { VaultId = Guid.Empty }));
+        Assert.Throws<InvalidDataException>(() => MdVaultHeader.EncodeSlot(header with { MinAppVersion = "one.point.zero" }));
+        Assert.Throws<InvalidDataException>(() => MdVaultHeader.EncodeSlot(header with { SeriesLabel = new string('é', 8) }));
+        Assert.IsGreaterThan(0, MdVaultHeader.CompareAppVersions("1.0.0-rc.1", "1.0.0-rc.2"));
+        Assert.IsGreaterThan(0, MdVaultHeader.CompareAppVersions("1.0.0-rc.2", "1.0.0"));
+    }
+
+    [TestMethod]
+    public void MdVaultHeader_RejectsConflictingValidSlotsInsteadOfChangingVaultIdentity()
+    {
+        var masterKey = VaultCrypto.GenerateMasterKey();
+        var now = new DateTimeOffset(2026, 12, 7, 11, 0, 0, TimeSpan.Zero);
+        var (header, _) = VaultCrypto.CreateVaultHeader(
+            masterKey,
+            "StrongPass123",
+            schemaVersion: 1,
+            seriesLabel: "v1.0",
+            minAppVersion: "1.0.0",
+            uiLanguage: "en",
+            nowUtc: now,
+            kdf: Argon2Parameters.FastForTests);
+        var firstSlot = MdVaultHeader.EncodeSlot(header);
+        var secondSlot = MutateBytes(firstSlot, 24, Guid.NewGuid().ToByteArray());
+        var path = Path.Combine(Path.GetTempPath(), $"md_header_conflict_{Guid.NewGuid():N}.mdvault");
+        try
+        {
+            File.WriteAllBytes(path, firstSlot.Concat(secondSlot).ToArray());
+            Assert.IsNull(MdVaultHeader.TryRead(path));
+        }
+        finally
+        {
+            try { File.Delete(path); } catch { }
+        }
+    }
+
+    private static byte[] MutateInt32(byte[] slot, int offset, int value)
+    {
+        var copy = slot.ToArray();
+        BinaryPrimitives.WriteInt32LittleEndian(copy.AsSpan(offset, sizeof(int)), value);
+        RecomputeSlotHash(copy);
+        return copy;
+    }
+
+    private static byte[] MutateInt64(byte[] slot, int offset, long value)
+    {
+        var copy = slot.ToArray();
+        BinaryPrimitives.WriteInt64LittleEndian(copy.AsSpan(offset, sizeof(long)), value);
+        RecomputeSlotHash(copy);
+        return copy;
+    }
+
+    private static byte[] MutateUInt16(byte[] slot, int offset, ushort value)
+    {
+        var copy = slot.ToArray();
+        BinaryPrimitives.WriteUInt16LittleEndian(copy.AsSpan(offset, sizeof(ushort)), value);
+        RecomputeSlotHash(copy);
+        return copy;
+    }
+
+    private static byte[] MutateUInt64(byte[] slot, int offset, ulong value)
+    {
+        var copy = slot.ToArray();
+        BinaryPrimitives.WriteUInt64LittleEndian(copy.AsSpan(offset, sizeof(ulong)), value);
+        RecomputeSlotHash(copy);
+        return copy;
+    }
+
+    private static byte[] MutateBytes(byte[] slot, int offset, byte[] value)
+    {
+        var copy = slot.ToArray();
+        value.CopyTo(copy, offset);
+        RecomputeSlotHash(copy);
+        return copy;
+    }
+
+    private static void RecomputeSlotHash(byte[] slot) =>
+        SHA256.HashData(slot.AsSpan(0, 2016), slot.AsSpan(2016, 32));
 }

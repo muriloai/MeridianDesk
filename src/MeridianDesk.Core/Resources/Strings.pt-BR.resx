@@ -373,6 +373,12 @@
   <data name="Vault_InvalidOrCorruptedMetadata" xml:space="preserve">
     <value>Os metadados do cofre selecionado são inválidos ou estão corrompidos.</value>
   </data>
+  <data name="Vault_UnsupportedContainerFormat" xml:space="preserve">
+    <value>Este cofre usa um formato de contêiner não compatível (versão {0}).</value>
+  </data>
+  <data name="Vault_RequiresNewerApp" xml:space="preserve">
+    <value>Este cofre exige o Meridian Desk {0} ou posterior; esta instalação é {1}.</value>
+  </data>
   <data name="Vault_IncorrectPassword" xml:space="preserve">
     <value>Senha incorreta.</value>
   </data>
@@ -387,6 +393,9 @@
   </data>
   <data name="Vault_UnlockFailed" xml:space="preserve">
     <value>Erro ao desbloquear o cofre selecionado.</value>
+  </data>
+  <data name="Vault_DataTimestampReconcileFailed" xml:space="preserve">
+    <value>Não foi possível reconciliar a data dos dados do cofre. O cofre não foi aberto; tente novamente.</value>
   </data>
   <data name="Vault_InvalidRecoveryKey" xml:space="preserve">
     <value>Chave de recuperação inválida.</value>
@@ -5139,6 +5148,35 @@ Saldo projetado: {3}</value>
   <data name="Upgrade_ErrorFileInUse" xml:space="preserve">
     <value>O arquivo do cofre está em uso por outro programa ou sincronizador. Feche o outro programa e tente novamente.</value>
   </data>
+  <data name="Upgrade_CollisionTitle" xml:space="preserve"><value>Já existe um cofre no destino</value></data>
+  <data name="Upgrade_CollisionIntro" xml:space="preserve"><value>Confira os dois cofres antes de substituir o destino. O destino será copiado para um arquivo .bkp verificado e com nome único.</value></data>
+  <data name="Upgrade_CollisionSource" xml:space="preserve"><value>Cofre de origem</value></data>
+  <data name="Upgrade_CollisionDestination" xml:space="preserve"><value>Cofre de destino</value></data>
+  <data name="Upgrade_CollisionMissingDestination" xml:space="preserve"><value>O arquivo de destino não existe neste momento. Confirme novamente para criá-lo.</value></data>
+  <data name="Upgrade_CollisionReplace" xml:space="preserve"><value>Substituir</value></data>
+  <data name="Upgrade_CollisionCreate" xml:space="preserve"><value>Criar no destino</value></data>
+  <data name="Upgrade_CollisionCancel" xml:space="preserve"><value>Cancelar</value></data>
+  <data name="Upgrade_CollisionPath" xml:space="preserve"><value>Caminho: {0}</value></data>
+  <data name="Upgrade_CollisionName" xml:space="preserve"><value>Nome: {0}</value></data>
+  <data name="Upgrade_CollisionVaultId" xml:space="preserve"><value>VaultId: {0}</value></data>
+  <data name="Upgrade_CollisionSeries" xml:space="preserve"><value>Série: {0}</value></data>
+  <data name="Upgrade_CollisionSchema" xml:space="preserve"><value>Versão do esquema: {0}</value></data>
+  <data name="Upgrade_CollisionContainerFormat" xml:space="preserve"><value>Formato do contêiner: {0}</value></data>
+  <data name="Upgrade_CollisionMinAppVersion" xml:space="preserve"><value>Leitor mínimo: {0}</value></data>
+  <data name="Upgrade_CollisionCreated" xml:space="preserve"><value>Criado em: {0}</value></data>
+  <data name="Upgrade_CollisionLastWrite" xml:space="preserve"><value>Última gravação de dados: {0}</value></data>
+  <data name="Upgrade_DestinationPreviewFailed" xml:space="preserve"><value>Não foi possível inspecionar o cofre de destino. A conversão não foi iniciada.</value></data>
+  <data name="Upgrade_DestinationChangedReviewAgain" xml:space="preserve"><value>O destino mudou depois da sua conferência. Confira os dados atualizados e confirme novamente para continuar.</value></data>
+  <data name="Upgrade_DestinationHasPendingWrites" xml:space="preserve"><value>O destino tem gravações pendentes no banco de dados. Feche o outro programa ou sincronizador e tente novamente.</value></data>
+  <data name="Upgrade_DestinationBackupVerificationFailed" xml:space="preserve"><value>Não foi possível verificar o backup do destino. O destino não foi substituído.</value></data>
+  <data name="Upgrade_DestinationRollbackFailed" xml:space="preserve"><value>O destino mudou durante a promoção e não pôde ser restaurado automaticamente. O arquivo capturado está preservado em {0}. Mantenha o cofre de origem e recupere ou confira esse backup antes de continuar.</value></data>
+  <data name="Upgrade_DestinationPromotionUnverified" xml:space="preserve"><value>Não foi possível verificar o backup da substituição, então a atualização foi interrompida e o cofre de origem foi mantido. O destino capturado está preservado em {0}. Confira-o antes de continuar.</value></data>
+  <data name="Upgrade_CollisionDestinationStatus" xml:space="preserve"><value>Estado: {0}</value></data>
+  <data name="Upgrade_CollisionStatusCompatible" xml:space="preserve"><value>Cofre Meridian compatível</value></data>
+  <data name="Upgrade_CollisionStatusNeedsUpgrade" xml:space="preserve"><value>O cofre Meridian precisa ser atualizado</value></data>
+  <data name="Upgrade_CollisionStatusNewer" xml:space="preserve"><value>O cofre Meridian requer uma versão mais recente do app</value></data>
+  <data name="Upgrade_CollisionStatusCorrupted" xml:space="preserve"><value>Cabeçalho Meridian corrompido ou incompatível</value></data>
+  <data name="Upgrade_CollisionStatusUnknown" xml:space="preserve"><value>Formato de arquivo desconhecido ou incompatível</value></data>
   <data name="Deploy_ExistingInstallDetected" xml:space="preserve">
     <value>O Meridian Desk {0} já está instalado neste computador. Confirma substituir pela versão {1}? (Seus cofres serão preservados.)</value>
   </data>

@@ -1,5 +1,8 @@
+using System.Buffers.Binary;
+using System.Security.Cryptography;
 using MeridianDesk.Core.Finance;
 using MeridianDesk.Core.People;
+using MeridianDesk.Core.Ports;
 using MeridianDesk.Core.Vault;
 using MeridianDesk.Infrastructure.Persistence;
 using MeridianDesk.Infrastructure.Vault;
@@ -115,6 +118,117 @@ public sealed class VaultSessionTests
         {
             Cleanup(paths);
             Cleanup(restorePaths);
+        }
+    }
+
+    [TestMethod]
+    public async Task SessionPinsSelectedVaultWhenAnotherVaultBecomesNewestInFolder()
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"md_vault_pin_{Guid.NewGuid():N}");
+        var time = new FakeTimeProvider(new DateTimeOffset(2026, 12, 7, 12, 0, 0, TimeSpan.Zero));
+        Directory.CreateDirectory(root);
+        try
+        {
+            using var first = new VaultSessionService(time, VaultPaths.CreateDefault(root));
+            var firstCreated = await first.CreateVaultAsync("SenhaPrimeiro123", Argon2Parameters.FastForTests);
+            Assert.IsTrue(firstCreated.IsSuccess, firstCreated.ErrorMessage);
+            var firstPath = first.Paths.VaultFilePath;
+            first.CloseVault();
+
+            Assert.IsNull(first.Paths.ExplicitVaultFilePath);
+            var firstOpened = await first.UnlockWithPasswordAsync("SenhaPrimeiro123");
+            Assert.IsTrue(firstOpened.IsSuccess, firstOpened.ErrorMessage);
+            Assert.AreEqual(Path.GetFullPath(firstPath), first.Paths.ExplicitVaultFilePath);
+            var firstHeaderBeforeWrite = MdVaultHeader.TryRead(firstPath);
+            Assert.IsNotNull(firstHeaderBeforeWrite);
+
+            time.SetUtcNow(time.GetUtcNow().AddMinutes(1));
+            using var second = new VaultSessionService(time, VaultPaths.CreateDefault(root));
+            var secondCreated = await second.CreateVaultAsync("SenhaSegundo123", "second", Argon2Parameters.FastForTests);
+            Assert.IsTrue(secondCreated.IsSuccess, secondCreated.ErrorMessage);
+            var secondPath = second.Paths.VaultFilePath;
+            second.CloseVault();
+
+            Assert.AreEqual(Path.GetFullPath(secondPath), VaultPaths.CreateDefault(root).VaultFilePath);
+            Assert.AreEqual(Path.GetFullPath(firstPath), first.Paths.VaultFilePath);
+
+            time.SetUtcNow(time.GetUtcNow().AddMinutes(1));
+            using (var firstDb = first.CreateDbContext())
+            {
+                firstDb.People.Add(new Person
+                {
+                    FullName = "Pessoa do primeiro cofre",
+                    CreatedAtUtc = time.GetUtcNow(),
+                    UpdatedAtUtc = time.GetUtcNow()
+                });
+                firstDb.SaveChanges();
+            }
+
+            var firstHeaderAfterWrite = MdVaultHeader.TryRead(firstPath);
+            var secondHeaderAfterWrite = MdVaultHeader.TryRead(secondPath);
+            Assert.IsNotNull(firstHeaderAfterWrite);
+            Assert.IsNotNull(secondHeaderAfterWrite);
+            Assert.IsGreaterThan(firstHeaderBeforeWrite.SequenceNumber, firstHeaderAfterWrite.SequenceNumber);
+            Assert.AreEqual(firstHeaderBeforeWrite.VaultId, firstHeaderAfterWrite.VaultId);
+            Assert.AreEqual(1UL, secondHeaderAfterWrite.SequenceNumber);
+
+            using var secondUnlocked = new VaultSessionService(time, second.Paths);
+            Assert.IsTrue((await secondUnlocked.UnlockWithPasswordAsync("SenhaSegundo123")).IsSuccess);
+            using var secondDb = secondUnlocked.CreateDbContext();
+            Assert.AreEqual(0, secondDb.People.Count());
+        }
+        finally
+        {
+            try
+            {
+                if (Directory.Exists(root))
+                    Directory.Delete(root, recursive: true);
+            }
+            catch { }
+        }
+    }
+
+    [TestMethod]
+    public async Task InspectorAndSessionRejectFutureContainerAndMinimumAppVersionWithoutWriting()
+    {
+        var paths = CreateTempPaths();
+        var time = new FakeTimeProvider(new DateTimeOffset(2026, 12, 7, 12, 0, 0, TimeSpan.Zero));
+        try
+        {
+            using var session = new VaultSessionService(time, paths);
+            Assert.IsTrue((await session.CreateVaultAsync("SenhaFormato123", Argon2Parameters.FastForTests)).IsSuccess);
+            var vaultPath = session.Paths.VaultFilePath;
+            var header = MdVaultHeader.TryRead(vaultPath);
+            Assert.IsNotNull(header);
+
+            Assert.Throws<InvalidDataException>(() => MdVaultHeader.WriteUpdatedSlot(
+                vaultPath,
+                header with { VaultId = Guid.NewGuid() }));
+
+            MdVaultHeader.WriteUpdatedSlot(vaultPath, header with { MinAppVersion = "99.0.0" });
+            var inspector = new VaultInspector(supportedAppVersion: "1.0.0");
+            var minVersionInspection = inspector.InspectFile(vaultPath);
+            Assert.AreEqual(VaultInspectionStatus.NewerThanApp, minVersionInspection.Status);
+            Assert.Contains("99.0.0", minVersionInspection.ErrorMessage!);
+
+            RewriteHeaderFormatVersion(vaultPath, MdVaultHeader.CurrentContainerFormatVersion + 1);
+            var futureFormatInspection = inspector.InspectFile(vaultPath);
+            Assert.AreEqual(VaultInspectionStatus.NewerThanApp, futureFormatInspection.Status);
+            Assert.Contains("2", futureFormatInspection.ErrorMessage!);
+            Assert.AreEqual((ushort)2, futureFormatInspection.ContainerFormatVersion);
+            var futureHeader = MdVaultHeader.TryRead(vaultPath);
+            Assert.IsNotNull(futureHeader);
+            Assert.Throws<InvalidDataException>(() => MdVaultHeader.WriteUpdatedSlot(vaultPath, futureHeader with { DisplayName = "Changed" }));
+
+            var beforeUnlock = SHA256.HashData(File.ReadAllBytes(vaultPath));
+            session.CloseVault();
+            var unlock = await session.UnlockWithPasswordAsync("SenhaFormato123");
+            Assert.IsFalse(unlock.IsSuccess);
+            CollectionAssert.AreEqual(beforeUnlock, SHA256.HashData(File.ReadAllBytes(vaultPath)));
+        }
+        finally
+        {
+            Cleanup(paths);
         }
     }
 
@@ -282,10 +396,10 @@ public sealed class VaultSessionTests
 
                 var (curHeader, _) = MdVaultHeader.TryReadWithSlot(vaultFile);
                 Assert.IsNotNull(curHeader);
-                MdVaultHeader.WriteUpdatedSlot(vaultFile, curHeader with { SchemaVersion = 0, SeriesLabel = "v0.0" });
+                RewriteHeaderSchemaVersion(vaultFile, 0);
+                Assert.IsNull(MdVaultHeader.TryRead(vaultFile));
                 var unlockRes = await session.UnlockWithPasswordAsync("SenhaSegredo1");
                 Assert.IsFalse(unlockRes.IsSuccess);
-                Assert.Contains("0", unlockRes.ErrorMessage!);
 
                 // The rejected vault remains byte-for-byte usable by its creating version: raw columns survive.
                 using (var connVerify = SqlCipherConnectionFactory.OpenEncryptedConnection(vaultFile, mk))
@@ -303,5 +417,33 @@ public sealed class VaultSessionTests
         {
             Cleanup(paths);
         }
+    }
+
+    private static void RewriteHeaderSchemaVersion(string filePath, int schemaVersion)
+    {
+        const int slotSize = MdVaultHeader.SlotSize;
+        const int hashOffset = slotSize - MdVaultHeader.Sha256Size;
+        var bytes = File.ReadAllBytes(filePath);
+        for (var index = 0; index < 2; index++)
+        {
+            var slot = bytes.AsSpan(index * slotSize, slotSize);
+            BinaryPrimitives.WriteInt32LittleEndian(slot.Slice(20, sizeof(int)), schemaVersion);
+            SHA256.HashData(slot[..hashOffset], slot[hashOffset..]);
+        }
+        File.WriteAllBytes(filePath, bytes);
+    }
+
+    private static void RewriteHeaderFormatVersion(string filePath, ushort formatVersion)
+    {
+        const int slotSize = MdVaultHeader.SlotSize;
+        const int hashOffset = slotSize - MdVaultHeader.Sha256Size;
+        var bytes = File.ReadAllBytes(filePath);
+        for (var index = 0; index < 2; index++)
+        {
+            var slot = bytes.AsSpan(index * slotSize, slotSize);
+            BinaryPrimitives.WriteUInt16LittleEndian(slot.Slice(8, sizeof(ushort)), formatVersion);
+            SHA256.HashData(slot[..hashOffset], slot[hashOffset..]);
+        }
+        File.WriteAllBytes(filePath, bytes);
     }
 }

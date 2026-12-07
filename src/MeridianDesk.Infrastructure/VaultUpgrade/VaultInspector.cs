@@ -1,3 +1,4 @@
+using System.Reflection;
 using MeridianDesk.Core.Ports;
 using MeridianDesk.Core.Resources;
 using MeridianDesk.Core.Vault;
@@ -6,8 +7,11 @@ namespace MeridianDesk.Infrastructure.VaultUpgrade;
 
 public sealed class VaultInspector(
     int supportedSchemaVersion = VaultUpgradeService.CurrentSchemaVersionValue,
-    string supportedSeriesLabel = VaultPaths.CurrentDefaultSeriesLabel) : IVaultInspector
+    string supportedSeriesLabel = VaultPaths.CurrentDefaultSeriesLabel,
+    string? supportedAppVersion = null) : IVaultInspector
 {
+    private readonly string _supportedAppVersion = ResolveSupportedAppVersion(supportedAppVersion);
+
     public VaultInspectionResult InspectFile(string filePath)
     {
         var fullPath = Path.GetFullPath(filePath);
@@ -69,11 +73,34 @@ public sealed class VaultInspector(
                 Strings.Vault_InvalidOrCorruptedMetadata);
         }
 
-        var status = header.SchemaVersion == supportedSchemaVersion
-            ? VaultInspectionStatus.ValidCompatible
-            : header.SchemaVersion < supportedSchemaVersion
-                ? VaultInspectionStatus.NeedsUpgrade
-                : VaultInspectionStatus.NewerThanApp;
+        VaultInspectionStatus status;
+        string? compatibilityError = null;
+        if (header.ContainerFormatVersion > MdVaultHeader.CurrentContainerFormatVersion)
+        {
+            status = VaultInspectionStatus.NewerThanApp;
+            compatibilityError = Strings.Format(Strings.Vault_UnsupportedContainerFormat, header.ContainerFormatVersion);
+        }
+        else if (header.ContainerFormatVersion < MdVaultHeader.CurrentContainerFormatVersion)
+        {
+            status = VaultInspectionStatus.CorruptedHeader;
+            compatibilityError = Strings.Format(Strings.Vault_UnsupportedContainerFormat, header.ContainerFormatVersion);
+        }
+        else if (MdVaultHeader.CompareAppVersions(header.MinAppVersion, _supportedAppVersion) > 0)
+        {
+            status = VaultInspectionStatus.NewerThanApp;
+            compatibilityError = Strings.Format(
+                Strings.Vault_RequiresNewerApp,
+                header.MinAppVersion,
+                _supportedAppVersion);
+        }
+        else
+        {
+            status = header.SchemaVersion == supportedSchemaVersion
+                ? VaultInspectionStatus.ValidCompatible
+                : header.SchemaVersion < supportedSchemaVersion
+                    ? VaultInspectionStatus.NeedsUpgrade
+                    : VaultInspectionStatus.NewerThanApp;
+        }
 
         return new VaultInspectionResult(
             status,
@@ -88,12 +115,14 @@ public sealed class VaultInspector(
             header.CreatedAtUtc,
             header.UiLanguage,
             fileLength,
-            ErrorMessage: null,
+            ErrorMessage: compatibilityError,
             CurrencyCode: header.CurrencyCode,
             DefaultPhoneCountryCode: header.DefaultPhoneCountryCode,
             DisplayName: string.IsNullOrWhiteSpace(header.DisplayName)
                 ? VaultPaths.ExtractBaseName(fileName)
-                : header.DisplayName);
+                : header.DisplayName,
+            ContainerFormatVersion: header.ContainerFormatVersion,
+            MinAppVersion: header.MinAppVersion);
     }
 
     public VaultDiscoveryReport DiscoverAroundApplication(IEnumerable<string> searchDirectories)
@@ -152,10 +181,12 @@ public sealed class VaultInspector(
                     SeriesLabel: string.IsNullOrWhiteSpace(inspection.FileSeriesLabel) ? "-" : inspection.FileSeriesLabel,
                     LastDataWriteAtUtc: inspection.LastDataWriteAtUtc,
                     FileSizeBytes: inspection.FileSizeBytes,
-                    IsCompatibleWithCurrentApp: isValid && inspection.FileSchemaVersion == supportedSchemaVersion,
-                    NeedsUpgradeInCurrentApp: isValid && inspection.FileSchemaVersion < supportedSchemaVersion,
-                    IsNewerThanCurrentApp: isValid && inspection.FileSchemaVersion > supportedSchemaVersion,
-                    ComparisonSummary: null);
+                    IsCompatibleWithCurrentApp: inspection.Status == VaultInspectionStatus.ValidCompatible,
+                    NeedsUpgradeInCurrentApp: inspection.Status == VaultInspectionStatus.NeedsUpgrade,
+                    IsNewerThanCurrentApp: inspection.Status == VaultInspectionStatus.NewerThanApp,
+                    ComparisonSummary: null,
+                    ContainerFormatVersion: inspection.ContainerFormatVersion,
+                    MinAppVersion: inspection.MinAppVersion);
 
                 if (isBkp)
                     backupFiles.Add(item);
@@ -243,5 +274,20 @@ public sealed class VaultInspector(
         return isOlder
             ? Strings.Format(Strings.Restore_CompareOlderFormat, durationText, mainFileName)
             : Strings.Format(Strings.Restore_CompareNewerFormat, durationText, mainFileName);
+    }
+
+    private static string ResolveSupportedAppVersion(string? version)
+    {
+        if (MdVaultHeader.IsValidAppVersion(version))
+            return version!.Trim();
+        var informationalVersion = Assembly.GetEntryAssembly()?
+            .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?
+            .InformationalVersion;
+        if (MdVaultHeader.IsValidAppVersion(informationalVersion))
+            return informationalVersion!.Trim();
+
+        var assemblyVersion = typeof(VaultInspector).Assembly.GetName().Version ?? new Version(0, 0, 0);
+        var build = Math.Max(0, assemblyVersion.Build);
+        return $"{assemblyVersion.Major}.{assemblyVersion.Minor}.{build}";
     }
 }

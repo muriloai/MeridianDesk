@@ -566,6 +566,77 @@
                 </Border>
             </Grid>
 
+            <!-- OVERLAY: REVISÃO EXPLÍCITA DE COLISÃO DE PROMOÇÃO -->
+            <Grid Background="#B30F172A"
+                  Panel.ZIndex="26"
+                  Visibility="{Binding Gate.IsPromotionCollisionOpen, Converter={StaticResource BoolToVis}}">
+                <Border Style="{StaticResource CardBorderStyle}"
+                        Width="920"
+                        MaxHeight="760"
+                        VerticalAlignment="Center"
+                        HorizontalAlignment="Center"
+                        Padding="24,20">
+                    <StackPanel>
+                        <TextBlock Text="{x:Static res:Strings.Upgrade_CollisionTitle}" Style="{StaticResource SectionTitleStyle}" Margin="0,0,0,6" />
+                        <TextBlock Text="{x:Static res:Strings.Upgrade_CollisionIntro}" FontSize="12.5" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" Margin="0,0,0,10" />
+                        <Border Background="{DynamicResource WarningBgBrush}"
+                                BorderBrush="{DynamicResource WarningBorderBrush}"
+                                BorderThickness="1"
+                                CornerRadius="{StaticResource ControlCornerRadius}"
+                                Padding="10,8"
+                                Margin="0,0,0,10"
+                                Visibility="{Binding Gate.PromotionCollisionStatusText, Converter={StaticResource NotNullToVis}}">
+                            <TextBlock Text="{Binding Gate.PromotionCollisionStatusText}" Foreground="#92400E" TextWrapping="Wrap" />
+                        </Border>
+                        <TextBlock Text="{x:Static res:Strings.Upgrade_CollisionMissingDestination}"
+                                   Foreground="{DynamicResource TextSecondaryBrush}"
+                                   Margin="0,0,0,10"
+                                   Visibility="{Binding Gate.PromotionCollisionPreview.DestinationExists, Converter={StaticResource InverseBoolConv}}" />
+                        <Grid>
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="12"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                            <Border Grid.Column="0" Padding="12" Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource BorderBrushLight}" BorderThickness="1" CornerRadius="8">
+                                <StackPanel>
+                                    <TextBlock Text="{x:Static res:Strings.Upgrade_CollisionSource}" Style="{StaticResource FormLabelStyle}" Margin="0,0,0,8" />
+                                    <TextBlock Text="{Binding Gate.PromotionCollisionPreview.SourceDisplayName, StringFormat={x:Static res:Strings.Upgrade_CollisionName}}" TextWrapping="Wrap" />
+                                    <TextBlock Text="{Binding Gate.PromotionCollisionPreview.Source.FilePath, StringFormat={x:Static res:Strings.Upgrade_CollisionPath}}" TextWrapping="Wrap" FontSize="11" />
+                                    <TextBlock Text="{Binding Gate.PromotionCollisionPreview.Source.VaultId, StringFormat={x:Static res:Strings.Upgrade_CollisionVaultId}}" TextWrapping="Wrap" FontSize="11" />
+                                    <TextBlock Text="{Binding Gate.PromotionCollisionPreview.Source.FileSeriesLabel, StringFormat={x:Static res:Strings.Upgrade_CollisionSeries}}" FontSize="11" />
+                                    <TextBlock Text="{Binding Gate.PromotionCollisionPreview.Source.FileSchemaVersion, StringFormat={x:Static res:Strings.Upgrade_CollisionSchema}}" FontSize="11" />
+                                    <TextBlock Text="{Binding Gate.PromotionCollisionPreview.Source.ContainerFormatVersion, StringFormat={x:Static res:Strings.Upgrade_CollisionContainerFormat}}" FontSize="11" />
+                                    <TextBlock Text="{Binding Gate.PromotionCollisionPreview.Source.MinAppVersion, StringFormat={x:Static res:Strings.Upgrade_CollisionMinAppVersion}}" FontSize="11" />
+                                    <TextBlock Text="{Binding Gate.PromotionCollisionPreview.Source.CreatedAtUtc, StringFormat={x:Static res:Strings.Upgrade_CollisionCreated}}" FontSize="11" />
+                                    <TextBlock Text="{Binding Gate.PromotionCollisionPreview.Source.LastDataWriteAtUtc, StringFormat={x:Static res:Strings.Upgrade_CollisionLastWrite}}" FontSize="11" />
+                                </StackPanel>
+                            </Border>
+                            <Border Grid.Column="2" Padding="12" Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource BorderBrushLight}" BorderThickness="1" CornerRadius="8">
+                                <StackPanel>
+                                    <TextBlock Text="{x:Static res:Strings.Upgrade_CollisionDestination}" Style="{StaticResource FormLabelStyle}" Margin="0,0,0,8" />
+                                    <TextBlock Text="{Binding Gate.PromotionCollisionDestinationStatusText}" TextWrapping="Wrap" FontSize="11" Margin="0,0,0,4" />
+                                    <TextBlock Text="{Binding Gate.PromotionCollisionPreview.DestinationDisplayName, StringFormat={x:Static res:Strings.Upgrade_CollisionName}}" TextWrapping="Wrap" />
+                                    <TextBlock Text="{Binding Gate.PromotionCollisionPreview.Destination.FilePath, StringFormat={x:Static res:Strings.Upgrade_CollisionPath}}" TextWrapping="Wrap" FontSize="11" />
+                                    <TextBlock Text="{Binding Gate.PromotionCollisionPreview.Destination.VaultId, StringFormat={x:Static res:Strings.Upgrade_CollisionVaultId}}" TextWrapping="Wrap" FontSize="11" />
+                                    <TextBlock Text="{Binding Gate.PromotionCollisionPreview.Destination.FileSeriesLabel, StringFormat={x:Static res:Strings.Upgrade_CollisionSeries}}" FontSize="11" />
+                                    <TextBlock Text="{Binding Gate.PromotionCollisionPreview.Destination.FileSchemaVersion, StringFormat={x:Static res:Strings.Upgrade_CollisionSchema}}" FontSize="11" />
+                                    <TextBlock Text="{Binding Gate.PromotionCollisionPreview.Destination.ContainerFormatVersion, StringFormat={x:Static res:Strings.Upgrade_CollisionContainerFormat}}" FontSize="11" />
+                                    <TextBlock Text="{Binding Gate.PromotionCollisionPreview.Destination.MinAppVersion, StringFormat={x:Static res:Strings.Upgrade_CollisionMinAppVersion}}" FontSize="11" />
+                                    <TextBlock Text="{Binding Gate.PromotionCollisionPreview.Destination.CreatedAtUtc, StringFormat={x:Static res:Strings.Upgrade_CollisionCreated}}" FontSize="11" />
+                                    <TextBlock Text="{Binding Gate.PromotionCollisionPreview.Destination.LastDataWriteAtUtc, StringFormat={x:Static res:Strings.Upgrade_CollisionLastWrite}}" FontSize="11" />
+                                </StackPanel>
+                            </Border>
+                        </Grid>
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,14,0,0">
+                            <Button Content="{x:Static res:Strings.Upgrade_CollisionCancel}"
+                                    Style="{StaticResource SecondaryButtonStyle}"
+                                    Command="{Binding Gate.CancelPromotionCollisionCommand}"
+                                    Margin="0,0,8,0" />
+                            <Button Content="{Binding Gate.PromotionCollisionActionText}"
+                                    Style="{StaticResource PrimaryButtonStyle}"
+                                    Command="{Binding Gate.ConfirmPromotionCollisionReplacementCommand}" />
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+            </Grid>
+
             <!-- OVERLAY PREMIERE: CONVERSÃO AUDITADA DE COFRE ANTIGO -->
             <Grid Background="#800F172A"
                   Panel.ZIndex="25"
