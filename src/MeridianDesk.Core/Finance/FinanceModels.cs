@@ -1,5 +1,7 @@
 namespace MeridianDesk.Core.Finance;
 
+using MeridianDesk.Core.Contexts;
+
 public enum PaymentAccountKind
 {
     CreditCard = 0,
@@ -33,9 +35,10 @@ public enum RecurrenceUnit
     Years = 2
 }
 
-public sealed class PaymentAccount
+public sealed class PaymentAccount : IOwnedRecord
 {
     public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid? OwnerAccountId { get; set; }
     public string Name { get; set; } = string.Empty;
     public PaymentAccountKind Kind { get; set; }
     public int DueDayOfMonth { get; set; } = 10;
@@ -46,9 +49,10 @@ public sealed class PaymentAccount
     public DateTimeOffset? LastUsedAtUtc { get; set; }
 }
 
-public sealed class Purchase
+public sealed class Purchase : IOwnedRecord
 {
     public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid? OwnerAccountId { get; set; }
     public string Description { get; set; } = string.Empty;
     public string? VendorName { get; set; }
     public Guid PaymentAccountId { get; set; }
@@ -62,9 +66,10 @@ public sealed class Purchase
     public DateTimeOffset CreatedAtUtc { get; set; }
 }
 
-public sealed class FinancialObligation
+public sealed class FinancialObligation : IOwnedRecord
 {
     public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid? OwnerAccountId { get; set; }
     public Guid PurchaseId { get; set; }
     public Guid PaymentAccountId { get; set; }
     public string StableKey { get; set; } = string.Empty;
@@ -80,23 +85,26 @@ public sealed class FinancialObligation
     public long AmountCents { get; set; }
     public long PaidAmountCents { get; set; }
     public bool IsCancelled { get; set; }
+    public DateTimeOffset UpdatedAtUtc { get; set; }
 
     public long RemainingCents => IsCancelled ? 0 : Math.Max(0, AmountCents - PaidAmountCents);
     public bool IsSettled => IsCancelled || RemainingCents == 0;
 }
 
-public sealed class BalanceSnapshot
+public sealed class BalanceSnapshot : IOwnedRecord
 {
     public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid? OwnerAccountId { get; set; }
     public DateOnly AsOfDate { get; set; }
     public long AmountCents { get; set; }
-    public string Note { get; set; } = "Saldo inicial";
+    public string Note { get; set; } = MeridianDesk.Core.Resources.Strings.Core_OpeningBalanceNote;
     public DateTimeOffset CreatedAtUtc { get; set; }
 }
 
-public sealed class ExpectedIncome
+public sealed class ExpectedIncome : IOwnedRecord
 {
     public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid? OwnerAccountId { get; set; }
     public string Description { get; set; } = string.Empty;
     public DateOnly ExpectedDate { get; set; }
     public long AmountCents { get; set; }
@@ -112,9 +120,10 @@ public enum SettlementKind
     IncomeReceipt = 1
 }
 
-public sealed class SettlementEntry
+public sealed class SettlementEntry : IOwnedRecord
 {
     public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid? OwnerAccountId { get; set; }
     public SettlementKind Kind { get; set; }
     public Guid? FinancialObligationId { get; set; }
     public Guid? ExpectedIncomeId { get; set; }

@@ -6,15 +6,60 @@ using MeridianDesk.Core.People;
 using MeridianDesk.Core.Schedule;
 using MeridianDesk.Core.Settings;
 using MeridianDesk.Core.Subscriptions;
+using MeridianDesk.Core.Sync;
+using MeridianDesk.Infrastructure.Persistence.Configurations;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 
 namespace MeridianDesk.Infrastructure.Persistence;
 
+public sealed class VaultSchemaHistoryRecord
+{
+    public long Id { get; set; }
+    public int FromSchemaVersion { get; set; }
+    public int ToSchemaVersion { get; set; }
+    public string SeriesLabel { get; set; } = string.Empty;
+    public string AppVersion { get; set; } = string.Empty;
+    public string EngineUsed { get; set; } = string.Empty;
+    public string StepKey { get; set; } = string.Empty;
+    public string AppliedAtUtc { get; set; } = string.Empty;
+    public long DurationMs { get; set; }
+    public int VerifiedTablesCount { get; set; }
+    public string SchemaSignatureSha256 { get; set; } = string.Empty;
+}
+
 public sealed class MeridianDeskDbContext(
     DbContextOptions<MeridianDeskDbContext> options,
-    SqliteConnection? ownedConnection = null) : DbContext(options)
+    SqliteConnection? ownedConnection = null,
+    Action? onDataCommitted = null) : DbContext(options)
 {
+    private bool _suppressDataWriteStamp;
+
+    public IDisposable SuppressDataWriteStamp() => new StampSuppressionScope(this);
+
+    public override int SaveChanges(bool acceptAllChangesOnSuccess)
+    {
+        var hasDataChanges = !_suppressDataWriteStamp && HasPendingDataMutations();
+        var count = base.SaveChanges(acceptAllChangesOnSuccess);
+        if (hasDataChanges && count > 0)
+            onDataCommitted?.Invoke();
+        return count;
+    }
+
+    public override async Task<int> SaveChangesAsync(bool acceptAllChangesOnSuccess, CancellationToken cancellationToken = default)
+    {
+        var hasDataChanges = !_suppressDataWriteStamp && HasPendingDataMutations();
+        var count = await base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
+        if (hasDataChanges && count > 0)
+            onDataCommitted?.Invoke();
+        return count;
+    }
+
+    private bool HasPendingDataMutations() =>
+        ChangeTracker.Entries().Any(e =>
+            e.State is EntityState.Added or EntityState.Modified or EntityState.Deleted &&
+            e.Entity is not VaultSchemaHistoryRecord);
+
     public override void Dispose()
     {
         base.Dispose();
@@ -29,9 +74,12 @@ public sealed class MeridianDeskDbContext(
             await ownedConnection.DisposeAsync();
         }
     }
+
+    public DbSet<VaultSchemaHistoryRecord> VaultSchemaHistory => Set<VaultSchemaHistoryRecord>();
     public DbSet<VaultSettings> Settings => Set<VaultSettings>();
     public DbSet<FocusDockState> FocusDockStates => Set<FocusDockState>();
     public DbSet<FocusTimeEntry> FocusTimeEntries => Set<FocusTimeEntry>();
+    public DbSet<FocusTimeSegment> FocusTimeSegments => Set<FocusTimeSegment>();
 
     public DbSet<Person> People => Set<Person>();
     public DbSet<PersonPhone> PersonPhones => Set<PersonPhone>();
@@ -47,6 +95,11 @@ public sealed class MeridianDeskDbContext(
     public DbSet<TaskListSource> TaskListSources => Set<TaskListSource>();
     public DbSet<TodoTask> TodoTasks => Set<TodoTask>();
     public DbSet<SyncOutboxItem> SyncOutboxItems => Set<SyncOutboxItem>();
+    public DbSet<GoogleOAuthProfile> GoogleOAuthProfiles => Set<GoogleOAuthProfile>();
+    public DbSet<PrivateVaultSyncState> PrivateVaultSyncStates => Set<PrivateVaultSyncState>();
+    public DbSet<RecordTransferOperation> RecordTransferOperations => Set<RecordTransferOperation>();
+    public DbSet<GoogleRecordDeletionOperation> GoogleRecordDeletionOperations => Set<GoogleRecordDeletionOperation>();
+    public DbSet<ChangeHistoryEntry> ChangeHistoryEntries => Set<ChangeHistoryEntry>();
 
     public DbSet<AlertItem> AlertItems => Set<AlertItem>();
     public DbSet<AlertHistoryEntry> AlertHistoryEntries => Set<AlertHistoryEntry>();
@@ -68,121 +121,39 @@ public sealed class MeridianDeskDbContext(
     {
         base.OnModelCreating(modelBuilder);
 
-        modelBuilder.Entity<VaultSettings>(e =>
+        modelBuilder.Entity<VaultSchemaHistoryRecord>(e =>
         {
+            e.ToTable("_vault_schema_history");
             e.HasKey(x => x.Id);
-            e.Property(x => x.TimeZoneId).HasMaxLength(128);
+            e.Property(x => x.Id).ValueGeneratedOnAdd();
+            e.Property(x => x.SeriesLabel).HasMaxLength(32).IsRequired();
+            e.Property(x => x.AppVersion).HasMaxLength(32).IsRequired();
+            e.Property(x => x.EngineUsed).HasMaxLength(32).IsRequired();
+            e.Property(x => x.StepKey).HasMaxLength(128).IsRequired();
+            e.Property(x => x.AppliedAtUtc).HasMaxLength(64).IsRequired();
+            e.Property(x => x.SchemaSignatureSha256).HasMaxLength(64).IsRequired();
         });
 
-        modelBuilder.Entity<FocusDockState>(e => e.HasKey(x => x.Id));
-        modelBuilder.Entity<FocusTimeEntry>(e => e.HasKey(x => x.TaskId));
+        modelBuilder.ApplyFocusAndSettingsConfigurations();
+        modelBuilder.ApplyPeopleConfigurations();
+        modelBuilder.ApplyScheduleAndSyncConfigurations();
+        modelBuilder.ApplyAlertsAndSubscriptionsConfigurations();
+        modelBuilder.ApplyFinanceConfigurations();
+        modelBuilder.ApplyNotesConfigurations();
+    }
 
-        modelBuilder.Entity<Person>(e =>
+    private sealed class StampSuppressionScope : IDisposable
+    {
+        private readonly MeridianDeskDbContext _ctx;
+        private readonly bool _previous;
+
+        public StampSuppressionScope(MeridianDeskDbContext ctx)
         {
-            e.HasKey(x => x.Id);
-            e.Property(x => x.FullName).HasMaxLength(256).IsRequired();
-            e.HasMany(x => x.Phones).WithOne().HasForeignKey(x => x.PersonId).OnDelete(DeleteBehavior.Cascade);
-            e.HasMany(x => x.Emails).WithOne().HasForeignKey(x => x.PersonId).OnDelete(DeleteBehavior.Cascade);
-            e.HasMany(x => x.Addresses).WithOne().HasForeignKey(x => x.PersonId).OnDelete(DeleteBehavior.Cascade);
-            e.HasMany(x => x.SocialProfiles).WithOne().HasForeignKey(x => x.PersonId).OnDelete(DeleteBehavior.Cascade);
-            e.HasMany(x => x.Provenances).WithOne().HasForeignKey(x => x.PersonId).OnDelete(DeleteBehavior.Cascade);
-        });
+            _ctx = ctx;
+            _previous = ctx._suppressDataWriteStamp;
+            ctx._suppressDataWriteStamp = true;
+        }
 
-        modelBuilder.Entity<PersonPhone>(e =>
-        {
-            e.HasKey(x => x.Id);
-            e.HasIndex(x => x.NormalizedE164);
-        });
-
-        modelBuilder.Entity<PersonEmail>(e =>
-        {
-            e.HasKey(x => x.Id);
-            e.HasIndex(x => x.NormalizedEmail);
-        });
-
-        modelBuilder.Entity<PersonProvenance>(e =>
-        {
-            e.HasKey(x => x.Id);
-            e.HasIndex(x => new { x.SourceKind, x.ExternalAccountId, x.ExternalRecordId });
-        });
-
-        modelBuilder.Entity<ImportDecision>(e =>
-        {
-            e.HasKey(x => x.Id);
-            e.HasIndex(x => new { x.SourceKind, x.ExternalAccountId, x.ExternalKey }).IsUnique();
-        });
-
-        modelBuilder.Entity<ConnectedAccount>(e =>
-        {
-            e.HasKey(x => x.Id);
-            e.HasIndex(x => new { x.Provider, x.ExternalAccountId }).IsUnique();
-        });
-
-        modelBuilder.Entity<CalendarSource>(e =>
-        {
-            e.HasKey(x => x.Id);
-            e.HasIndex(x => new { x.ConnectedAccountId, x.ExternalCalendarId }).IsUnique();
-        });
-
-        modelBuilder.Entity<ScheduleEvent>(e =>
-        {
-            e.HasKey(x => x.Id);
-            e.HasIndex(x => new { x.CalendarSourceId, x.ExternalEventId });
-        });
-
-        modelBuilder.Entity<TaskListSource>(e =>
-        {
-            e.HasKey(x => x.Id);
-            e.HasIndex(x => new { x.ConnectedAccountId, x.ExternalTaskListId }).IsUnique();
-        });
-
-        modelBuilder.Entity<TodoTask>(e =>
-        {
-            e.HasKey(x => x.Id);
-            e.HasIndex(x => new { x.TaskListSourceId, x.ExternalTaskId });
-        });
-
-        modelBuilder.Entity<SyncOutboxItem>(e =>
-        {
-            e.HasKey(x => x.Id);
-            e.HasIndex(x => new { x.ConnectedAccountId, x.Status, x.CreatedAtUtc });
-        });
-
-        modelBuilder.Entity<AlertItem>(e =>
-        {
-            e.HasKey(x => x.Id);
-            e.HasIndex(x => x.StableKey).IsUnique();
-            e.HasIndex(x => new { x.Status, x.OccurrenceDate });
-        });
-
-        modelBuilder.Entity<AlertHistoryEntry>(e =>
-        {
-            e.HasKey(x => x.Id);
-            e.HasIndex(x => x.OccurredAtUtc);
-            e.HasIndex(x => x.AlertItemId);
-        });
-
-        modelBuilder.Entity<PaymentAccount>(e => e.HasKey(x => x.Id));
-        modelBuilder.Entity<Purchase>(e => e.HasKey(x => x.Id));
-
-        modelBuilder.Entity<FinancialObligation>(e =>
-        {
-            e.HasKey(x => x.Id);
-            e.HasIndex(x => x.StableKey).IsUnique();
-            e.HasIndex(x => new { x.PaymentAccountId, x.DueDate });
-        });
-
-        modelBuilder.Entity<BalanceSnapshot>(e => e.HasKey(x => x.Id));
-        modelBuilder.Entity<ExpectedIncome>(e => e.HasKey(x => x.Id));
-        modelBuilder.Entity<SettlementEntry>(e => e.HasKey(x => x.Id));
-
-        modelBuilder.Entity<SubscriptionItem>(e =>
-        {
-            e.HasKey(x => x.Id);
-            e.HasMany(x => x.History).WithOne().HasForeignKey(x => x.SubscriptionItemId).OnDelete(DeleteBehavior.Cascade);
-        });
-
-        modelBuilder.Entity<NoteGroup>(e => e.HasKey(x => x.Id));
-        modelBuilder.Entity<NoteItem>(e => e.HasKey(x => x.Id));
+        public void Dispose() => _ctx._suppressDataWriteStamp = _previous;
     }
 }

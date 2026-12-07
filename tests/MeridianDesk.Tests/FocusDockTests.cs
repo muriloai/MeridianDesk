@@ -38,8 +38,12 @@ public sealed class FocusDockTests
         focus.Dispose();
         session.Dispose();
         var root = Directory.GetParent(paths.DataDirectory)!.FullName;
-        if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+        if (Directory.Exists(root))
+            Directory.Delete(root, recursive: true);
     }
+
+    private static async Task UnlockEditingAsync(FocusDockService focus) =>
+        Assert.IsTrue(await focus.UnlockEditingAsync("SenhaFoco123"));
 
     [TestMethod]
     public async Task QueueInterruptionsAndTimeStayLocalAndPersisted()
@@ -47,6 +51,7 @@ public sealed class FocusDockTests
         var (session, paths, clock, focus) = await CreateAsync();
         try
         {
+            await UnlockEditingAsync(focus);
             var a = await focus.CreateTaskAsync("A");
             var b = await focus.CreateTaskAsync("B");
             var c = await focus.CreateTaskAsync("C");
@@ -61,6 +66,7 @@ public sealed class FocusDockTests
             clock.Advance(TimeSpan.FromMinutes(3));
             await focus.StartAsync(c);
             clock.Advance(TimeSpan.FromMinutes(2));
+            await UnlockEditingAsync(focus);
             await focus.CompleteAsync(c);
             var afterC = await focus.ReadAsync();
             Assert.IsFalse(afterC.IsRunning);
@@ -71,6 +77,7 @@ public sealed class FocusDockTests
             await focus.ResumeAsync();
             await focus.ResumeAsync(); // repeat cannot restart the clock
             clock.Advance(TimeSpan.FromMinutes(1));
+            await UnlockEditingAsync(focus);
             await focus.CompleteAsync(b);
             Assert.AreEqual(a, (await focus.ReadAsync()).ResumeTaskId);
             await focus.ResumeAsync();
@@ -96,6 +103,7 @@ public sealed class FocusDockTests
         FocusDockService? restarted = null;
         try
         {
+            await UnlockEditingAsync(focus);
             var id = await focus.CreateTaskAsync("Concentração");
             await focus.StartAsync(id);
             clock.Advance(TimeSpan.FromSeconds(15));
@@ -103,12 +111,15 @@ public sealed class FocusDockTests
             session.LockUi();
             clock.Advance(TimeSpan.FromSeconds(10));
             Assert.IsTrue((await focus.ReadAsync()).IsRunning);
-            await focus.EditAsync(id, "Concentração", "Anotada com o cofre bloqueado");
-            var another = await focus.CreateTaskAsync("Criada com o cofre bloqueado");
+            await Assert.ThrowsAsync<InvalidOperationException>(() => focus.EditAsync(id, "Concentração", "Edição bloqueada"));
+            await Assert.ThrowsAsync<InvalidOperationException>(() => focus.CreateTaskAsync("Criação bloqueada"));
+            await session.UnlockUiWithPasswordAsync("SenhaFoco123");
+            await UnlockEditingAsync(focus);
+            await focus.EditAsync(id, "Concentração", "Anotada após liberar as edições do dock");
+            var another = await focus.CreateTaskAsync("Criada após liberar as edições do dock");
             Assert.IsTrue((await focus.ReadAsync()).Queue.Any(t => t.Id == another));
             focus.Revoke(); // simulates loss of the process without a final save
 
-            await session.UnlockUiWithPasswordAsync("SenhaFoco123");
             restarted = new FocusDockService(session, clock);
             await restarted.ActivateAsync();
             var recovered = await restarted.ReadAsync();
@@ -128,23 +139,29 @@ public sealed class FocusDockTests
         var (session, paths, clock, focus) = await CreateAsync();
         try
         {
+            await UnlockEditingAsync(focus);
             var id = Guid.NewGuid();
             using (var db = session.CreateDbContext())
             {
                 db.TodoTasks.Add(new TodoTask
                 {
-                    Id = id, Title = "Revisão diária", DueDate = new DateOnly(2026, 12, 3),
-                    Recurrence = TaskRecurrenceKind.Daily, UpdatedAtUtc = clock.GetUtcNow()
+                    Id = id,
+                    Title = "Revisão diária",
+                    DueDate = new DateOnly(2026, 12, 3),
+                    Recurrence = TaskRecurrenceKind.Daily,
+                    UpdatedAtUtc = clock.GetUtcNow()
                 });
                 await db.SaveChangesAsync();
             }
             await focus.PinAsync(id);
             await focus.StartAsync(id);
             clock.Advance(TimeSpan.FromMinutes(2));
+            await UnlockEditingAsync(focus);
             var next = await focus.CompleteAsync(id);
             Assert.AreEqual(new DateOnly(2026, 12, 4), next);
             Assert.IsEmpty((await focus.ReadAsync()).Queue);
             Assert.AreEqual(id, (await focus.ReadAsync()).UndoTaskId);
+            await UnlockEditingAsync(focus);
             await focus.UndoLastCompletionAsync();
             Assert.AreEqual(id, (await focus.ReadAsync()).Queue.Single().Id);
             using (var restored = session.CreateDbContext())
@@ -167,13 +184,17 @@ public sealed class FocusDockTests
         var (session, paths, clock, focus) = await CreateAsync();
         try
         {
+            await UnlockEditingAsync(focus);
             var id = Guid.NewGuid();
             using (var db = session.CreateDbContext())
             {
                 db.TodoTasks.Add(new TodoTask
                 {
-                    Id = id, Title = "Com conflito", ExternalTaskId = "remote-1",
-                    SyncState = SyncState.NeedsAttention, UpdatedAtUtc = clock.GetUtcNow()
+                    Id = id,
+                    Title = "Com conflito",
+                    ExternalTaskId = "remote-1",
+                    SyncState = SyncState.NeedsAttention,
+                    UpdatedAtUtc = clock.GetUtcNow()
                 });
                 await db.SaveChangesAsync();
             }
@@ -184,6 +205,7 @@ public sealed class FocusDockTests
             clock.Advance(TimeSpan.FromHours(1));
             Assert.IsFalse((await focus.ReadAsync()).IsRunning);
             Assert.AreEqual(TimeSpan.FromMinutes(2), (await focus.ReadAsync()).Queue.Single().Elapsed);
+            await UnlockEditingAsync(focus);
             await focus.EditAsync(id, "Com conflito", "Anotação local");
             using var check = session.CreateDbContext();
             var task = await check.TodoTasks.SingleAsync(t => t.Id == id);
@@ -194,24 +216,119 @@ public sealed class FocusDockTests
     }
 
     [TestMethod]
-    public async Task ExistingVaultRecreatesFocusTablesWithoutLosingTasks()
+    public async Task FreshVaultPersistsFocusCheckpointAndSegmentsAcrossReopen()
     {
         var (session, paths, clock, focus) = await CreateAsync();
         try
         {
+            await UnlockEditingAsync(focus);
             var id = await focus.CreateTaskAsync("Preservar");
+            await focus.StartAsync(id);
+            clock.Advance(TimeSpan.FromSeconds(15));
+            await focus.CheckpointAsync();
             focus.Revoke();
-            using (var db = session.CreateDbContext())
-            {
-                await db.Database.ExecuteSqlRawAsync("DROP TABLE FocusDockStates; DROP TABLE FocusTimeEntries;");
-            }
             session.CloseVault();
             var opened = await session.UnlockWithPasswordAsync("SenhaFoco123");
             Assert.IsTrue(opened.IsSuccess, opened.ErrorMessage);
+            await focus.ActivateAsync();
             using var check = session.CreateDbContext();
             Assert.IsNotNull(await check.TodoTasks.SingleOrDefaultAsync(t => t.Id == id));
-            Assert.IsEmpty(await check.FocusDockStates.ToListAsync());
-            Assert.IsEmpty(await check.FocusTimeEntries.ToListAsync());
+            Assert.AreEqual(TimeSpan.FromSeconds(15).Ticks, (await check.FocusTimeEntries.SingleAsync(t => t.TaskId == id)).ElapsedTicks);
+            Assert.AreEqual(TimeSpan.FromSeconds(15).Ticks, (await check.FocusTimeSegments.SingleAsync(t => t.TaskId == id)).ElapsedTicks);
+            Assert.IsFalse((await focus.ReadAsync()).IsRunning);
+        }
+        finally { Cleanup(session, paths, focus); }
+    }
+
+    [TestMethod]
+    public async Task QuiescedOwnerRollbackPreservesDockAndCommittedRemovalDoesNotResurrectIt()
+    {
+        var (session, paths, clock, focus) = await CreateAsync();
+        try
+        {
+            var account = new ConnectedAccount
+            {
+                Id = Guid.NewGuid(),
+                ExternalAccountId = "offline-account",
+                Email = "offline@example.test",
+                DisplayName = "Conta offline",
+                Status = AccountStatus.Revoked
+            };
+            using (var db = session.CreateDbContext())
+            {
+                db.ConnectedAccounts.Add(account);
+                await db.SaveChangesAsync();
+            }
+
+            await UnlockEditingAsync(focus);
+            var completedId = await focus.CreateTaskAsync("Concluída", account.Id);
+            var queuedId = await focus.CreateTaskAsync("Na fila", account.Id);
+            var activeId = await focus.CreateTaskAsync("Ativa", account.Id);
+            await focus.StartAsync(completedId);
+            await focus.StartAsync(queuedId);
+            await focus.StartAsync(activeId);
+            clock.Advance(TimeSpan.FromMinutes(2));
+            await UnlockEditingAsync(focus);
+            await focus.CompleteAsync(completedId);
+
+            var rollbackLease = await focus.QuiesceOwnerAsync(account.Id);
+            try
+            {
+                await Assert.ThrowsAsync<InvalidOperationException>(() => focus.StartAsync(queuedId));
+                using var db = session.CreateDbContext();
+                await using var transaction = await db.Database.BeginTransactionAsync();
+                await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+                {
+                    await focus.ClearOwnerFromDockStateAsync(db, account.Id);
+                    var tasks = await db.TodoTasks.Where(task => task.OwnerAccountId == account.Id).ToListAsync();
+                    db.TodoTasks.RemoveRange(tasks);
+                    db.ConnectedAccounts.Remove(await db.ConnectedAccounts.SingleAsync(item => item.Id == account.Id));
+                    await db.SaveChangesAsync();
+                    throw new InvalidOperationException("Falha de transação injetada.");
+                });
+                await transaction.RollbackAsync();
+            }
+            finally { await rollbackLease.DisposeAsync(); }
+
+            var afterRollback = await focus.ReadAsync();
+            Assert.IsTrue(afterRollback.Queue.Any(item => item.Id == queuedId));
+            Assert.IsTrue(afterRollback.Queue.Any(item => item.Id == activeId));
+            Assert.AreEqual(completedId, afterRollback.UndoTaskId);
+            Assert.IsFalse(afterRollback.IsRunning);
+            using (var db = session.CreateDbContext())
+            {
+                Assert.IsTrue(await db.ConnectedAccounts.AnyAsync(item => item.Id == account.Id));
+                Assert.IsTrue(await db.TodoTasks.AnyAsync(task => task.Id == queuedId));
+                var dock = await db.FocusDockStates.SingleAsync();
+                Assert.AreEqual(activeId, dock.ActiveTaskId);
+                Assert.AreEqual(queuedId, System.Text.Json.JsonSerializer.Deserialize<List<Guid>>(dock.ReturnStackJson)!.Single());
+            }
+
+            var committedLease = await focus.QuiesceOwnerAsync(account.Id);
+            using (var db = session.CreateDbContext())
+            {
+                await using var transaction = await db.Database.BeginTransactionAsync();
+                await focus.ClearOwnerFromDockStateAsync(db, account.Id);
+                var tasks = await db.TodoTasks.Where(task => task.OwnerAccountId == account.Id).ToListAsync();
+                var taskIds = tasks.Select(task => task.Id).ToHashSet();
+                db.TodoTasks.RemoveRange(tasks);
+                db.FocusTimeEntries.RemoveRange(await db.FocusTimeEntries.Where(entry => taskIds.Contains(entry.TaskId)).ToListAsync());
+                db.FocusTimeSegments.RemoveRange(await db.FocusTimeSegments.Where(segment => segment.OwnerAccountId == account.Id).ToListAsync());
+                db.ConnectedAccounts.Remove(await db.ConnectedAccounts.SingleAsync(item => item.Id == account.Id));
+                await db.SaveChangesAsync();
+                await transaction.CommitAsync();
+            }
+            committedLease.MarkCommitted();
+            await committedLease.DisposeAsync();
+
+            await focus.CheckpointAsync();
+            var afterRemoval = await focus.ReadAsync();
+            Assert.IsEmpty(afterRemoval.Queue);
+            Assert.IsNull(afterRemoval.ActiveTaskId);
+            Assert.IsNull(afterRemoval.UndoTaskId);
+            using var finalDb = session.CreateDbContext();
+            Assert.IsFalse(await finalDb.TodoTasks.AnyAsync(task => task.OwnerAccountId == account.Id));
+            Assert.IsFalse(await finalDb.FocusTimeSegments.AnyAsync(segment => segment.OwnerAccountId == account.Id));
         }
         finally { Cleanup(session, paths, focus); }
     }

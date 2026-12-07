@@ -7,6 +7,12 @@ public sealed class WindowsStartupService : IStartupRegistrationService
 {
     private const string RunKeyPath = @"Software\Microsoft\Windows\CurrentVersion\Run";
     private const string AppValueName = "MeridianDesk";
+    private readonly IAppDeploymentEnvironment? _deployment;
+
+    public WindowsStartupService(IAppDeploymentEnvironment? deployment = null)
+    {
+        _deployment = deployment;
+    }
 
     public bool IsRegistered()
     {
@@ -16,6 +22,11 @@ public sealed class WindowsStartupService : IStartupRegistrationService
 
     public void SetEnabled(bool enabled, string executablePath)
     {
+        if (enabled && _deployment?.IsZeroResidueActive() == true)
+        {
+            return;
+        }
+
         using var key = Registry.CurrentUser.OpenSubKey(RunKeyPath, writable: true)
             ?? Registry.CurrentUser.CreateSubKey(RunKeyPath, writable: true);
 
@@ -31,7 +42,8 @@ public sealed class WindowsStartupService : IStartupRegistrationService
 
     public void RevalidatePathIfRegistered(string executablePath)
     {
-        if (!IsRegistered()) return;
+        if (_deployment?.IsZeroResidueActive() == true || !IsRegistered())
+            return;
         SetEnabled(true, executablePath);
     }
 }

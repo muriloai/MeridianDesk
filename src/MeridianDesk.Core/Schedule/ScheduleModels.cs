@@ -22,22 +22,35 @@ public enum SyncOutcomeKind
 
 public sealed class ConnectedAccount
 {
-    public const int MaxGoogleAccountsPerVault = 20;
+    public const int MaxAccountsPerProvider = 20;
 
     public Guid Id { get; set; } = Guid.NewGuid();
     public AccountProviderKind Provider { get; set; } = AccountProviderKind.Google;
     public string ExternalAccountId { get; set; } = string.Empty;
     public string Email { get; set; } = string.Empty;
     public string DisplayName { get; set; } = string.Empty;
+    public string? UserLabel { get; set; }
     public string ColorHex { get; set; } = "#2563EB";
     public string? EncryptedAccessToken { get; set; }
     public string? EncryptedRefreshToken { get; set; }
     public DateTimeOffset? TokenExpiresAtUtc { get; set; }
     public string GrantedScopes { get; set; } = string.Empty;
+    /// <summary>
+    /// OAuth profile used to authorize and refresh this account's tokens.
+    /// </summary>
+    public Guid? OAuthProfileId { get; set; }
     public string? PeopleSyncToken { get; set; }
     public bool EnableContactsSync { get; set; } = true;
     public bool EnableCalendarSync { get; set; } = true;
     public bool EnableTasksSync { get; set; } = true;
+    /// <summary>
+    /// Whether Meridian-only encrypted records are copied to this account's appDataFolder.
+    /// </summary>
+    public bool EnableMeridianDataBackup { get; set; } = true;
+    public bool EnableFinanceBackup { get; set; } = true;
+    public bool EnableSubscriptionsBackup { get; set; } = true;
+    public bool EnableNotesBackup { get; set; } = true;
+    public bool EnableFocusTimeBackup { get; set; } = true;
     public AccountStatus Status { get; set; } = AccountStatus.Active;
     public SyncOutcomeKind LastSyncOutcome { get; set; } = SyncOutcomeKind.Never;
     public string? LastSyncSummary { get; set; }
@@ -48,18 +61,23 @@ public sealed class ConnectedAccount
 public sealed class CalendarSource
 {
     public Guid Id { get; set; } = Guid.NewGuid();
-    public Guid ConnectedAccountId { get; set; }
+    public Guid? ConnectedAccountId { get; set; }
     public string ExternalCalendarId { get; set; } = string.Empty;
     public string Name { get; set; } = string.Empty;
     public string ColorHex { get; set; } = "#2563EB";
     public bool IsReadOnly { get; set; }
     public bool IsVisible { get; set; } = true;
+    public string AccessRole { get; set; } = "reader";
+    public string? DataOwner { get; set; }
+    public bool IsPrimary { get; set; }
+    public bool IsDefault { get; set; }
     public string? SyncToken { get; set; }
 }
 
-public sealed class ScheduleEvent
+public sealed class ScheduleEvent : MeridianDesk.Core.Contexts.IOwnedRecord
 {
     public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid? OwnerAccountId { get; set; }
     public Guid? CalendarSourceId { get; set; }
     public string? ExternalEventId { get; set; }
     public string? RecurringEventId { get; set; }
@@ -74,7 +92,7 @@ public sealed class ScheduleEvent
     public DateOnly? AllDayStartDate { get; set; }
     public DateOnly? AllDayEndDate { get; set; }
     public bool IsCancelled { get; set; }
-    public MeridianDesk.Core.People.SyncState SyncState { get; set; } = MeridianDesk.Core.People.SyncState.Synced;
+    public MeridianDesk.Core.People.SyncState SyncState { get; set; } = MeridianDesk.Core.People.SyncState.Pending;
     public string? ConflictSummary { get; set; }
     public string? BaseSnapshotJson { get; set; }
     public string? RemoteConflictSnapshotJson { get; set; }
@@ -85,11 +103,12 @@ public sealed class ScheduleEvent
 public sealed class TaskListSource
 {
     public Guid Id { get; set; } = Guid.NewGuid();
-    public Guid ConnectedAccountId { get; set; }
+    public Guid? ConnectedAccountId { get; set; }
     public string ExternalTaskListId { get; set; } = string.Empty;
     public string Name { get; set; } = string.Empty;
     public string ColorHex { get; set; } = "#0D9488";
     public bool IsVisible { get; set; } = true;
+    public bool IsDefault { get; set; }
 }
 
 public enum TaskRecurrenceKind
@@ -103,13 +122,14 @@ public enum TaskRecurrenceKind
 
 public sealed record TodoTaskSubtask(string Title, bool IsDone);
 
-public sealed class TodoTask
+public sealed class TodoTask : MeridianDesk.Core.Contexts.IOwnedRecord
 {
     public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid? OwnerAccountId { get; set; }
     public Guid? TaskListSourceId { get; set; }
     public string? ExternalTaskId { get; set; }
     public string? RemoteETag { get; set; }
-    public string ListName { get; set; } = "Minhas tarefas";
+    public string ListName { get; set; } = MeridianDesk.Core.Resources.Strings.Core_MyTasks;
     public string Title { get; set; } = string.Empty;
     public string? Notes { get; set; }
     public DateOnly? DueDate { get; set; }
@@ -119,7 +139,7 @@ public sealed class TodoTask
     public string? SubtasksJson { get; set; }
     public bool IsCompleted { get; set; }
     public DateTimeOffset? CompletedAtUtc { get; set; }
-    public MeridianDesk.Core.People.SyncState SyncState { get; set; } = MeridianDesk.Core.People.SyncState.Synced;
+    public MeridianDesk.Core.People.SyncState SyncState { get; set; } = MeridianDesk.Core.People.SyncState.Pending;
     public string? ConflictSummary { get; set; }
     public string? BaseSnapshotJson { get; set; }
     public string? RemoteConflictSnapshotJson { get; set; }
@@ -174,11 +194,11 @@ public static class TodoTaskHelper
     public static string FormatRecurrenceLabel(TaskRecurrenceKind recurrence) =>
         recurrence switch
         {
-            TaskRecurrenceKind.Daily => "Diária",
-            TaskRecurrenceKind.Weekly => "Semanal",
-            TaskRecurrenceKind.Monthly => "Mensal",
-            TaskRecurrenceKind.Yearly => "Anual",
-            _ => "Não repete"
+            TaskRecurrenceKind.Daily => MeridianDesk.Core.Resources.Strings.Core_RecurrenceDaily,
+            TaskRecurrenceKind.Weekly => MeridianDesk.Core.Resources.Strings.Core_RecurrenceWeekly,
+            TaskRecurrenceKind.Monthly => MeridianDesk.Core.Resources.Strings.Core_RecurrenceMonthly,
+            TaskRecurrenceKind.Yearly => MeridianDesk.Core.Resources.Strings.Core_RecurrenceYearly,
+            _ => MeridianDesk.Core.Resources.Strings.Core_RecurrenceNone
         };
 }
 

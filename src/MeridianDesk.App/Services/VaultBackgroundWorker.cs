@@ -1,4 +1,6 @@
+using MeridianDesk.Core.Common;
 using MeridianDesk.Infrastructure.Alerts;
+using MeridianDesk.Infrastructure.Sync;
 using MeridianDesk.Infrastructure.Vault;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -6,8 +8,8 @@ using Microsoft.Extensions.Logging;
 namespace MeridianDesk.App.Services;
 
 public sealed class VaultBackgroundWorker(
-    IVaultSession vaultSession,
-    AlertEngineService alertEngine,
+    IVaultSessionState vaultSession,
+    IAlertBackgroundRunner alertRunner,
     ILogger<VaultBackgroundWorker> logger) : BackgroundService
 {
     private readonly SemaphoreSlim _wakeSignal = new(0, 1);
@@ -28,7 +30,7 @@ public sealed class VaultBackgroundWorker(
             {
                 if (vaultSession.IsVaultOpened && vaultSession.HasUnlockedOnce)
                 {
-                    await alertEngine.ReconcileAndDeliverAsync(deliverExternal: true, stoppingToken);
+                    await alertRunner.ReconcileAndDeliverBackgroundAsync(stoppingToken);
                 }
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
@@ -37,7 +39,12 @@ public sealed class VaultBackgroundWorker(
             }
             catch (Exception ex)
             {
-                logger.LogWarning(ex, "Erro no ciclo em segundo plano.");
+                AppDiagnosticLog.Default.RecordException("BackgroundWorker", "AlertReconcileCycle", ex);
+#if DEBUG
+                logger.LogWarning(ex, "Background alert cycle failed.");
+#else
+                logger.LogWarning("Background alert cycle failed ({ExceptionType}).", ex.GetType().Name);
+#endif
             }
 
             try

@@ -3,8 +3,10 @@
     <Project Path="src/MeridianDesk.App/MeridianDesk.App.csproj" />
     <Project Path="src/MeridianDesk.Core/MeridianDesk.Core.csproj" />
     <Project Path="src/MeridianDesk.Infrastructure/MeridianDesk.Infrastructure.csproj" />
+    <Project Path="src/MeridianDesk.Integrations.Google/MeridianDesk.Integrations.Google.csproj" />
   </Folder>
   <Folder Name="/tests/">
+    <Project Path="tests/MeridianDesk.Core.Tests/MeridianDesk.Core.Tests.csproj" />
     <Project Path="tests/MeridianDesk.Tests/MeridianDesk.Tests.csproj" />
   </Folder>
 </Solution>

@@ -7,7 +7,18 @@ namespace MeridianDesk.Core.People;
 
 public static class PhoneNormalizer
 {
-    public static (string? NormalizedE164, bool NeedsRegionCorrection) Normalize(string rawNumber)
+    private static string _activeDefaultCountryCallingCode = CountryCallingCodeCatalog.DefaultDialCode;
+
+    public static string ActiveDefaultCountryCallingCode => _activeDefaultCountryCallingCode;
+
+    public static void SetDefaultCountryCallingCode(string? dialCode)
+    {
+        _activeDefaultCountryCallingCode = CountryCallingCodeCatalog.NormalizeDialCode(dialCode);
+    }
+
+    public static (string? NormalizedE164, bool NeedsRegionCorrection) Normalize(
+        string rawNumber,
+        string? defaultCountryCallingCode = null)
     {
         if (string.IsNullOrWhiteSpace(rawNumber))
         {
@@ -30,16 +41,32 @@ public static class PhoneNormalizer
                 : (null, true);
         }
 
-        // Numbers with 12-13 digits starting with 55 (Brazil E.164 without +)
+        var fallbackDial = CountryCallingCodeCatalog.NormalizeDialCode(
+            defaultCountryCallingCode ?? _activeDefaultCountryCallingCode);
+        var fallbackDigits = fallbackDial.TrimStart('+');
+
+        // Numbers already prefixed with Brazil 55 (12-13 digits) or valid NANP 1 + [2-9]XXXXXXXXX (11 digits) without '+'
         if (digits.StartsWith("55", StringComparison.Ordinal) && digits.Length is 12 or 13)
         {
             return ($"+{digits}", false);
         }
 
-        // Local BR number with DDD (10 or 11 digits) lacks explicit country code
+        if (fallbackDigits == "1" && digits.Length == 11 && digits[0] == '1' && digits[1] is >= '2' and <= '9')
+        {
+            return ($"+{digits}", false);
+        }
+
+        if (fallbackDigits.Length >= 2 &&
+            digits.StartsWith(fallbackDigits, StringComparison.Ordinal) &&
+            digits.Length is >= 12 and <= 15)
+        {
+            return ($"+{digits}", false);
+        }
+
+        // Local number (10 or 11 digits) lacks explicit country code
         if (digits.Length is 10 or 11)
         {
-            return ($"+55{digits}", true);
+            return ($"{fallbackDial}{digits}", true);
         }
 
         return (null, true);
@@ -153,22 +180,30 @@ public static class PhoneNormalizer
         return true;
     }
 
+    public static bool IsMobileLabel(string? label) =>
+        string.Equals(label, "Celular", StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(label, "Mobile", StringComparison.OrdinalIgnoreCase);
+
+    public static bool IsLandlineLabel(string? label) =>
+        string.Equals(label, "Fixo", StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(label, "Landline", StringComparison.OrdinalIgnoreCase);
+
     public static Result<Uri> TryBuildWhatsAppUri(PersonPhone phone)
     {
         if (!phone.IsWhatsApp)
         {
-            return Result<Uri>.Fail("Este telefone não está marcado para receber WhatsApp.");
+            return Result<Uri>.Fail(MeridianDesk.Core.Resources.Strings.Core_WhatsAppNotEnabled);
         }
 
         if (phone.NeedsRegionCorrection || string.IsNullOrWhiteSpace(phone.NormalizedE164))
         {
-            return Result<Uri>.Fail("Complete o código do país e o código regional do número antes de abrir o WhatsApp.");
+            return Result<Uri>.Fail(MeridianDesk.Core.Resources.Strings.Core_WhatsAppMissingRegion);
         }
 
         var digits = ExtractDigits(phone.NormalizedE164);
         if (digits.Length < 10)
         {
-            return Result<Uri>.Fail("Número internacional incompleto para WhatsApp.");
+            return Result<Uri>.Fail(MeridianDesk.Core.Resources.Strings.Core_WhatsAppIncompleteIntl);
         }
 
         return Result<Uri>.Ok(new Uri($"https://wa.me/{digits}"));
@@ -183,7 +218,7 @@ public static class PhoneNormalizer
 
         var trimmed = rawNumber.Trim();
         var digits = ExtractDigits(trimmed);
-        if (string.Equals(label, "Fixo", StringComparison.OrdinalIgnoreCase))
+        if (IsLandlineLabel(label))
         {
             if (digits.Length == 10)
             {
@@ -208,9 +243,16 @@ public static class PhoneNormalizer
         {
             return $"+55 ({digits.Substring(2, 2)}) {digits.Substring(4, 4)}-{digits[8..]}";
         }
+        if (digits.StartsWith("1", StringComparison.Ordinal) && digits.Length == 11)
+        {
+            return $"+1 ({digits.Substring(1, 3)}) {digits.Substring(4, 3)}-{digits[7..]}";
+        }
 
         return trimmed;
     }
+
+    public static string FormatDisplay(string? rawNumber, string? label = null) =>
+        FormatBrDisplay(rawNumber ?? string.Empty, label);
 }
 
 public sealed record ImportedContactCandidate(

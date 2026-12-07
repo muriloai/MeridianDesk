@@ -1,5 +1,7 @@
 using MeridianDesk.Core.Alerts;
 using MeridianDesk.Core.Common;
+using MeridianDesk.Core.Contexts;
+using MeridianDesk.Infrastructure.Contexts;
 using MeridianDesk.Core.Settings;
 using MeridianDesk.Infrastructure.Vault;
 using Microsoft.EntityFrameworkCore;
@@ -13,7 +15,8 @@ public sealed record TodayBirthdayCard(
     string RelativeBadge,
     bool IsToday,
     bool IsYesterday,
-    Guid? ActiveAlertId);
+    Guid? ActiveAlertId,
+    Guid? OwnerAccountId = null);
 
 public sealed record TodayAttentionItem(
     Guid SourceEntityId,
@@ -24,7 +27,8 @@ public sealed record TodayAttentionItem(
     DateOnly Date,
     bool IsToday,
     bool IsOverdue,
-    Guid? ActiveAlertId);
+    Guid? ActiveAlertId,
+    Guid? OwnerAccountId = null);
 
 public sealed record TodayDashboardSnapshot(
     DateOnly Today,
@@ -40,8 +44,9 @@ public sealed record TodayDashboardSnapshot(
     IReadOnlyList<TodayAttentionItem> FocusedDayItems,
     IReadOnlyList<TodayAttentionItem> PeriodItems);
 
-public sealed class TodayQueryService(IVaultSession vaultSession, TimeProvider timeProvider)
+public sealed class TodayQueryService(IVaultSession vaultSession, TimeProvider timeProvider, IContextService? contexts = null)
 {
+    private OwnerContext Scope => contexts?.CurrentContext ?? OwnerContext.Local;
     public Task<TodayDashboardSnapshot> BuildSnapshotAsync(CancellationToken cancellationToken = default) =>
         BuildSnapshotAsync(null, cancellationToken);
 
@@ -73,10 +78,12 @@ public sealed class TodayQueryService(IVaultSession vaultSession, TimeProvider t
 
         var minNavDate = today.AddDays(-1);
         var targetDate = focusedDate ?? today;
-        if (targetDate < minNavDate) targetDate = minNavDate;
-        if (targetDate > horizonEnd) targetDate = horizonEnd;
+        if (targetDate < minNavDate)
+            targetDate = minNavDate;
+        if (targetDate > horizonEnd)
+            targetDate = horizonEnd;
 
-        var activeAlerts = await db.AlertItems
+        var activeAlerts = await db.AlertItems.InContext(Scope)
             .AsNoTracking()
             .Where(a => a.Status == AlertStatus.Active)
             .ToListAsync(cancellationToken);
@@ -86,7 +93,7 @@ public sealed class TodayQueryService(IVaultSession vaultSession, TimeProvider t
             .ToDictionary(g => g.Key, g => g.First().Id);
 
         // Birthdays: yesterday up to horizon end
-        var people = await db.People.AsNoTracking().Where(p => !p.MuteBirthdays).ToListAsync(cancellationToken);
+        var people = await db.People.InContext(Scope).AsNoTracking().Where(p => !p.MuteBirthdays).ToListAsync(cancellationToken);
         var birthdays = new List<TodayBirthdayCard>();
         var yesterday = today.AddDays(-1);
         var tomorrow = today.AddDays(1);
@@ -111,13 +118,14 @@ public sealed class TodayQueryService(IVaultSession vaultSession, TimeProvider t
                     continue;
                 }
 
+                var culture = MeridianDesk.Core.Resources.Strings.Culture ?? System.Globalization.CultureInfo.CurrentUICulture;
                 var badge = date == today
-                    ? "Hoje"
+                    ? MeridianDesk.Core.Resources.Strings.Common_Today
                     : date == yesterday
-                        ? "Ontem"
+                        ? MeridianDesk.Core.Resources.Strings.Common_Yesterday
                         : date == tomorrow
-                            ? "Amanhã"
-                            : date.ToString("ddd dd/MM", DomainPrimitives.PtBrCulture);
+                            ? MeridianDesk.Core.Resources.Strings.Common_Tomorrow
+                            : date.ToString("ddd dd/MM", culture);
 
                 alertBySource.TryGetValue((AlertSourceKind.Birthday, person.Id), out var alertId);
                 birthdays.Add(new TodayBirthdayCard(
@@ -127,7 +135,8 @@ public sealed class TodayQueryService(IVaultSession vaultSession, TimeProvider t
                     badge,
                     date == today,
                     date == yesterday,
-                    alertId == Guid.Empty ? null : alertId));
+                    alertId == Guid.Empty ? null : alertId,
+                    person.OwnerAccountId));
             }
         }
 
@@ -139,62 +148,70 @@ public sealed class TodayQueryService(IVaultSession vaultSession, TimeProvider t
 
         var attentionItems = new List<TodayAttentionItem>();
 
-        var events = await db.ScheduleEvents.AsNoTracking().Where(e => !e.IsCancelled).ToListAsync(cancellationToken);
+        var events = await db.ScheduleEvents.InContext(Scope).AsNoTracking().Where(e => !e.IsCancelled).ToListAsync(cancellationToken);
         foreach (var ev in events)
         {
             var evDate = ev.IsAllDay && ev.AllDayStartDate.HasValue
                 ? ev.AllDayStartDate.Value
                 : DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(ev.StartAtUtc, tz).DateTime);
 
-            if (evDate < yesterday || evDate > horizonEnd) continue;
+            if (evDate < yesterday || evDate > horizonEnd)
+                continue;
 
             alertBySource.TryGetValue((AlertSourceKind.Event, ev.Id), out var alertId);
             var sub = ev.IsAllDay
-                ? "Dia inteiro"
+                ? MeridianDesk.Core.Resources.Strings.Alert_AllDay
                 : TimeZoneInfo.ConvertTime(ev.StartAtUtc, tz).ToString("HH:mm");
 
             attentionItems.Add(new TodayAttentionItem(
                 ev.Id, ev.CalendarSourceId, AlertSourceKind.Event, ev.Title, sub, evDate, evDate == today, false,
-                alertId == Guid.Empty ? null : alertId));
+                alertId == Guid.Empty ? null : alertId,
+                ev.OwnerAccountId));
         }
 
-        var tasks = await db.TodoTasks.AsNoTracking().Where(t => !t.IsCompleted && t.DueDate != null).ToListAsync(cancellationToken);
+        var tasks = await db.TodoTasks.InContext(Scope).AsNoTracking().Where(t => !t.IsCompleted && t.DueDate != null).ToListAsync(cancellationToken);
         foreach (var t in tasks)
         {
             var d = t.DueDate!.Value;
-            if (d > horizonEnd) continue;
+            if (d > horizonEnd)
+                continue;
 
             alertBySource.TryGetValue((AlertSourceKind.Task, t.Id), out var alertId);
             var timePart = t.LocalReminderTime.HasValue ? $" · {t.LocalReminderTime.Value:HH:mm}" : string.Empty;
             var listPart = !string.IsNullOrWhiteSpace(t.ListName) ? $" · {t.ListName}" : string.Empty;
             attentionItems.Add(new TodayAttentionItem(
                 t.Id, t.TaskListSourceId, AlertSourceKind.Task, t.Title,
-                (d < today ? $"Atrasada ({d:dd/MM})" : $"Prazo {d:dd/MM}") + timePart + listPart,
-                d, d <= today, d < today, alertId == Guid.Empty ? null : alertId));
+                (d < today
+                    ? MeridianDesk.Core.Resources.Strings.Format(MeridianDesk.Core.Resources.Strings.Today_OverdueDateFormat, d)
+                    : MeridianDesk.Core.Resources.Strings.Format(MeridianDesk.Core.Resources.Strings.Today_DueDateFormat, d)) + timePart + listPart,
+                d, d <= today, d < today, alertId == Guid.Empty ? null : alertId, t.OwnerAccountId));
         }
 
-        var obligations = await db.FinancialObligations.AsNoTracking().Where(o => !o.IsCancelled).ToListAsync(cancellationToken);
+        var obligations = await db.FinancialObligations.InContext(Scope).AsNoTracking().Where(o => !o.IsCancelled).ToListAsync(cancellationToken);
         foreach (var ob in obligations.Where(o => !o.IsSettled))
         {
-            if (ob.DueDate > horizonEnd) continue;
+            if (ob.DueDate > horizonEnd)
+                continue;
 
             alertBySource.TryGetValue((AlertSourceKind.FinanceObligation, ob.Id), out var alertId);
             attentionItems.Add(new TodayAttentionItem(
                 ob.Id, ob.PaymentAccountId, AlertSourceKind.FinanceObligation, ob.Description,
-                $"{DomainPrimitives.FormatBrl(ob.RemainingCents)} · {ob.DueDate:dd/MM}",
-                ob.DueDate, ob.DueDate <= today, ob.DueDate < today, alertId == Guid.Empty ? null : alertId));
+                $"{DomainPrimitives.FormatCurrency(ob.RemainingCents)} · {ob.DueDate:dd/MM}",
+                ob.DueDate, ob.DueDate <= today, ob.DueDate < today, alertId == Guid.Empty ? null : alertId, ob.OwnerAccountId));
         }
 
-        var subs = await db.Subscriptions.AsNoTracking().Where(s => s.IsActive).ToListAsync(cancellationToken);
+        var subs = await db.Subscriptions.InContext(Scope).AsNoTracking().Where(s => s.IsActive).ToListAsync(cancellationToken);
         foreach (var s in subs)
         {
-            if (s.NextRenewalDate < today || s.NextRenewalDate > horizonEnd) continue;
+            if (s.NextRenewalDate < today || s.NextRenewalDate > horizonEnd)
+                continue;
 
             alertBySource.TryGetValue((AlertSourceKind.Subscription, s.Id), out var alertId);
             attentionItems.Add(new TodayAttentionItem(
-                s.Id, null, AlertSourceKind.Subscription, $"Renovação: {s.ServiceName}",
-                $"{DomainPrimitives.FormatBrl(s.InformativeAmountCents)} ({s.PaidBy})",
-                s.NextRenewalDate, s.NextRenewalDate == today, false, alertId == Guid.Empty ? null : alertId));
+                s.Id, null, AlertSourceKind.Subscription,
+                MeridianDesk.Core.Resources.Strings.Format(MeridianDesk.Core.Resources.Strings.Today_RenewalFormat, s.ServiceName),
+                $"{DomainPrimitives.FormatCurrency(s.InformativeAmountCents)} ({s.PaidBy})",
+                s.NextRenewalDate, s.NextRenewalDate == today, false, alertId == Guid.Empty ? null : alertId, s.OwnerAccountId));
         }
 
         var todayList = attentionItems

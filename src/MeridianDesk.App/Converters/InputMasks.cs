@@ -4,6 +4,8 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using MeridianDesk.Core.Common;
+using MeridianDesk.Core.People;
+using MeridianDesk.Core.Resources;
 
 namespace MeridianDesk.App.Converters;
 
@@ -38,7 +40,7 @@ public static class MaskAssist
             "PhoneType",
             typeof(string),
             typeof(MaskAssist),
-            new PropertyMetadata("Celular", OnPhoneTypeChanged));
+            new PropertyMetadata(Strings.Core_DefaultPhoneMobile, OnPhoneTypeChanged));
 
     public static InputMaskKind GetMask(DependencyObject obj) => (InputMaskKind)obj.GetValue(MaskProperty);
     public static void SetMask(DependencyObject obj, InputMaskKind value) => obj.SetValue(MaskProperty, value);
@@ -51,7 +53,8 @@ public static class MaskAssist
 
     private static void OnMaskChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
     {
-        if (d is not System.Windows.Controls.TextBox tb) return;
+        if (d is not System.Windows.Controls.TextBox tb)
+            return;
 
         tb.TextChanged -= OnTextChanged;
         tb.PreviewTextInput -= OnPreviewTextInput;
@@ -77,8 +80,10 @@ public static class MaskAssist
 
     private static void OnPreviewKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
     {
-        if (sender is not System.Windows.Controls.TextBox tb) return;
-        if (GetMask(tb) != InputMaskKind.CurrencyBrl) return;
+        if (sender is not System.Windows.Controls.TextBox tb)
+            return;
+        if (GetMask(tb) != InputMaskKind.CurrencyBrl)
+            return;
 
         if (e.Key is Key.Back or Key.Delete)
         {
@@ -120,7 +125,8 @@ public static class MaskAssist
 
     private static void OnPreviewTextInput(object sender, TextCompositionEventArgs e)
     {
-        if (sender is not System.Windows.Controls.TextBox tb) return;
+        if (sender is not System.Windows.Controls.TextBox tb)
+            return;
         var mask = GetMask(tb);
         if (mask is InputMaskKind.Date or InputMaskKind.Birthday or InputMaskKind.Time)
         {
@@ -155,7 +161,7 @@ public static class MaskAssist
         else if (mask == InputMaskKind.Phone)
         {
             var phoneType = GetPhoneType(tb);
-            if (string.Equals(phoneType, "Celular", StringComparison.OrdinalIgnoreCase))
+            if (PhoneNormalizer.IsMobileLabel(phoneType))
             {
                 if (e.Text.Any(ch => !char.IsDigit(ch) && ch != '+'))
                 {
@@ -181,8 +187,10 @@ public static class MaskAssist
 
     private static void OnPasting(object sender, DataObjectPastingEventArgs e)
     {
-        if (sender is not System.Windows.Controls.TextBox tb) return;
-        if (!e.SourceDataObject.GetDataPresent(DataFormats.Text)) return;
+        if (sender is not System.Windows.Controls.TextBox tb)
+            return;
+        if (!e.SourceDataObject.GetDataPresent(DataFormats.Text))
+            return;
 
         tb.Dispatcher.BeginInvoke(() => ApplyMask(tb));
     }
@@ -197,7 +205,8 @@ public static class MaskAssist
 
     private static void ApplyMask(System.Windows.Controls.TextBox tb)
     {
-        if (GetIsUpdating(tb)) return;
+        if (GetIsUpdating(tb))
+            return;
 
         var mask = GetMask(tb);
         var original = tb.Text ?? string.Empty;
@@ -235,9 +244,11 @@ public static class MaskAssist
 
     public static string FormatCurrencyBrl(string input)
     {
-        if (string.IsNullOrWhiteSpace(input)) return string.Empty;
+        if (string.IsNullOrWhiteSpace(input))
+            return string.Empty;
         var digits = ExtractDigits(input, 13);
-        if (digits.Length == 0) return string.Empty;
+        if (digits.Length == 0)
+            return string.Empty;
         if (!long.TryParse(digits, NumberStyles.None, CultureInfo.InvariantCulture, out var cents))
         {
             return string.Empty;
@@ -251,27 +262,33 @@ public static class MaskAssist
     private static string FormatSlashDate(string input, int maxDigits)
     {
         var digits = ExtractDigits(input, maxDigits);
-        if (digits.Length == 0) return string.Empty;
-        if (digits.Length <= 2) return digits;
-        if (digits.Length <= 4) return $"{digits[..2]}/{digits[2..]}";
+        if (digits.Length == 0)
+            return string.Empty;
+        if (digits.Length <= 2)
+            return digits;
+        if (digits.Length <= 4)
+            return $"{digits[..2]}/{digits[2..]}";
         return $"{digits[..2]}/{digits.Substring(2, 2)}/{digits[4..]}";
     }
 
     private static string FormatTime(string input)
     {
         var digits = ExtractDigits(input, 4);
-        if (digits.Length == 0) return string.Empty;
-        if (digits.Length <= 2) return digits;
+        if (digits.Length == 0)
+            return string.Empty;
+        if (digits.Length <= 2)
+            return digits;
         return $"{digits[..2]}:{digits[2..]}";
     }
 
     private static string FormatPhone(string input, string? phoneType)
     {
         var trimmed = input.Trim();
-        if (string.IsNullOrEmpty(trimmed)) return string.Empty;
+        if (string.IsNullOrEmpty(trimmed))
+            return string.Empty;
 
-        var isMobile = string.Equals(phoneType, "Celular", StringComparison.OrdinalIgnoreCase);
-        var isLandline = string.Equals(phoneType, "Fixo", StringComparison.OrdinalIgnoreCase);
+        var isMobile = PhoneNormalizer.IsMobileLabel(phoneType);
+        var isLandline = PhoneNormalizer.IsLandlineLabel(phoneType);
 
         if (!isMobile && !isLandline)
         {
@@ -287,8 +304,10 @@ public static class MaskAssist
             }
 
             var d = ExtractDigits(trimmed, 10);
-            if (d.Length <= 2) return d;
-            if (d.Length <= 6) return $"({d[..2]}) {d[2..]}";
+            if (d.Length <= 2)
+                return d;
+            if (d.Length <= 6)
+                return $"({d[..2]}) {d[2..]}";
             return $"({d[..2]}) {d.Substring(2, 4)}-{d[6..]}";
         }
 
@@ -296,23 +315,31 @@ public static class MaskAssist
         if (hasPlus)
         {
             var d = ExtractDigits(trimmed, 15);
-            if (d.Length == 0) return "+";
+            if (d.Length == 0)
+                return "+";
             if (d.StartsWith("55", StringComparison.Ordinal) && d.Length > 2)
             {
                 var local = d[2..];
-                if (local.Length > 11) local = local[..11];
-                if (local.Length <= 2) return $"+55 ({local}";
-                if (local.Length <= 7) return $"+55 ({local[..2]}) {local[2..]}";
+                if (local.Length > 11)
+                    local = local[..11];
+                if (local.Length <= 2)
+                    return $"+55 ({local}";
+                if (local.Length <= 7)
+                    return $"+55 ({local[..2]}) {local[2..]}";
                 return $"+55 ({local[..2]}) {local.Substring(2, 5)}-{local[7..]}";
             }
             return $"+{d}";
         }
 
         var digits = ExtractDigits(trimmed, 11);
-        if (digits.Length == 0) return string.Empty;
-        if (digits.Length <= 2) return $"({digits}";
-        if (digits.Length <= 6) return $"({digits[..2]}) {digits[2..]}";
-        if (digits.Length <= 10) return $"({digits[..2]}) {digits.Substring(2, 4)}-{digits[6..]}";
+        if (digits.Length == 0)
+            return string.Empty;
+        if (digits.Length <= 2)
+            return $"({digits}";
+        if (digits.Length <= 6)
+            return $"({digits[..2]}) {digits[2..]}";
+        if (digits.Length <= 10)
+            return $"({digits[..2]}) {digits.Substring(2, 4)}-{digits[6..]}";
         return $"({digits[..2]}) {digits.Substring(2, 5)}-{digits[7..]}";
     }
 
@@ -324,7 +351,8 @@ public static class MaskAssist
             if (char.IsDigit(ch))
             {
                 sb.Append(ch);
-                if (sb.Length >= maxLen) break;
+                if (sb.Length >= maxLen)
+                    break;
             }
         }
         return sb.ToString();

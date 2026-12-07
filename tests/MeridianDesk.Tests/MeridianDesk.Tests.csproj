@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <TargetFramework>net10.0-windows</TargetFramework>
@@ -10,6 +10,7 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\MeridianDesk.Core\MeridianDesk.Core.csproj" />
     <ProjectReference Include="..\..\src\MeridianDesk.Infrastructure\MeridianDesk.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\src\MeridianDesk.Integrations.Google\MeridianDesk.Integrations.Google.csproj" />
     <ProjectReference Include="..\..\src\MeridianDesk.App\MeridianDesk.App.csproj" />
   </ItemGroup>
 

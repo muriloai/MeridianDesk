@@ -18,33 +18,33 @@
     <!-- ====================================================== -->
     <!-- 1. SEMANTIC COLOR PALETTE                   -->
     <!-- ====================================================== -->
-    <Color x:Key="AppBackgroundColor">#F6F6F8</Color>
+    <Color x:Key="AppBackgroundColor">#F7F8FC</Color>
     <Color x:Key="SurfaceColor">#FFFFFF</Color>
-    <Color x:Key="SurfaceSubtleColor">#FAFAFB</Color>
-    <Color x:Key="SurfaceMutedColor">#F0F0F4</Color>
+    <Color x:Key="SurfaceSubtleColor">#FAFBFD</Color>
+    <Color x:Key="SurfaceMutedColor">#EEF1F7</Color>
 
-    <Color x:Key="SidebarColor">#2B2A3A</Color>
-    <Color x:Key="SidebarElevatedColor">#343344</Color>
-    <Color x:Key="SidebarHoverColor">#3A394B</Color>
-    <Color x:Key="SidebarActiveColor">#F7F7FA</Color>
-    <Color x:Key="SidebarBorderColor">#414052</Color>
+    <Color x:Key="SidebarColor">#17243B</Color>
+    <Color x:Key="SidebarElevatedColor">#23334F</Color>
+    <Color x:Key="SidebarHoverColor">#2D3F5C</Color>
+    <Color x:Key="SidebarActiveColor">#F0E7FB</Color>
+    <Color x:Key="SidebarBorderColor">#34435C</Color>
 
     <Color x:Key="PrimaryColor">#7B2FD3</Color>
     <Color x:Key="PrimaryHoverColor">#6923B8</Color>
     <Color x:Key="PrimaryPressedColor">#571B9A</Color>
-    <Color x:Key="PrimarySubtleColor">#F3EDFB</Color>
+    <Color x:Key="PrimarySubtleColor">#F0E7FB</Color>
     <Color x:Key="PrimaryBorderColor">#DCCAF0</Color>
 
 
-    <Color x:Key="BorderLightColor">#E5E5EB</Color>
-    <Color x:Key="BorderMediumColor">#CBCBD5</Color>
+    <Color x:Key="BorderLightColor">#E2E7F0</Color>
+    <Color x:Key="BorderMediumColor">#C6D0DF</Color>
 
-    <Color x:Key="TextPrimaryColor">#272735</Color>
-    <Color x:Key="TextSecondaryColor">#50505F</Color>
-    <Color x:Key="TextMutedColor">#6C6C7D</Color>
-    <Color x:Key="TextDimColor">#767686</Color>
+    <Color x:Key="TextPrimaryColor">#17243B</Color>
+    <Color x:Key="TextSecondaryColor">#5E6B80</Color>
+    <Color x:Key="TextMutedColor">#5E6B80</Color>
+    <Color x:Key="TextDimColor">#65748A</Color>
 
-    <Color x:Key="SuccessColor">#059669</Color>
+    <Color x:Key="SuccessColor">#18745B</Color>
     <Color x:Key="SuccessBgColor">#ECFDF5</Color>
     <Color x:Key="SuccessBorderColor">#A7F3D0</Color>
 
@@ -68,8 +68,8 @@
     <SolidColorBrush x:Key="SidebarHoverBrush" Color="{StaticResource SidebarHoverColor}" />
     <SolidColorBrush x:Key="SidebarActiveBrush" Color="{StaticResource SidebarActiveColor}" />
     <SolidColorBrush x:Key="SidebarBorderBrush" Color="{StaticResource SidebarBorderColor}" />
-    <SolidColorBrush x:Key="SidebarTextBrush" Color="#C9C8D5" />
-    <SolidColorBrush x:Key="SidebarMutedTextBrush" Color="#AAA9BA" />
+    <SolidColorBrush x:Key="SidebarTextBrush" Color="#E6EBF4" />
+    <SolidColorBrush x:Key="SidebarMutedTextBrush" Color="#B8C5D7" />
 
     <SolidColorBrush x:Key="PrimaryBrush" Color="{StaticResource PrimaryColor}" />
     <SolidColorBrush x:Key="PrimarySubtleBrush" Color="{StaticResource PrimarySubtleColor}" />
@@ -123,7 +123,12 @@
     <conv:NullToBoolConverter x:Key="IsNullBoolConv" />
     <conv:IdsEqualConverter x:Key="IdsEqualConv" />
     <conv:TaskMetaSummaryConverter x:Key="TaskMetaSummaryConv" />
+    <conv:OwnerAccountLabelConverter x:Key="OwnerAccountLabelConv" />
     <conv:IsNotNullToBoolConverter x:Key="IsNotNullBoolConv" />
+    <conv:PendingRecordStatusVisibilityConverter x:Key="PendingRecordStatusVisConv" />
+    <conv:PendingRecordStatusLabelConverter x:Key="PendingRecordStatusLabelConv" />
+    <conv:PendingRecordStatusBrushConverter x:Key="PendingRecordStatusBrushConv" />
+    <conv:PendingRecordStatusBgBrushConverter x:Key="PendingRecordStatusBgBrushConv" />
     <conv:PhoneDisplayConverter x:Key="PhoneDisplayConv" />
     <conv:SyncAuditStateBrushConverter x:Key="SyncAuditStateBrushConv" />
     <conv:SyncAuditStateBgBrushConverter x:Key="SyncAuditStateBgBrushConv" />
@@ -349,6 +354,11 @@
         </Setter>
     </Style>
     <Style x:Key="SecondaryButtonStyle" TargetType="Button" BasedOn="{StaticResource ButtonBaseStyle}" />
+    <Style x:Key="SmallIconActionButtonStyle" TargetType="Button" BasedOn="{StaticResource SecondaryButtonStyle}">
+        <Setter Property="MinHeight" Value="30" />
+        <Setter Property="Padding" Value="10,4" />
+        <Setter Property="FontSize" Value="12" />
+    </Style>
     <Style x:Key="PrimaryButtonStyle" TargetType="Button" BasedOn="{StaticResource ButtonBaseStyle}">
         <Style.Resources>
             <SolidColorBrush x:Key="ButtonHoverBrush" Color="{StaticResource PrimaryHoverColor}" />
@@ -424,7 +434,7 @@
                         </Trigger>
                         <Trigger Property="conv:NavAssist.IsActive" Value="True">
                             <Setter TargetName="border" Property="Background" Value="{StaticResource SidebarActiveBrush}" />
-                            <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}" />
+                            <Setter Property="Foreground" Value="{StaticResource PrimaryBrush}" />
                             <Setter Property="FontWeight" Value="Medium" />
                         </Trigger>
                         <Trigger Property="IsEnabled" Value="False">
@@ -451,7 +461,7 @@
                 <Setter Property="Foreground" Value="{StaticResource PrimaryTextBrush}" />
             </Trigger>
             <Trigger Property="conv:NavAssist.IsActive" Value="True">
-                <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}" />
+                <Setter Property="Foreground" Value="{StaticResource PrimaryBrush}" />
                 <Setter Property="Background" Value="{StaticResource SidebarActiveBrush}" />
             </Trigger>
             <MultiTrigger>

@@ -1,17 +1,34 @@
+using System.Globalization;
 using MeridianDesk.Core.Alerts;
 using MeridianDesk.Core.Common;
+using MeridianDesk.Core.Contexts;
 using MeridianDesk.Core.Ports;
 using MeridianDesk.Core.Settings;
+using MeridianDesk.Core.Sync;
+using MeridianDesk.Infrastructure.Contexts;
 using MeridianDesk.Infrastructure.Vault;
 using Microsoft.EntityFrameworkCore;
 
 namespace MeridianDesk.Infrastructure.Alerts;
 
+public interface IAlertBackgroundRunner
+{
+    Task ReconcileAndDeliverBackgroundAsync(CancellationToken cancellationToken = default);
+}
+
 public sealed class AlertEngineService(
     IVaultSession vaultSession,
     TimeProvider timeProvider,
-    INotificationChannel? notificationChannel = null)
+    INotificationChannel? notificationChannel = null,
+    IContextService? contexts = null,
+    AccountOperationCoordinator? accountCoordinator = null,
+    RecordMutationCoordinator? mutationCoordinator = null) : IAlertBackgroundRunner
 {
+    private readonly SessionLockCoordinators _locks = new(accountCoordinator, mutationCoordinator);
+    private OwnerContext Scope => contexts?.CurrentContext ?? OwnerContext.Local;
+
+    public Task ReconcileAndDeliverBackgroundAsync(CancellationToken cancellationToken = default) =>
+        ReconcileAndDeliverAsync(deliverExternal: true, cancellationToken);
     public async Task<IReadOnlyList<AlertItem>> ReconcileAndDeliverAsync(
         bool deliverExternal = true,
         CancellationToken cancellationToken = default)
@@ -23,11 +40,11 @@ public sealed class AlertEngineService(
         var localNow = TimeZoneInfo.ConvertTime(nowUtc, tz);
         var today = DateOnly.FromDateTime(localNow.DateTime);
 
-        var existingAlerts = await db.AlertItems.ToDictionaryAsync(a => a.StableKey, cancellationToken);
+        var existingAlerts = await db.AlertItems.InContext(Scope).ToDictionaryAsync(a => a.StableKey, cancellationToken);
         var newAlertsToDeliver = new List<AlertItem>();
 
         // 1. Birthdays (check yesterday, today, and lead window across year boundaries)
-        var people = await db.People.AsNoTracking().ToListAsync(cancellationToken);
+        var people = await db.People.InContext(Scope).AsNoTracking().ToListAsync(cancellationToken);
         foreach (var person in people)
         {
             if (person.MuteBirthdays)
@@ -38,7 +55,7 @@ public sealed class AlertEngineService(
                     a.Status == AlertStatus.Active))
                 {
                     active.Status = AlertStatus.CompletedBySource;
-                    active.RemovalReason = "Aniversários silenciados para este contato.";
+                    active.RemovalReason = MeridianDesk.Core.Resources.Strings.Alert_BirthdaysMutedForContact;
                     active.UpdatedAtUtc = nowUtc;
                     db.AlertHistoryEntries.Add(new AlertHistoryEntry
                     {
@@ -72,18 +89,18 @@ public sealed class AlertEngineService(
 
                 var key = $"birthday:{person.Id:N}:{year}";
                 var subtitle = bdayDate == today
-                    ? "Faz aniversário hoje"
+                    ? MeridianDesk.Core.Resources.Strings.Alert_BirthdayToday
                     : bdayDate == today.AddDays(-1)
-                        ? "Fez aniversário ontem"
-                        : $"Aniversário em {bdayDate:dd/MM}";
+                        ? MeridianDesk.Core.Resources.Strings.Alert_BirthdayYesterday
+                        : MeridianDesk.Core.Resources.Strings.Format(MeridianDesk.Core.Resources.Strings.Alert_BirthdayOnDate, bdayDate);
 
                 UpsertAlert(db, existingAlerts, newAlertsToDeliver, key, AlertSourceKind.Birthday,
-                    person.Id, null, $"Aniversário: {person.FullName}", subtitle, bdayDate, null, nowUtc);
+                    person.Id, null, MeridianDesk.Core.Resources.Strings.Format(MeridianDesk.Core.Resources.Strings.Alert_BirthdayTitleFormat, person.FullName), subtitle, bdayDate, null, nowUtc, person.OwnerAccountId);
             }
         }
 
         // 2. Schedule events
-        var events = await db.ScheduleEvents.AsNoTracking().ToListAsync(cancellationToken);
+        var events = await db.ScheduleEvents.InContext(Scope).AsNoTracking().ToListAsync(cancellationToken);
         foreach (var ev in events)
         {
             var evDate = ev.IsAllDay && ev.AllDayStartDate.HasValue
@@ -93,7 +110,7 @@ public sealed class AlertEngineService(
             var key = $"event:{ev.Id:N}:{evDate:yyyyMMdd}";
             if (ev.IsCancelled)
             {
-                CompleteAlertIfActive(db, existingAlerts, key, "Evento cancelado.", nowUtc);
+                CompleteAlertIfActive(db, existingAlerts, key, MeridianDesk.Core.Resources.Strings.Alert_EventCancelled, nowUtc);
                 continue;
             }
 
@@ -102,13 +119,13 @@ public sealed class AlertEngineService(
             {
                 UpsertAlert(db, existingAlerts, newAlertsToDeliver, key, AlertSourceKind.Event,
                     ev.Id, ev.CalendarSourceId, ev.Title,
-                    ev.IsAllDay ? "Dia inteiro" : TimeZoneInfo.ConvertTime(ev.StartAtUtc, tz).ToString("dd/MM HH:mm"),
-                    evDate, triggerAt, nowUtc);
+                    ev.IsAllDay ? MeridianDesk.Core.Resources.Strings.Alert_AllDay : TimeZoneInfo.ConvertTime(ev.StartAtUtc, tz).ToString("dd/MM HH:mm"),
+                    evDate, triggerAt, nowUtc, ev.OwnerAccountId);
             }
         }
 
         // 3. Tasks
-        var tasks = await db.TodoTasks.AsNoTracking().ToListAsync(cancellationToken);
+        var tasks = await db.TodoTasks.InContext(Scope).AsNoTracking().ToListAsync(cancellationToken);
         foreach (var task in tasks)
         {
             if (!task.DueDate.HasValue)
@@ -119,7 +136,7 @@ public sealed class AlertEngineService(
             var key = $"task:{task.Id:N}:{task.DueDate.Value:yyyyMMdd}";
             if (task.IsCompleted)
             {
-                CompleteAlertIfActive(db, existingAlerts, key, "Tarefa concluída.", nowUtc);
+                CompleteAlertIfActive(db, existingAlerts, key, MeridianDesk.Core.Resources.Strings.Alert_TaskCompleted, nowUtc);
                 continue;
             }
 
@@ -127,18 +144,18 @@ public sealed class AlertEngineService(
             {
                 UpsertAlert(db, existingAlerts, newAlertsToDeliver, key, AlertSourceKind.Task,
                     task.Id, task.TaskListSourceId, task.Title,
-                    $"Vencimento em {task.DueDate.Value:dd/MM}", task.DueDate.Value, null, nowUtc);
+                    MeridianDesk.Core.Resources.Strings.Format(MeridianDesk.Core.Resources.Strings.Alert_TaskDueOn, task.DueDate.Value), task.DueDate.Value, null, nowUtc, task.OwnerAccountId);
             }
         }
 
         // 4. Financial obligations
-        var obligations = await db.FinancialObligations.AsNoTracking().ToListAsync(cancellationToken);
+        var obligations = await db.FinancialObligations.InContext(Scope).AsNoTracking().ToListAsync(cancellationToken);
         foreach (var ob in obligations)
         {
             var key = $"finance:{ob.Id:N}";
             if (ob.IsSettled)
             {
-                CompleteAlertIfActive(db, existingAlerts, key, "Obrigacao quitada ou cancelada.", nowUtc);
+                CompleteAlertIfActive(db, existingAlerts, key, MeridianDesk.Core.Resources.Strings.Alert_ObligationSettledOrCancelled, nowUtc);
                 continue;
             }
 
@@ -146,24 +163,47 @@ public sealed class AlertEngineService(
             {
                 UpsertAlert(db, existingAlerts, newAlertsToDeliver, key, AlertSourceKind.FinanceObligation,
                     ob.Id, ob.PaymentAccountId, ob.Description,
-                    $"{DomainPrimitives.FormatBrl(ob.RemainingCents)} vence em {ob.DueDate:dd/MM}",
-                    ob.DueDate, null, nowUtc);
+                    MeridianDesk.Core.Resources.Strings.Format(MeridianDesk.Core.Resources.Strings.Alert_ObligationDueFormat, DomainPrimitives.FormatCurrency(ob.RemainingCents), ob.DueDate),
+                    ob.DueDate, null, nowUtc, ob.OwnerAccountId);
             }
         }
 
         // 5. Subscriptions
-        var subs = await db.Subscriptions.AsNoTracking().Where(s => s.IsActive).ToListAsync(cancellationToken);
+        var subs = await db.Subscriptions.InContext(Scope).AsNoTracking().ToListAsync(cancellationToken);
         foreach (var sub in subs)
         {
-            var lead = Math.Max(settings.SubscriptionLeadDays, sub.LeadDays);
-            if (sub.NextRenewalDate <= today.AddDays(lead))
+            var prefix = $"subscription:{sub.Id:N}:{sub.NextRenewalDate:yyyyMMdd}:";
+            var existingKeys = existingAlerts.Keys.Where(key => key.StartsWith(prefix, StringComparison.Ordinal)).ToArray();
+            if (!sub.IsActive)
             {
-                var key = $"subscription:{sub.Id:N}:{sub.NextRenewalDate:yyyyMMdd}";
-                UpsertAlert(db, existingAlerts, newAlertsToDeliver, key, AlertSourceKind.Subscription,
-                    sub.Id, null, $"Assinatura: {sub.ServiceName}",
-                    $"Renovacao em {sub.NextRenewalDate:dd/MM} ({sub.PaidBy})",
-                    sub.NextRenewalDate, null, nowUtc);
+                foreach (var staleKey in existingKeys)
+                    CompleteAlertIfActive(db, existingAlerts, staleKey, MeridianDesk.Core.Resources.Strings.Alert_SubscriptionInactive, nowUtc);
+                continue;
             }
+
+            int[] offsets;
+            try
+            { offsets = System.Text.Json.JsonSerializer.Deserialize<int[]>(sub.ReminderOffsetsDaysJson) ?? []; }
+            catch (System.Text.Json.JsonException) { offsets = []; }
+            if (offsets.Length == 0)
+                offsets = [Math.Max(settings.SubscriptionLeadDays, sub.LeadDays)];
+            offsets = offsets.Where(days => days is >= 0 and <= 365).Distinct().Order().ToArray();
+            var daysUntilRenewal = sub.NextRenewalDate.DayNumber - today.DayNumber;
+            var dueOffset = offsets.Where(offset => daysUntilRenewal <= offset).OrderBy(offset => offset).FirstOrDefault(-1);
+            if (dueOffset < 0)
+            {
+                foreach (var staleKey in existingKeys)
+                    CompleteAlertIfActive(db, existingAlerts, staleKey, MeridianDesk.Core.Resources.Strings.Alert_NextLeadNotReached, nowUtc);
+                continue;
+            }
+
+            var key = prefix + dueOffset.ToString(CultureInfo.InvariantCulture);
+            foreach (var staleKey in existingKeys.Where(existing => existing != key))
+                CompleteAlertIfActive(db, existingAlerts, staleKey, MeridianDesk.Core.Resources.Strings.Alert_LeadUpdated, nowUtc);
+            UpsertAlert(db, existingAlerts, newAlertsToDeliver, key, AlertSourceKind.Subscription,
+                sub.Id, null, MeridianDesk.Core.Resources.Strings.Format(MeridianDesk.Core.Resources.Strings.Alert_SubscriptionTitleFormat, sub.ServiceName),
+                MeridianDesk.Core.Resources.Strings.Format(MeridianDesk.Core.Resources.Strings.Alert_SubscriptionSubtitleFormat, sub.NextRenewalDate, sub.PaidBy, dueOffset),
+                sub.NextRenewalDate, null, nowUtc, sub.OwnerAccountId);
         }
 
         // Persist occurrences before external delivery
@@ -183,7 +223,7 @@ public sealed class AlertEngineService(
                         AlertItemId = alert.Id,
                         StableKey = alert.StableKey,
                         Action = AlertHistoryAction.DeliveredWindows,
-                        Details = $"Notificação do Windows enviada: {alert.Title}",
+                        Details = MeridianDesk.Core.Resources.Strings.Format(MeridianDesk.Core.Resources.Strings.Alert_WindowsNotifSent, alert.Title),
                         OccurredAtUtc = timeProvider.GetUtcNow()
                     });
                 }
@@ -199,7 +239,7 @@ public sealed class AlertEngineService(
                         AlertItemId = alert.Id,
                         StableKey = alert.StableKey,
                         Action = AlertHistoryAction.DeliveredBanner,
-                        Details = $"Aviso na tela exibido: {alert.Title}",
+                        Details = MeridianDesk.Core.Resources.Strings.Format(MeridianDesk.Core.Resources.Strings.Alert_BannerDisplayed, alert.Title),
                         OccurredAtUtc = timeProvider.GetUtcNow()
                     });
                 }
@@ -208,7 +248,7 @@ public sealed class AlertEngineService(
             await db.SaveChangesAsync(cancellationToken);
         }
 
-        return await db.AlertItems
+        return await db.AlertItems.InContext(Scope)
             .AsNoTracking()
             .Where(a => a.Status == AlertStatus.Active)
             .OrderBy(a => a.OccurrenceDate)
@@ -219,8 +259,9 @@ public sealed class AlertEngineService(
     {
         var now = timeProvider.GetUtcNow();
         using var db = vaultSession.CreateDbContext();
-        var alert = await db.AlertItems.FirstOrDefaultAsync(a => a.Id == alertId, cancellationToken);
-        if (alert is null) return;
+        var alert = await db.AlertItems.InContext(Scope).FirstOrDefaultAsync(a => a.Id == alertId, cancellationToken);
+        if (alert is null)
+            return;
 
         alert.Status = AlertStatus.DismissedForOccurrence;
         alert.UpdatedAtUtc = now;
@@ -229,7 +270,7 @@ public sealed class AlertEngineService(
             AlertItemId = alert.Id,
             StableKey = alert.StableKey,
             Action = AlertHistoryAction.DismissedOccurrence,
-            Details = $"Ignorado desta vez: {alert.Title}",
+            Details = MeridianDesk.Core.Resources.Strings.Format(MeridianDesk.Core.Resources.Strings.Alert_SnoozedThisTime, alert.Title),
             OccurredAtUtc = now
         });
         await db.SaveChangesAsync(cancellationToken);
@@ -242,15 +283,16 @@ public sealed class AlertEngineService(
         var settings = await db.Settings.FirstOrDefaultAsync(cancellationToken) ?? new VaultSettings();
         var today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(now, settings.ResolveTimeZone()).DateTime);
 
-        var alert = await db.AlertItems.FirstOrDefaultAsync(a => a.Id == alertId, cancellationToken);
-        if (alert is null) return Result.Fail("Alerta não encontrado.");
+        var alert = await db.AlertItems.InContext(Scope).FirstOrDefaultAsync(a => a.Id == alertId, cancellationToken);
+        if (alert is null)
+            return Result.Fail(MeridianDesk.Core.Resources.Strings.Alert_NotFound);
         if (alert.Status == AlertStatus.Active)
         {
-            return Result.Fail("Este alerta já está ativo.");
+            return Result.Fail(MeridianDesk.Core.Resources.Strings.Alert_AlreadyActive);
         }
         if (alert.OccurrenceDate < today.AddDays(-1))
         {
-            return Result.Fail("Esta ocorrência já perdeu relevância.");
+            return Result.Fail(MeridianDesk.Core.Resources.Strings.Alert_NoLongerRelevant);
         }
 
         alert.Status = AlertStatus.Active;
@@ -261,7 +303,7 @@ public sealed class AlertEngineService(
             AlertItemId = alert.Id,
             StableKey = alert.StableKey,
             Action = AlertHistoryAction.Undismissed,
-            Details = $"Alerta restaurado: {alert.Title}",
+            Details = MeridianDesk.Core.Resources.Strings.Format(MeridianDesk.Core.Resources.Strings.Alert_Restored, alert.Title),
             OccurredAtUtc = now
         });
         await db.SaveChangesAsync(cancellationToken);
@@ -272,13 +314,14 @@ public sealed class AlertEngineService(
     {
         if (string.IsNullOrWhiteSpace(reason))
         {
-            return Result.Fail("Informe um motivo para remover a pendência.");
+            return Result.Fail(MeridianDesk.Core.Resources.Strings.Alert_ReasonRequired);
         }
 
         var now = timeProvider.GetUtcNow();
         using var db = vaultSession.CreateDbContext();
-        var alert = await db.AlertItems.FirstOrDefaultAsync(a => a.Id == alertId, cancellationToken);
-        if (alert is null) return Result.Fail("Alerta não encontrado.");
+        var alert = await db.AlertItems.InContext(Scope).FirstOrDefaultAsync(a => a.Id == alertId, cancellationToken);
+        if (alert is null)
+            return Result.Fail(MeridianDesk.Core.Resources.Strings.Alert_NotFound);
 
         alert.Status = AlertStatus.Removed;
         alert.RemovalReason = reason.Trim();
@@ -288,7 +331,7 @@ public sealed class AlertEngineService(
             AlertItemId = alert.Id,
             StableKey = alert.StableKey,
             Action = AlertHistoryAction.Removed,
-            Details = $"Removido ({reason.Trim()}): {alert.Title}",
+            Details = MeridianDesk.Core.Resources.Strings.Format(MeridianDesk.Core.Resources.Strings.Alert_RemovedWithReason, reason.Trim(), alert.Title),
             OccurredAtUtc = now
         });
         await db.SaveChangesAsync(cancellationToken);
@@ -297,24 +340,26 @@ public sealed class AlertEngineService(
 
     public async Task MutePersonBirthdaysAsync(Guid personId, bool mute, CancellationToken cancellationToken = default)
     {
+        await using var lease = await AcquirePersonMutationAsync(personId, cancellationToken);
         var now = timeProvider.GetUtcNow();
         using var db = vaultSession.CreateDbContext();
-        var person = await db.People.FirstOrDefaultAsync(p => p.Id == personId, cancellationToken);
-        if (person is null) return;
+        var person = await db.People.InContext(Scope).FirstOrDefaultAsync(p => p.Id == personId, cancellationToken);
+        if (person is null)
+            return;
 
         person.MuteBirthdays = mute;
         person.UpdatedAtUtc = now;
 
         if (mute)
         {
-            var activeBirthdayAlerts = await db.AlertItems
+            var activeBirthdayAlerts = await db.AlertItems.InContext(Scope)
                 .Where(a => a.SourceKind == AlertSourceKind.Birthday && a.SourceEntityId == personId && a.Status == AlertStatus.Active)
                 .ToListAsync(cancellationToken);
 
             foreach (var alert in activeBirthdayAlerts)
             {
                 alert.Status = AlertStatus.CompletedBySource;
-                alert.RemovalReason = "Aniversários desativados na ficha do contato.";
+                alert.RemovalReason = MeridianDesk.Core.Resources.Strings.Alert_BirthdaysDisabledOnContact;
                 alert.UpdatedAtUtc = now;
                 db.AlertHistoryEntries.Add(new AlertHistoryEntry
                 {
@@ -330,6 +375,15 @@ public sealed class AlertEngineService(
         await db.SaveChangesAsync(cancellationToken);
     }
 
+    private Task<IAsyncDisposable> AcquirePersonMutationAsync(Guid personId, CancellationToken cancellationToken) =>
+        Infrastructure.Sync.OwnedRecordLockHelper.AcquirePersonMutationAsync(
+            _locks,
+            vaultSession,
+            Scope,
+            personId,
+            MeridianDesk.Core.Resources.Strings.Alert_ContactOwnerChanged,
+            cancellationToken);
+
     public async Task<int> PurgeOperationalHistoryAsync(CancellationToken cancellationToken = default)
     {
         var cutoff = timeProvider.GetUtcNow().AddDays(-7);
@@ -337,7 +391,8 @@ public sealed class AlertEngineService(
         var allEntries = await db.AlertHistoryEntries.ToListAsync(cancellationToken);
         var oldEntries = allEntries.Where(h => h.OccurredAtUtc < cutoff).ToList();
 
-        if (oldEntries.Count == 0) return 0;
+        if (oldEntries.Count == 0)
+            return 0;
 
         db.AlertHistoryEntries.RemoveRange(oldEntries);
         await db.SaveChangesAsync(cancellationToken);
@@ -356,7 +411,8 @@ public sealed class AlertEngineService(
         string subtitle,
         DateOnly occurrenceDate,
         DateTimeOffset? triggerAtUtc,
-        DateTimeOffset nowUtc)
+        DateTimeOffset nowUtc,
+        Guid? ownerAccountId = null)
     {
         if (existing.TryGetValue(stableKey, out var current))
         {
@@ -366,6 +422,7 @@ public sealed class AlertEngineService(
                 current.Subtitle = subtitle;
                 current.OccurrenceDate = occurrenceDate;
                 current.TriggerAtUtc = triggerAtUtc;
+                current.OwnerAccountId = ownerAccountId;
                 current.UpdatedAtUtc = nowUtc;
                 if (!current.DeliveredWindows || !current.DeliveredBanner)
                 {
@@ -380,6 +437,7 @@ public sealed class AlertEngineService(
             StableKey = stableKey,
             SourceKind = sourceKind,
             SourceEntityId = sourceEntityId,
+            OwnerAccountId = ownerAccountId,
             SecondaryAccountId = secondaryAccountId,
             Title = title,
             Subtitle = subtitle,

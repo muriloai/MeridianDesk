@@ -1,22 +1,33 @@
-﻿using System.Net.Http;
+using System.Globalization;
+using System.IO;
+using System.Net.Http;
 using System.Windows;
 using MeridianDesk.App.Services;
 using MeridianDesk.App.ViewModels;
+using MeridianDesk.Core.Common;
 using MeridianDesk.Core.Ports;
+using MeridianDesk.Core.Resources;
+using MeridianDesk.Core.Sync;
 using MeridianDesk.Core.Vault;
+using MeridianDesk.Infrastructure.Accounts;
 using MeridianDesk.Infrastructure.Alerts;
+using MeridianDesk.Infrastructure.Contexts;
+using MeridianDesk.Infrastructure.Deployment;
 using MeridianDesk.Infrastructure.Finance;
 using MeridianDesk.Infrastructure.Focus;
-using MeridianDesk.Infrastructure.Google;
 using MeridianDesk.Infrastructure.Notes;
 using MeridianDesk.Infrastructure.People;
 using MeridianDesk.Infrastructure.Persistence;
 using MeridianDesk.Infrastructure.Subscriptions;
 using MeridianDesk.Infrastructure.Today;
 using MeridianDesk.Infrastructure.Vault;
+using MeridianDesk.Infrastructure.VaultUpgrade;
+using MeridianDesk.Infrastructure.Sync;
+using MeridianDesk.Integrations.Google;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 
 namespace MeridianDesk.App;
 
@@ -31,6 +42,7 @@ public partial class App : System.Windows.Application
     private MainViewModel? _viewModel;
     private FocusDockService? _focusService;
     private bool _isExiting;
+    private bool _isRecreatingMainWindow;
     private bool _openingDock;
     private bool _closingDock;
     private bool _dockRequiresUnlock;
@@ -39,58 +51,74 @@ public partial class App : System.Windows.Application
     protected override async void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+        ApplyRequestedUiCulture(e.Args);
+
+        if (e.Args.Contains("--uninstall", StringComparer.OrdinalIgnoreCase))
+        {
+            DiagnosticPathResolver.IsZeroResidueEnabled = true;
+            var uninstallEnv = new AppDeploymentEnvironment();
+            var uninstallRes = await uninstallEnv.UninstallFromUserAsync(removeUserVaults: false);
+            Shutdown(uninstallRes.IsSuccess ? 0 : 1);
+            return;
+        }
+
+        var startupDeployment = new AppDeploymentEnvironment();
+        DiagnosticPathResolver.IsZeroResidueEnabled = startupDeployment.Mode != DeploymentMode.Installed;
+
+        RegisterGlobalExceptionHandlers();
         SqlCipherInitializer.EnsureInitialized();
+
+        if (e.Args.Contains("--smoke", StringComparer.OrdinalIgnoreCase))
+        {
+            var smokeDir = Path.Combine(Path.GetTempPath(), $"meridian-smoke-{Guid.NewGuid():N}");
+            try
+            {
+                using var smokeHost = BuildHost(
+                    e.Args,
+                    new NullNotificationChannel(),
+                    VaultPaths.CreateDefault(smokeDir, Path.Combine(smokeDir, "backups")));
+                _ = smokeHost.Services.GetRequiredService<MainViewModel>();
+                _ = smokeHost.Services.GetRequiredService<IAccountSyncService>();
+                Shutdown(0);
+            }
+            catch
+            {
+                Shutdown(1);
+            }
+            finally
+            {
+                try { if (Directory.Exists(smokeDir)) Directory.Delete(smokeDir, recursive: true); } catch { }
+            }
+            return;
+        }
 
         _tray = new TrayAndNotificationService();
         _tray.DockReservedHeight = () => _dockWindow?.IsVisible == true ? _dockWindow.Height + 8 : 0;
 
-        var builder = Host.CreateApplicationBuilder(e.Args);
-        builder.Services.AddSingleton(TimeProvider.System);
-        builder.Services.AddSingleton(_ => VaultPaths.CreateDefault());
-        builder.Services.AddSingleton<IVaultSession, VaultSessionService>();
-        builder.Services.AddSingleton<INotificationChannel>(_tray);
-        builder.Services.AddSingleton<IStartupRegistrationService, WindowsStartupService>();
-        builder.Services.AddSingleton(new HttpClient());
-        builder.Services.AddSingleton(new GoogleOAuthClientOptions(
-            Environment.GetEnvironmentVariable("MERIDIAN_GOOGLE_CLIENT_ID") ?? "",
-            Environment.GetEnvironmentVariable("MERIDIAN_GOOGLE_CLIENT_SECRET")));
-        builder.Services.AddSingleton<IGoogleAuthPort, GoogleOAuthDesktopAdapter>();
-        builder.Services.AddSingleton<IGoogleSyncPort, GoogleRestSyncAdapter>();
-
-        builder.Services.AddSingleton<AlertEngineService>();
-        builder.Services.AddSingleton<TodayQueryService>();
-        builder.Services.AddSingleton<ContactImportService>();
-        builder.Services.AddSingleton<FinanceService>();
-        builder.Services.AddSingleton<SubscriptionService>();
-        builder.Services.AddSingleton<NotesService>();
-        builder.Services.AddSingleton<FocusDockService>();
-        builder.Services.AddSingleton<GoogleSyncOrchestrator>();
-        builder.Services.AddSingleton<MainViewModel>();
-        builder.Services.AddSingleton<VaultBackgroundWorker>();
-        builder.Services.AddHostedService(sp => sp.GetRequiredService<VaultBackgroundWorker>());
-
-        _host = builder.Build();
+        _host = BuildHost(e.Args, _tray);
         await _host.StartAsync();
 
+        var deployment = _host.Services.GetRequiredService<IAppDeploymentEnvironment>();
         var startup = _host.Services.GetRequiredService<IStartupRegistrationService>();
-        if (startup is WindowsStartupService ws && Environment.ProcessPath is string exePath)
+        if (!deployment.IsZeroResidueActive() && startup is WindowsStartupService ws && Environment.ProcessPath is string exePath)
         {
             ws.RevalidatePathIfRegistered(exePath);
         }
 
         var vm = _host.Services.GetRequiredService<MainViewModel>();
         _viewModel = vm;
+        vm.Gate.LanguageChanged += OnGateLanguageChanged;
         _focusService = _host.Services.GetRequiredService<FocusDockService>();
         _focusService.TasksChanged += OnFocusTasksChanged;
         _vaultSession = _host.Services.GetRequiredService<IVaultSession>();
+        DiagnosticPathResolver.IsZeroResidueEnabled = deployment.IsZeroResidueActive(_vaultSession.Paths.VaultFilePath);
         _vaultSession.StateChanged += OnVaultStateChanged;
         vm.SettingsSaved += OnSettingsSaved;
         var worker = _host.Services.GetRequiredService<VaultBackgroundWorker>();
-        var finService = _host.Services.GetRequiredService<FinanceService>();
 
-        _mainWindow = new MainWindow(vm, () => _isExiting, finService, () => _tray?.NotifyMinimizedToTray(), OpenDock);
+        _mainWindow = new MainWindow(vm, () => _isExiting || _isRecreatingMainWindow, () => _tray?.NotifyMinimizedToTray(), OpenDock);
         _idleMonitor = new IdleLockMonitor(
-            () => Dispatcher.Invoke(() => vm.Lock()),
+            () => Dispatcher.Invoke(() => { _focusService?.LockEditing(); vm.Lock(); }),
             () => worker.TriggerImmediateRun(),
             () => _focusService?.IsAuthorized == true ? _focusService.SuspendAsync() : Task.CompletedTask);
 
@@ -117,10 +145,64 @@ public partial class App : System.Windows.Application
         }
     }
 
+    private void OnGateLanguageChanged(object? sender, EventArgs e)
+    {
+        Dispatcher.BeginInvoke(new Action(() =>
+        {
+            if (_viewModel is null || !_viewModel.IsLocked || _mainWindow is null)
+            {
+                return;
+            }
+
+            var oldWindow = _mainWindow;
+            var wasVisible = oldWindow.IsVisible;
+            var left = oldWindow.Left;
+            var top = oldWindow.Top;
+            var width = oldWindow.Width;
+            var height = oldWindow.Height;
+            var state = oldWindow.WindowState;
+
+            var nextWindow = new MainWindow(_viewModel, () => _isExiting || _isRecreatingMainWindow, () => _tray?.NotifyMinimizedToTray(), OpenDock)
+            {
+                WindowStartupLocation = WindowStartupLocation.Manual,
+                Left = left,
+                Top = top,
+                Width = width,
+                Height = height,
+                WindowState = state
+            };
+
+            _isRecreatingMainWindow = true;
+            try
+            {
+                _mainWindow = nextWindow;
+                MainWindow = nextWindow;
+                if (wasVisible)
+                {
+                    nextWindow.Show();
+                    nextWindow.Activate();
+                }
+                oldWindow.Close();
+            }
+            finally
+            {
+                _isRecreatingMainWindow = false;
+            }
+        }));
+    }
+
     private void OnVaultStateChanged(object? sender, EventArgs e) => Dispatcher.BeginInvoke(new Action(() =>
     {
         if (_vaultSession is not null)
         {
+            if (_host is not null)
+            {
+                var deployment = _host.Services.GetService<IAppDeploymentEnvironment>();
+                if (deployment is not null)
+                {
+                    DiagnosticPathResolver.IsZeroResidueEnabled = deployment.IsZeroResidueActive(_vaultSession.Paths.VaultFilePath);
+                }
+            }
             if (_wasUiLocked && _vaultSession.IsVaultOpened && !_vaultSession.IsUiLocked)
                 _dockRequiresUnlock = false;
             _wasUiLocked = _vaultSession.IsUiLocked;
@@ -135,14 +217,16 @@ public partial class App : System.Windows.Application
     {
         if (_viewModel is { IsLocked: false })
         {
-            try { await _viewModel.LoadScheduleAsync(); }
+            try
+            { await _viewModel.LoadScheduleAsync(); }
             catch { /* The dock remains the source of the operation result. */ }
         }
     }));
 
     private bool ReadAllDesktopsSetting()
     {
-        if (_vaultSession?.IsVaultOpened != true) return true;
+        if (_vaultSession?.IsVaultOpened != true)
+            return true;
         using var db = _vaultSession.CreateDbContext();
         return db.Settings.AsNoTracking().FirstOrDefault()?.ShowDockOnAllVirtualDesktops ?? true;
     }
@@ -164,7 +248,8 @@ public partial class App : System.Windows.Application
 
     private async void OpenDock()
     {
-        if (_openingDock) return;
+        if (_openingDock)
+            return;
         if (_dockWindow is not null)
         {
             _dockWindow.SetHidden(false, false);
@@ -187,14 +272,17 @@ public partial class App : System.Windows.Application
         try
         {
             await _focusService!.ActivateAsync();
-            if (!_focusService.IsAuthorized) return;
+            if (!_focusService.IsAuthorized)
+                return;
             var dock = new FocusDockWindow(ReadAllDesktopsSetting(), _focusService);
             dock.CloseRequested += async (_, _) => await RequestCloseDockAsync();
             dock.HideRequested += async (_, _) => await HideDockAsync();
             dock.Closed += (_, _) =>
             {
-                if (ReferenceEquals(_dockWindow, dock)) _dockWindow = null;
-                if (!_isExiting) UpdateDockAvailability();
+                if (ReferenceEquals(_dockWindow, dock))
+                    _dockWindow = null;
+                if (!_isExiting)
+                    UpdateDockAvailability();
             };
             _dockWindow = dock;
             dock.Show();
@@ -202,35 +290,47 @@ public partial class App : System.Windows.Application
         }
         catch (Exception ex)
         {
+            AppDiagnosticLog.Default.RecordException("FocusDock", "OpenDock", ex);
             CloseDockNow();
             _focusService?.Revoke();
-            MessageBox.Show(ex.Message, "Dock de foco", MessageBoxButton.OK, MessageBoxImage.Warning);
+            var safeMessage = ErrorSanitizer.ToUserSafeMessage(ex, Strings.Error_DockOperationFailed, Strings.Error_Cancelled);
+            MessageBox.Show(safeMessage, Strings.Dock_Title, MessageBoxButton.OK, MessageBoxImage.Warning);
         }
         finally { _openingDock = false; }
     }
 
     private void ToggleDockVisibility()
     {
-        if (_dockWindow is null || _dockWindow.IsDockHidden) OpenDock();
-        else _ = HideDockAsync();
+        if (_dockWindow is null || _dockWindow.IsDockHidden)
+            OpenDock();
+        else
+            _ = HideDockAsync();
     }
 
     private async Task HideDockAsync()
     {
-        if (_dockWindow is null || _focusService?.IsAuthorized != true) return;
+        if (_dockWindow is null || _focusService?.IsAuthorized != true)
+            return;
         try
         {
             var snapshot = await _focusService.ReadAsync();
             _dockWindow.SetHidden(true, snapshot.IsRunning);
             UpdateDockAvailability();
         }
-        catch (Exception ex) { MessageBox.Show(ex.Message, "Dock de foco", MessageBoxButton.OK, MessageBoxImage.Warning); }
+        catch (Exception ex)
+        {
+            AppDiagnosticLog.Default.RecordException("FocusDock", "HideDockAsync", ex);
+            var safeMessage = ErrorSanitizer.ToUserSafeMessage(ex, Strings.Error_DockOperationFailed, Strings.Error_Cancelled);
+            MessageBox.Show(safeMessage, Strings.Dock_Title, MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
     }
 
     private async Task<bool> RequestCloseDockAsync()
     {
-        if (_dockWindow is null) return true;
-        if (_closingDock) return false;
+        if (_dockWindow is null)
+            return true;
+        if (_closingDock)
+            return false;
         _closingDock = true;
         try
         {
@@ -240,11 +340,11 @@ public partial class App : System.Windows.Application
                 if (snapshot.IsRunning || _dockWindow.HasUnsavedDrafts)
                 {
                     var message = snapshot.IsRunning
-                        ? "O cronômetro está contando. Ele será pausado e salvo."
-                        : "O cronômetro está pausado.";
+                        ? Strings.Dock_CloseConfirmRunning
+                        : Strings.Dock_CloseConfirmPaused;
                     if (_dockWindow.HasUnsavedDrafts)
-                        message += " Anotações ainda não salvas serão descartadas.";
-                    if (MessageBox.Show(message + " Fechar o dock?", "Fechar dock de foco",
+                        message += Strings.Dock_CloseConfirmUnsaved;
+                    if (MessageBox.Show(message + Strings.Dock_CloseConfirmQuestion, Strings.Dock_CloseConfirmTitle,
                             MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
                         return false;
                 }
@@ -256,7 +356,9 @@ public partial class App : System.Windows.Application
         }
         catch (Exception ex)
         {
-            MessageBox.Show(ex.Message, "Não foi possível salvar o tempo", MessageBoxButton.OK, MessageBoxImage.Error);
+            AppDiagnosticLog.Default.RecordException("FocusDock", "RequestCloseDockAsync", ex);
+            var safeMessage = ErrorSanitizer.ToUserSafeMessage(ex, Strings.Error_DockSaveTimeFailed, Strings.Error_Cancelled);
+            MessageBox.Show(safeMessage, Strings.Dock_SaveTimeErrorTitle, MessageBoxButton.OK, MessageBoxImage.Error);
             return false;
         }
         finally { _closingDock = false; }
@@ -265,7 +367,8 @@ public partial class App : System.Windows.Application
     private void CloseDockNow()
     {
         var dock = _dockWindow;
-        if (dock is null) return;
+        if (dock is null)
+            return;
         _dockWindow = null;
         dock.CloseConfirmed();
     }
@@ -294,14 +397,17 @@ public partial class App : System.Windows.Application
         }
         catch (Exception ex)
         {
-            MessageBox.Show(ex.Message, "Áreas de trabalho", MessageBoxButton.OK, MessageBoxImage.Warning);
+            AppDiagnosticLog.Default.RecordException("FocusDock", "ChangeDockScope", ex);
+            var safeMessage = ErrorSanitizer.ToUserSafeMessage(ex, Strings.Error_VirtualDesktopSetupFailed, Strings.Error_Cancelled);
+            MessageBox.Show(safeMessage, Strings.Dock_DesktopsTitle, MessageBoxButton.OK, MessageBoxImage.Warning);
             UpdateDockAvailability();
         }
     }
 
     private void ShowMainWindow()
     {
-        if (_mainWindow is null) return;
+        if (_mainWindow is null)
+            return;
         _mainWindow.Show();
         if (_mainWindow.WindowState == WindowState.Minimized)
         {
@@ -312,14 +418,19 @@ public partial class App : System.Windows.Application
 
     private async Task ShutdownApplicationAsync()
     {
-        if (!await RequestCloseDockAsync()) return;
-        if (_focusService?.IsAuthorized == true) await _focusService.CloseAsync();
+        if (!await RequestCloseDockAsync())
+            return;
+        if (_focusService?.IsAuthorized == true)
+            await _focusService.CloseAsync();
         _isExiting = true;
         _idleMonitor?.Dispose();
         CloseDockNow();
-        if (_vaultSession is not null) _vaultSession.StateChanged -= OnVaultStateChanged;
-        if (_viewModel is not null) _viewModel.SettingsSaved -= OnSettingsSaved;
-        if (_focusService is not null) _focusService.TasksChanged -= OnFocusTasksChanged;
+        if (_vaultSession is not null)
+            _vaultSession.StateChanged -= OnVaultStateChanged;
+        if (_viewModel is not null)
+            _viewModel.SettingsSaved -= OnSettingsSaved;
+        if (_focusService is not null)
+            _focusService.TasksChanged -= OnFocusTasksChanged;
 
         if (_host is not null)
         {
@@ -340,5 +451,130 @@ public partial class App : System.Windows.Application
             await ShutdownApplicationAsync();
         }
         base.OnExit(e);
+    }
+
+    private static void ApplyRequestedUiCulture(string[] args)
+    {
+        for (var i = 0; i < args.Length; i++)
+        {
+            var arg = args[i];
+            if (arg.StartsWith("--lang=", StringComparison.OrdinalIgnoreCase))
+            {
+                TrySetCulture(arg[7..]);
+                return;
+            }
+            if (string.Equals(arg, "--lang", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
+            {
+                TrySetCulture(args[i + 1]);
+                return;
+            }
+        }
+    }
+
+    private static void TrySetCulture(string cultureName)
+    {
+        try
+        {
+            var culture = CultureInfo.GetCultureInfo(cultureName);
+            CultureInfo.DefaultThreadCurrentCulture = culture;
+            CultureInfo.DefaultThreadCurrentUICulture = culture;
+            Thread.CurrentThread.CurrentCulture = culture;
+            Thread.CurrentThread.CurrentUICulture = culture;
+            Strings.Culture = culture;
+        }
+        catch (CultureNotFoundException)
+        {
+            // Keep OS default UI culture if the CLI flag value is invalid.
+        }
+    }
+
+    private void RegisterGlobalExceptionHandlers()
+    {
+        DispatcherUnhandledException += (_, args) =>
+        {
+            AppDiagnosticLog.Default.RecordException("AppDomain", "DispatcherUnhandledException", args.Exception);
+            var safeBody = ErrorSanitizer.ToUserSafeMessage(args.Exception, Strings.Error_UnexpectedCrashBody, Strings.Error_Cancelled);
+            MessageBox.Show(safeBody, Strings.Error_UnexpectedCrashTitle, MessageBoxButton.OK, MessageBoxImage.Error);
+            args.Handled = true;
+        };
+
+        AppDomain.CurrentDomain.UnhandledException += (_, args) =>
+        {
+            if (args.ExceptionObject is Exception ex)
+                AppDiagnosticLog.Default.RecordException("AppDomain", "UnhandledException", ex);
+        };
+
+        TaskScheduler.UnobservedTaskException += (_, args) =>
+        {
+            AppDiagnosticLog.Default.RecordException("TaskScheduler", "UnobservedTaskException", args.Exception);
+            args.SetObserved();
+        };
+    }
+
+    public static IHost BuildHost(
+        string[] args,
+        INotificationChannel notificationChannel,
+        VaultPaths? vaultPathsOverride = null)
+    {
+        var deployment = new AppDeploymentEnvironment();
+        DiagnosticPathResolver.IsZeroResidueEnabled = deployment.Mode != DeploymentMode.Installed;
+
+        var builder = Host.CreateApplicationBuilder(args);
+        builder.Logging.ClearProviders();
+#if DEBUG
+        builder.Logging.AddDebug();
+        builder.Logging.SetMinimumLevel(LogLevel.Information);
+#else
+        builder.Logging.SetMinimumLevel(LogLevel.Warning);
+#endif
+        builder.Logging.AddProvider(new AppDiagnosticLoggerProvider(AppDiagnosticLog.Default));
+        builder.Services.AddSingleton(TimeProvider.System);
+        builder.Services.AddSingleton<IAppDeploymentEnvironment>(deployment);
+        builder.Services.AddSingleton<IVaultInspector, VaultInspector>();
+        builder.Services.AddSingleton<IVaultUpgrader, VaultUpgradeService>();
+        builder.Services.AddSingleton<IRecordVersionedCodec, RecordVersionedCodec>();
+        builder.Services.AddSingleton(_ => vaultPathsOverride ?? VaultPaths.CreateDefault(deployment.GetDefaultVaultsDirectory()));
+        builder.Services.AddSingleton<VaultSessionService>();
+        builder.Services.AddSingleton<IVaultSession>(sp => sp.GetRequiredService<VaultSessionService>());
+        builder.Services.AddSingleton<IVaultSessionState>(sp => sp.GetRequiredService<VaultSessionService>());
+        builder.Services.AddSingleton<IVaultGateFacade>(sp => sp.GetRequiredService<VaultSessionService>());
+        builder.Services.AddSingleton<IUnlockedVaultSession>(sp => sp.GetRequiredService<VaultSessionService>());
+        builder.Services.AddSingleton(notificationChannel);
+        builder.Services.AddSingleton<IStartupRegistrationService, WindowsStartupService>();
+        builder.Services.AddSingleton(new HttpClient());
+        builder.Services.AddSingleton<IContextService, ContextService>();
+
+        builder.Services.AddSingleton<AlertEngineService>();
+        builder.Services.AddSingleton<IAlertBackgroundRunner>(sp => sp.GetRequiredService<AlertEngineService>());
+        builder.Services.AddSingleton<ConnectedAccountService>();
+        builder.Services.AddSingleton<TodayQueryService>();
+        builder.Services.AddSingleton<ContactImportService>();
+        builder.Services.AddSingleton<FinanceService>();
+        builder.Services.AddSingleton<SubscriptionService>();
+        builder.Services.AddSingleton<NotesService>();
+        builder.Services.AddSingleton<FocusDockService>();
+        builder.Services.AddSingleton<IFocusOwnerRemovalGuard>(sp => sp.GetRequiredService<FocusDockService>());
+        builder.Services.AddSingleton<AccountOperationCoordinator>();
+        builder.Services.AddSingleton<RecordMutationCoordinator>();
+        builder.Services.AddSingleton<SessionLockCoordinators>();
+        builder.Services.AddSingleton<TransferDiagnosticLog>();
+        builder.Services.AddGoogleIntegration();
+        builder.Services.AddSingleton<IAccountRemovalService, AccountRemovalService>();
+        builder.Services.AddSingleton<IAccountSyncService, AccountSyncRouter>();
+        builder.Services.AddSingleton<ChangeHistoryService>();
+        builder.Services.AddSingleton<MainViewModel>();
+        builder.Services.AddSingleton<VaultBackgroundWorker>();
+        builder.Services.AddHostedService(sp => sp.GetRequiredService<VaultBackgroundWorker>());
+
+        return builder.Build();
+    }
+
+    private sealed class NullNotificationChannel : INotificationChannel
+    {
+        public Task DeliverWindowsNotificationAsync(MeridianDesk.Core.Alerts.AlertItem alert, bool genericMode, CancellationToken cancellationToken = default) =>
+            Task.CompletedTask;
+
+        public Task DeliverFloatingBannerAsync(MeridianDesk.Core.Alerts.AlertItem alert, bool genericMode, CancellationToken cancellationToken = default) =>
+            Task.CompletedTask;
     }
 }

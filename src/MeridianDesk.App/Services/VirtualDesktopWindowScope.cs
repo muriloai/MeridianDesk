@@ -1,4 +1,6 @@
 using System.Runtime.InteropServices;
+using MeridianDesk.Core.Resources;
+using MeridianDesk.Infrastructure.Sync;
 
 namespace MeridianDesk.App.Services;
 
@@ -17,13 +19,13 @@ internal sealed class VirtualDesktopWindowScope
         error = null;
         if (hwnd == 0)
         {
-            error = "A janela do dock ainda não foi criada.";
+            error = Strings.VDesktop_DockNotCreated;
             return false;
         }
 
         if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 26100))
         {
-            error = "Esta versão do Windows não foi validada para exibir o dock em todas as áreas de trabalho.";
+            error = Strings.VDesktop_WindowsVersionUnsupported;
             return false;
         }
 
@@ -43,7 +45,7 @@ internal sealed class VirtualDesktopWindowScope
             Marshal.ThrowExceptionForHR(collection.GetViewForHwnd(hwnd, out view));
             if (view is null)
             {
-                error = "O Windows não reconheceu a janela do dock como uma janela de aplicativo.";
+                error = Strings.VDesktop_NotRecognizedAsAppWindow;
                 return false;
             }
 
@@ -60,14 +62,16 @@ internal sealed class VirtualDesktopWindowScope
             }
 
             Marshal.ThrowExceptionForHR(pinnedApps.IsViewPinned(view, out isPinned));
-            if ((isPinned != 0) == visibleOnAllDesktops) return true;
+            if ((isPinned != 0) == visibleOnAllDesktops)
+                return true;
 
-            error = "O Windows não confirmou a mudança de área de trabalho do dock.";
+            error = Strings.VDesktop_ChangeNotConfirmed;
             return false;
         }
         catch (Exception ex) when (ex is COMException or UnauthorizedAccessException or InvalidCastException or PlatformNotSupportedException or TypeLoadException)
         {
-            error = $"Não foi possível configurar as áreas de trabalho do dock neste Windows ({ex.Message}).";
+            AppDiagnosticLog.Default.RecordException("VirtualDesktop", "TrySetVisibleOnAllDesktops", ex);
+            error = Strings.Error_VirtualDesktopSetupFailed;
             return false;
         }
         finally
@@ -81,7 +85,8 @@ internal sealed class VirtualDesktopWindowScope
 
     private static void Release(object? value)
     {
-        if (value is not null && Marshal.IsComObject(value)) Marshal.ReleaseComObject(value);
+        if (value is not null && Marshal.IsComObject(value))
+            Marshal.ReleaseComObject(value);
     }
 
     [ComImport, Guid("6D5140C1-7436-11CE-8034-00AA006009FA"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]

@@ -2,6 +2,7 @@ using System.Drawing;
 using System.Windows.Forms;
 using MeridianDesk.Core.Alerts;
 using MeridianDesk.Core.Ports;
+using MeridianDesk.Core.Resources;
 
 namespace MeridianDesk.App.Services;
 
@@ -25,24 +26,24 @@ public sealed class TrayAndNotificationService : INotificationChannel, IDisposab
     public TrayAndNotificationService()
     {
         var menu = new ContextMenuStrip();
-        menu.Items.Add("Abrir Meridian Desk", null, (_, _) => OpenRequested?.Invoke(this, EventArgs.Empty));
-        _openDockItem = new ToolStripMenuItem("Abrir dock", null, (_, _) => OpenDockRequested?.Invoke(this, EventArgs.Empty));
-        _closeDockItem = new ToolStripMenuItem("Fechar dock", null, (_, _) => CloseDockRequested?.Invoke(this, EventArgs.Empty));
-        _allDesktopsItem = new ToolStripMenuItem("Dock em todas as áreas de trabalho") { CheckOnClick = true, Checked = true };
+        menu.Items.Add(Strings.Tray_OpenApp, null, (_, _) => OpenRequested?.Invoke(this, EventArgs.Empty));
+        _openDockItem = new ToolStripMenuItem(Strings.Tray_OpenDock, null, (_, _) => OpenDockRequested?.Invoke(this, EventArgs.Empty));
+        _closeDockItem = new ToolStripMenuItem(Strings.Tray_CloseDock, null, (_, _) => CloseDockRequested?.Invoke(this, EventArgs.Empty));
+        _allDesktopsItem = new ToolStripMenuItem(Strings.Tray_DockAllDesktops) { CheckOnClick = true, Checked = true };
         _allDesktopsItem.Click += (_, _) => DockScopeRequested?.Invoke(this, _allDesktopsItem.Checked);
         menu.Items.Add(_openDockItem);
         menu.Items.Add(_closeDockItem);
         menu.Items.Add(_allDesktopsItem);
         menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add("Bloquear", null, (_, _) => LockRequested?.Invoke(this, EventArgs.Empty));
+        menu.Items.Add(Strings.Tray_Lock, null, (_, _) => LockRequested?.Invoke(this, EventArgs.Empty));
         menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add("Encerrar Aplicação", null, (_, _) => ExitRequested?.Invoke(this, EventArgs.Empty));
+        menu.Items.Add(Strings.Tray_ExitApp, null, (_, _) => ExitRequested?.Invoke(this, EventArgs.Empty));
 
         _customIcon = TryLoadEmbeddedBrandIcon();
         _notifyIcon = new NotifyIcon
         {
             Icon = _customIcon ?? SystemIcons.Application,
-            Text = "Meridian Desk",
+            Text = Strings.App_Name,
             ContextMenuStrip = menu,
             Visible = true
         };
@@ -64,7 +65,7 @@ public sealed class TrayAndNotificationService : INotificationChannel, IDisposab
     public void SetDockAvailability(bool canOpenDock, bool dockOpen, bool allDesktops, bool dockHidden = false)
     {
         _openDockItem.Enabled = canOpenDock || dockOpen;
-        _openDockItem.Text = dockOpen ? dockHidden ? "Mostrar dock" : "Ocultar dock" : "Abrir dock";
+        _openDockItem.Text = dockOpen ? dockHidden ? Strings.Tray_ShowDock : Strings.Tray_HideDock : Strings.Tray_OpenDock;
         _closeDockItem.Enabled = dockOpen;
         _allDesktopsItem.Enabled = canOpenDock || dockOpen;
         _allDesktopsItem.Checked = allDesktops;
@@ -95,17 +96,17 @@ public sealed class TrayAndNotificationService : INotificationChannel, IDisposab
         _lastClickedAlert = null;
         _notifyIcon.ShowBalloonTip(
             4000,
-            "Meridian Desk",
-            "O Meridian Desk foi minimizado para a bandeja e continua em execução.",
+            Strings.App_Name,
+            Strings.Tray_MinimizedMessage,
             ToolTipIcon.Info);
     }
 
     public Task DeliverWindowsNotificationAsync(AlertItem alert, bool genericMode, CancellationToken cancellationToken = default)
     {
         _lastClickedAlert = alert;
-        var title = genericMode ? "Meridian Desk" : alert.Title;
+        var title = genericMode ? Strings.App_Name : alert.Title;
         var text = genericMode
-            ? "Você tem um aviso pendente no Meridian Desk."
+            ? Strings.Tray_GenericNotificationBody
             : (alert.Subtitle ?? alert.Title);
 
         _notifyIcon.ShowBalloonTip(5000, title, text, ToolTipIcon.Info);
@@ -115,7 +116,8 @@ public sealed class TrayAndNotificationService : INotificationChannel, IDisposab
     public Task DeliverFloatingBannerAsync(AlertItem alert, bool genericMode, CancellationToken cancellationToken = default)
     {
         var dispatcher = System.Windows.Application.Current?.Dispatcher;
-        if (dispatcher is null) return Task.CompletedTask;
+        if (dispatcher is null)
+            return Task.CompletedTask;
 
         dispatcher.Invoke(() =>
         {

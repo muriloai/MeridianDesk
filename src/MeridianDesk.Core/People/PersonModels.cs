@@ -1,5 +1,8 @@
 namespace MeridianDesk.Core.People;
 
+using MeridianDesk.Core.Contexts;
+using System.ComponentModel.DataAnnotations.Schema;
+
 public enum ContactSourceKind
 {
     Local = 0,
@@ -21,9 +24,10 @@ public enum ImportDecisionKind
     KeepSeparate = 1
 }
 
-public sealed class Person
+public sealed class Person : IOwnedRecord
 {
     public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid? OwnerAccountId { get; set; }
     public string FullName { get; set; } = string.Empty;
     public string? Nickname { get; set; }
     public int? BirthdayMonth { get; set; }
@@ -34,6 +38,20 @@ public sealed class Person
     public string? Notes { get; set; }
     public DateTimeOffset CreatedAtUtc { get; set; }
     public DateTimeOffset UpdatedAtUtc { get; set; }
+
+    [NotMapped]
+    public SyncState SyncState
+    {
+        get
+        {
+            var provenance = OwnerAccountId is Guid owner
+                ? Provenances.FirstOrDefault(item => item.SourceKind == ContactSourceKind.GooglePeople && item.ExternalAccountId == owner.ToString())
+                : null;
+            return provenance?.SyncState ?? (OwnerAccountId.HasValue
+                ? MeridianDesk.Core.People.SyncState.Pending
+                : MeridianDesk.Core.People.SyncState.Synced);
+        }
+    }
 
     public List<PersonPhone> Phones { get; set; } = [];
     public List<PersonEmail> Emails { get; set; } = [];
@@ -48,7 +66,7 @@ public sealed class PersonPhone
     public Guid PersonId { get; set; }
     public string RawNumber { get; set; } = string.Empty;
     public string? NormalizedE164 { get; set; }
-    public string Label { get; set; } = "Celular";
+    public string Label { get; set; } = MeridianDesk.Core.Resources.Strings.Core_DefaultPhoneMobile;
     public bool IsWhatsApp { get; set; }
     public bool NeedsRegionCorrection { get; set; }
 }
@@ -59,7 +77,7 @@ public sealed class PersonEmail
     public Guid PersonId { get; set; }
     public string Email { get; set; } = string.Empty;
     public string NormalizedEmail { get; set; } = string.Empty;
-    public string Label { get; set; } = "Pessoal";
+    public string Label { get; set; } = MeridianDesk.Core.Resources.Strings.Core_DefaultEmailPersonal;
 }
 
 public sealed class PersonAddress
@@ -67,7 +85,7 @@ public sealed class PersonAddress
     public Guid Id { get; set; }
     public Guid PersonId { get; set; }
     public string AddressText { get; set; } = string.Empty;
-    public string Label { get; set; } = "Casa";
+    public string Label { get; set; } = MeridianDesk.Core.Resources.Strings.Core_DefaultAddressHome;
 }
 
 public sealed class PersonSocialProfile
@@ -95,9 +113,10 @@ public sealed class PersonProvenance
     public DateTimeOffset LastSyncedAtUtc { get; set; }
 }
 
-public sealed class ImportDecision
+public sealed class ImportDecision : IOwnedRecord
 {
     public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid? OwnerAccountId { get; set; }
     public ContactSourceKind SourceKind { get; set; }
     public string ExternalAccountId { get; set; } = string.Empty;
     public string ExternalKey { get; set; } = string.Empty;

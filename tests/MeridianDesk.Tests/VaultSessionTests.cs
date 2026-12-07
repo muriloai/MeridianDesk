@@ -3,6 +3,8 @@ using MeridianDesk.Core.People;
 using MeridianDesk.Core.Vault;
 using MeridianDesk.Infrastructure.Persistence;
 using MeridianDesk.Infrastructure.Vault;
+using MeridianDesk.Infrastructure.VaultUpgrade;
+using Microsoft.Data.Sqlite;
 
 namespace MeridianDesk.Tests;
 
@@ -162,45 +164,61 @@ public sealed class VaultSessionTests
                 await db.SaveChangesAsync();
             }
 
+            // Exercise the migration mechanism from the current v1 schema to a synthetic v2 step.
+            var vaultFilePath = paths.VaultFilePath;
             var meta = session.CurrentMetadata!;
             var masterKey = VaultCrypto.TryUnprotectWithPassword(meta, "SenhaMigracao1")!;
             session.CloseVault();
 
-            // Simulate v1 -> v2 migration
-            var steps = new List<SchemaMigrationStep>
+            var (existingHeader, _) = MdVaultHeader.TryReadWithSlot(vaultFilePath);
+            Assert.IsNotNull(existingHeader);
+            var v1Header = existingHeader with { SchemaVersion = 1, SeriesLabel = "v1.0" };
+            MdVaultHeader.WriteUpdatedSlot(vaultFilePath, v1Header);
+
+            var steps = new List<IVaultMigrationStep>
             {
-                new(2, "Add index on Notes", conn =>
+                new SyntheticSqlStep(2, 1, "v2.0", "AddIndexOnNotes", (conn, tx, _) =>
                 {
                     using var cmd = conn.CreateCommand();
+                    cmd.Transaction = tx;
                     cmd.CommandText = "CREATE INDEX IF NOT EXISTS IX_Notes_UpdatedAt ON Notes(UpdatedAtUtc);";
                     cmd.ExecuteNonQuery();
                 })
             };
 
-            var migrateOk = VaultSchemaMigrator.MigrateIfNeeded(paths, meta, masterKey, timeProvider, steps, targetSchemaVersionOverride: 2);
-            Assert.IsTrue(migrateOk.IsSuccess, migrateOk.ErrorMessage);
-            Assert.AreEqual(2, migrateOk.Value!.SchemaVersion);
-            Assert.HasCount(1, Directory.GetFiles(paths.BackupDirectory, "pre-migration-*.mdvault.zip"));
+            var upgraderOk = new VaultUpgradeService(timeProvider, steps, targetSchemaVersionOverride: 2, targetSeriesLabelOverride: "v2.0");
+            var migrateOk = await upgraderOk.UpgradeVaultAsync(vaultFilePath, "SenhaMigracao1", isRecoveryKey: false);
+            Assert.IsTrue(migrateOk.Succeeded, migrateOk.ErrorMessage);
+            Assert.AreEqual(2, migrateOk.ToSchemaVersion);
+            Assert.IsNotNull(migrateOk.SiblingBackupFilePath);
+            Assert.IsTrue(File.Exists(migrateOk.SiblingBackupFilePath!));
 
+            var upgradedVaultPath = migrateOk.NewVaultFilePath!;
             // Simulate failing migration v2 -> v3: original v2 must stay intact
-            var failingSteps = new List<SchemaMigrationStep>
+            var failingSteps = new List<IVaultMigrationStep>
             {
-                new(3, "Broken SQL", conn =>
+                new SyntheticSqlStep(3, 2, "v3.0", "BrokenSql", (conn, tx, _) =>
                 {
                     using var cmd = conn.CreateCommand();
+                    cmd.Transaction = tx;
                     cmd.CommandText = "SELECT * FROM NonExistentTable;";
                     cmd.ExecuteNonQuery();
                 })
             };
-            var migrateFail = VaultSchemaMigrator.MigrateIfNeeded(paths, migrateOk.Value!, masterKey, timeProvider, failingSteps, targetSchemaVersionOverride: 3);
-            Assert.IsFalse(migrateFail.IsSuccess);
-            Assert.IsFalse(File.Exists(paths.WorkingMigrationDbPath));
+            var upgraderFail = new VaultUpgradeService(timeProvider, failingSteps, targetSchemaVersionOverride: 3, targetSeriesLabelOverride: "v3.0");
+            var migrateFail = await upgraderFail.UpgradeVaultAsync(upgradedVaultPath, "SenhaMigracao1", isRecoveryKey: false);
+            Assert.IsFalse(migrateFail.Succeeded);
+            Assert.IsFalse(File.Exists(upgradedVaultPath + ".upgrading.tmp"));
 
             // Simulate newer schema v99 opened by older app v1
-            var futureMeta = migrateOk.Value! with { SchemaVersion = 99 };
-            var futureResult = VaultSchemaMigrator.MigrateIfNeeded(paths, futureMeta, masterKey, timeProvider);
+            var (v2Header, _) = MdVaultHeader.TryReadWithSlot(upgradedVaultPath);
+            Assert.IsNotNull(v2Header);
+            MdVaultHeader.WriteUpdatedSlot(upgradedVaultPath, v2Header with { SchemaVersion = 99, SeriesLabel = "v99.0" });
+
+            using var sessionNewer = new VaultSessionService(timeProvider, VaultPaths.ForFile(upgradedVaultPath));
+            var futureResult = await sessionNewer.UnlockWithPasswordAsync("SenhaMigracao1");
             Assert.IsFalse(futureResult.IsSuccess);
-            Assert.Contains("Atualize", futureResult.ErrorMessage!);
+            Assert.Contains("v99.0", futureResult.ErrorMessage!);
         }
         finally
         {
@@ -208,8 +226,23 @@ public sealed class VaultSessionTests
         }
     }
 
+    private sealed class SyntheticSqlStep(
+        int toVersion,
+        int fromVersion,
+        string targetSeries,
+        string stepKey,
+        Action<SqliteConnection, SqliteTransaction, VaultMigrationStepContext> apply) : IVaultMigrationStep
+    {
+        public int FromVersion => fromVersion;
+        public int ToVersion => toVersion;
+        public string TargetSeriesLabel => targetSeries;
+        public string StepKey => stepKey;
+        public void ApplySql(SqliteConnection connection, SqliteTransaction transaction, VaultMigrationStepContext context) =>
+            apply(connection, transaction, context);
+    }
+
     [TestMethod]
-    public async Task SecretProtection_IsolatesPurposes_And_UnlockMigratesLegacyPlaintextGoogleSecrets()
+    public async Task SecretProtection_IsolatesPurposes_And_RejectsLegacyVaultWithoutChangingIt()
     {
         var paths = CreateTempPaths();
         var timeProvider = new FakeTimeProvider(new DateTimeOffset(2026, 5, 1, 12, 0, 0, TimeSpan.Zero));
@@ -217,67 +250,52 @@ public sealed class VaultSessionTests
         try
         {
             var key = VaultCrypto.GenerateMasterKey();
-            var cipherId = VaultCrypto.ProtectSecret(key, "725264609015-abc.apps.googleusercontent.com", VaultCrypto.GoogleOAuthClientIdPurpose);
+            var cipherId = VaultCrypto.ProtectSecret(key, "725264609015-abc.apps.googleusercontent.com", VaultCrypto.OAuthClientIdPurpose);
             Assert.StartsWith(VaultCrypto.SecretCipherPrefix, cipherId);
             Assert.AreEqual("725264609015-abc.apps.googleusercontent.com",
-                VaultCrypto.TryUnprotectSecret(key, cipherId, VaultCrypto.GoogleOAuthClientIdPurpose));
+                VaultCrypto.TryUnprotectSecret(key, cipherId, VaultCrypto.OAuthClientIdPurpose));
 
             // Cross-purpose AAD substitution must fail authentication
-            Assert.IsNull(VaultCrypto.TryUnprotectSecret(key, cipherId, VaultCrypto.GoogleOAuthClientSecretPurpose));
+            Assert.IsNull(VaultCrypto.TryUnprotectSecret(key, cipherId, VaultCrypto.OAuthClientSecretPurpose));
 
             using (var session = new VaultSessionService(timeProvider, paths))
             {
                 var created = await session.CreateVaultAsync("SenhaSegredo1", Argon2Parameters.FastForTests);
                 Assert.IsTrue(created.IsSuccess);
                 var mk = VaultCrypto.TryUnprotectWithPassword(session.CurrentMetadata!, "SenhaSegredo1")!;
+                var vaultFile = paths.VaultFilePath;
                 session.CloseVault();
 
                 // Simulate legacy plaintext columns in Settings & ConnectedAccounts prior to upgrade
-                using (var conn = MeridianDesk.Infrastructure.Persistence.SqlCipherConnectionFactory.OpenEncryptedConnection(paths.DatabasePath, mk))
+                using (var conn = SqlCipherConnectionFactory.OpenEncryptedConnection(vaultFile, mk))
                 {
                     using var cmd = conn.CreateCommand();
                     cmd.CommandText = """
                         ALTER TABLE Settings ADD COLUMN GoogleOAuthClientId TEXT NULL;
                         ALTER TABLE Settings ADD COLUMN GoogleOAuthClientSecret TEXT NULL;
                         UPDATE Settings SET GoogleOAuthClientId = 'legacy-id.apps.googleusercontent.com', GoogleOAuthClientSecret = 'GOCSPX-legacy-secret';
-                        INSERT INTO ConnectedAccounts (Id, Provider, ExternalAccountId, Email, DisplayName, ColorHex, EncryptedAccessToken, EncryptedRefreshToken, GrantedScopes, EnableContactsSync, EnableCalendarSync, EnableTasksSync, Status, LastSyncOutcome)
-                        VALUES ('11111111-1111-1111-1111-111111111111', 0, 'sub-leg', 'leg@gmail.com', 'Leg', '#2563EB', 'plain-access-1', 'plain-refresh-1', 'openid', 1, 1, 1, 0, 0);
+                        INSERT INTO ConnectedAccounts (Id, Provider, ExternalAccountId, Email, DisplayName, ColorHex, EncryptedAccessToken, EncryptedRefreshToken, GrantedScopes, EnableContactsSync, EnableCalendarSync, EnableTasksSync, EnableMeridianDataBackup, EnableFinanceBackup, EnableSubscriptionsBackup, EnableNotesBackup, EnableFocusTimeBackup, Status, LastSyncOutcome)
+                        VALUES ('11111111-1111-1111-1111-111111111111', 0, 'sub-leg', 'leg@gmail.com', 'Leg', '#2563EB', 'plain-access-1', 'plain-refresh-1', 'openid', 1, 1, 1, 1, 1, 1, 1, 1, 0, 0);
                         """;
                     cmd.ExecuteNonQuery();
                 }
 
+                var (curHeader, _) = MdVaultHeader.TryReadWithSlot(vaultFile);
+                Assert.IsNotNull(curHeader);
+                MdVaultHeader.WriteUpdatedSlot(vaultFile, curHeader with { SchemaVersion = 0, SeriesLabel = "v0.0" });
                 var unlockRes = await session.UnlockWithPasswordAsync("SenhaSegredo1");
-                Assert.IsTrue(unlockRes.IsSuccess, unlockRes.ErrorMessage);
+                Assert.IsFalse(unlockRes.IsSuccess);
+                Assert.Contains("0", unlockRes.ErrorMessage!);
 
-                await using (var db = session.CreateDbContext())
-                {
-                    var s = await Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.SingleAsync(db.Settings);
-                    Assert.IsNotNull(s.EncryptedGoogleOAuthClientId);
-                    Assert.StartsWith(VaultCrypto.SecretCipherPrefix, s.EncryptedGoogleOAuthClientId);
-                    Assert.AreEqual("legacy-id.apps.googleusercontent.com",
-                        session.UnprotectSecret(s.EncryptedGoogleOAuthClientId, VaultCrypto.GoogleOAuthClientIdPurpose));
-                    Assert.AreEqual("GOCSPX-legacy-secret",
-                        session.UnprotectSecret(s.EncryptedGoogleOAuthClientSecret, VaultCrypto.GoogleOAuthClientSecretPurpose));
-
-                    var acc = await Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.SingleAsync(db.ConnectedAccounts);
-                    Assert.StartsWith(VaultCrypto.SecretCipherPrefix, acc.EncryptedAccessToken!);
-                    Assert.StartsWith(VaultCrypto.SecretCipherPrefix, acc.EncryptedRefreshToken!);
-                    Assert.AreEqual("plain-access-1",
-                        session.UnprotectSecret(acc.EncryptedAccessToken, VaultCrypto.GoogleAccountAccessTokenPurpose));
-                    Assert.AreEqual("plain-refresh-1",
-                        session.UnprotectSecret(acc.EncryptedRefreshToken, VaultCrypto.GoogleAccountRefreshTokenPurpose));
-                }
-
-                // Ensure legacy plaintext columns were wiped to NULL
-                var mk2 = VaultCrypto.TryUnprotectWithPassword(session.CurrentMetadata!, "SenhaSegredo1")!;
-                using (var connVerify = MeridianDesk.Infrastructure.Persistence.SqlCipherConnectionFactory.OpenEncryptedConnection(paths.DatabasePath, mk2))
+                // The rejected vault remains byte-for-byte usable by its creating version: raw columns survive.
+                using (var connVerify = SqlCipherConnectionFactory.OpenEncryptedConnection(vaultFile, mk))
                 {
                     using var sel = connVerify.CreateCommand();
                     sel.CommandText = "SELECT GoogleOAuthClientId, GoogleOAuthClientSecret FROM Settings LIMIT 1;";
                     using var r = sel.ExecuteReader();
                     Assert.IsTrue(r.Read());
-                    Assert.IsTrue(r.IsDBNull(0));
-                    Assert.IsTrue(r.IsDBNull(1));
+                    Assert.AreEqual("legacy-id.apps.googleusercontent.com", r.GetString(0));
+                    Assert.AreEqual("GOCSPX-legacy-secret", r.GetString(1));
                 }
             }
         }

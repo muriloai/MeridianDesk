@@ -1,0 +1,232 @@
+using MeridianDesk.Core.Focus;
+using MeridianDesk.Core.People;
+using MeridianDesk.Core.Ports;
+using MeridianDesk.Core.Resources;
+using MeridianDesk.Core.Sync;
+using MeridianDesk.Infrastructure.Focus;
+using MeridianDesk.Infrastructure.Persistence;
+using MeridianDesk.Infrastructure.Vault;
+using Microsoft.EntityFrameworkCore;
+
+namespace MeridianDesk.Infrastructure.Accounts;
+
+/// <summary>
+/// Removes only the connected account's local cache and credentials. This service has no remote
+/// provider dependency: removal never revokes remote tokens or deletes anything from the provider cloud.
+/// </summary>
+public sealed class AccountRemovalService(
+    IVaultSession vaultSession,
+    IFocusOwnerRemovalGuard focusRemovalGuard,
+    IPrivateVaultPendingTracker? privateVaultTracker = null,
+    AccountOperationCoordinator? operationCoordinator = null) : IAccountRemovalService
+{
+    public async Task<AccountRemovalReport?> PreviewAsync(Guid accountId, CancellationToken cancellationToken = default)
+    {
+        using var db = vaultSession.CreateDbContext();
+        return await BuildReportAsync(db, accountId, cancellationToken);
+    }
+
+    public async Task<AccountRemovalResult> RemoveLocallyAsync(
+        Guid accountId,
+        bool discardPending = false,
+        AccountRemovalReport? approvedReport = null,
+        CancellationToken cancellationToken = default)
+    {
+        await using var accountOperation = await (operationCoordinator ?? new AccountOperationCoordinator())
+            .AcquireAsync([accountId], cancellationToken);
+        AccountRemovalReport? report;
+        using (var previewDb = vaultSession.CreateDbContext())
+        {
+            report = await BuildReportAsync(previewDb, accountId, cancellationToken);
+        }
+        if (report is null)
+        {
+            return new AccountRemovalResult(false, false, null, Strings.Infra_ConnectedAccountNotFound);
+        }
+        if (approvedReport is not null && report != approvedReport)
+        {
+            return new AccountRemovalResult(false, true, report,
+                Strings.Infra_AccountRemovalStateChangedReview);
+        }
+        if (report.PendingCount > 0 && !discardPending)
+        {
+            return new AccountRemovalResult(
+                false,
+                true,
+                report,
+                Strings.Format(Strings.Infra_AccountRemovalPendingCount, report.PendingCount));
+        }
+
+        await using var focusLease = await focusRemovalGuard.QuiesceOwnerAsync(accountId, cancellationToken);
+        using var db = vaultSession.CreateDbContext();
+        report = await BuildReportAsync(db, accountId, cancellationToken);
+        if (report is null)
+            return new AccountRemovalResult(false, false, null, Strings.Infra_ConnectedAccountNotFound);
+        if (approvedReport is not null && report != approvedReport)
+        {
+            return new AccountRemovalResult(false, true, report,
+                Strings.Infra_AccountRemovalStateChangedConfirm);
+        }
+        if (report.PendingCount > 0 && !discardPending)
+        {
+            return new AccountRemovalResult(false, true, report, Strings.Infra_AccountRemovalNewPending);
+        }
+
+        // All writes, including account credentials and cached records, commit together. There is no
+        // network client or token revocation call in this workflow.
+        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        var account = await db.ConnectedAccounts.FirstAsync(a => a.Id == accountId, cancellationToken);
+        var accountIdText = accountId.ToString();
+        var calendarIds = await db.CalendarSources.Where(c => c.ConnectedAccountId == accountId).Select(c => c.Id).ToListAsync(cancellationToken);
+        var taskListIds = await db.TaskListSources.Where(l => l.ConnectedAccountId == accountId).Select(l => l.Id).ToListAsync(cancellationToken);
+
+        var people = await db.People.Where(p => p.OwnerAccountId == accountId).ToListAsync(cancellationToken);
+        var accountProvenances = await db.PersonProvenances
+            .Where(p => p.SourceKind == ContactSourceKind.GooglePeople && p.ExternalAccountId == accountIdText)
+            .ToListAsync(cancellationToken);
+        var deletedOwnerPersonIds = people.Select(p => p.Id).ToHashSet();
+        var otherSources = await db.PersonProvenances
+            .Where(p => deletedOwnerPersonIds.Contains(p.PersonId) && p.SourceKind == ContactSourceKind.GooglePeople && p.ExternalAccountId != accountIdText)
+            .Select(p => p.ExternalAccountId)
+            .Distinct()
+            .ToListAsync(cancellationToken);
+        // A person explicitly owned by this account is removed with that account. Other account
+        // provenances on the same merged person are preserved as import markers; those records can
+        // be pulled again from their owners after removal.
+        db.People.RemoveRange(people);
+        db.PersonProvenances.RemoveRange(accountProvenances.Where(p => !people.Any(person => person.Id == p.PersonId)));
+        var otherAccountIds = otherSources.Select(value => Guid.TryParse(value, out var id) ? id : Guid.Empty).Where(id => id != Guid.Empty).ToHashSet();
+        if (otherAccountIds.Count > 0)
+        {
+            foreach (var other in await db.ConnectedAccounts.Where(a => otherAccountIds.Contains(a.Id)).ToListAsync(cancellationToken))
+            {
+                // Reimport from the intact source after the merged local contact is removed.
+                other.PeopleSyncToken = null;
+            }
+        }
+
+        var events = await db.ScheduleEvents.Where(e => e.OwnerAccountId == accountId || (e.CalendarSourceId.HasValue && calendarIds.Contains(e.CalendarSourceId.Value))).ToListAsync(cancellationToken);
+        var tasks = await db.TodoTasks.Where(t => t.OwnerAccountId == accountId || (t.TaskListSourceId.HasValue && taskListIds.Contains(t.TaskListSourceId.Value))).ToListAsync(cancellationToken);
+        db.ScheduleEvents.RemoveRange(events);
+        db.TodoTasks.RemoveRange(tasks);
+        var accountTaskIds = tasks.Select(t => t.Id).ToHashSet();
+        if (accountTaskIds.Count > 0)
+        {
+            db.FocusTimeEntries.RemoveRange(await db.FocusTimeEntries.Where(x => accountTaskIds.Contains(x.TaskId)).ToListAsync(cancellationToken));
+        }
+        db.FocusTimeSegments.RemoveRange(await db.FocusTimeSegments.Where(x => x.OwnerAccountId == accountId).ToListAsync(cancellationToken));
+        await focusRemovalGuard.ClearOwnerFromDockStateAsync(db, accountId, cancellationToken);
+        db.CalendarSources.RemoveRange(await db.CalendarSources.Where(c => c.ConnectedAccountId == accountId).ToListAsync(cancellationToken));
+        db.TaskListSources.RemoveRange(await db.TaskListSources.Where(l => l.ConnectedAccountId == accountId).ToListAsync(cancellationToken));
+
+        db.PaymentAccounts.RemoveRange(await db.PaymentAccounts.Where(x => x.OwnerAccountId == accountId).ToListAsync(cancellationToken));
+        db.Purchases.RemoveRange(await db.Purchases.Where(x => x.OwnerAccountId == accountId).ToListAsync(cancellationToken));
+        db.FinancialObligations.RemoveRange(await db.FinancialObligations.Where(x => x.OwnerAccountId == accountId).ToListAsync(cancellationToken));
+        db.BalanceSnapshots.RemoveRange(await db.BalanceSnapshots.Where(x => x.OwnerAccountId == accountId).ToListAsync(cancellationToken));
+        db.ExpectedIncomes.RemoveRange(await db.ExpectedIncomes.Where(x => x.OwnerAccountId == accountId).ToListAsync(cancellationToken));
+        db.SettlementEntries.RemoveRange(await db.SettlementEntries.Where(x => x.OwnerAccountId == accountId).ToListAsync(cancellationToken));
+        db.Subscriptions.RemoveRange(await db.Subscriptions.Where(x => x.OwnerAccountId == accountId).ToListAsync(cancellationToken));
+        db.SubscriptionNotes.RemoveRange(await db.SubscriptionNotes.Where(x => x.OwnerAccountId == accountId).ToListAsync(cancellationToken));
+        db.NoteGroups.RemoveRange(await db.NoteGroups.Where(x => x.OwnerAccountId == accountId).ToListAsync(cancellationToken));
+        db.Notes.RemoveRange(await db.Notes.Where(x => x.OwnerAccountId == accountId).ToListAsync(cancellationToken));
+
+        db.SyncOutboxItems.RemoveRange(await db.SyncOutboxItems.Where(x => x.ConnectedAccountId == accountId).ToListAsync(cancellationToken));
+        db.RecordTransferOperations.RemoveRange(await db.RecordTransferOperations
+            .Where(x => x.SourceAccountId == accountId || x.DestinationAccountId == accountId).ToListAsync(cancellationToken));
+        db.GoogleRecordDeletionOperations.RemoveRange(await db.GoogleRecordDeletionOperations
+            .Where(x => x.ConnectedAccountId == accountId).ToListAsync(cancellationToken));
+        db.ChangeHistoryEntries.RemoveRange(await db.ChangeHistoryEntries.Where(x => x.OwnerAccountId == accountId).ToListAsync(cancellationToken));
+        db.PrivateVaultSyncStates.RemoveRange(await db.PrivateVaultSyncStates.Where(x => x.ConnectedAccountId == accountId).ToListAsync(cancellationToken));
+
+        var profileId = account.OAuthProfileId;
+        db.ConnectedAccounts.Remove(account);
+        if (profileId.HasValue && !await db.ConnectedAccounts.AnyAsync(a => a.OAuthProfileId == profileId, cancellationToken))
+        {
+            var profile = await db.GoogleOAuthProfiles.FirstOrDefaultAsync(p => p.Id == profileId.Value, cancellationToken);
+            if (profile is not null)
+                db.GoogleOAuthProfiles.Remove(profile);
+        }
+
+        var settings = await db.Settings.FirstOrDefaultAsync(cancellationToken);
+        if (settings?.DefaultOwnerAccountId == accountId)
+        {
+            settings.DefaultOwnerAccountId = settings.AllowLocalContext
+                ? null
+                : await db.ConnectedAccounts.AsNoTracking()
+                    .Where(candidate => candidate.Id != accountId)
+                    .OrderBy(candidate => candidate.Email)
+                    .Select(candidate => (Guid?)candidate.Id)
+                    .FirstOrDefaultAsync(cancellationToken);
+        }
+        await db.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        focusLease.MarkCommitted();
+        return new AccountRemovalResult(true, false, report, Strings.Infra_AccountAndLocalDataRemoved);
+    }
+
+    private async Task<AccountRemovalReport?> BuildReportAsync(
+        MeridianDeskDbContext db,
+        Guid accountId,
+        CancellationToken cancellationToken)
+    {
+        var account = await db.ConnectedAccounts.AsNoTracking().FirstOrDefaultAsync(a => a.Id == accountId, cancellationToken);
+        if (account is null)
+            return null;
+        var accountIdText = accountId.ToString();
+        var calendarIds = await db.CalendarSources.AsNoTracking().Where(c => c.ConnectedAccountId == accountId).Select(c => c.Id).ToListAsync(cancellationToken);
+        var taskListIds = await db.TaskListSources.AsNoTracking().Where(l => l.ConnectedAccountId == accountId).Select(l => l.Id).ToListAsync(cancellationToken);
+        var pendingContacts = await db.PersonProvenances.CountAsync(p => p.SourceKind == ContactSourceKind.GooglePeople && p.ExternalAccountId == accountIdText && p.SyncState != SyncState.Synced, cancellationToken);
+        var ownedContacts = await db.People.CountAsync(p => p.OwnerAccountId == accountId, cancellationToken);
+        var ownedContactsWithoutRemote = await db.People.CountAsync(p => p.OwnerAccountId == accountId &&
+            !db.PersonProvenances.Any(prov => prov.PersonId == p.Id && prov.SourceKind == ContactSourceKind.GooglePeople && prov.ExternalAccountId == accountIdText), cancellationToken);
+        pendingContacts += ownedContactsWithoutRemote;
+        var eventQuery = db.ScheduleEvents.Where(e => e.OwnerAccountId == accountId || (e.CalendarSourceId.HasValue && calendarIds.Contains(e.CalendarSourceId.Value)));
+        var taskQuery = db.TodoTasks.Where(t => t.OwnerAccountId == accountId || (t.TaskListSourceId.HasValue && taskListIds.Contains(t.TaskListSourceId.Value)));
+        var pendingEvents = await eventQuery.CountAsync(e => e.SyncState != SyncState.Synced, cancellationToken);
+        var pendingTasks = await taskQuery.CountAsync(t => t.SyncState != SyncState.Synced, cancellationToken);
+        var ownedEvents = await eventQuery.CountAsync(cancellationToken);
+        var ownedTasks = await taskQuery.CountAsync(cancellationToken);
+        var focusSegments = await db.FocusTimeSegments.Where(x => x.OwnerAccountId == accountId).ToListAsync(cancellationToken);
+        var pendingFocusSegments = focusSegments.Count(x => x.SyncState != SyncState.Synced);
+        var pendingTransfers = await db.RecordTransferOperations.CountAsync(o => (o.SourceAccountId == accountId || o.DestinationAccountId == accountId) &&
+            o.State != TransferOperationState.Completed && o.State != TransferOperationState.Cancelled, cancellationToken);
+        var pendingOutbox = await db.SyncOutboxItems.CountAsync(o => o.ConnectedAccountId == accountId && o.Status != MeridianDesk.Core.Schedule.OutboxStatus.Completed, cancellationToken);
+        var pendingRecordDeletions = await db.GoogleRecordDeletionOperations.CountAsync(o => o.ConnectedAccountId == accountId &&
+            o.State != GoogleRecordDeletionState.Completed && o.State != GoogleRecordDeletionState.Cancelled, cancellationToken);
+        var meridianOnly =
+            await db.PaymentAccounts.CountAsync(x => x.OwnerAccountId == accountId, cancellationToken) +
+            await db.Purchases.CountAsync(x => x.OwnerAccountId == accountId, cancellationToken) +
+            await db.FinancialObligations.CountAsync(x => x.OwnerAccountId == accountId, cancellationToken) +
+            await db.BalanceSnapshots.CountAsync(x => x.OwnerAccountId == accountId, cancellationToken) +
+            await db.ExpectedIncomes.CountAsync(x => x.OwnerAccountId == accountId, cancellationToken) +
+            await db.SettlementEntries.CountAsync(x => x.OwnerAccountId == accountId, cancellationToken) +
+            await db.Subscriptions.CountAsync(x => x.OwnerAccountId == accountId, cancellationToken) +
+            await db.SubscriptionNotes.CountAsync(x => x.OwnerAccountId == accountId, cancellationToken) +
+            await db.NoteGroups.CountAsync(x => x.OwnerAccountId == accountId, cancellationToken) +
+            await db.Notes.CountAsync(x => x.OwnerAccountId == accountId, cancellationToken);
+        var pendingPrivateRecords = privateVaultTracker is null
+            ? meridianOnly
+            : await privateVaultTracker.CountLocalPendingRecordsAsync(accountId, cancellationToken);
+        return new AccountRemovalReport(
+            accountId,
+            account.Email,
+            account.EnableContactsSync,
+            account.EnableCalendarSync,
+            account.EnableTasksSync,
+            account.EnableMeridianDataBackup,
+            account.GrantedScopes.Contains("drive.appdata", StringComparison.OrdinalIgnoreCase),
+            ownedContacts,
+            pendingContacts,
+            ownedEvents,
+            pendingEvents,
+            ownedTasks,
+            pendingTasks,
+            meridianOnly,
+            pendingPrivateRecords,
+            focusSegments.Count,
+            pendingFocusSegments,
+            pendingTransfers,
+            pendingOutbox,
+            pendingRecordDeletions);
+    }
+}

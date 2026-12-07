@@ -3,9 +3,11 @@
   <ItemGroup>
     <ProjectReference Include="..\MeridianDesk.Core\MeridianDesk.Core.csproj" />
     <ProjectReference Include="..\MeridianDesk.Infrastructure\MeridianDesk.Infrastructure.csproj" />
+    <ProjectReference Include="..\MeridianDesk.Integrations.Google\MeridianDesk.Integrations.Google.csproj" />
   </ItemGroup>
 
   <ItemGroup>
+    <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />
     <PackageReference Include="Microsoft.Extensions.Hosting" Version="11.0.0" />
   </ItemGroup>
 

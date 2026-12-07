@@ -6,13 +6,24 @@ namespace MeridianDesk.Infrastructure.Persistence;
 
 public static class SqlCipherConnectionFactory
 {
-    public static SqliteConnection OpenEncryptedConnection(string databasePath, byte[] masterKey, bool readOnly = false)
+    public static SqliteConnection OpenEncryptedConnection(
+        string databasePath,
+        byte[] masterKey,
+        bool readOnly = false,
+        bool? useMdVaultVfs = null,
+        bool synchronousFull = false)
     {
         SqlCipherInitializer.EnsureInitialized();
 
+        var fullPath = Path.GetFullPath(databasePath);
+        var useContainerVfs = useMdVaultVfs ?? MdVaultHeader.HasMagic(fullPath);
+        var dataSource = useContainerVfs
+            ? BuildMdVaultUri(fullPath)
+            : fullPath;
+
         var builder = new SqliteConnectionStringBuilder
         {
-            DataSource = databasePath,
+            DataSource = dataSource,
             Mode = readOnly ? SqliteOpenMode.ReadOnly : SqliteOpenMode.ReadWriteCreate,
             Pooling = false,
             ForeignKeys = true
@@ -27,21 +38,50 @@ public static class SqlCipherConnectionFactory
 
         if (!readOnly)
         {
+            var syncMode = synchronousFull ? "FULL" : "NORMAL";
             using var walCmd = conn.CreateCommand();
-            walCmd.CommandText = "PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;";
+            walCmd.CommandText = $"PRAGMA journal_mode = WAL; PRAGMA synchronous = {syncMode};";
             walCmd.ExecuteNonQuery();
         }
 
         return conn;
     }
 
-    public static MeridianDeskDbContext CreateDbContext(string databasePath, byte[] masterKey)
+    public static MeridianDeskDbContext CreateDbContext(
+        string databasePath,
+        byte[] masterKey,
+        Action? onDataCommitted = null,
+        bool? useMdVaultVfs = null)
     {
-        var conn = OpenEncryptedConnection(databasePath, masterKey);
+        var conn = OpenEncryptedConnection(databasePath, masterKey, readOnly: false, useMdVaultVfs: useMdVaultVfs);
         var options = new DbContextOptionsBuilder<MeridianDeskDbContext>()
             .UseSqlite(conn)
             .Options;
 
-        return new MeridianDeskDbContext(options, conn);
+        return new MeridianDeskDbContext(options, conn, onDataCommitted);
+    }
+
+    public static void CheckpointAndClearPools(string databasePath, byte[] masterKey, bool? useMdVaultVfs = null)
+    {
+        try
+        {
+            if (File.Exists(databasePath))
+            {
+                using var conn = OpenEncryptedConnection(databasePath, masterKey, readOnly: false, useMdVaultVfs: useMdVaultVfs, synchronousFull: true);
+                using var cmd = conn.CreateCommand();
+                cmd.CommandText = "PRAGMA wal_checkpoint(TRUNCATE);";
+                cmd.ExecuteNonQuery();
+            }
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+        }
+    }
+
+    private static string BuildMdVaultUri(string fullPath)
+    {
+        var fileUri = new Uri(fullPath, UriKind.Absolute).AbsoluteUri;
+        return $"{fileUri}?vfs={MdVaultVfs.VfsName}";
     }
 }

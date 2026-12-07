@@ -494,3 +494,22 @@ dist/
 
 # Local demo samples (not committed)
 samples/
+
+# Runtime vault data, backups, WAL/SHM/lock and temporary files
+vault-data/
+**/vault-data/
+vault.db
+vault.db-wal
+vault.db-shm
+vault.db-journal
+vault.migrating.db*
+vault.pre-migration.db*
+vault.meta.json
+vault.meta.json.*
+vault.lock
+migration.state.json
+*.mdvault.zip
+.write-probe-*.tmp
+
+# Local orchestration progress
+.slim/deepwork/
