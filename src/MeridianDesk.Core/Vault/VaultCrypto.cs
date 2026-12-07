@@ -114,7 +114,9 @@ public static class VaultCrypto
         string minAppVersion,
         string uiLanguage,
         DateTimeOffset nowUtc,
-        Argon2Parameters? kdf = null)
+        Argon2Parameters? kdf = null,
+        string? currencyCode = null,
+        string? defaultPhoneCountryCode = null)
     {
         var (metadata, recoveryKey) = CreateVaultMetadata(masterKey, password, schemaVersion, nowUtc, kdf);
         var header = new MdVaultHeaderData(
@@ -129,7 +131,9 @@ public static class VaultCrypto
             MinAppVersion: minAppVersion,
             UiLanguage: string.IsNullOrWhiteSpace(uiLanguage) ? "en" : uiLanguage,
             PasswordEnvelope: metadata.PasswordEnvelope,
-            RecoveryEnvelope: metadata.RecoveryEnvelope);
+            RecoveryEnvelope: metadata.RecoveryEnvelope,
+            CurrencyCode: Common.DomainPrimitives.NormalizeCurrencyCode(currencyCode),
+            DefaultPhoneCountryCode: People.CountryCallingCodeCatalog.NormalizeDialCode(defaultPhoneCountryCode));
         return (header, recoveryKey);
     }
 

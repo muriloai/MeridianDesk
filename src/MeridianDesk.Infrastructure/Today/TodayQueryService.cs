@@ -196,7 +196,7 @@ public sealed class TodayQueryService(IVaultSession vaultSession, TimeProvider t
             alertBySource.TryGetValue((AlertSourceKind.FinanceObligation, ob.Id), out var alertId);
             attentionItems.Add(new TodayAttentionItem(
                 ob.Id, ob.PaymentAccountId, AlertSourceKind.FinanceObligation, ob.Description,
-                $"{DomainPrimitives.FormatBrl(ob.RemainingCents)} · {ob.DueDate:dd/MM}",
+                $"{DomainPrimitives.FormatCurrency(ob.RemainingCents)} · {ob.DueDate:dd/MM}",
                 ob.DueDate, ob.DueDate <= today, ob.DueDate < today, alertId == Guid.Empty ? null : alertId, ob.OwnerAccountId));
         }
 
@@ -210,7 +210,7 @@ public sealed class TodayQueryService(IVaultSession vaultSession, TimeProvider t
             attentionItems.Add(new TodayAttentionItem(
                 s.Id, null, AlertSourceKind.Subscription,
                 MeridianDesk.Core.Resources.Strings.Format(MeridianDesk.Core.Resources.Strings.Today_RenewalFormat, s.ServiceName),
-                $"{DomainPrimitives.FormatBrl(s.InformativeAmountCents)} ({s.PaidBy})",
+                $"{DomainPrimitives.FormatCurrency(s.InformativeAmountCents)} ({s.PaidBy})",
                 s.NextRenewalDate, s.NextRenewalDate == today, false, alertId == Guid.Empty ? null : alertId, s.OwnerAccountId));
         }
 

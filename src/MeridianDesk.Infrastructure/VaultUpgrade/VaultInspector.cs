@@ -97,7 +97,10 @@ public sealed class VaultInspector(
             header.LastDataWriteAtUtc,
             header.CreatedAtUtc,
             header.UiLanguage,
-            fileLength);
+            fileLength,
+            ErrorMessage: null,
+            CurrencyCode: header.CurrencyCode,
+            DefaultPhoneCountryCode: header.DefaultPhoneCountryCode);
     }
 
     public VaultDiscoveryReport DiscoverAroundApplication(IEnumerable<string> searchDirectories)

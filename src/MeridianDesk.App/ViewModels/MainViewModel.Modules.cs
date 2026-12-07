@@ -1161,7 +1161,7 @@ public partial class MainViewModel
             return;
         OpenConfirmActionModal(
             Strings.Mod_DeleteObligationTitle,
-            Strings.Format(Strings.Mod_DeleteObligationBodyFormat, ob.Description, DomainPrimitives.FormatBrl(ob.AmountCents)),
+            Strings.Format(Strings.Mod_DeleteObligationBodyFormat, ob.Description, DomainPrimitives.FormatCurrency(ob.AmountCents)),
             [
                 Strings.Mod_DeleteObligationBullet1,
                 Strings.Mod_DeleteObligationBullet2,
@@ -2307,43 +2307,6 @@ public partial class MainViewModel
     public Task SettleAccountGroupFullAsync(AccountGroupSummary group) =>
         Finance.SettleAccountGroupFullAsync(group);
 
-    public static bool TryParseBrlToCents(string input, out long cents)
-    {
-        cents = 0;
-        if (string.IsNullOrWhiteSpace(input))
-            return false;
-        var clean = input.Replace("R$", "", StringComparison.OrdinalIgnoreCase).Trim();
-        if (string.IsNullOrWhiteSpace(clean))
-            return false;
-
-        if (clean.Contains(','))
-        {
-            if (decimal.TryParse(clean, NumberStyles.Number, DomainPrimitives.PtBrCulture, out var ptVal))
-            {
-                cents = (long)Math.Round(ptVal * 100m, MidpointRounding.AwayFromZero);
-                return true;
-            }
-            return false;
-        }
-
-        var dotIndex = clean.LastIndexOf('.');
-        if (dotIndex >= 0)
-        {
-            var digitsAfterDot = clean.Length - dotIndex - 1;
-            var culture = digitsAfterDot is 1 or 2 ? CultureInfo.InvariantCulture : DomainPrimitives.PtBrCulture;
-            if (decimal.TryParse(clean, NumberStyles.Number, culture, out var dotVal))
-            {
-                cents = (long)Math.Round(dotVal * 100m, MidpointRounding.AwayFromZero);
-                return true;
-            }
-            return false;
-        }
-
-        if (decimal.TryParse(clean, NumberStyles.Number, CultureInfo.InvariantCulture, out var intVal))
-        {
-            cents = (long)Math.Round(intVal * 100m, MidpointRounding.AwayFromZero);
-            return true;
-        }
-        return false;
-    }
+    public static bool TryParseBrlToCents(string input, out long cents) =>
+        DomainPrimitives.TryParseCurrencyToCents(input, out cents);
 }

@@ -543,8 +543,8 @@ public partial class MainViewModel
         var first = obs[0];
         var last = obs[^1];
         ModalPurchasePreviewText = modality == PurchaseModality.Installments
-            ? Strings.Format(Strings.Modal_PurchaseInstallmentPreviewFormat, count, DomainPrimitives.FormatBrl(first.AmountCents), first.DueDate, last.DueDate)
-            : Strings.Format(Strings.Modal_PurchaseSinglePreviewFormat, DomainPrimitives.FormatBrl(first.AmountCents), first.DueDate);
+            ? Strings.Format(Strings.Modal_PurchaseInstallmentPreviewFormat, count, DomainPrimitives.FormatCurrency(first.AmountCents), first.DueDate, last.DueDate)
+            : Strings.Format(Strings.Modal_PurchaseSinglePreviewFormat, DomainPrimitives.FormatCurrency(first.AmountCents), first.DueDate);
     }
 
     private void RefreshModalAccountPreview()

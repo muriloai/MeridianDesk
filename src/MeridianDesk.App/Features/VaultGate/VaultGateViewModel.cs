@@ -4,6 +4,7 @@ using System.IO;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using MeridianDesk.Core.Common;
+using MeridianDesk.Core.People;
 using MeridianDesk.Core.Ports;
 using MeridianDesk.Core.Resources;
 using MeridianDesk.Core.Vault;
@@ -29,14 +30,25 @@ public sealed partial class VaultGateViewModel : ObservableObject
         _gateFacade = gateFacade;
         _deployment = deployment;
 
-        var initialCulture = Strings.Culture?.Name ?? CultureInfo.CurrentUICulture.Name;
+        var initialCulture = Strings.Culture?.Name ?? "en";
         _selectedLanguageCode = initialCulture.StartsWith("pt", StringComparison.OrdinalIgnoreCase) ? "pt-BR" : "en";
+        _selectedCurrencyCode = DomainPrimitives.ActiveCurrencyCode;
+        _selectedCountry = CountryCallingCodeCatalog.FindByDialCode(PhoneNormalizer.ActiveDefaultCountryCallingCode);
+        foreach (var country in CountryCallingCodeCatalog.All)
+            FilteredCountries.Add(country);
+
         RefreshPathDisplay();
+        ApplyHeaderPreferencesFromInspection(_gateFacade.InspectCurrent(), raiseLanguageEvent: false);
         RefreshDeploymentState();
     }
 
     [ObservableProperty] private string _selectedLanguageCode;
     [ObservableProperty] private bool _hasUserOverriddenLanguage;
+    [ObservableProperty] private string _selectedCurrencyCode = DomainPrimitives.DefaultCurrencyCode;
+    [ObservableProperty] private bool _hasUserOverriddenCurrency;
+    [ObservableProperty] private string _countrySearchText = string.Empty;
+    [ObservableProperty] private CountryCallingCode _selectedCountry;
+    [ObservableProperty] private bool _hasUserOverriddenCountry;
     [ObservableProperty] private bool _vaultExists;
     [ObservableProperty] private string _vaultDirectoryDisplay = string.Empty;
     [ObservableProperty] private string _vaultFolderName = Strings.Common_DefaultVaultName;
@@ -64,8 +76,41 @@ public sealed partial class VaultGateViewModel : ObservableObject
     [ObservableProperty] private bool _isZeroResidueMode = true;
     [ObservableProperty] private string _deploymentBadgeText = Strings.Gate_PortableModeBadge;
 
+    public IReadOnlyList<CurrencyOption> AvailableCurrencies => DomainPrimitives.SupportedCurrencies;
+    public ObservableCollection<CountryCallingCode> FilteredCountries { get; } = [];
+    public string SelectedPhoneCountryCode => SelectedCountry?.DialCode ?? CountryCallingCodeCatalog.DefaultDialCode;
+
     public ObservableCollection<VaultBackupDiscoveryItem> DiscoveredMainVaults { get; } = [];
     public ObservableCollection<VaultBackupDiscoveryItem> DiscoveredBackups { get; } = [];
+
+    partial void OnSelectedCurrencyCodeChanged(string value)
+    {
+        var normalized = DomainPrimitives.NormalizeCurrencyCode(value);
+        DomainPrimitives.SetActiveCurrency(normalized);
+        HasUserOverriddenCurrency = true;
+    }
+
+    partial void OnCountrySearchTextChanged(string value)
+    {
+        var matches = CountryCallingCodeCatalog.Search(value);
+        FilteredCountries.Clear();
+        foreach (var item in matches)
+            FilteredCountries.Add(item);
+
+        if (matches.Count > 0 && (SelectedCountry is null || !matches.Contains(SelectedCountry)))
+        {
+            SelectedCountry = matches[0];
+        }
+    }
+
+    partial void OnSelectedCountryChanged(CountryCallingCode value)
+    {
+        if (value is null)
+            return;
+        PhoneNormalizer.SetDefaultCountryCallingCode(value.DialCode);
+        HasUserOverriddenCountry = true;
+        OnPropertyChanged(nameof(SelectedPhoneCountryCode));
+    }
 
     public bool IsEnglishSelected => string.Equals(SelectedLanguageCode, "en", StringComparison.OrdinalIgnoreCase);
     public bool IsPortugueseSelected => SelectedLanguageCode.StartsWith("pt", StringComparison.OrdinalIgnoreCase);
@@ -158,15 +203,7 @@ public sealed partial class VaultGateViewModel : ObservableObject
         _gateFacade.SelectVaultPath(VaultPaths.ForFile(vaultFilePath));
         RefreshPathDisplay();
         var inspection = _gateFacade.InspectCurrent();
-        if (!HasUserOverriddenLanguage && !string.IsNullOrWhiteSpace(inspection.UiLanguage))
-        {
-            var normalized = inspection.UiLanguage.StartsWith("pt", StringComparison.OrdinalIgnoreCase) ? "pt-BR" : "en";
-            if (!string.Equals(SelectedLanguageCode, normalized, StringComparison.OrdinalIgnoreCase))
-            {
-                SwitchLanguage(normalized);
-                HasUserOverriddenLanguage = false;
-            }
-        }
+        ApplyHeaderPreferencesFromInspection(inspection, raiseLanguageEvent: true);
 
         if (inspection.Status == VaultInspectionStatus.NewerThanApp)
         {
@@ -188,6 +225,62 @@ public sealed partial class VaultGateViewModel : ObservableObject
         var updated = VaultPaths.CreateDefault(directoryPath);
         _gateFacade.SelectVaultPath(updated);
         RefreshPathDisplay();
+        ApplyHeaderPreferencesFromInspection(_gateFacade.InspectCurrent(), raiseLanguageEvent: true);
+    }
+
+    private void ApplyHeaderPreferencesFromInspection(VaultInspectionResult inspection, bool raiseLanguageEvent)
+    {
+        if (inspection.Status is not (VaultInspectionStatus.ValidCompatible or VaultInspectionStatus.NeedsUpgrade or VaultInspectionStatus.NewerThanApp))
+            return;
+
+        if (!HasUserOverriddenLanguage && !string.IsNullOrWhiteSpace(inspection.UiLanguage))
+        {
+            var normalizedLang = inspection.UiLanguage.StartsWith("pt", StringComparison.OrdinalIgnoreCase) ? "pt-BR" : "en";
+            if (!string.Equals(SelectedLanguageCode, normalizedLang, StringComparison.OrdinalIgnoreCase))
+            {
+                if (raiseLanguageEvent)
+                {
+                    SwitchLanguage(normalizedLang);
+                }
+                else
+                {
+                    var culture = CultureInfo.GetCultureInfo(normalizedLang);
+                    Strings.Culture = culture;
+                    SelectedLanguageCode = normalizedLang;
+                    OnPropertyChanged(nameof(IsEnglishSelected));
+                    OnPropertyChanged(nameof(IsPortugueseSelected));
+                }
+                HasUserOverriddenLanguage = false;
+            }
+        }
+
+        if (!HasUserOverriddenCurrency && !string.IsNullOrWhiteSpace(inspection.CurrencyCode))
+        {
+            var normalizedCurrency = DomainPrimitives.NormalizeCurrencyCode(inspection.CurrencyCode);
+            if (!string.Equals(SelectedCurrencyCode, normalizedCurrency, StringComparison.OrdinalIgnoreCase))
+            {
+                SelectedCurrencyCode = normalizedCurrency;
+                HasUserOverriddenCurrency = false;
+            }
+            else
+            {
+                DomainPrimitives.SetActiveCurrency(normalizedCurrency);
+            }
+        }
+
+        if (!HasUserOverriddenCountry && !string.IsNullOrWhiteSpace(inspection.DefaultPhoneCountryCode))
+        {
+            var country = CountryCallingCodeCatalog.FindByDialCode(inspection.DefaultPhoneCountryCode);
+            if (!Equals(SelectedCountry, country))
+            {
+                SelectedCountry = country;
+                HasUserOverriddenCountry = false;
+            }
+            else
+            {
+                PhoneNormalizer.SetDefaultCountryCallingCode(country.DialCode);
+            }
+        }
     }
 
     public async Task<Result> TryUnlockOrPrepareUpgradeAsync(string password)

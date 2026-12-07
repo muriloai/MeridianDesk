@@ -16,7 +16,7 @@ public sealed class OwnerAccountLabelConverter : IMultiValueConverter
     {
         var ownerId = values.Length > 0 && values[0] is Guid id ? id : (Guid?)null;
         if (ownerId is null)
-            return "Local";
+            return Strings.Common_Local;
         if (values.Length > 1 && values[1] is IEnumerable<ConnectedAccount> accounts)
         {
             var account = accounts.FirstOrDefault(item => item.Id == ownerId.Value);

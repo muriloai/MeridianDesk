@@ -163,7 +163,7 @@ public sealed class AlertEngineService(
             {
                 UpsertAlert(db, existingAlerts, newAlertsToDeliver, key, AlertSourceKind.FinanceObligation,
                     ob.Id, ob.PaymentAccountId, ob.Description,
-                    MeridianDesk.Core.Resources.Strings.Format(MeridianDesk.Core.Resources.Strings.Alert_ObligationDueFormat, DomainPrimitives.FormatBrl(ob.RemainingCents), ob.DueDate),
+                    MeridianDesk.Core.Resources.Strings.Format(MeridianDesk.Core.Resources.Strings.Alert_ObligationDueFormat, DomainPrimitives.FormatCurrency(ob.RemainingCents), ob.DueDate),
                     ob.DueDate, null, nowUtc, ob.OwnerAccountId);
             }
         }

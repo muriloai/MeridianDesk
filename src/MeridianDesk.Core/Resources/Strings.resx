@@ -5262,4 +5262,22 @@ Projected balance: {3}</value>
   <data name="SyncUI_RemotePremiereBodyFormat" xml:space="preserve">
     <value>Cloud data for {0} is on {1} and will be converted to {2}. Older Meridian Desk versions will stop syncing this account. A frozen {1} backup ({3}) will remain saved in your Google Drive.</value>
   </data>
+  <data name="Conv_NoteGroupDefault" xml:space="preserve">
+    <value>General</value>
+  </data>
+  <data name="Gate_CurrencyLabel" xml:space="preserve">
+    <value>Currency</value>
+  </data>
+  <data name="Gate_CountryCodeLabel" xml:space="preserve">
+    <value>Default phone country</value>
+  </data>
+  <data name="Gate_CountrySearchPlaceholder" xml:space="preserve">
+    <value>Search country or code (e.g. Brazil, +55)</value>
+  </data>
+  <data name="Settings_TimeZoneLabel" xml:space="preserve">
+    <value>Time zone (GMT)</value>
+  </data>
+  <data name="Settings_UsePcTimeZoneButton" xml:space="preserve">
+    <value>Use PC default</value>
+  </data>
 </root>

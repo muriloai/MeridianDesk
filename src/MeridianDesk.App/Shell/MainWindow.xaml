@@ -173,6 +173,28 @@
                                                 <Button Content="English" Style="{StaticResource SecondaryButtonStyle}" Padding="8,4" Margin="0,0,6,0" Command="{Binding Gate.SwitchLanguageCommand}" CommandParameter="en" />
                                                 <Button Content="Português (BR)" Style="{StaticResource SecondaryButtonStyle}" Padding="8,4" Command="{Binding Gate.SwitchLanguageCommand}" CommandParameter="pt-BR" />
                                             </StackPanel>
+                                            <TextBlock Text="{x:Static res:Strings.Gate_CurrencyLabel}"
+                                                       FontSize="10.5"
+                                                       FontWeight="SemiBold"
+                                                       Foreground="{DynamicResource TextMutedBrush}"
+                                                       Margin="4,2,4,4" />
+                                            <ComboBox ItemsSource="{Binding Gate.AvailableCurrencies}"
+                                                      SelectedValue="{Binding Gate.SelectedCurrencyCode, Mode=TwoWay}"
+                                                      SelectedValuePath="Code"
+                                                      DisplayMemberPath="DisplayName"
+                                                      Margin="4,0,4,6" />
+                                            <TextBlock Text="{x:Static res:Strings.Gate_CountryCodeLabel}"
+                                                       FontSize="10.5"
+                                                       FontWeight="SemiBold"
+                                                       Foreground="{DynamicResource TextMutedBrush}"
+                                                       Margin="4,2,4,4" />
+                                            <TextBox Text="{Binding Gate.CountrySearchText, UpdateSourceTrigger=PropertyChanged}"
+                                                     conv:InputAssist.Placeholder="{x:Static res:Strings.Gate_CountrySearchPlaceholder}"
+                                                     Margin="4,0,4,4" />
+                                            <ComboBox ItemsSource="{Binding Gate.FilteredCountries}"
+                                                      SelectedItem="{Binding Gate.SelectedCountry, Mode=TwoWay}"
+                                                      DisplayMemberPath="DisplayLabel"
+                                                      Margin="4,0,4,6" />
                                             <Separator Margin="0,4" />
                                             <Button Content="{x:Static res:Strings.Gate_RestoreBackupMenuItem}"
                                                     Style="{StaticResource SecondaryButtonStyle}"
@@ -4049,7 +4071,37 @@
                                             <Button Content="{x:Static res:Strings.Tray_OpenDock}" Style="{StaticResource PrimaryButtonStyle}" Click="OnOpenDockClick" HorizontalAlignment="Left" Margin="0,6,0,8" />
                                             <CheckBox Content="{x:Static res:Strings.Settings_LockOnSessionLockCheck}" IsChecked="{Binding Settings.LockOnWindowsSessionLock}" />
                                             <CheckBox Content="{x:Static res:Strings.Settings_GenericNotifCheck}" IsChecked="{Binding Settings.GenericExternalNotifications}" />
-                                            <CheckBox Content="{x:Static res:Strings.Settings_WindowsNotifCheck}" IsChecked="{Binding Settings.WindowsNotificationsEnabled}" Margin="0,0,0,14" />
+                                            <CheckBox Content="{x:Static res:Strings.Settings_WindowsNotifCheck}" IsChecked="{Binding Settings.WindowsNotificationsEnabled}" Margin="0,0,0,12" />
+
+                                            <DockPanel Margin="0,0,0,4">
+                                                <Button DockPanel.Dock="Right"
+                                                        Content="{x:Static res:Strings.Settings_UsePcTimeZoneButton}"
+                                                        Style="{StaticResource SubtleLinkButtonStyle}"
+                                                        FontSize="11"
+                                                        Command="{Binding ResetTimeZoneToLocalCommand}" />
+                                                <TextBlock Text="{x:Static res:Strings.Settings_TimeZoneLabel}" Style="{StaticResource FormLabelStyle}" Margin="0" VerticalAlignment="Center" />
+                                            </DockPanel>
+                                            <ComboBox ItemsSource="{Binding AvailableTimeZones}"
+                                                      SelectedValue="{Binding Settings.TimeZoneId, Mode=TwoWay}"
+                                                      SelectedValuePath="Id"
+                                                      DisplayMemberPath="DisplayName"
+                                                      Margin="0,0,0,10" />
+
+                                            <TextBlock Text="{x:Static res:Strings.Gate_CurrencyLabel}" Style="{StaticResource FormLabelStyle}" />
+                                            <ComboBox ItemsSource="{Binding Gate.AvailableCurrencies}"
+                                                      SelectedValue="{Binding Gate.SelectedCurrencyCode, Mode=TwoWay}"
+                                                      SelectedValuePath="Code"
+                                                      DisplayMemberPath="DisplayName"
+                                                      Margin="0,0,0,10" />
+
+                                            <TextBlock Text="{x:Static res:Strings.Gate_CountryCodeLabel}" Style="{StaticResource FormLabelStyle}" />
+                                            <TextBox Text="{Binding Gate.CountrySearchText, UpdateSourceTrigger=PropertyChanged}"
+                                                     conv:InputAssist.Placeholder="{x:Static res:Strings.Gate_CountrySearchPlaceholder}"
+                                                     Margin="0,0,0,4" />
+                                            <ComboBox ItemsSource="{Binding Gate.FilteredCountries}"
+                                                      SelectedItem="{Binding Gate.SelectedCountry, Mode=TwoWay}"
+                                                      DisplayMemberPath="DisplayLabel"
+                                                      Margin="0,0,0,14" />
 
                                             <Button Content="{x:Static res:Strings.Settings_SavePreferencesButton}" Style="{StaticResource PrimaryButtonStyle}" Click="OnSaveSettingsClick" HorizontalAlignment="Left" />
                                         </StackPanel>

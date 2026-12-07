@@ -31,7 +31,7 @@ public interface IVaultSession : IVaultSessionState, IUnlockedVaultSession, IDis
     MeridianDeskDbContext CreateDbContext();
     void UpdatePaths(VaultPaths newPaths);
     Task<Result<string>> CreateVaultAsync(string password, Argon2Parameters? kdfOverride = null, CancellationToken cancellationToken = default);
-    Task<Result<string>> CreateVaultAsync(string password, string? vaultName, Argon2Parameters? kdfOverride = null, string? uiLanguage = null, CancellationToken cancellationToken = default);
+    Task<Result<string>> CreateVaultAsync(string password, string? vaultName, Argon2Parameters? kdfOverride = null, string? uiLanguage = null, string? currencyCode = null, string? defaultPhoneCountryCode = null, CancellationToken cancellationToken = default);
     Task<Result> UnlockWithPasswordAsync(string password, CancellationToken cancellationToken = default);
     Task<Result> UnlockWithRecoveryKeyAsync(string recoveryKey, string newPassword, Argon2Parameters? kdfOverride = null, CancellationToken cancellationToken = default);
     Task<Result> UnlockUiWithPasswordAsync(string password, CancellationToken cancellationToken = default);
@@ -143,6 +143,8 @@ public sealed class VaultSessionService(
         string? vaultName = null,
         Argon2Parameters? kdfOverride = null,
         string? uiLanguage = null,
+        string? currencyCode = null,
+        string? defaultPhoneCountryCode = null,
         CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(password) || password.Length < 6)
@@ -178,6 +180,9 @@ public sealed class VaultSessionService(
         var lang = string.IsNullOrWhiteSpace(uiLanguage)
             ? (Strings.Culture?.Name is { Length: > 0 } c ? c : "en")
             : uiLanguage;
+        var currency = DomainPrimitives.NormalizeCurrencyCode(currencyCode ?? DomainPrimitives.ActiveCurrencyCode);
+        var dialCode = MeridianDesk.Core.People.CountryCallingCodeCatalog.NormalizeDialCode(
+            defaultPhoneCountryCode ?? MeridianDesk.Core.People.PhoneNormalizer.ActiveDefaultCountryCallingCode);
 
         try
         {
@@ -191,7 +196,12 @@ public sealed class VaultSessionService(
                 appVersion,
                 lang,
                 now,
-                kdfOverride);
+                kdfOverride,
+                currency,
+                dialCode);
+
+            DomainPrimitives.SetActiveCurrency(currency);
+            MeridianDesk.Core.People.PhoneNormalizer.SetDefaultCountryCallingCode(dialCode);
 
             MdVaultHeader.InitializeNewFileHeader(Paths.VaultFilePath, header);
 
@@ -328,6 +338,9 @@ public sealed class VaultSessionService(
                 IsUiLocked = false;
                 HasUnlockedOnce = true;
             }
+
+            DomainPrimitives.SetActiveCurrency(header.CurrencyCode);
+            MeridianDesk.Core.People.PhoneNormalizer.SetDefaultCountryCallingCode(header.DefaultPhoneCountryCode);
 
             StateChanged?.Invoke(this, EventArgs.Empty);
             return Result.Ok();
@@ -574,12 +587,31 @@ public sealed class VaultSessionService(
         return Result.Ok();
     }
 
-    public void UpdateHeaderUiLanguage(string uiLanguage)
+    public void UpdateHeaderUiLanguage(string uiLanguage) =>
+        UpdateHeaderPublicPreferences(uiLanguage: uiLanguage);
+
+    public void UpdateHeaderPublicPreferences(
+        string? uiLanguage = null,
+        string? currencyCode = null,
+        string? defaultPhoneCountryCode = null)
     {
-        if (string.IsNullOrWhiteSpace(uiLanguage) || _currentHeader is null || !File.Exists(Paths.VaultFilePath))
+        if (_currentHeader is null || !File.Exists(Paths.VaultFilePath))
             return;
-        if (string.Equals(_currentHeader.UiLanguage, uiLanguage, StringComparison.OrdinalIgnoreCase))
+
+        var nextLang = string.IsNullOrWhiteSpace(uiLanguage) ? _currentHeader.UiLanguage : uiLanguage.Trim();
+        var nextCurrency = string.IsNullOrWhiteSpace(currencyCode)
+            ? _currentHeader.CurrencyCode
+            : DomainPrimitives.NormalizeCurrencyCode(currencyCode);
+        var nextDial = string.IsNullOrWhiteSpace(defaultPhoneCountryCode)
+            ? _currentHeader.DefaultPhoneCountryCode
+            : MeridianDesk.Core.People.CountryCallingCodeCatalog.NormalizeDialCode(defaultPhoneCountryCode);
+
+        if (string.Equals(_currentHeader.UiLanguage, nextLang, StringComparison.OrdinalIgnoreCase) &&
+            string.Equals(_currentHeader.CurrencyCode, nextCurrency, StringComparison.OrdinalIgnoreCase) &&
+            string.Equals(_currentHeader.DefaultPhoneCountryCode, nextDial, StringComparison.OrdinalIgnoreCase))
+        {
             return;
+        }
 
         lock (_sync)
         {
@@ -587,12 +619,17 @@ public sealed class VaultSessionService(
                 return;
             var updated = MdVaultHeader.WriteUpdatedSlot(Paths.VaultFilePath, _currentHeader with
             {
-                UiLanguage = uiLanguage.Trim(),
+                UiLanguage = nextLang,
+                CurrencyCode = nextCurrency,
+                DefaultPhoneCountryCode = nextDial,
                 UpdatedAtUtc = timeProvider.GetUtcNow()
             });
             _currentHeader = updated;
             CurrentMetadata = updated.ToVaultMetadata();
         }
+
+        DomainPrimitives.SetActiveCurrency(nextCurrency);
+        MeridianDesk.Core.People.PhoneNormalizer.SetDefaultCountryCallingCode(nextDial);
     }
 
     public void LockUi()

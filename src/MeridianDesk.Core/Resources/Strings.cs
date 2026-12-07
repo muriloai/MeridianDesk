@@ -1750,4 +1750,10 @@ public static class Strings
     public static string SyncUI_RemoteUpgradePromptButton => Get();
     public static string SyncUI_RemotePremiereTitle => Get();
     public static string SyncUI_RemotePremiereBodyFormat => Get();
+    public static string Conv_NoteGroupDefault => Get();
+    public static string Gate_CurrencyLabel => Get();
+    public static string Gate_CountryCodeLabel => Get();
+    public static string Gate_CountrySearchPlaceholder => Get();
+    public static string Settings_TimeZoneLabel => Get();
+    public static string Settings_UsePcTimeZoneButton => Get();
 }

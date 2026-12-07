@@ -18,7 +18,7 @@ public sealed class CentsToBrlConverter : IValueConverter
             int i => i,
             _ => 0L
         };
-        return DomainPrimitives.FormatBrl(cents);
+        return DomainPrimitives.FormatCurrency(cents);
     }
 
     public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
@@ -81,11 +81,11 @@ public sealed class SubscriptionModalityLabelConverter : IValueConverter
     public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture)
     {
         if (value is not SubscriptionItem sub)
-            return "Mensal";
+            return Strings.Conv_SubCycleMonthly;
 
         return (sub.PeriodUnit, Math.Max(1, sub.PeriodInterval)) switch
         {
-            (RecurrenceUnit.Days, 7) => "Semanal",
+            (RecurrenceUnit.Days, 7) => Strings.Conv_SubCycleWeekly,
             (RecurrenceUnit.Days, 15) => Strings.Conv_SubCycleBiweekly,
             (RecurrenceUnit.Days, 1) => Strings.Conv_SubCycleDaily,
             (RecurrenceUnit.Days, var d) => Strings.Format(Strings.Conv_SubCycleEveryNDays, d),

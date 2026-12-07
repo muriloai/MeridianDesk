@@ -71,7 +71,9 @@ public sealed record VaultInspectionResult(
     DateTimeOffset? CreatedAtUtc,
     string? UiLanguage,
     long FileSizeBytes,
-    string? ErrorMessage = null);
+    string? ErrorMessage = null,
+    string? CurrencyCode = null,
+    string? DefaultPhoneCountryCode = null);
 
 public sealed record VaultBackupDiscoveryItem(
     string FilePath,
@@ -175,7 +177,7 @@ public interface IVaultGateFacade
     VaultInspectionResult InspectFile(string filePath);
     VaultDiscoveryReport DiscoverVaultsAndBackups();
     void SelectVaultPath(VaultPaths paths);
-    Task<Result<string>> CreateVaultAsync(string password, string? vaultName = null, Argon2Parameters? kdfOverride = null, string? uiLanguage = null, CancellationToken cancellationToken = default);
+    Task<Result<string>> CreateVaultAsync(string password, string? vaultName = null, Argon2Parameters? kdfOverride = null, string? uiLanguage = null, string? currencyCode = null, string? defaultPhoneCountryCode = null, CancellationToken cancellationToken = default);
     Task<Result> UnlockWithPasswordAsync(string password, CancellationToken cancellationToken = default);
     Task<Result> UnlockWithRecoveryKeyAsync(string recoveryKey, string newPassword, Argon2Parameters? kdfOverride = null, CancellationToken cancellationToken = default);
     Task<VaultUpgradeResult> UpgradeAndOpenAsync(string sourceVaultPath, string secret, bool isRecoveryKey, IProgress<VaultUpgradeProgress>? progress = null, CancellationToken cancellationToken = default);

@@ -246,7 +246,7 @@ public sealed class NoteGroupTitleConverter : IValueConverter
             return name;
         }
 
-        return "Gerais";
+        return Strings.Conv_NoteGroupDefault;
     }
 
     public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>

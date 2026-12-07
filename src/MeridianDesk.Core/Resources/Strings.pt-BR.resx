@@ -5262,4 +5262,22 @@ Saldo projetado: {3}</value>
   <data name="SyncUI_RemotePremiereBodyFormat" xml:space="preserve">
     <value>Os dados na nuvem de {0} estão na versão {1} e serão convertidos para {2}. Versões anteriores do Meridian Desk deixarão de sincronizar esta conta. Um backup congelado da {1} ({3}) continuará salvo no seu Google Drive.</value>
   </data>
+  <data name="Conv_NoteGroupDefault" xml:space="preserve">
+    <value>Gerais</value>
+  </data>
+  <data name="Gate_CurrencyLabel" xml:space="preserve">
+    <value>Moeda</value>
+  </data>
+  <data name="Gate_CountryCodeLabel" xml:space="preserve">
+    <value>País / DDI padrão</value>
+  </data>
+  <data name="Gate_CountrySearchPlaceholder" xml:space="preserve">
+    <value>Buscar país ou DDI (ex.: Brazil, +55)</value>
+  </data>
+  <data name="Settings_TimeZoneLabel" xml:space="preserve">
+    <value>Fuso horário (GMT)</value>
+  </data>
+  <data name="Settings_UsePcTimeZoneButton" xml:space="preserve">
+    <value>Usar padrão do PC</value>
+  </data>
 </root>

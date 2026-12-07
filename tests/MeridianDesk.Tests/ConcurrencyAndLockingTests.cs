@@ -351,8 +351,8 @@ public sealed class ConcurrencyAndLockingTests
         public void UpdatePaths(VaultPaths newPaths) => inner.UpdatePaths(newPaths);
         public Task<Result<string>> CreateVaultAsync(string password, Argon2Parameters? kdfOverride = null, CancellationToken cancellationToken = default) =>
             inner.CreateVaultAsync(password, kdfOverride, cancellationToken);
-        public Task<Result<string>> CreateVaultAsync(string password, string? vaultName = null, Argon2Parameters? kdfOverride = null, string? uiLanguage = null, CancellationToken cancellationToken = default) =>
-            inner.CreateVaultAsync(password, vaultName, kdfOverride, uiLanguage, cancellationToken);
+        public Task<Result<string>> CreateVaultAsync(string password, string? vaultName = null, Argon2Parameters? kdfOverride = null, string? uiLanguage = null, string? currencyCode = null, string? defaultPhoneCountryCode = null, CancellationToken cancellationToken = default) =>
+            inner.CreateVaultAsync(password, vaultName, kdfOverride, uiLanguage, currencyCode, defaultPhoneCountryCode, cancellationToken);
         public Task<IReadOnlyList<VaultSchemaHistoryEntry>> GetSchemaHistoryAsync(CancellationToken cancellationToken = default) =>
             inner.GetSchemaHistoryAsync(cancellationToken);
         public Task<Result> UnlockWithPasswordAsync(string password, CancellationToken cancellationToken = default) =>

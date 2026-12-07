@@ -22,7 +22,9 @@ public sealed record MdVaultHeaderData(
     string MinAppVersion,
     string UiLanguage,
     KeyEnvelope PasswordEnvelope,
-    KeyEnvelope RecoveryEnvelope)
+    KeyEnvelope RecoveryEnvelope,
+    string CurrencyCode = Common.DomainPrimitives.DefaultCurrencyCode,
+    string DefaultPhoneCountryCode = People.CountryCallingCodeCatalog.DefaultDialCode)
 {
     public VaultMetadata ToVaultMetadata() =>
         new(
@@ -66,7 +68,9 @@ public static class MdVaultHeader
     private sealed record EnvelopePayload(
         KeyEnvelope PasswordEnvelope,
         KeyEnvelope RecoveryEnvelope,
-        long UpdatedAtUnixMs);
+        long UpdatedAtUnixMs,
+        string? CurrencyCode = null,
+        string? DefaultPhoneCountryCode = null);
 
     public static bool HasMagic(string filePath)
     {
@@ -248,7 +252,9 @@ public static class MdVaultHeader
                 MinAppVersion: string.IsNullOrWhiteSpace(minAppVersion) ? "1.0.0" : minAppVersion,
                 UiLanguage: string.IsNullOrWhiteSpace(uiLanguage) ? "en" : uiLanguage,
                 PasswordEnvelope: payload.PasswordEnvelope,
-                RecoveryEnvelope: payload.RecoveryEnvelope);
+                RecoveryEnvelope: payload.RecoveryEnvelope,
+                CurrencyCode: Common.DomainPrimitives.NormalizeCurrencyCode(payload.CurrencyCode),
+                DefaultPhoneCountryCode: People.CountryCallingCodeCatalog.NormalizeDialCode(payload.DefaultPhoneCountryCode));
         }
         catch
         {
@@ -265,7 +271,9 @@ public static class MdVaultHeader
         var payload = new EnvelopePayload(
             header.PasswordEnvelope,
             header.RecoveryEnvelope,
-            header.UpdatedAtUtc.ToUnixTimeMilliseconds());
+            header.UpdatedAtUtc.ToUnixTimeMilliseconds(),
+            Common.DomainPrimitives.NormalizeCurrencyCode(header.CurrencyCode),
+            People.CountryCallingCodeCatalog.NormalizeDialCode(header.DefaultPhoneCountryCode));
         var payloadBytes = JsonSerializer.SerializeToUtf8Bytes(payload, JsonOptions);
         if (payloadBytes.Length > MaxPayloadBytes)
             throw new InvalidOperationException($"Vault header envelope payload ({payloadBytes.Length} B) exceeds {MaxPayloadBytes} B limit.");

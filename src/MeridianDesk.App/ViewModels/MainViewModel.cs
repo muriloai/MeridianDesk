@@ -918,7 +918,7 @@ public partial class MainViewModel : ObservableObject
     public ObservableCollection<PaymentAccount> ModalPurchaseAccounts { get; } = [];
 
     // Subscriptions & Notes
-    [ObservableProperty] private string _subscriptionsSelfTotalDisplay = "R$ 0,00";
+    [ObservableProperty] private string _subscriptionsSelfTotalDisplay = DomainPrimitives.FormatCurrency(0);
     [ObservableProperty] private int _subscriptionsSelfCount;
     [ObservableProperty] private int _subscriptionsThirdPartyCount;
     [ObservableProperty] private SubscriptionItem? _selectedSubscription;
@@ -1328,7 +1328,13 @@ public partial class MainViewModel : ObservableObject
         }
 
         var chosenName = string.IsNullOrWhiteSpace(Gate.VaultNameInput) ? null : Gate.VaultNameInput;
-        var res = await _vaultSession.CreateVaultAsync(password, chosenName, kdf, Gate.SelectedLanguageCode);
+        var res = await _vaultSession.CreateVaultAsync(
+            password,
+            chosenName,
+            kdf,
+            Gate.SelectedLanguageCode,
+            Gate.SelectedCurrencyCode,
+            Gate.SelectedPhoneCountryCode);
         if (!res.IsSuccess)
         {
             StatusMessage = res.ErrorMessage;
@@ -1386,15 +1392,23 @@ public partial class MainViewModel : ObservableObject
         VaultDirectoryDisplay = _vaultSession.Paths.VaultFilePath;
         VaultFolderName = _vaultSession.Paths.GetFolderLabel();
 
-        if (Gate.HasUserOverriddenLanguage && _vaultSession is VaultSessionService concrete)
+        if (_vaultSession is VaultSessionService concrete &&
+            (Gate.HasUserOverriddenLanguage || Gate.HasUserOverriddenCurrency || Gate.HasUserOverriddenCountry))
         {
-            concrete.UpdateHeaderUiLanguage(Gate.SelectedLanguageCode);
-            using var db = _vaultSession.CreateDbContext();
-            var settings = await db.Settings.FirstOrDefaultAsync();
-            if (settings is not null && !string.Equals(settings.UiLanguage, Gate.SelectedLanguageCode, StringComparison.OrdinalIgnoreCase))
+            concrete.UpdateHeaderPublicPreferences(
+                uiLanguage: Gate.HasUserOverriddenLanguage ? Gate.SelectedLanguageCode : null,
+                currencyCode: Gate.HasUserOverriddenCurrency ? Gate.SelectedCurrencyCode : null,
+                defaultPhoneCountryCode: Gate.HasUserOverriddenCountry ? Gate.SelectedPhoneCountryCode : null);
+
+            if (Gate.HasUserOverriddenLanguage)
             {
-                settings.UiLanguage = Gate.SelectedLanguageCode;
-                await db.SaveChangesAsync();
+                using var db = _vaultSession.CreateDbContext();
+                var settings = await db.Settings.FirstOrDefaultAsync();
+                if (settings is not null && !string.Equals(settings.UiLanguage, Gate.SelectedLanguageCode, StringComparison.OrdinalIgnoreCase))
+                {
+                    settings.UiLanguage = Gate.SelectedLanguageCode;
+                    await db.SaveChangesAsync();
+                }
             }
         }
 
@@ -2652,7 +2666,7 @@ public partial class MainViewModel : ObservableObject
         var selfItems = list.Where(s => s.IsActive && s.IsPaidBySelf).ToList();
         SubscriptionsSelfCount = selfItems.Count;
         SubscriptionsThirdPartyCount = list.Count(s => s.IsActive && !s.IsPaidBySelf);
-        SubscriptionsSelfTotalDisplay = DomainPrimitives.FormatBrl(selfItems.Sum(ComputeMonthlyEquivalentCents));
+        SubscriptionsSelfTotalDisplay = DomainPrimitives.FormatCurrency(selfItems.Sum(ComputeMonthlyEquivalentCents));
         await RefreshPendingTransferIdsAsync();
     }
 
@@ -2855,6 +2869,19 @@ public partial class MainViewModel : ObservableObject
         }
     }
 
+    public IReadOnlyList<TimeZoneOption> AvailableTimeZones { get; } = TimeZoneInfo.GetSystemTimeZones()
+        .OrderBy(tz => tz.BaseUtcOffset)
+        .ThenBy(tz => tz.DisplayName, StringComparer.OrdinalIgnoreCase)
+        .Select(tz => new TimeZoneOption(tz.Id, tz.DisplayName))
+        .ToList();
+
+    [RelayCommand]
+    private void ResetTimeZoneToLocal()
+    {
+        Settings.TimeZoneId = TimeZoneInfo.Local.Id;
+        OnPropertyChanged(nameof(Settings));
+    }
+
     public ObservableCollection<OAuthProfileSummary> OAuthProfileChoices { get; } = [];
     [ObservableProperty] private OAuthProfileSummary? _selectedOAuthProfile;
     [ObservableProperty] private string _newOAuthProfileName = "Meu Google";
@@ -2954,6 +2981,13 @@ public partial class MainViewModel : ObservableObject
             }
             HasSavedGoogleOAuthCredentials = await db.GoogleOAuthProfiles.AnyAsync();
             await db.SaveChangesAsync();
+            if (_vaultSession is VaultSessionService concreteSession)
+            {
+                concreteSession.UpdateHeaderPublicPreferences(
+                    uiLanguage: Gate.SelectedLanguageCode,
+                    currencyCode: Gate.SelectedCurrencyCode,
+                    defaultPhoneCountryCode: Gate.SelectedPhoneCountryCode);
+            }
             _persistedAllowLocalContext = updated.AllowLocalContext;
             Settings = updated;
             SettingsSaved?.Invoke(this, EventArgs.Empty);
@@ -3052,8 +3086,8 @@ public partial class MainViewModel : ObservableObject
         public VaultInspectionResult InspectFile(string filePath) => new Infrastructure.VaultUpgrade.VaultInspector().InspectFile(filePath);
         public VaultDiscoveryReport DiscoverVaultsAndBackups() => new Infrastructure.VaultUpgrade.VaultInspector().DiscoverAroundApplication([session.Paths.DataDirectory]);
         public void SelectVaultPath(VaultPaths paths) => session.UpdatePaths(paths);
-        public Task<Result<string>> CreateVaultAsync(string password, string? vaultName = null, Argon2Parameters? kdfOverride = null, string? uiLanguage = null, CancellationToken cancellationToken = default) =>
-            session.CreateVaultAsync(password, vaultName, kdfOverride, uiLanguage, cancellationToken);
+        public Task<Result<string>> CreateVaultAsync(string password, string? vaultName = null, Argon2Parameters? kdfOverride = null, string? uiLanguage = null, string? currencyCode = null, string? defaultPhoneCountryCode = null, CancellationToken cancellationToken = default) =>
+            session.CreateVaultAsync(password, vaultName, kdfOverride, uiLanguage, currencyCode, defaultPhoneCountryCode, cancellationToken);
         public Task<Result> UnlockWithPasswordAsync(string password, CancellationToken cancellationToken = default) =>
             session.UnlockWithPasswordAsync(password, cancellationToken);
         public Task<Result> UnlockWithRecoveryKeyAsync(string recoveryKey, string newPassword, Argon2Parameters? kdfOverride = null, CancellationToken cancellationToken = default) =>
@@ -3063,6 +3097,11 @@ public partial class MainViewModel : ObservableObject
         public Task<VaultRestoreResult> RestoreBackupAsync(string backupFilePath, string? secret = null, bool isRecoveryKey = false, CancellationToken cancellationToken = default) =>
             Task.FromResult(new VaultRestoreResult(false, false, null, 0, null, null, Strings.Common_UnavailableParen));
     }
+}
+
+public sealed record TimeZoneOption(string Id, string DisplayName)
+{
+    public override string ToString() => DisplayName;
 }
 
 public sealed record VaultSchemaHistoryDisplayItem(

@@ -418,8 +418,8 @@ public sealed class MainViewModelTests
 
             var accId = vm.PaymentAccounts[0].Id;
             vm.UpdatePurchasePreview(10000, new DateOnly(2026, 11, 5), accId, PurchaseModality.Installments, 3);
-            Assert.Contains("33,34", vm.PurchasePreviewText);
-            Assert.Contains("33,33", vm.PurchasePreviewText);
+            Assert.Contains(MeridianDesk.Core.Common.DomainPrimitives.FormatCurrency(3334), vm.PurchasePreviewText);
+            Assert.Contains(MeridianDesk.Core.Common.DomainPrimitives.FormatCurrency(3333), vm.PurchasePreviewText);
 
             await vm.AddPurchaseAsync("Fone", 10000, new DateOnly(2026, 11, 5), "Loja", accId, PurchaseModality.Installments, 3);
             await vm.NextFinanceMonthAsync(); // Dec 2026

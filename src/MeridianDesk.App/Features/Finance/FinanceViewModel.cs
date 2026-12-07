@@ -39,12 +39,12 @@ public sealed partial class FinanceViewModel : ObservableObject
     [ObservableProperty] private bool _includeExpectedIncomes = true;
     [ObservableProperty] private string _expectedIncomesToggleLabel = Strings.VM_PromisesIncluded;
     [ObservableProperty] private string _search = string.Empty;
-    [ObservableProperty] private string _availableBalanceDisplay = "R$ 0,00";
-    [ObservableProperty] private string _overdueDisplay = "R$ 0,00";
-    [ObservableProperty] private string _expectedIncomeDisplay = "R$ 0,00";
-    [ObservableProperty] private string _obligationsDisplay = "R$ 0,00";
-    [ObservableProperty] private string _projectedEndDisplay = "R$ 0,00";
-    [ObservableProperty] private string _lowestBalanceDisplay = "R$ 0,00";
+    [ObservableProperty] private string _availableBalanceDisplay = DomainPrimitives.FormatCurrency(0);
+    [ObservableProperty] private string _overdueDisplay = DomainPrimitives.FormatCurrency(0);
+    [ObservableProperty] private string _expectedIncomeDisplay = DomainPrimitives.FormatCurrency(0);
+    [ObservableProperty] private string _obligationsDisplay = DomainPrimitives.FormatCurrency(0);
+    [ObservableProperty] private string _projectedEndDisplay = DomainPrimitives.FormatCurrency(0);
+    [ObservableProperty] private string _lowestBalanceDisplay = DomainPrimitives.FormatCurrency(0);
     [ObservableProperty] private string _coverageSummary = string.Empty;
     [ObservableProperty] private bool _hasActivityInMonth;
     [ObservableProperty] private bool _hasInsufficiencyWarning;
@@ -140,21 +140,21 @@ public sealed partial class FinanceViewModel : ObservableObject
         var report = await _financeService.BuildMonthlyProjectionAsync(
             SelectedYear, SelectedMonth, IncludeExpectedIncomes, Search);
 
-        AvailableBalanceDisplay = DomainPrimitives.FormatBrl(report.AvailableBalanceCents);
-        OverdueDisplay = DomainPrimitives.FormatBrl(report.OverdueCents);
-        ExpectedIncomeDisplay = DomainPrimitives.FormatBrl(report.ExpectedIncomeCents);
-        ObligationsDisplay = DomainPrimitives.FormatBrl(report.TotalObligationsCents);
-        ProjectedEndDisplay = DomainPrimitives.FormatBrl(report.ProjectedEndBalanceCents);
-        LowestBalanceDisplay = DomainPrimitives.FormatBrl(report.LowestProjectedBalanceCents);
+        AvailableBalanceDisplay = DomainPrimitives.FormatCurrency(report.AvailableBalanceCents);
+        OverdueDisplay = DomainPrimitives.FormatCurrency(report.OverdueCents);
+        ExpectedIncomeDisplay = DomainPrimitives.FormatCurrency(report.ExpectedIncomeCents);
+        ObligationsDisplay = DomainPrimitives.FormatCurrency(report.TotalObligationsCents);
+        ProjectedEndDisplay = DomainPrimitives.FormatCurrency(report.ProjectedEndBalanceCents);
+        LowestBalanceDisplay = DomainPrimitives.FormatCurrency(report.LowestProjectedBalanceCents);
         HasInsufficiencyWarning = report.FirstInsufficientDate.HasValue;
         InsufficiencyWarning = report.FirstInsufficientDate.HasValue
-            ? Strings.Format(Strings.VM_CashAlertFormat, report.FirstInsufficientDate.Value, DomainPrimitives.FormatBrl(report.FirstInsufficientDeficitCents))
+            ? Strings.Format(Strings.VM_CashAlertFormat, report.FirstInsufficientDate.Value, DomainPrimitives.FormatCurrency(report.FirstInsufficientDeficitCents))
             : Strings.VM_CashBalanced;
 
         CoverageSummary = report.FirstInsufficientDate.HasValue
-            ? Strings.Format(Strings.VM_OverdraftRiskFormat, report.FirstInsufficientDate.Value, DomainPrimitives.FormatBrl(report.FirstInsufficientDeficitCents))
+            ? Strings.Format(Strings.VM_OverdraftRiskFormat, report.FirstInsufficientDate.Value, DomainPrimitives.FormatCurrency(report.FirstInsufficientDeficitCents))
             : report.TotalObligationsCents > 0
-                ? Strings.Format(Strings.VM_FullCoverageFormat, DomainPrimitives.FormatBrl(report.LowestProjectedBalanceCents))
+                ? Strings.Format(Strings.VM_FullCoverageFormat, DomainPrimitives.FormatCurrency(report.LowestProjectedBalanceCents))
                 : Strings.VM_NoDueDatesThisMonth;
 
         DailyBars.Clear();
@@ -170,9 +170,9 @@ public sealed partial class FinanceViewModel : ObservableObject
             var tip = Strings.Format(
                 Strings.VM_CashBarTooltipFormat,
                 pt.Date,
-                DomainPrimitives.FormatBrl(pt.InflowCents),
-                DomainPrimitives.FormatBrl(pt.OutflowCents),
-                DomainPrimitives.FormatBrl(pt.RunningBalanceCents));
+                DomainPrimitives.FormatCurrency(pt.InflowCents),
+                DomainPrimitives.FormatCurrency(pt.OutflowCents),
+                DomainPrimitives.FormatCurrency(pt.RunningBalanceCents));
             DailyBars.Add(new FinanceCashFlowDayBar(
                 pt.Date,
                 pt.DayNumber.ToString("D2", CultureInfo.InvariantCulture),
@@ -300,8 +300,8 @@ public sealed partial class FinanceViewModel : ObservableObject
         var first = obs[0];
         var last = obs[^1];
         PurchasePreviewText = modality == PurchaseModality.Installments
-            ? Strings.Format(Strings.Mod_FirstInstallmentFormat, DomainPrimitives.FormatBrl(first.AmountCents), first.DueDate, DomainPrimitives.FormatBrl(last.AmountCents), last.DueDate)
-            : Strings.Format(Strings.Mod_FirstChargeFormat, DomainPrimitives.FormatBrl(first.AmountCents), first.DueDate);
+            ? Strings.Format(Strings.Mod_FirstInstallmentFormat, DomainPrimitives.FormatCurrency(first.AmountCents), first.DueDate, DomainPrimitives.FormatCurrency(last.AmountCents), last.DueDate)
+            : Strings.Format(Strings.Mod_FirstChargeFormat, DomainPrimitives.FormatCurrency(first.AmountCents), first.DueDate);
     }
 
     public async Task AddPaymentAccountAsync(

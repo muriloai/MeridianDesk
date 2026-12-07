@@ -5,6 +5,7 @@ using System.Text.RegularExpressions;
 using MeridianDesk.Core.Common;
 using MeridianDesk.Core.Contexts;
 using MeridianDesk.Core.Finance;
+using MeridianDesk.Core.People;
 using MeridianDesk.Core.Resources;
 using MeridianDesk.Core.Sync;
 using MeridianDesk.Core.Vault;
@@ -153,5 +154,64 @@ public sealed partial class CoreDomainTests
             var ptPh = FormatPlaceholderRegex().Matches(ptValue!).Select(m => m.Groups[1].Value).Distinct().OrderBy(x => x).ToArray();
             CollectionAssert.AreEqual(enPh, ptPh, $"Placeholder mismatch on {prop.Name}");
         }
+    }
+
+    [TestMethod]
+    public void CurrencyFormatting_And_Parsing_SupportsUsdAndBrl()
+    {
+        Assert.Contains("$", DomainPrimitives.FormatCurrency(12345, "USD"));
+        Assert.Contains("123.45", DomainPrimitives.FormatCurrency(12345, "USD"));
+        Assert.Contains("R$", DomainPrimitives.FormatCurrency(12345, "BRL"));
+        Assert.Contains("123,45", DomainPrimitives.FormatCurrency(12345, "BRL"));
+
+        Assert.IsTrue(DomainPrimitives.TryParseCurrencyToCents("$1,234.56", out var usd) && usd == 123456);
+        Assert.IsTrue(DomainPrimitives.TryParseCurrencyToCents("R$ 1.234,56", out var brl) && brl == 123456);
+        Assert.IsTrue(DomainPrimitives.TryParseCurrencyToCents("EUR 99.90", out var eur) && eur == 9990);
+    }
+
+    [TestMethod]
+    public void CountryCallingCodeCatalog_SearchMatchesNameIsoAndDialCode()
+    {
+        var byName = CountryCallingCodeCatalog.Search("brazil");
+        Assert.IsTrue(byName.Any(c => c.IsoCode == "BR" && c.DialCode == "+55"));
+
+        var byDial = CountryCallingCodeCatalog.Search("55");
+        Assert.IsTrue(byDial.Any(c => c.IsoCode == "BR" && c.DialCode == "+55"));
+
+        var byPlusDial = CountryCallingCodeCatalog.Search("+351");
+        Assert.IsTrue(byPlusDial.Any(c => c.IsoCode == "PT"));
+
+        var (normalizedUs, needsUsFix) = PhoneNormalizer.Normalize("(415) 555-2671", "+1");
+        Assert.AreEqual("+14155552671", normalizedUs);
+        Assert.IsTrue(needsUsFix);
+
+        var (normalizedBr, needsBrFix) = PhoneNormalizer.Normalize("11 99888-7766", "+55");
+        Assert.AreEqual("+5511998887766", normalizedBr);
+        Assert.IsTrue(needsBrFix);
+    }
+
+    [TestMethod]
+    public void MdVaultHeader_PersistsCurrencyAndPhoneCountryInPublicHeader()
+    {
+        var masterKey = VaultCrypto.GenerateMasterKey();
+        var now = new DateTimeOffset(2026, 12, 7, 11, 0, 0, TimeSpan.Zero);
+        var (header, _) = VaultCrypto.CreateVaultHeader(
+            masterKey,
+            "StrongPass123",
+            schemaVersion: 1,
+            seriesLabel: "v1.0",
+            minAppVersion: "0.1.0",
+            uiLanguage: "pt-BR",
+            nowUtc: now,
+            kdf: Argon2Parameters.FastForTests,
+            currencyCode: "BRL",
+            defaultPhoneCountryCode: "+55");
+
+        var slot = MdVaultHeader.EncodeSlot(header);
+        var parsed = MdVaultHeader.TryParseSlot(slot);
+        Assert.IsNotNull(parsed);
+        Assert.AreEqual("pt-BR", parsed.UiLanguage);
+        Assert.AreEqual("BRL", parsed.CurrencyCode);
+        Assert.AreEqual("+55", parsed.DefaultPhoneCountryCode);
     }
 }
