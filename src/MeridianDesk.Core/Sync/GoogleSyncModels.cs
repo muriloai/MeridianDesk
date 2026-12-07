@@ -39,6 +39,8 @@ public sealed class PrivateVaultSyncState
     public string? ConflictSummary { get; set; }
     public DateTimeOffset? LastDownloadedAtUtc { get; set; }
     public DateTimeOffset? LastUploadedAtUtc { get; set; }
+    public int RemoteSchemaVersion { get; set; } = 1;
+    public DateTimeOffset? LastSyncedWriteAtUtc { get; set; }
     public string? LastError { get; set; }
 }
 
@@ -105,7 +107,7 @@ public enum GoogleRecordDeletionState
     Cancelled = 7
 }
 
-public sealed record GoogleRecordDeletionReview(
+public sealed record RecordDeletionReview(
     Guid OperationId,
     TransferRecordKind RecordKind,
     Guid RecordId,
@@ -162,6 +164,7 @@ public sealed class ChangeHistoryEntry
     public ChangeHistoryKind ChangeKind { get; set; }
     public string? ChangeOrigin { get; set; }
     public string SnapshotJson { get; set; } = "{}";
+    public int PayloadSchemaVersion { get; set; } = 1;
     public DateTimeOffset OccurredAtUtc { get; set; }
     public DateTimeOffset ExpiresAtUtc { get; set; }
 }

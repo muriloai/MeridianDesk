@@ -25,6 +25,7 @@ public sealed class VaultSettings
     /// Null means the Local context.
     /// </summary>
     public Guid? DefaultOwnerAccountId { get; set; }
+    public string UiLanguage { get; set; } = "en";
 
     public TimeZoneInfo ResolveTimeZone()
     {

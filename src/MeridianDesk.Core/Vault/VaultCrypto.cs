@@ -34,10 +34,11 @@ public static class VaultCrypto
     private const int NonceSizeBytes = 12;
     private const int TagSizeBytes = 16;
     public const string SecretCipherPrefix = "enc:v1:";
-    public const string GoogleOAuthClientIdPurpose = "meridian-desk:secret:google-oauth-client-id:v1";
-    public const string GoogleOAuthClientSecretPurpose = "meridian-desk:secret:google-oauth-client-secret:v1";
-    public const string GoogleAccountAccessTokenPurpose = "meridian-desk:secret:google-access-token:v1";
-    public const string GoogleAccountRefreshTokenPurpose = "meridian-desk:secret:google-refresh-token:v1";
+    public const string OAuthClientIdPurpose = "meridian-desk:secret:google-oauth-client-id:v1";
+    public const string OAuthClientSecretPurpose = "meridian-desk:secret:google-oauth-client-secret:v1";
+    public const string AccountAccessTokenPurpose = "meridian-desk:secret:google-access-token:v1";
+    public const string AccountRefreshTokenPurpose = "meridian-desk:secret:google-refresh-token:v1";
+    public const string PrivateArchiveKeyPurpose = "meridian-desk:google-private-vault-account-key:v1";
     private static readonly byte[] PasswordAad = Encoding.UTF8.GetBytes("meridian-desk:vault-key:password:v1");
     private static readonly byte[] RecoveryAad = Encoding.UTF8.GetBytes("meridian-desk:vault-key:recovery:v1");
 
@@ -103,6 +104,33 @@ public static class VaultCrypto
             UpdatedAtUtc: nowUtc);
 
         return (metadata, recoveryKey);
+    }
+
+    public static (MdVaultHeaderData Header, string RecoveryKey) CreateVaultHeader(
+        byte[] masterKey,
+        string password,
+        int schemaVersion,
+        string seriesLabel,
+        string minAppVersion,
+        string uiLanguage,
+        DateTimeOffset nowUtc,
+        Argon2Parameters? kdf = null)
+    {
+        var (metadata, recoveryKey) = CreateVaultMetadata(masterKey, password, schemaVersion, nowUtc, kdf);
+        var header = new MdVaultHeaderData(
+            ContainerFormatVersion: MdVaultHeader.CurrentContainerFormatVersion,
+            SequenceNumber: 1,
+            SchemaVersion: schemaVersion,
+            VaultId: metadata.VaultId,
+            CreatedAtUtc: nowUtc,
+            LastDataWriteAtUtc: nowUtc,
+            UpdatedAtUtc: nowUtc,
+            SeriesLabel: seriesLabel,
+            MinAppVersion: minAppVersion,
+            UiLanguage: string.IsNullOrWhiteSpace(uiLanguage) ? "en" : uiLanguage,
+            PasswordEnvelope: metadata.PasswordEnvelope,
+            RecoveryEnvelope: metadata.RecoveryEnvelope);
+        return (header, recoveryKey);
     }
 
     public static byte[]? TryUnprotectWithPassword(VaultMetadata metadata, string password)

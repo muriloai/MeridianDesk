@@ -135,5 +135,5 @@ public sealed record AccountConnectionRequest(
     bool SyncTasks,
     bool EnablePrivateVaultBackup = true,
     string ColorHex = "#2563EB",
-    GoogleOAuthClientCredentials? PendingCredentials = null,
+    OAuthClientCredentials? PendingCredentials = null,
     Guid? OAuthProfileId = null);

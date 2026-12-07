@@ -5067,4 +5067,199 @@ Projected balance: {3}</value>
   <data name="VM_TransferStateValidating" xml:space="preserve">
     <value>Validating</value>
   </data>
+  <data name="Vault_SchemaNewerShort" xml:space="preserve">
+    <value>Vault version {0} (last updated {1}). Please download Meridian Desk {2} or newer. To restore an older backup (not recommended), use Settings → Restore Backup on this screen.</value>
+  </data>
+  <data name="Vault_BackupNotValidMeridian" xml:space="preserve">
+    <value>This file is not a valid Meridian Desk vault or backup. The original file was left untouched.</value>
+  </data>
+  <data name="Vault_BackupCorruptedUntouched" xml:space="preserve">
+    <value>The backup header or integrity check failed. The original file was left untouched (same name, extension, and bytes).</value>
+  </data>
+  <data name="Vault_BackupNewerThanApp" xml:space="preserve">
+    <value>This backup belongs to version {0}, which is newer than this app ({1}). Download the newer Meridian Desk to use it. Original file untouched.</value>
+  </data>
+  <data name="Restore_CompareSameTime" xml:space="preserve">
+    <value>Same timestamp as {0}</value>
+  </data>
+  <data name="Restore_LagDays" xml:space="preserve">
+    <value>{0} day(s)</value>
+  </data>
+  <data name="Restore_LagHours" xml:space="preserve">
+    <value>{0} hour(s)</value>
+  </data>
+  <data name="Restore_LagMinutes" xml:space="preserve">
+    <value>{0} minute(s)</value>
+  </data>
+  <data name="Restore_CompareOlderFormat" xml:space="preserve">
+    <value>{0} older than {1}</value>
+  </data>
+  <data name="Restore_CompareNewerFormat" xml:space="preserve">
+    <value>{0} newer than {1}</value>
+  </data>
+  <data name="Upgrade_ProgressValidating" xml:space="preserve">
+    <value>Validating credentials in read-only mode...</value>
+  </data>
+  <data name="Upgrade_ProgressCreatingBackup" xml:space="preserve">
+    <value>Creating and verifying sibling .bkp backup...</value>
+  </data>
+  <data name="Upgrade_ProgressMigrating" xml:space="preserve">
+    <value>Converting vault structure in isolated copy...</value>
+  </data>
+  <data name="Upgrade_ProgressAuditing" xml:space="preserve">
+    <value>Auditing all tables, balances, and encrypted secrets...</value>
+  </data>
+  <data name="Upgrade_ProgressActivating" xml:space="preserve">
+    <value>Activating converted vault...</value>
+  </data>
+  <data name="Upgrade_ProgressCompleted" xml:space="preserve">
+    <value>Vault upgraded successfully.</value>
+  </data>
+  <data name="Upgrade_BackupVerificationFailed" xml:space="preserve">
+    <value>Could not verify the .bkp backup file. Upgrade cancelled and original vault kept intact.</value>
+  </data>
+  <data name="Upgrade_ErrorNoWritePermission" xml:space="preserve">
+    <value>Cannot write the .bkp backup in "{0}". Unlock write protection on the drive or copy the vault to a writable folder and try again.</value>
+  </data>
+  <data name="Upgrade_ErrorInsufficientDiskSpace" xml:space="preserve">
+    <value>Not enough free disk space on "{1}". Free at least {0} MB to safely create the .bkp backup and convert the vault.</value>
+  </data>
+  <data name="Upgrade_ErrorFileInUse" xml:space="preserve">
+    <value>The vault file is in use by another program or cloud sync tool. Close the other program and try again.</value>
+  </data>
+  <data name="Deploy_ExistingInstallDetected" xml:space="preserve">
+    <value>Meridian Desk {0} is already installed on this computer. Confirm replacing it with version {1} (your vaults will be preserved).</value>
+  </data>
+  <data name="Deploy_UpdatedSuccess" xml:space="preserve">
+    <value>Meridian Desk was updated from {0} to {1}.</value>
+  </data>
+  <data name="Deploy_InstalledSuccess" xml:space="preserve">
+    <value>Meridian Desk was installed at {0}.</value>
+  </data>
+  <data name="Deploy_UninstallFailed" xml:space="preserve">
+    <value>Could not complete uninstallation cleanly.</value>
+  </data>
+  <data name="GoogleAuth_CallbackTimedOut" xml:space="preserve">
+    <value>Google sign-in timed out waiting for browser confirmation. Please try again.</value>
+  </data>
+  <data name="GoogleCompat_OfflineNotice" xml:space="preserve">
+    <value>Offline mode: Google compatibility check skipped until internet is available.</value>
+  </data>
+  <data name="GoogleCompat_RequiresAppUpdate" xml:space="preserve">
+    <value>Google sync requires a newer version of Meridian Desk to continue working. Update Meridian Desk to unlock sync again (your vault will also be updated to the latest version).</value>
+  </data>
+  <data name="GoogleCompat_RemoteSchemaNewerShort" xml:space="preserve">
+    <value>Google cloud vault is on {0} (last saved {1}). Update Meridian Desk to {2} or newer to sync this account.</value>
+  </data>
+  <data name="GoogleCompat_RemoteNeedsUpgradeShort" xml:space="preserve">
+    <value>Google cloud data for this account is on {0} and needs conversion to {1} before syncing.</value>
+  </data>
+  <data name="GoogleCompat_ImportedFrozenCloudBackupNotice" xml:space="preserve">
+    <value>Read-only import completed from cloud backup {0}. Active cloud stream {1} was kept untouched.</value>
+  </data>
+  <data name="Gate_LanguageLabel" xml:space="preserve">
+    <value>Language</value>
+  </data>
+  <data name="Gate_PublicSettingsTooltip" xml:space="preserve">
+    <value>Public settings (Language, Restore Backup, Install)</value>
+  </data>
+  <data name="Gate_InstallAppMenuItem" xml:space="preserve">
+    <value>Install on this computer...</value>
+  </data>
+  <data name="Gate_ImportVaultMenuItem" xml:space="preserve">
+    <value>Import vault file...</value>
+  </data>
+  <data name="Gate_RestoreBackupMenuItem" xml:space="preserve">
+    <value>Restore Backup (.bkp)...</value>
+  </data>
+  <data name="Gate_PortableModeBadge" xml:space="preserve">
+    <value>Portable (Zero-Residue)</value>
+  </data>
+  <data name="Gate_InstalledModeBadge" xml:space="preserve">
+    <value>Installed</value>
+  </data>
+  <data name="Gate_PremiereTitle" xml:space="preserve">
+    <value>Convert vault format</value>
+  </data>
+  <data name="Gate_PremiereBodyFormat" xml:space="preserve">
+    <value>Vault "{0}" is on version {1} and must be converted to {2} to open in this Meridian Desk. After conversion, it can no longer be opened in {1}. A verified backup ({3}) will be created next to it first.</value>
+  </data>
+  <data name="Gate_PremiereBackupNoteFormat" xml:space="preserve">
+    <value>Sibling backup: {0}</value>
+  </data>
+  <data name="Gate_PremiereConvertButton" xml:space="preserve">
+    <value>Create .bkp and Convert</value>
+  </data>
+  <data name="Gate_RestoreTitle" xml:space="preserve">
+    <value>Restore Backup (.bkp)</value>
+  </data>
+  <data name="Gate_RestoreDesc" xml:space="preserve">
+    <value>Compare active main vaults with available .bkp backups using their real internal last-updated timestamp before restoring.</value>
+  </data>
+  <data name="Gate_RestoreMainVaultsHeader" xml:space="preserve">
+    <value>Active Main Vaults (.mdvault)</value>
+  </data>
+  <data name="Gate_RestoreBackupsHeader" xml:space="preserve">
+    <value>Available Backups (.bkp)</value>
+  </data>
+  <data name="Gate_RestoreNoMainVaults" xml:space="preserve">
+    <value>No active main vaults found around the application.</value>
+  </data>
+  <data name="Gate_RestoreNoBackups" xml:space="preserve">
+    <value>No .bkp backups found automatically. You can browse any .bkp file below.</value>
+  </data>
+  <data name="Gate_RestoreBrowseBkpButton" xml:space="preserve">
+    <value>Browse .bkp file...</value>
+  </data>
+  <data name="Gate_RestoreConfirmButton" xml:space="preserve">
+    <value>Restore selected .bkp</value>
+  </data>
+  <data name="Gate_InstallConfirmTitle" xml:space="preserve">
+    <value>Install Meridian Desk</value>
+  </data>
+  <data name="Gate_InstallReplacePromptFormat" xml:space="preserve">
+    <value>Version {0} is already installed. Replace it with version {1}?</value>
+  </data>
+  <data name="Gate_InstallFreshPrompt" xml:space="preserve">
+    <value>Install Meridian Desk into your Windows user profile with Start Menu shortcut and Add/Remove Programs support?</value>
+  </data>
+  <data name="Gate_VaultFileFilter" xml:space="preserve">
+    <value>Meridian Vault (*.mdvault)|*.mdvault|All files (*.*)|*.*</value>
+  </data>
+  <data name="Gate_BackupFilterAllBkp" xml:space="preserve">
+    <value>Backup Files (*.bkp)|*.bkp|All files (*.*)|*.*</value>
+  </data>
+  <data name="Gate_VaultImportedFormat" xml:space="preserve">
+    <value>Vault imported into {0}.</value>
+  </data>
+  <data name="Gate_VaultNameLabel" xml:space="preserve">
+    <value>Vault name</value>
+  </data>
+  <data name="Gate_VaultNamePlaceholder" xml:space="preserve">
+    <value>vault</value>
+  </data>
+  <data name="Settings_VaultHistoryTitle" xml:space="preserve">
+    <value>Vault Schema History</value>
+  </data>
+  <data name="Settings_VaultHistoryDesc" xml:space="preserve">
+    <value>Internal log of creations and format upgrades recorded inside this vault.</value>
+  </data>
+  <data name="Settings_VaultHistoryEmpty" xml:space="preserve">
+    <value>No upgrade records found yet.</value>
+  </data>
+  <data name="Settings_VaultHistoryRowFormat" xml:space="preserve">
+    <value>v{0} → {1} ({2}) · App {3} · {4} tables verified</value>
+  </data>
+  <data name="SyncUI_CompatWarningTitle" xml:space="preserve">
+    <value>Sync paused: Meridian Desk update required</value>
+  </data>
+  <data name="SyncUI_RemoteUpgradePromptButton" xml:space="preserve">
+    <value>Convert Cloud Vault</value>
+  </data>
+  <data name="SyncUI_RemotePremiereTitle" xml:space="preserve">
+    <value>Convert Google Cloud Private Vault</value>
+  </data>
+  <data name="SyncUI_RemotePremiereBodyFormat" xml:space="preserve">
+    <value>Cloud data for {0} is on {1} and will be converted to {2}. Older Meridian Desk versions will stop syncing this account. A frozen {1} backup ({3}) will remain saved in your Google Drive.</value>
+  </data>
 </root>

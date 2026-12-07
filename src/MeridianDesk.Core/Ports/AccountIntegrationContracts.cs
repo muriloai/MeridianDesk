@@ -99,21 +99,21 @@ public interface IAccountSyncProvider : IAccountProviderCapability
 /// </summary>
 public interface IAccountRecordDeletionProvider : IAccountProviderCapability
 {
-    Task<GoogleRecordDeletionReview?> BeginRecordDeletionAsync(
+    Task<RecordDeletionReview?> BeginRecordDeletionAsync(
         TransferRecordKind kind,
         Guid recordId,
         CancellationToken cancellationToken = default);
 
-    Task<GoogleRecordDeletionReview?> RefreshRecordDeletionAsync(
+    Task<RecordDeletionReview?> RefreshRecordDeletionAsync(
         Guid operationId,
         CancellationToken cancellationToken = default);
 
-    Task<GoogleRecordDeletionReview?> AcceptRemoteVersionForDeletionAsync(
+    Task<RecordDeletionReview?> AcceptRemoteVersionForDeletionAsync(
         Guid operationId,
         string confirmationFingerprint,
         CancellationToken cancellationToken = default);
 
-    Task<GoogleRecordDeletionReview?> ConfirmRecordDeletionAsync(
+    Task<RecordDeletionReview?> ConfirmRecordDeletionAsync(
         Guid operationId,
         string confirmationFingerprint,
         CancellationToken cancellationToken = default);
@@ -242,21 +242,21 @@ public interface IAccountSyncService
         SyncAuditEntry entry,
         CancellationToken cancellationToken = default);
 
-    Task<GoogleRecordDeletionReview?> BeginRecordDeletionAsync(
+    Task<RecordDeletionReview?> BeginRecordDeletionAsync(
         TransferRecordKind kind,
         Guid recordId,
         CancellationToken cancellationToken = default);
 
-    Task<GoogleRecordDeletionReview?> RefreshRecordDeletionAsync(
+    Task<RecordDeletionReview?> RefreshRecordDeletionAsync(
         Guid operationId,
         CancellationToken cancellationToken = default);
 
-    Task<GoogleRecordDeletionReview?> AcceptRemoteVersionForDeletionAsync(
+    Task<RecordDeletionReview?> AcceptRemoteVersionForDeletionAsync(
         Guid operationId,
         string confirmationFingerprint,
         CancellationToken cancellationToken = default);
 
-    Task<GoogleRecordDeletionReview?> ConfirmRecordDeletionAsync(
+    Task<RecordDeletionReview?> ConfirmRecordDeletionAsync(
         Guid operationId,
         string confirmationFingerprint,
         CancellationToken cancellationToken = default);
@@ -335,14 +335,14 @@ public interface IOAuthProfileService
 
     Task<OAuthProfileSummary> SaveAsync(
         string name,
-        GoogleOAuthClientCredentials credentials,
+        OAuthClientCredentials credentials,
         CancellationToken cancellationToken = default);
 
     Task RenameAsync(Guid profileId, string name, CancellationToken cancellationToken = default);
 
     Task DeleteAsync(Guid profileId, CancellationToken cancellationToken = default);
 
-    Task<GoogleOAuthClientCredentials> GetCredentialsAsync(Guid profileId, CancellationToken cancellationToken = default);
+    Task<OAuthClientCredentials> GetCredentialsAsync(Guid profileId, CancellationToken cancellationToken = default);
 }
 
 public interface IPrivateVaultPendingTracker

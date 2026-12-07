@@ -5067,4 +5067,199 @@ Saldo projetado: {3}</value>
   <data name="VM_TransferStateValidating" xml:space="preserve">
     <value>Validando</value>
   </data>
+  <data name="Vault_SchemaNewerShort" xml:space="preserve">
+    <value>Cofre na versão {0} (última atualização em {1}). Recomendado: baixe o Meridian Desk {2} ou mais atual. Para restaurar um backup antigo (não recomendado), acesse Configurações → Restaurar Backup nesta tela de login.</value>
+  </data>
+  <data name="Vault_BackupNotValidMeridian" xml:space="preserve">
+    <value>Este arquivo não é um cofre ou backup válido do Meridian Desk. O arquivo original foi mantido sem alterações.</value>
+  </data>
+  <data name="Vault_BackupCorruptedUntouched" xml:space="preserve">
+    <value>Falha na verificação do cabeçalho ou integridade do backup. O arquivo original foi mantido intacto (mesmo nome, extensão e bytes).</value>
+  </data>
+  <data name="Vault_BackupNewerThanApp" xml:space="preserve">
+    <value>Este backup pertence à versão {0}, mais recente que este aplicativo ({1}). Baixe o Meridian Desk atualizado para utilizá-lo. Arquivo original mantido intacto.</value>
+  </data>
+  <data name="Restore_CompareSameTime" xml:space="preserve">
+    <value>Mesma data de {0}</value>
+  </data>
+  <data name="Restore_LagDays" xml:space="preserve">
+    <value>{0} dia(s)</value>
+  </data>
+  <data name="Restore_LagHours" xml:space="preserve">
+    <value>{0} hora(s)</value>
+  </data>
+  <data name="Restore_LagMinutes" xml:space="preserve">
+    <value>{0} minuto(s)</value>
+  </data>
+  <data name="Restore_CompareOlderFormat" xml:space="preserve">
+    <value>{0} mais antigo que {1}</value>
+  </data>
+  <data name="Restore_CompareNewerFormat" xml:space="preserve">
+    <value>{0} mais recente que {1}</value>
+  </data>
+  <data name="Upgrade_ProgressValidating" xml:space="preserve">
+    <value>Validando credenciais em modo somente leitura...</value>
+  </data>
+  <data name="Upgrade_ProgressCreatingBackup" xml:space="preserve">
+    <value>Gerando e comprovando backup .bkp ao lado...</value>
+  </data>
+  <data name="Upgrade_ProgressMigrating" xml:space="preserve">
+    <value>Convertendo estrutura do cofre em cópia isolada...</value>
+  </data>
+  <data name="Upgrade_ProgressAuditing" xml:space="preserve">
+    <value>Auditando todas as tabelas, saldos e segredos criptografados...</value>
+  </data>
+  <data name="Upgrade_ProgressActivating" xml:space="preserve">
+    <value>Ativando novo cofre convertido...</value>
+  </data>
+  <data name="Upgrade_ProgressCompleted" xml:space="preserve">
+    <value>Cofre convertido com sucesso.</value>
+  </data>
+  <data name="Upgrade_BackupVerificationFailed" xml:space="preserve">
+    <value>Não foi possível comprovar a integridade do backup .bkp. Conversão cancelada e cofre original mantido intacto.</value>
+  </data>
+  <data name="Upgrade_ErrorNoWritePermission" xml:space="preserve">
+    <value>Sem permissão para gravar o backup .bkp em "{0}". Remova a trava de leitura do pendrive ou copie o cofre para uma pasta com permissão e tente novamente.</value>
+  </data>
+  <data name="Upgrade_ErrorInsufficientDiskSpace" xml:space="preserve">
+    <value>Espaço insuficiente em "{1}". Libere pelo menos {0} MB para gerar o backup .bkp e converter o cofre com segurança.</value>
+  </data>
+  <data name="Upgrade_ErrorFileInUse" xml:space="preserve">
+    <value>O arquivo do cofre está em uso por outro programa ou sincronizador. Feche o outro programa e tente novamente.</value>
+  </data>
+  <data name="Deploy_ExistingInstallDetected" xml:space="preserve">
+    <value>O Meridian Desk {0} já está instalado neste computador. Confirma substituir pela versão {1}? (Seus cofres serão preservados.)</value>
+  </data>
+  <data name="Deploy_UpdatedSuccess" xml:space="preserve">
+    <value>Meridian Desk atualizado de {0} para {1}.</value>
+  </data>
+  <data name="Deploy_InstalledSuccess" xml:space="preserve">
+    <value>Meridian Desk instalado em {0}.</value>
+  </data>
+  <data name="Deploy_UninstallFailed" xml:space="preserve">
+    <value>Não foi possível concluir a desinstalação completamente.</value>
+  </data>
+  <data name="GoogleAuth_CallbackTimedOut" xml:space="preserve">
+    <value>Tempo esgotado aguardando confirmação do login Google no navegador. Tente novamente.</value>
+  </data>
+  <data name="GoogleCompat_OfflineNotice" xml:space="preserve">
+    <value>Modo offline: verificação de compatibilidade Google adiada até haver internet.</value>
+  </data>
+  <data name="GoogleCompat_RequiresAppUpdate" xml:space="preserve">
+    <value>A sincronização Google requer uma versão mais atual do Meridian Desk para continuar funcionando. Atualize o Meridian Desk para liberar a sincronização novamente (seu cofre também será atualizado na versão mais recente).</value>
+  </data>
+  <data name="GoogleCompat_RemoteSchemaNewerShort" xml:space="preserve">
+    <value>A nuvem Google está na versão {0} (última gravação em {1}). Atualize o Meridian Desk para {2} ou superior para sincronizar esta conta.</value>
+  </data>
+  <data name="GoogleCompat_RemoteNeedsUpgradeShort" xml:space="preserve">
+    <value>Os dados desta conta na nuvem Google estão na versão {0} e precisam ser convertidos para {1} antes de sincronizar.</value>
+  </data>
+  <data name="GoogleCompat_ImportedFrozenCloudBackupNotice" xml:space="preserve">
+    <value>Importação somente leitura concluída a partir do backup na nuvem {0}. A trilha ativa {1} na nuvem foi mantida intacta.</value>
+  </data>
+  <data name="Gate_LanguageLabel" xml:space="preserve">
+    <value>Idioma</value>
+  </data>
+  <data name="Gate_PublicSettingsTooltip" xml:space="preserve">
+    <value>Configurações públicas (Idioma, Restaurar Backup, Instalar)</value>
+  </data>
+  <data name="Gate_InstallAppMenuItem" xml:space="preserve">
+    <value>Instalar neste computador...</value>
+  </data>
+  <data name="Gate_ImportVaultMenuItem" xml:space="preserve">
+    <value>Importar arquivo de cofre...</value>
+  </data>
+  <data name="Gate_RestoreBackupMenuItem" xml:space="preserve">
+    <value>Restaurar Backup (.bkp)...</value>
+  </data>
+  <data name="Gate_PortableModeBadge" xml:space="preserve">
+    <value>Portátil (Zero Resíduo)</value>
+  </data>
+  <data name="Gate_InstalledModeBadge" xml:space="preserve">
+    <value>Instalado</value>
+  </data>
+  <data name="Gate_PremiereTitle" xml:space="preserve">
+    <value>Converter formato do cofre</value>
+  </data>
+  <data name="Gate_PremiereBodyFormat" xml:space="preserve">
+    <value>O cofre "{0}" está na versão {1} e precisa ser convertido para {2} para abrir neste Meridian Desk. Após converter, ele não abrirá mais na {1}. Um backup verificado ({3}) será gerado ao lado antes de começar.</value>
+  </data>
+  <data name="Gate_PremiereBackupNoteFormat" xml:space="preserve">
+    <value>Backup ao lado: {0}</value>
+  </data>
+  <data name="Gate_PremiereConvertButton" xml:space="preserve">
+    <value>Gerar .bkp e Converter</value>
+  </data>
+  <data name="Gate_RestoreTitle" xml:space="preserve">
+    <value>Restaurar Backup (.bkp)</value>
+  </data>
+  <data name="Gate_RestoreDesc" xml:space="preserve">
+    <value>Compare os cofres principais ativos com os backups .bkp disponíveis usando a data real da última gravação interna antes de restaurar.</value>
+  </data>
+  <data name="Gate_RestoreMainVaultsHeader" xml:space="preserve">
+    <value>Cofres Principais Ativos (.mdvault)</value>
+  </data>
+  <data name="Gate_RestoreBackupsHeader" xml:space="preserve">
+    <value>Backups Disponíveis (.bkp)</value>
+  </data>
+  <data name="Gate_RestoreNoMainVaults" xml:space="preserve">
+    <value>Nenhum cofre principal encontrado ao redor da aplicação.</value>
+  </data>
+  <data name="Gate_RestoreNoBackups" xml:space="preserve">
+    <value>Nenhum backup .bkp encontrado automaticamente. Você pode selecionar qualquer arquivo .bkp abaixo.</value>
+  </data>
+  <data name="Gate_RestoreBrowseBkpButton" xml:space="preserve">
+    <value>Procurar arquivo .bkp...</value>
+  </data>
+  <data name="Gate_RestoreConfirmButton" xml:space="preserve">
+    <value>Restaurar .bkp selecionado</value>
+  </data>
+  <data name="Gate_InstallConfirmTitle" xml:space="preserve">
+    <value>Instalar Meridian Desk</value>
+  </data>
+  <data name="Gate_InstallReplacePromptFormat" xml:space="preserve">
+    <value>A versão {0} já está instalada. Deseja substituí-la pela versão {1}?</value>
+  </data>
+  <data name="Gate_InstallFreshPrompt" xml:space="preserve">
+    <value>Deseja instalar o Meridian Desk na pasta do seu usuário Windows com atalho no Menu Iniciar e suporte a Adicionar/Remover Programas?</value>
+  </data>
+  <data name="Gate_VaultFileFilter" xml:space="preserve">
+    <value>Cofre Meridian (*.mdvault)|*.mdvault|Todos os arquivos (*.*)|*.*</value>
+  </data>
+  <data name="Gate_BackupFilterAllBkp" xml:space="preserve">
+    <value>Arquivos de Backup (*.bkp)|*.bkp|Todos os arquivos (*.*)|*.*</value>
+  </data>
+  <data name="Gate_VaultImportedFormat" xml:space="preserve">
+    <value>Cofre importado para {0}.</value>
+  </data>
+  <data name="Gate_VaultNameLabel" xml:space="preserve">
+    <value>Nome do cofre</value>
+  </data>
+  <data name="Gate_VaultNamePlaceholder" xml:space="preserve">
+    <value>vault</value>
+  </data>
+  <data name="Settings_VaultHistoryTitle" xml:space="preserve">
+    <value>Histórico de Versões do Cofre</value>
+  </data>
+  <data name="Settings_VaultHistoryDesc" xml:space="preserve">
+    <value>Registro interno de criações e conversões gravado dentro deste cofre.</value>
+  </data>
+  <data name="Settings_VaultHistoryEmpty" xml:space="preserve">
+    <value>Nenhum registro de conversão encontrado ainda.</value>
+  </data>
+  <data name="Settings_VaultHistoryRowFormat" xml:space="preserve">
+    <value>v{0} → {1} ({2}) · App {3} · {4} tabelas verificadas</value>
+  </data>
+  <data name="SyncUI_CompatWarningTitle" xml:space="preserve">
+    <value>Sincronização pausada: atualização do Meridian Desk necessária</value>
+  </data>
+  <data name="SyncUI_RemoteUpgradePromptButton" xml:space="preserve">
+    <value>Converter Nuvem</value>
+  </data>
+  <data name="SyncUI_RemotePremiereTitle" xml:space="preserve">
+    <value>Converter Cofre Privado na Nuvem Google</value>
+  </data>
+  <data name="SyncUI_RemotePremiereBodyFormat" xml:space="preserve">
+    <value>Os dados na nuvem de {0} estão na versão {1} e serão convertidos para {2}. Versões anteriores do Meridian Desk deixarão de sincronizar esta conta. Um backup congelado da {1} ({3}) continuará salvo no seu Google Drive.</value>
+  </data>
 </root>
