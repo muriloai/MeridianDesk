@@ -12,6 +12,7 @@ using MeridianDesk.Core.Vault;
 using MeridianDesk.Infrastructure.Accounts;
 using MeridianDesk.Infrastructure.Alerts;
 using MeridianDesk.Infrastructure.Contexts;
+using MeridianDesk.Infrastructure.Deployment;
 using MeridianDesk.Infrastructure.Finance;
 using MeridianDesk.Infrastructure.Focus;
 using MeridianDesk.Infrastructure.Notes;
@@ -20,6 +21,7 @@ using MeridianDesk.Infrastructure.Persistence;
 using MeridianDesk.Infrastructure.Subscriptions;
 using MeridianDesk.Infrastructure.Today;
 using MeridianDesk.Infrastructure.Vault;
+using MeridianDesk.Infrastructure.VaultUpgrade;
 using MeridianDesk.Infrastructure.Sync;
 using MeridianDesk.Integrations.Google;
 using Microsoft.Extensions.DependencyInjection;
@@ -40,6 +42,7 @@ public partial class App : System.Windows.Application
     private MainViewModel? _viewModel;
     private FocusDockService? _focusService;
     private bool _isExiting;
+    private bool _isRecreatingMainWindow;
     private bool _openingDock;
     private bool _closingDock;
     private bool _dockRequiresUnlock;
@@ -49,6 +52,19 @@ public partial class App : System.Windows.Application
     {
         base.OnStartup(e);
         ApplyRequestedUiCulture(e.Args);
+
+        if (e.Args.Contains("--uninstall", StringComparer.OrdinalIgnoreCase))
+        {
+            DiagnosticPathResolver.IsZeroResidueEnabled = true;
+            var uninstallEnv = new AppDeploymentEnvironment();
+            var uninstallRes = await uninstallEnv.UninstallFromUserAsync(removeUserVaults: false);
+            Shutdown(uninstallRes.IsSuccess ? 0 : 1);
+            return;
+        }
+
+        var startupDeployment = new AppDeploymentEnvironment();
+        DiagnosticPathResolver.IsZeroResidueEnabled = startupDeployment.Mode != DeploymentMode.Installed;
+
         RegisterGlobalExceptionHandlers();
         SqlCipherInitializer.EnsureInitialized();
 
@@ -82,22 +98,25 @@ public partial class App : System.Windows.Application
         _host = BuildHost(e.Args, _tray);
         await _host.StartAsync();
 
+        var deployment = _host.Services.GetRequiredService<IAppDeploymentEnvironment>();
         var startup = _host.Services.GetRequiredService<IStartupRegistrationService>();
-        if (startup is WindowsStartupService ws && Environment.ProcessPath is string exePath)
+        if (!deployment.IsZeroResidueActive() && startup is WindowsStartupService ws && Environment.ProcessPath is string exePath)
         {
             ws.RevalidatePathIfRegistered(exePath);
         }
 
         var vm = _host.Services.GetRequiredService<MainViewModel>();
         _viewModel = vm;
+        vm.Gate.LanguageChanged += OnGateLanguageChanged;
         _focusService = _host.Services.GetRequiredService<FocusDockService>();
         _focusService.TasksChanged += OnFocusTasksChanged;
         _vaultSession = _host.Services.GetRequiredService<IVaultSession>();
+        DiagnosticPathResolver.IsZeroResidueEnabled = deployment.IsZeroResidueActive(_vaultSession.Paths.VaultFilePath);
         _vaultSession.StateChanged += OnVaultStateChanged;
         vm.SettingsSaved += OnSettingsSaved;
         var worker = _host.Services.GetRequiredService<VaultBackgroundWorker>();
 
-        _mainWindow = new MainWindow(vm, () => _isExiting, () => _tray?.NotifyMinimizedToTray(), OpenDock);
+        _mainWindow = new MainWindow(vm, () => _isExiting || _isRecreatingMainWindow, () => _tray?.NotifyMinimizedToTray(), OpenDock);
         _idleMonitor = new IdleLockMonitor(
             () => Dispatcher.Invoke(() => { _focusService?.LockEditing(); vm.Lock(); }),
             () => worker.TriggerImmediateRun(),
@@ -126,10 +145,64 @@ public partial class App : System.Windows.Application
         }
     }
 
+    private void OnGateLanguageChanged(object? sender, EventArgs e)
+    {
+        Dispatcher.BeginInvoke(new Action(() =>
+        {
+            if (_viewModel is null || !_viewModel.IsLocked || _mainWindow is null)
+            {
+                return;
+            }
+
+            var oldWindow = _mainWindow;
+            var wasVisible = oldWindow.IsVisible;
+            var left = oldWindow.Left;
+            var top = oldWindow.Top;
+            var width = oldWindow.Width;
+            var height = oldWindow.Height;
+            var state = oldWindow.WindowState;
+
+            var nextWindow = new MainWindow(_viewModel, () => _isExiting || _isRecreatingMainWindow, () => _tray?.NotifyMinimizedToTray(), OpenDock)
+            {
+                WindowStartupLocation = WindowStartupLocation.Manual,
+                Left = left,
+                Top = top,
+                Width = width,
+                Height = height,
+                WindowState = state
+            };
+
+            _isRecreatingMainWindow = true;
+            try
+            {
+                _mainWindow = nextWindow;
+                MainWindow = nextWindow;
+                if (wasVisible)
+                {
+                    nextWindow.Show();
+                    nextWindow.Activate();
+                }
+                oldWindow.Close();
+            }
+            finally
+            {
+                _isRecreatingMainWindow = false;
+            }
+        }));
+    }
+
     private void OnVaultStateChanged(object? sender, EventArgs e) => Dispatcher.BeginInvoke(new Action(() =>
     {
         if (_vaultSession is not null)
         {
+            if (_host is not null)
+            {
+                var deployment = _host.Services.GetService<IAppDeploymentEnvironment>();
+                if (deployment is not null)
+                {
+                    DiagnosticPathResolver.IsZeroResidueEnabled = deployment.IsZeroResidueActive(_vaultSession.Paths.VaultFilePath);
+                }
+            }
             if (_wasUiLocked && _vaultSession.IsVaultOpened && !_vaultSession.IsUiLocked)
                 _dockRequiresUnlock = false;
             _wasUiLocked = _vaultSession.IsUiLocked;
@@ -407,6 +480,7 @@ public partial class App : System.Windows.Application
             CultureInfo.DefaultThreadCurrentUICulture = culture;
             Thread.CurrentThread.CurrentCulture = culture;
             Thread.CurrentThread.CurrentUICulture = culture;
+            Strings.Culture = culture;
         }
         catch (CultureNotFoundException)
         {
@@ -442,6 +516,9 @@ public partial class App : System.Windows.Application
         INotificationChannel notificationChannel,
         VaultPaths? vaultPathsOverride = null)
     {
+        var deployment = new AppDeploymentEnvironment();
+        DiagnosticPathResolver.IsZeroResidueEnabled = deployment.Mode != DeploymentMode.Installed;
+
         var builder = Host.CreateApplicationBuilder(args);
         builder.Logging.ClearProviders();
 #if DEBUG
@@ -452,9 +529,16 @@ public partial class App : System.Windows.Application
 #endif
         builder.Logging.AddProvider(new AppDiagnosticLoggerProvider(AppDiagnosticLog.Default));
         builder.Services.AddSingleton(TimeProvider.System);
-        builder.Services.AddSingleton(_ => vaultPathsOverride ?? VaultPaths.CreateDefault());
-        builder.Services.AddSingleton<IVaultSession, VaultSessionService>();
-        builder.Services.AddSingleton<IVaultSessionState>(sp => sp.GetRequiredService<IVaultSession>());
+        builder.Services.AddSingleton<IAppDeploymentEnvironment>(deployment);
+        builder.Services.AddSingleton<IVaultInspector, VaultInspector>();
+        builder.Services.AddSingleton<IVaultUpgrader, VaultUpgradeService>();
+        builder.Services.AddSingleton<IRecordVersionedCodec, RecordVersionedCodec>();
+        builder.Services.AddSingleton(_ => vaultPathsOverride ?? VaultPaths.CreateDefault(deployment.GetDefaultVaultsDirectory()));
+        builder.Services.AddSingleton<VaultSessionService>();
+        builder.Services.AddSingleton<IVaultSession>(sp => sp.GetRequiredService<VaultSessionService>());
+        builder.Services.AddSingleton<IVaultSessionState>(sp => sp.GetRequiredService<VaultSessionService>());
+        builder.Services.AddSingleton<IVaultGateFacade>(sp => sp.GetRequiredService<VaultSessionService>());
+        builder.Services.AddSingleton<IUnlockedVaultSession>(sp => sp.GetRequiredService<VaultSessionService>());
         builder.Services.AddSingleton(notificationChannel);
         builder.Services.AddSingleton<IStartupRegistrationService, WindowsStartupService>();
         builder.Services.AddSingleton(new HttpClient());

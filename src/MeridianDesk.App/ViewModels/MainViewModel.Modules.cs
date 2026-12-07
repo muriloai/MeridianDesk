@@ -574,7 +574,7 @@ public partial class MainViewModel
         StatusMessage = Strings.Format(Strings.Mod_TaskDeletedFormat, task.Title);
     }
 
-    private async Task PresentGoogleRecordDeletionReviewAsync(GoogleRecordDeletionReview? review)
+    private async Task PresentGoogleRecordDeletionReviewAsync(RecordDeletionReview? review)
     {
         if (review is null)
             return;
@@ -750,6 +750,39 @@ public partial class MainViewModel
             {
                 StatusMessage = Strings.Mod_NoGoogleAccountConnected;
                 return;
+            }
+
+            if (_remoteAccountFacade is not null)
+            {
+                var activeOwner = ActiveOwnerContext;
+                var compatMap = await _remoteAccountFacade.CheckAllConnectedAccountsAsync();
+                var targetCompat = activeOwner.Kind == OwnerContextKind.Account && activeOwner.AccountId.HasValue
+                    ? (compatMap.TryGetValue(activeOwner.AccountId.Value, out var singleCompat)
+                        ? new[] { new KeyValuePair<Guid, RemoteCompatibilityResult>(activeOwner.AccountId.Value, singleCompat) }
+                        : Array.Empty<KeyValuePair<Guid, RemoteCompatibilityResult>>())
+                    : compatMap.ToArray();
+
+                var blockingCompat = targetCompat.FirstOrDefault(kv =>
+                    kv.Value.Status is SyncHealthStatus.RequiresAppUpdate or SyncHealthStatus.RemoteSchemaNewer);
+                if (blockingCompat.Value is not null)
+                {
+                    IsSyncBlockedByCompatibility = true;
+                    SyncCompatibilityWarningText = blockingCompat.Value.Message ?? Strings.GoogleCompat_RequiresAppUpdate;
+                    PendingRemoteUpgradeAccountId = null;
+                    StatusMessage = SyncCompatibilityWarningText;
+                    return;
+                }
+
+                var upgradeNeeded = targetCompat.FirstOrDefault(kv => kv.Value.Status == SyncHealthStatus.RemoteNeedsUpgrade);
+                if (upgradeNeeded.Value is not null)
+                {
+                    await PromptRemoteUpgradePremiereAsync(upgradeNeeded.Key);
+                    return;
+                }
+
+                IsSyncBlockedByCompatibility = false;
+                SyncCompatibilityWarningText = null;
+                PendingRemoteUpgradeAccountId = null;
             }
 
             if (preCheck.IsSyncBlocked)
@@ -1366,8 +1399,20 @@ public partial class MainViewModel
 
         return _actionGate.TryRunAsync("google:connect", async () =>
         {
+            if (_remoteAccountFacade is not null)
+            {
+                var preConnectCompat = await _remoteAccountFacade.CheckPreConnectAsync(AccountProviderKind.Google);
+                if (preConnectCompat.Status == SyncHealthStatus.RequiresAppUpdate)
+                {
+                    IsSyncBlockedByCompatibility = true;
+                    SyncCompatibilityWarningText = preConnectCompat.Message ?? Strings.GoogleCompat_RequiresAppUpdate;
+                    StatusMessage = SyncCompatibilityWarningText;
+                    return;
+                }
+            }
+
             var pendingCredentials = !string.IsNullOrWhiteSpace(_pendingGoogleOAuthClientId)
-                ? new GoogleOAuthClientCredentials(_pendingGoogleOAuthClientId, _pendingGoogleOAuthClientSecret)
+                ? new OAuthClientCredentials(_pendingGoogleOAuthClientId, _pendingGoogleOAuthClientSecret)
                 : null;
 
             try
@@ -1708,6 +1753,39 @@ public partial class MainViewModel
             {
                 StatusMessage = Strings.Mod_NoGoogleAccountConnected;
                 return;
+            }
+
+            if (_remoteAccountFacade is not null)
+            {
+                var activeOwner = ActiveOwnerContext;
+                var compatMap = await _remoteAccountFacade.CheckAllConnectedAccountsAsync();
+                var targetCompat = activeOwner.Kind == OwnerContextKind.Account && activeOwner.AccountId.HasValue
+                    ? (compatMap.TryGetValue(activeOwner.AccountId.Value, out var singleCompat)
+                        ? new[] { new KeyValuePair<Guid, RemoteCompatibilityResult>(activeOwner.AccountId.Value, singleCompat) }
+                        : Array.Empty<KeyValuePair<Guid, RemoteCompatibilityResult>>())
+                    : compatMap.ToArray();
+
+                var blockingCompat = targetCompat.FirstOrDefault(kv =>
+                    kv.Value.Status is SyncHealthStatus.RequiresAppUpdate or SyncHealthStatus.RemoteSchemaNewer);
+                if (blockingCompat.Value is not null)
+                {
+                    IsSyncBlockedByCompatibility = true;
+                    SyncCompatibilityWarningText = blockingCompat.Value.Message ?? Strings.GoogleCompat_RequiresAppUpdate;
+                    PendingRemoteUpgradeAccountId = null;
+                    StatusMessage = SyncCompatibilityWarningText;
+                    return;
+                }
+
+                var upgradeNeeded = targetCompat.FirstOrDefault(kv => kv.Value.Status == SyncHealthStatus.RemoteNeedsUpgrade);
+                if (upgradeNeeded.Value is not null)
+                {
+                    await PromptRemoteUpgradePremiereAsync(upgradeNeeded.Key);
+                    return;
+                }
+
+                IsSyncBlockedByCompatibility = false;
+                SyncCompatibilityWarningText = null;
+                PendingRemoteUpgradeAccountId = null;
             }
 
             var domainConflicts = preCheck.Entries.Where(e => e.Domain == domain && e.IsConflict).ToList();
@@ -2141,9 +2219,52 @@ public partial class MainViewModel
         return res;
     }
 
-    public async Task<Result> RestoreBackupIntoCurrentFolderAsync(string backupZipPath)
+    [RelayCommand]
+    public async Task PromptRemoteUpgradePremiereAsync(Guid accountId)
     {
-        var res = await _vaultSession.RestoreBackupAsync(backupZipPath, _vaultSession.Paths);
+        if (_remoteAccountFacade is null)
+        {
+            return;
+        }
+
+        var preview = await _remoteAccountFacade.PreviewRemoteUpgradeAsync(accountId);
+        if (preview is null)
+        {
+            StatusMessage = Strings.GoogleCompat_RequiresAppUpdate;
+            return;
+        }
+
+        var promptBody = Strings.Format(
+            Strings.SyncUI_RemotePremiereBodyFormat,
+            preview.AccountEmail,
+            preview.FromSeriesLabel,
+            preview.ToSeriesLabel,
+            preview.CloudBackupFileName);
+        var details = new List<string> { promptBody };
+
+        OpenConfirmActionModal(
+            Strings.SyncUI_RemotePremiereTitle,
+            promptBody,
+            details,
+            Strings.SyncUI_RemoteUpgradePromptButton,
+            isDanger: false,
+            async () =>
+            {
+                var upgradeResult = await _remoteAccountFacade.UpgradeRemoteAccountAsync(accountId);
+                PendingRemoteUpgradeAccountId = null;
+                IsSyncBlockedByCompatibility = false;
+                SyncCompatibilityWarningText = null;
+                StatusMessage = string.IsNullOrWhiteSpace(upgradeResult.Notice)
+                    ? Strings.Upgrade_ProgressCompleted
+                    : upgradeResult.Notice;
+                await RefreshSyncAuditIndicatorsAsync();
+                await RefreshCurrentSectionAsync();
+            });
+    }
+
+    public async Task<Result> RestoreBackupIntoCurrentFolderAsync(string backupFilePath)
+    {
+        var res = await _vaultSession.RestoreBackupAsync(backupFilePath, _vaultSession.Paths);
         if (!res.IsSuccess)
         {
             StatusMessage = res.ErrorMessage;
@@ -2151,6 +2272,9 @@ public partial class MainViewModel
         }
 
         VaultExists = _vaultSession.Paths.VaultExists();
+        VaultDirectoryDisplay = _vaultSession.Paths.VaultFilePath;
+        VaultFolderName = _vaultSession.Paths.GetFolderLabel();
+        Gate.RefreshState();
         StatusMessage = Strings.Mod_BackupRestoredPrompt;
         return Result.Ok();
     }
@@ -2170,9 +2294,11 @@ public partial class MainViewModel
 
         var updated = VaultPaths.CreateDefault(newDirectory);
         _vaultSession.UpdatePaths(updated);
-        VaultDirectoryDisplay = updated.DataDirectory;
+        VaultDirectoryDisplay = updated.VaultFilePath;
+        VaultFolderName = updated.GetFolderLabel();
         VaultExists = updated.VaultExists();
         IsLoginVaultPathRevealed = false;
+        Gate.RefreshState();
         StatusMessage = Strings.Mod_VaultFolderUpdated;
         return Result.Ok();
     }

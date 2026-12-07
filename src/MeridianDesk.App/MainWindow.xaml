@@ -110,13 +110,101 @@
                                        Foreground="{DynamicResource TextMutedBrush}"
                                        Margin="0,2,0,0" />
                         </StackPanel>
-                        <TextBlock Grid.Column="2"
-                                   Text="{Binding AppVersionDisplay}"
-                                   FontSize="10.5"
-                                   Foreground="{DynamicResource TextMutedBrush}"
-                                   Opacity="0.72"
-                                   VerticalAlignment="Top"
-                                   Margin="8,2,0,0" />
+                        <StackPanel Grid.Column="2" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="8,0,0,0">
+                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                                <Border Background="{DynamicResource SurfaceMutedBrush}"
+                                        BorderBrush="{DynamicResource BorderBrushLight}"
+                                        BorderThickness="1"
+                                        CornerRadius="6"
+                                        Padding="6,2"
+                                        Margin="0,0,6,0"
+                                        VerticalAlignment="Center">
+                                    <TextBlock Text="{Binding Gate.DeploymentBadgeText}"
+                                               FontSize="9.5"
+                                               FontWeight="SemiBold"
+                                               Foreground="{DynamicResource TextSecondaryBrush}" />
+                                </Border>
+                                <Button Content="EN"
+                                        Style="{StaticResource SubtleLinkButtonStyle}"
+                                        FontSize="10.5"
+                                        FontWeight="SemiBold"
+                                        Padding="4,2"
+                                        Command="{Binding Gate.SwitchLanguageCommand}"
+                                        CommandParameter="en" />
+                                <TextBlock Text="|" FontSize="10" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" Margin="2,0" />
+                                <Button Content="PT-BR"
+                                        Style="{StaticResource SubtleLinkButtonStyle}"
+                                        FontSize="10.5"
+                                        FontWeight="SemiBold"
+                                        Padding="4,2"
+                                        Margin="0,0,4,0"
+                                        Command="{Binding Gate.SwitchLanguageCommand}"
+                                        CommandParameter="pt-BR" />
+                                <Button x:Name="GatePublicSettingsButton"
+                                        Style="{StaticResource IconOnlyButtonStyle}"
+                                        Width="24"
+                                        Height="24"
+                                        Padding="4"
+                                        ToolTip="{x:Static res:Strings.Gate_PublicSettingsTooltip}"
+                                        Click="OnGatePublicSettingsClick">
+                                    <TextBlock Text="⚙" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                </Button>
+                                <Popup x:Name="GatePublicSettingsPopup"
+                                       PlacementTarget="{Binding ElementName=GatePublicSettingsButton}"
+                                       Placement="Bottom"
+                                       StaysOpen="False"
+                                       AllowsTransparency="True">
+                                    <Border Background="{DynamicResource SurfaceBrush}"
+                                            BorderBrush="{DynamicResource BorderBrushMedium}"
+                                            BorderThickness="1"
+                                            CornerRadius="{StaticResource CardCornerRadius}"
+                                            Padding="10,8"
+                                            MinWidth="220">
+                                        <Border.Effect>
+                                            <DropShadowEffect Color="#0F172A" BlurRadius="14" ShadowDepth="4" Opacity="0.18" />
+                                        </Border.Effect>
+                                        <StackPanel>
+                                            <TextBlock Text="{x:Static res:Strings.Gate_LanguageLabel}"
+                                                       FontSize="10.5"
+                                                       FontWeight="SemiBold"
+                                                       Foreground="{DynamicResource TextMutedBrush}"
+                                                       Margin="4,2,4,4" />
+                                            <StackPanel Orientation="Horizontal" Margin="4,0,4,6">
+                                                <Button Content="English" Style="{StaticResource SecondaryButtonStyle}" Padding="8,4" Margin="0,0,6,0" Command="{Binding Gate.SwitchLanguageCommand}" CommandParameter="en" />
+                                                <Button Content="Português (BR)" Style="{StaticResource SecondaryButtonStyle}" Padding="8,4" Command="{Binding Gate.SwitchLanguageCommand}" CommandParameter="pt-BR" />
+                                            </StackPanel>
+                                            <Separator Margin="0,4" />
+                                            <Button Content="{x:Static res:Strings.Gate_RestoreBackupMenuItem}"
+                                                    Style="{StaticResource SecondaryButtonStyle}"
+                                                    HorizontalContentAlignment="Left"
+                                                    Padding="8,5"
+                                                    Margin="0,2"
+                                                    Click="OnGateOpenRestoreViewClick" />
+                                            <Button Content="{x:Static res:Strings.Gate_InstallAppMenuItem}"
+                                                    Style="{StaticResource SecondaryButtonStyle}"
+                                                    HorizontalContentAlignment="Left"
+                                                    Padding="8,5"
+                                                    Margin="0,2"
+                                                    Visibility="{Binding Gate.IsInstalledMode, Converter={StaticResource InverseBoolToVis}}"
+                                                    Click="OnGateInstallAppClick" />
+                                            <Button Content="{x:Static res:Strings.Gate_ImportVaultMenuItem}"
+                                                    Style="{StaticResource SecondaryButtonStyle}"
+                                                    HorizontalContentAlignment="Left"
+                                                    Padding="8,5"
+                                                    Margin="0,2"
+                                                    Visibility="{Binding Gate.IsInstalledMode, Converter={StaticResource BoolToVis}}"
+                                                    Click="OnGateImportVaultFileClick" />
+                                        </StackPanel>
+                                    </Border>
+                                </Popup>
+                            </StackPanel>
+                            <TextBlock Text="{Binding AppVersionDisplay}"
+                                       FontSize="10.5"
+                                       Foreground="{DynamicResource TextMutedBrush}"
+                                       Opacity="0.72"
+                                       HorizontalAlignment="Right"
+                                       Margin="0,4,0,0" />
+                        </StackPanel>
                     </Grid>
 
                     <!-- 1. Desbloqueio -->
@@ -148,7 +236,7 @@
                                         </TextBlock>
                                     </Button.Content>
                                 </Button>
-                                <Button Content="{x:Static res:Strings.Login_OpenAnotherVaultLink}" Style="{StaticResource SubtleLinkButtonStyle}" Click="OnChangeVaultFolderClick" />
+                                <Button Content="{x:Static res:Strings.Login_OpenAnotherVaultLink}" Style="{StaticResource SubtleLinkButtonStyle}" Click="OnSelectVaultFileClick" />
                             </StackPanel>
                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                 <Viewbox Width="13" Height="13" Margin="0,0,6,0" VerticalAlignment="Center">
@@ -202,6 +290,11 @@
                         <TextBlock Style="{StaticResource SectionTitleStyle}" Text="{x:Static res:Strings.Login_CreateVaultTitle}" Margin="0,0,0,4" />
                         <TextBlock Text="{x:Static res:Strings.Login_CreateVaultDescription}" FontSize="12" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap" Margin="0,0,0,14" />
 
+                        <TextBlock Text="{x:Static res:Strings.Gate_VaultNameLabel}" Style="{StaticResource FormLabelStyle}" />
+                        <TextBox Text="{Binding Gate.VaultNameInput, UpdateSourceTrigger=PropertyChanged}"
+                                 conv:InputAssist.Placeholder="{x:Static res:Strings.Gate_VaultNamePlaceholder}"
+                                 Margin="0,0,0,10" />
+
                         <TextBlock Text="{x:Static res:Strings.Login_PasswordMinCharsLabel}" Style="{StaticResource FormLabelStyle}" />
                         <PasswordBox x:Name="CreatePasswordBox" Margin="0,0,0,12" />
 
@@ -212,7 +305,7 @@
 
                         <UniformGrid Columns="2" Margin="0,0,0,10">
                             <Button Content="{x:Static res:Strings.Login_ChooseFolderButton}" Style="{StaticResource SecondaryButtonStyle}" Click="OnChangeVaultFolderClick" Margin="0,0,5,0" />
-                            <Button Content="{x:Static res:Strings.Login_RestoreBackupButton}" Style="{StaticResource SecondaryButtonStyle}" Click="OnRestoreBackupClick" Margin="5,0,0,0" />
+                            <Button Content="{x:Static res:Strings.Login_RestoreBackupButton}" Style="{StaticResource SecondaryButtonStyle}" Command="{Binding Gate.OpenRestoreBackupViewCommand}" Margin="5,0,0,0" />
                         </UniformGrid>
 
                         <DockPanel ToolTip="{Binding VaultDirectoryDisplay}">
@@ -322,8 +415,199 @@
                             Visibility="{Binding StatusMessage, Converter={StaticResource NotNullToVis}}">
                         <TextBlock Text="{Binding StatusMessage}" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="12" FontWeight="SemiBold" TextWrapping="Wrap" TextAlignment="Center" />
                     </Border>
+                    <Border Background="{DynamicResource SurfaceMutedBrush}"
+                            BorderBrush="{DynamicResource BorderBrushLight}"
+                            BorderThickness="1"
+                            CornerRadius="{StaticResource ControlCornerRadius}"
+                            Padding="12,8"
+                            Margin="0,8,0,0"
+                            Visibility="{Binding Gate.GateStatusMessage, Converter={StaticResource NotNullToVis}}">
+                        <TextBlock Text="{Binding Gate.GateStatusMessage}" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="12" FontWeight="SemiBold" TextWrapping="Wrap" TextAlignment="Center" />
+                    </Border>
                 </StackPanel>
             </Border>
+
+            <!-- OVERLAY COMPARATIVO: REATIVAR BACKUP -->
+            <Grid Background="#800F172A"
+                  Panel.ZIndex="20"
+                  Visibility="{Binding Gate.IsRestoreBackupViewOpen, Converter={StaticResource BoolToVis}}">
+                <Border Style="{StaticResource CardBorderStyle}"
+                        Width="640"
+                        MaxHeight="720"
+                        VerticalAlignment="Center"
+                        HorizontalAlignment="Center"
+                        Padding="24,22">
+                    <StackPanel>
+                        <DockPanel Margin="0,0,0,10">
+                            <Button DockPanel.Dock="Right"
+                                    Content="{x:Static res:Strings.Common_Close}"
+                                    Style="{StaticResource SecondaryButtonStyle}"
+                                    Command="{Binding Gate.CloseRestoreBackupViewCommand}" />
+                            <StackPanel>
+                                <TextBlock Text="{x:Static res:Strings.Gate_RestoreTitle}" Style="{StaticResource SectionTitleStyle}" Margin="0" />
+                                <TextBlock Text="{x:Static res:Strings.Gate_RestoreDesc}" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap" Margin="0,3,0,0" />
+                            </StackPanel>
+                        </DockPanel>
+
+                        <TextBlock Text="{x:Static res:Strings.Gate_RestoreMainVaultsHeader}" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,6,0,4" />
+                        <Border BorderBrush="{DynamicResource BorderBrushLight}" BorderThickness="1" CornerRadius="{StaticResource ControlCornerRadius}" Padding="6" MaxHeight="140">
+                            <Grid>
+                                <ListBox ItemsSource="{Binding Gate.DiscoveredMainVaults}" MaxHeight="126" BorderThickness="0" Background="Transparent">
+                                    <ListBox.ItemTemplate>
+                                        <DataTemplate>
+                                            <DockPanel Margin="2,3">
+                                                <TextBlock DockPanel.Dock="Right" Text="{Binding ComparisonSummary}" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" Margin="8,0,0,0" />
+                                                <StackPanel>
+                                                    <TextBlock Text="{Binding FileName}" FontSize="12" FontWeight="SemiBold" />
+                                                    <TextBlock Text="{Binding FilePath}" FontSize="10" Foreground="{DynamicResource TextMutedBrush}" TextTrimming="CharacterEllipsis" />
+                                                </StackPanel>
+                                            </DockPanel>
+                                        </DataTemplate>
+                                    </ListBox.ItemTemplate>
+                                </ListBox>
+                                <TextBlock Text="{x:Static res:Strings.Gate_RestoreNoMainVaults}"
+                                           FontSize="11"
+                                           Foreground="{DynamicResource TextMutedBrush}"
+                                           HorizontalAlignment="Center"
+                                           VerticalAlignment="Center"
+                                           Margin="8">
+                                    <TextBlock.Style>
+                                        <Style TargetType="TextBlock">
+                                            <Setter Property="Visibility" Value="Collapsed" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding Gate.DiscoveredMainVaults.Count}" Value="0">
+                                                    <Setter Property="Visibility" Value="Visible" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
+                            </Grid>
+                        </Border>
+
+                        <DockPanel Margin="0,12,0,4">
+                            <Button DockPanel.Dock="Right"
+                                    Content="{x:Static res:Strings.Gate_RestoreBrowseBkpButton}"
+                                    Style="{StaticResource SubtleLinkButtonStyle}"
+                                    Click="OnGateBrowseBkpClick" />
+                            <TextBlock Text="{x:Static res:Strings.Gate_RestoreBackupsHeader}" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" />
+                        </DockPanel>
+                        <Border BorderBrush="{DynamicResource BorderBrushLight}" BorderThickness="1" CornerRadius="{StaticResource ControlCornerRadius}" Padding="6" MaxHeight="160">
+                            <Grid>
+                                <ListBox ItemsSource="{Binding Gate.DiscoveredBackups}"
+                                         SelectedItem="{Binding Gate.SelectedBackupItem}"
+                                         MaxHeight="146"
+                                         BorderThickness="0"
+                                         Background="Transparent">
+                                    <ListBox.ItemTemplate>
+                                        <DataTemplate>
+                                            <DockPanel Margin="2,3">
+                                                <TextBlock DockPanel.Dock="Right" Text="{Binding ComparisonSummary}" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" Margin="8,0,0,0" />
+                                                <StackPanel>
+                                                    <TextBlock Text="{Binding FileName}" FontSize="12" FontWeight="SemiBold" />
+                                                    <TextBlock Text="{Binding FilePath}" FontSize="10" Foreground="{DynamicResource TextMutedBrush}" TextTrimming="CharacterEllipsis" />
+                                                </StackPanel>
+                                            </DockPanel>
+                                        </DataTemplate>
+                                    </ListBox.ItemTemplate>
+                                </ListBox>
+                                <TextBlock Text="{x:Static res:Strings.Gate_RestoreNoBackups}"
+                                           FontSize="11"
+                                           Foreground="{DynamicResource TextMutedBrush}"
+                                           HorizontalAlignment="Center"
+                                           VerticalAlignment="Center"
+                                           Margin="8">
+                                    <TextBlock.Style>
+                                        <Style TargetType="TextBlock">
+                                            <Setter Property="Visibility" Value="Collapsed" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding Gate.DiscoveredBackups.Count}" Value="0">
+                                                    <Setter Property="Visibility" Value="Visible" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
+                            </Grid>
+                        </Border>
+
+                        <TextBlock Text="{Binding Gate.RestoreStatusMessage}"
+                                   Visibility="{Binding Gate.RestoreStatusMessage, Converter={StaticResource NotNullToVis}}"
+                                   FontSize="11.5"
+                                   Foreground="{DynamicResource DangerBrush}"
+                                   TextWrapping="Wrap"
+                                   Margin="0,10,0,0" />
+
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,14,0,0">
+                            <Button Content="{x:Static res:Strings.Common_Cancel}"
+                                    Style="{StaticResource SecondaryButtonStyle}"
+                                    Command="{Binding Gate.CloseRestoreBackupViewCommand}"
+                                    Margin="0,0,8,0" />
+                            <Button Content="{x:Static res:Strings.Gate_RestoreConfirmButton}"
+                                    Style="{StaticResource PrimaryButtonStyle}"
+                                    Click="OnGateConfirmRestoreClick" />
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+            </Grid>
+
+            <!-- OVERLAY PREMIERE: CONVERSÃO AUDITADA DE COFRE ANTIGO -->
+            <Grid Background="#800F172A"
+                  Panel.ZIndex="25"
+                  Visibility="{Binding Gate.IsPremiereUpgradeOpen, Converter={StaticResource BoolToVis}}">
+                <Border Style="{StaticResource CardBorderStyle}"
+                        Width="500"
+                        VerticalAlignment="Center"
+                        HorizontalAlignment="Center"
+                        Padding="26,22">
+                    <StackPanel>
+                        <TextBlock Text="{x:Static res:Strings.Gate_PremiereTitle}" Style="{StaticResource SectionTitleStyle}" Margin="0,0,0,6" />
+                        <TextBlock Text="{Binding Gate.PremiereBodyText}" FontSize="12.5" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" Margin="0,0,0,12" />
+
+                        <Border Background="{DynamicResource WarningBgBrush}"
+                                BorderBrush="{DynamicResource WarningBorderBrush}"
+                                BorderThickness="1"
+                                CornerRadius="{StaticResource ControlCornerRadius}"
+                                Padding="10,8"
+                                Margin="0,0,0,12">
+                            <TextBlock Text="{Binding Gate.PremiereBackupFileName, StringFormat={x:Static res:Strings.Gate_PremiereBackupNoteFormat}}"
+                                       FontSize="11.5"
+                                       Foreground="#92400E"
+                                       TextWrapping="Wrap" />
+                        </Border>
+
+                        <TextBlock Text="{x:Static res:Strings.Login_VaultPasswordLabel}" Style="{StaticResource FormLabelStyle}" />
+                        <PasswordBox x:Name="GatePremiereSecretBox" Margin="0,0,0,8" IsEnabled="{Binding Gate.IsUpgradingVault, Converter={StaticResource InverseBoolConv}}" />
+                        <CheckBox x:Name="GatePremiereRecoveryCheck"
+                                  Content="{x:Static res:Strings.Login_RecoveryKeyLabel}"
+                                  Margin="0,0,0,12"
+                                  IsEnabled="{Binding Gate.IsUpgradingVault, Converter={StaticResource InverseBoolConv}}" />
+
+                        <ProgressBar IsIndeterminate="True"
+                                     Height="4"
+                                     Margin="0,0,0,6"
+                                     Visibility="{Binding Gate.IsUpgradingVault, Converter={StaticResource BoolToVis}}" />
+                        <TextBlock Text="{Binding Gate.PremiereProgressText}"
+                                   Visibility="{Binding Gate.PremiereProgressText, Converter={StaticResource NotNullToVis}}"
+                                   FontSize="11.5"
+                                   Foreground="{DynamicResource TextMutedBrush}"
+                                   TextWrapping="Wrap"
+                                   Margin="0,0,0,10" />
+
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                            <Button Content="{x:Static res:Strings.Common_Cancel}"
+                                    Style="{StaticResource SecondaryButtonStyle}"
+                                    Command="{Binding Gate.CancelPremiereUpgradeCommand}"
+                                    IsEnabled="{Binding Gate.IsUpgradingVault, Converter={StaticResource InverseBoolConv}}"
+                                    Margin="0,0,8,0" />
+                            <Button Content="{x:Static res:Strings.Gate_PremiereConvertButton}"
+                                    Style="{StaticResource PrimaryButtonStyle}"
+                                    Click="OnGateConfirmPremiereUpgradeClick"
+                                    IsEnabled="{Binding Gate.IsUpgradingVault, Converter={StaticResource InverseBoolConv}}" />
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+            </Grid>
         </Grid>
 
         <!-- ============================================================== -->
@@ -3017,33 +3301,65 @@
                             <RowDefinition Height="*" />
                         </Grid.RowDefinitions>
 
-                        <!-- Cabeçalho -->
-                        <DockPanel Grid.Row="0" Margin="0,0,0,12">
-                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-                                <Button Content="{x:Static res:Strings.SyncUI_CheckUpdatesButton}"
-                                        Style="{StaticResource SecondaryButtonStyle}"
-                                        Margin="0,0,8,0"
-                                        Command="{Binding CheckGoogleCloudUpdatesCommand}"
-                                        IsEnabled="{Binding IsSyncingGoogle, Converter={StaticResource InverseBoolConv}}"
-                                        ToolTip="{x:Static res:Strings.SyncUI_CheckUpdatesTooltip}" />
-                                <Button Style="{StaticResource SecondaryButtonStyle}"
-                                        Command="{Binding SyncGoogleNowCommand}"
-                                        IsEnabled="{Binding IsSyncingGoogle, Converter={StaticResource InverseBoolConv}}"
-                                        ToolTip="{x:Static res:Strings.SyncUI_SyncAllTooltip}">
-                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                        <Control Template="{StaticResource SpinningLoaderTemplate}"
-                                                 Margin="0,0,8,0"
-                                                 Visibility="{Binding IsSyncingGoogle, Converter={StaticResource BoolToVis}}" />
-                                        <TextBlock Text="{x:Static res:Strings.SyncUI_SyncAllButton}" VerticalAlignment="Center" />
-                                    </StackPanel>
-                                </Button>
-                            </StackPanel>
+                        <!-- Cabeçalho + Aviso de Compatibilidade Remota -->
+                        <StackPanel Grid.Row="0" Margin="0,0,0,12">
+                            <DockPanel>
+                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Button Content="{x:Static res:Strings.SyncUI_CheckUpdatesButton}"
+                                            Style="{StaticResource SecondaryButtonStyle}"
+                                            Margin="0,0,8,0"
+                                            Command="{Binding CheckGoogleCloudUpdatesCommand}"
+                                            IsEnabled="{Binding IsSyncingGoogle, Converter={StaticResource InverseBoolConv}}"
+                                            ToolTip="{x:Static res:Strings.SyncUI_CheckUpdatesTooltip}" />
+                                    <Button Style="{StaticResource SecondaryButtonStyle}"
+                                            Command="{Binding SyncGoogleNowCommand}"
+                                            IsEnabled="{Binding IsSyncingGoogle, Converter={StaticResource InverseBoolConv}}"
+                                            ToolTip="{x:Static res:Strings.SyncUI_SyncAllTooltip}">
+                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                            <Control Template="{StaticResource SpinningLoaderTemplate}"
+                                                     Margin="0,0,8,0"
+                                                     Visibility="{Binding IsSyncingGoogle, Converter={StaticResource BoolToVis}}" />
+                                            <TextBlock Text="{x:Static res:Strings.SyncUI_SyncAllButton}" VerticalAlignment="Center" />
+                                        </StackPanel>
+                                    </Button>
+                                </StackPanel>
 
-                            <StackPanel VerticalAlignment="Center">
-                                <TextBlock Text="{x:Static res:Strings.Nav_SyncAuditName}" Style="{StaticResource PageTitleStyle}" Margin="0" />
-                                <TextBlock Text="{Binding SyncLastGlobalSummary}" FontSize="12" Foreground="{DynamicResource TextMutedBrush}" />
-                            </StackPanel>
-                        </DockPanel>
+                                <StackPanel VerticalAlignment="Center">
+                                    <TextBlock Text="{x:Static res:Strings.Nav_SyncAuditName}" Style="{StaticResource PageTitleStyle}" Margin="0" />
+                                    <TextBlock Text="{Binding SyncLastGlobalSummary}" FontSize="12" Foreground="{DynamicResource TextMutedBrush}" />
+                                </StackPanel>
+                            </DockPanel>
+
+                            <Border Background="{DynamicResource WarningBgBrush}"
+                                    BorderBrush="{DynamicResource WarningBorderBrush}"
+                                    BorderThickness="1"
+                                    CornerRadius="{StaticResource ControlCornerRadius}"
+                                    Padding="12,8"
+                                    Margin="0,10,0,0"
+                                    Visibility="{Binding IsSyncBlockedByCompatibility, Converter={StaticResource BoolToVis}}">
+                                <StackPanel>
+                                    <TextBlock Text="{x:Static res:Strings.SyncUI_CompatWarningTitle}" FontWeight="SemiBold" FontSize="12" Foreground="#92400E" />
+                                    <TextBlock Text="{Binding SyncCompatibilityWarningText}" FontSize="11.5" Foreground="#92400E" TextWrapping="Wrap" Margin="0,2,0,0" />
+                                </StackPanel>
+                            </Border>
+
+                            <Border Background="{DynamicResource SurfaceMutedBrush}"
+                                    BorderBrush="{DynamicResource BorderBrushMedium}"
+                                    BorderThickness="1"
+                                    CornerRadius="{StaticResource ControlCornerRadius}"
+                                    Padding="12,8"
+                                    Margin="0,8,0,0"
+                                    Visibility="{Binding PendingRemoteUpgradeAccountId, Converter={StaticResource NotNullToVis}}">
+                                <DockPanel>
+                                    <Button DockPanel.Dock="Right"
+                                            Content="{x:Static res:Strings.SyncUI_RemoteUpgradePromptButton}"
+                                            Style="{StaticResource SecondaryButtonStyle}"
+                                            Command="{Binding PromptRemoteUpgradePremiereCommand}"
+                                            CommandParameter="{Binding PendingRemoteUpgradeAccountId}" />
+                                    <TextBlock Text="{Binding SyncCompatibilityWarningText}" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" VerticalAlignment="Center" Margin="0,0,10,0" />
+                                </DockPanel>
+                            </Border>
+                        </StackPanel>
 
                         <!-- Tabela Pública de Volumetria Offline vs Nuvem por Módulo -->
                         <Border Grid.Row="1" Style="{StaticResource CardBorderStyle}" Padding="14,10" Margin="0,0,0,12">
@@ -4139,6 +4455,48 @@
                                                 </StackPanel>
                                                 <Button Grid.Column="2" Content="{x:Static res:Strings.Settings_ChangePasswordButton}" Style="{StaticResource SecondaryButtonStyle}" Click="OnChangePasswordClick" VerticalAlignment="Bottom" />
                                             </Grid>
+
+                                            <Expander Header="{x:Static res:Strings.Settings_VaultHistoryTitle}"
+                                                      FontSize="12"
+                                                      Foreground="{DynamicResource TextMutedBrush}"
+                                                      Margin="0,14,0,0"
+                                                      IsExpanded="False">
+                                                <StackPanel Margin="0,6,0,0">
+                                                    <TextBlock Text="{x:Static res:Strings.Settings_VaultHistoryDesc}"
+                                                               FontSize="11"
+                                                               Foreground="{DynamicResource TextMutedBrush}"
+                                                               TextWrapping="Wrap"
+                                                               Margin="0,0,0,6" />
+                                                    <ItemsControl ItemsSource="{Binding VaultSchemaHistoryEntries}">
+                                                        <ItemsControl.ItemTemplate>
+                                                            <DataTemplate>
+                                                                <Border BorderBrush="{DynamicResource BorderBrushLight}"
+                                                                        BorderThickness="0,0,0,1"
+                                                                        Padding="4,5">
+                                                                    <DockPanel>
+                                                                        <TextBlock DockPanel.Dock="Right" Text="{Binding AppliedAtDisplay}" FontSize="10.5" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
+                                                                        <TextBlock Text="{Binding SummaryText}" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" TextTrimming="CharacterEllipsis" />
+                                                                    </DockPanel>
+                                                                </Border>
+                                                            </DataTemplate>
+                                                        </ItemsControl.ItemTemplate>
+                                                    </ItemsControl>
+                                                    <TextBlock Text="{x:Static res:Strings.Settings_VaultHistoryEmpty}"
+                                                               FontSize="11"
+                                                               Foreground="{DynamicResource TextMutedBrush}">
+                                                        <TextBlock.Style>
+                                                            <Style TargetType="TextBlock">
+                                                                <Setter Property="Visibility" Value="Collapsed" />
+                                                                <Style.Triggers>
+                                                                    <DataTrigger Binding="{Binding VaultSchemaHistoryEntries.Count}" Value="0">
+                                                                        <Setter Property="Visibility" Value="Visible" />
+                                                                    </DataTrigger>
+                                                                </Style.Triggers>
+                                                            </Style>
+                                                        </TextBlock.Style>
+                                                    </TextBlock>
+                                                </StackPanel>
+                                            </Expander>
                                         </StackPanel>
                                     </Border>
 

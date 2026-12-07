@@ -38,6 +38,7 @@ public partial class MainWindow : Window
         _vm.PropertyChanged += OnVmPropertyChanged;
         _vm.GoogleOAuthDraftCleared += (_, _) => ClearOAuthDraftBoxes();
         Loaded += (_, _) => FocusActiveGateControl();
+        Closed += (_, _) => _vm.PropertyChanged -= OnVmPropertyChanged;
         UpdateLockPanels();
         UpdateActiveSection();
     }
@@ -273,17 +274,128 @@ public partial class MainWindow : Window
         }
     }
 
-    private async void OnRestoreBackupClick(object sender, RoutedEventArgs e) => await RunButtonActionAsync(sender, "vault:restore", async () =>
+    private async void OnRestoreBackupClick(object sender, RoutedEventArgs e) => await RunButtonActionAsync(sender, "vault:restore", () =>
     {
+        _vm.Gate.OpenRestoreBackupViewCommand.Execute(null);
+        return Task.CompletedTask;
+    });
+
+    private void OnGatePublicSettingsClick(object sender, RoutedEventArgs e)
+    {
+        GatePublicSettingsPopup.IsOpen = !GatePublicSettingsPopup.IsOpen;
+    }
+
+    private void OnGateOpenRestoreViewClick(object sender, RoutedEventArgs e)
+    {
+        GatePublicSettingsPopup.IsOpen = false;
+        _vm.Gate.OpenRestoreBackupViewCommand.Execute(null);
+    }
+
+    private async void OnGateInstallAppClick(object sender, RoutedEventArgs e) => await RunButtonActionAsync(sender, "gate:install", async () =>
+    {
+        GatePublicSettingsPopup.IsOpen = false;
+        var info = _vm.Gate.GetDeploymentInfo();
+        var body = info is not null && !string.IsNullOrWhiteSpace(info.ExistingInstalledVersion)
+            ? Strings.Format(Strings.Gate_InstallReplacePromptFormat, info.ExistingInstalledVersion)
+            : Strings.Gate_InstallFreshPrompt;
+
+        var choice = MessageBox.Show(this, body, Strings.Gate_InstallConfirmTitle, MessageBoxButton.YesNo, MessageBoxImage.Question);
+        if (choice != MessageBoxResult.Yes)
+            return;
+
+        await _vm.Gate.InstallToComputerAsync(replaceExistingIfNewer: true);
+        SyncGateDisplayToMainViewModel();
+    });
+
+    private async void OnGateImportVaultFileClick(object sender, RoutedEventArgs e) => await RunButtonActionAsync(sender, "gate:import", async () =>
+    {
+        GatePublicSettingsPopup.IsOpen = false;
         var dialog = new Microsoft.Win32.OpenFileDialog
         {
-            Filter = Strings.Login_BackupFileFilter
+            Filter = Strings.Gate_VaultFileFilter
         };
         if (dialog.ShowDialog() == true)
         {
-            await _vm.RestoreBackupIntoCurrentFolderAsync(dialog.FileName);
+            await _vm.Gate.ImportVaultFileAsync(dialog.FileName);
+            SyncGateDisplayToMainViewModel();
         }
     });
+
+    private void OnSelectVaultFileClick(object sender, RoutedEventArgs e)
+    {
+        var dialog = new Microsoft.Win32.OpenFileDialog
+        {
+            Filter = Strings.Gate_VaultFileFilter
+        };
+        if (dialog.ShowDialog() == true)
+        {
+            _vm.Gate.SelectVaultFile(dialog.FileName);
+            SyncGateDisplayToMainViewModel();
+        }
+    }
+
+    private void OnGateBrowseBkpClick(object sender, RoutedEventArgs e)
+    {
+        var dialog = new Microsoft.Win32.OpenFileDialog
+        {
+            Filter = Strings.Gate_BackupFilterAllBkp
+        };
+        if (dialog.ShowDialog() == true)
+        {
+            var inspected = _vm.Gate.InspectFile(dialog.FileName);
+            var item = new MeridianDesk.Core.Ports.VaultBackupDiscoveryItem(
+                inspected.FilePath,
+                inspected.FileName,
+                IsBackupFile: true,
+                IsValidMeridianFile: inspected.Status is MeridianDesk.Core.Ports.VaultInspectionStatus.ValidCompatible
+                    or MeridianDesk.Core.Ports.VaultInspectionStatus.NeedsUpgrade
+                    or MeridianDesk.Core.Ports.VaultInspectionStatus.LegacyFlatNeedsUpgrade
+                    or MeridianDesk.Core.Ports.VaultInspectionStatus.NewerThanApp,
+                inspected.VaultId,
+                inspected.FileSchemaVersion,
+                inspected.FileSeriesLabel,
+                inspected.LastDataWriteAtUtc,
+                inspected.FileSizeBytes,
+                inspected.Status == MeridianDesk.Core.Ports.VaultInspectionStatus.ValidCompatible,
+                inspected.Status is MeridianDesk.Core.Ports.VaultInspectionStatus.NeedsUpgrade
+                    or MeridianDesk.Core.Ports.VaultInspectionStatus.LegacyFlatNeedsUpgrade,
+                inspected.Status == MeridianDesk.Core.Ports.VaultInspectionStatus.NewerThanApp,
+                inspected.LastDataWriteAtUtc?.ToLocalTime().ToString("dd/MM/yyyy HH:mm") ?? inspected.FileSeriesLabel);
+            _vm.Gate.DiscoveredBackups.Insert(0, item);
+            _vm.Gate.SelectedBackupItem = item;
+        }
+    }
+
+    private async void OnGateConfirmRestoreClick(object sender, RoutedEventArgs e) => await RunButtonActionAsync(sender, "gate:confirm-restore", async () =>
+    {
+        var selected = _vm.Gate.SelectedBackupItem;
+        if (selected is null)
+            return;
+
+        await _vm.Gate.RestoreBackupAsync(selected.FilePath);
+        SyncGateDisplayToMainViewModel();
+    });
+
+    private async void OnGateConfirmPremiereUpgradeClick(object sender, RoutedEventArgs e) => await RunButtonActionAsync(sender, "gate:premiere-upgrade", async () =>
+    {
+        var secret = GatePremiereSecretBox.Password;
+        GatePremiereSecretBox.Clear();
+        var isRecovery = GatePremiereRecoveryCheck.IsChecked == true;
+        await _vm.Gate.ExecutePremiereUpgradeAsync(secret, isRecovery);
+        SyncGateDisplayToMainViewModel();
+    });
+
+    private void SyncGateDisplayToMainViewModel()
+    {
+        _vm.VaultExists = _vm.Gate.VaultExists;
+        _vm.VaultDirectoryDisplay = _vm.Gate.VaultDirectoryDisplay;
+        _vm.VaultFolderName = _vm.Gate.VaultFolderName;
+        if (!string.IsNullOrWhiteSpace(_vm.Gate.GateStatusMessage))
+        {
+            _vm.StatusMessage = _vm.Gate.GateStatusMessage;
+        }
+        UpdateLockPanels();
+    }
 
     private void OnCopyRecoveryKeyClick(object sender, RoutedEventArgs e)
     {
@@ -346,9 +458,14 @@ public partial class MainWindow : Window
 
     private void OnOpenVaultFolderClick(object sender, RoutedEventArgs e)
     {
-        if (Directory.Exists(_vm.VaultDirectoryDisplay))
+        var target = _vm.VaultDirectoryDisplay;
+        if (File.Exists(target))
         {
-            Process.Start(new ProcessStartInfo { FileName = _vm.VaultDirectoryDisplay, UseShellExecute = true });
+            target = Path.GetDirectoryName(target) ?? target;
+        }
+        if (Directory.Exists(target))
+        {
+            Process.Start(new ProcessStartInfo { FileName = target, UseShellExecute = true });
         }
     }
 

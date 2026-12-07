@@ -71,10 +71,14 @@ public partial class MainViewModel : ObservableObject
     private readonly IAccountRemovalService? _accountRemovalService;
     private readonly ChangeHistoryService? _changeHistoryService;
     private readonly IRecordTransferService? _recordTransferService;
+    private readonly IAppDeploymentEnvironment? _deploymentEnvironment;
+    private readonly IRemoteAccountFacade? _remoteAccountFacade;
     private readonly RecordMutationCoordinator _recordMutationCoordinator;
     private readonly AccountOperationCoordinator _accountOperationCoordinator;
     private readonly ConnectedAccountService _connectedAccountService;
     private readonly ActionExecutionGate _actionGate = new();
+
+    public VaultGateViewModel Gate { get; }
 
     public MainViewModel(
         IVaultSession vaultSession,
@@ -93,7 +97,9 @@ public partial class MainViewModel : ObservableObject
         IRecordTransferService? recordTransferService = null,
         RecordMutationCoordinator? recordMutationCoordinator = null,
         AccountOperationCoordinator? accountOperationCoordinator = null,
-        ConnectedAccountService? connectedAccountService = null)
+        ConnectedAccountService? connectedAccountService = null,
+        IAppDeploymentEnvironment? deploymentEnvironment = null,
+        IRemoteAccountFacade? remoteAccountFacade = null)
     {
         _vaultSession = vaultSession;
         _todayService = todayService;
@@ -109,15 +115,21 @@ public partial class MainViewModel : ObservableObject
         _accountRemovalService = accountRemovalService;
         _changeHistoryService = changeHistoryService;
         _recordTransferService = recordTransferService;
+        _deploymentEnvironment = deploymentEnvironment;
+        _remoteAccountFacade = remoteAccountFacade;
         _recordMutationCoordinator = recordMutationCoordinator ?? new RecordMutationCoordinator();
         _accountOperationCoordinator = accountOperationCoordinator ?? new AccountOperationCoordinator();
         _connectedAccountService = connectedAccountService ?? new ConnectedAccountService(_vaultSession, _accountOperationCoordinator);
+        Gate = new VaultGateViewModel(
+            vaultSession as IVaultGateFacade ?? new VaultSessionGateAdapter(vaultSession),
+            _deploymentEnvironment);
+        Gate.VaultUnlocked += async (_, _) => await HandleGateVaultUnlockedAsync();
         PropertyChanged += OnModalDraftPropertyChanged;
 
         VaultExists = _vaultSession.Paths.VaultExists();
         IsLocked = _vaultSession.IsUiLocked || !_vaultSession.IsVaultOpened;
-        VaultDirectoryDisplay = _vaultSession.Paths.DataDirectory;
-        VaultFolderName = ExtractFolderLabel(_vaultSession.Paths.DataDirectory);
+        VaultDirectoryDisplay = _vaultSession.Paths.VaultFilePath;
+        VaultFolderName = _vaultSession.Paths.GetFolderLabel();
 
         var nowLocal = _timeProvider.GetLocalNow().DateTime;
         var now = DateOnly.FromDateTime(nowLocal);
@@ -1302,6 +1314,11 @@ public partial class MainViewModel : ObservableObject
 
     public string ThirdPartyNoticesText => Strings.VM_AboutThirdPartyNotices;
 
+    public ObservableCollection<VaultSchemaHistoryDisplayItem> VaultSchemaHistoryEntries { get; } = [];
+    [ObservableProperty] private bool _isSyncBlockedByCompatibility;
+    [ObservableProperty] private string? _syncCompatibilityWarningText;
+    [ObservableProperty] private Guid? _pendingRemoteUpgradeAccountId;
+
     public async Task<Result> CreateVaultAsync(string password, string confirmPassword, Argon2Parameters? kdf = null)
     {
         if (password != confirmPassword)
@@ -1310,7 +1327,8 @@ public partial class MainViewModel : ObservableObject
             return Result.Fail(StatusMessage);
         }
 
-        var res = await _vaultSession.CreateVaultAsync(password, kdf);
+        var chosenName = string.IsNullOrWhiteSpace(Gate.VaultNameInput) ? null : Gate.VaultNameInput;
+        var res = await _vaultSession.CreateVaultAsync(password, chosenName, kdf, Gate.SelectedLanguageCode);
         if (!res.IsSuccess)
         {
             StatusMessage = res.ErrorMessage;
@@ -1318,6 +1336,9 @@ public partial class MainViewModel : ObservableObject
         }
 
         VaultExists = true;
+        VaultDirectoryDisplay = _vaultSession.Paths.VaultFilePath;
+        VaultFolderName = _vaultSession.Paths.GetFolderLabel();
+        Gate.RefreshPathDisplay();
         await RefreshOwnerContextsAsync();
         PendingRecoveryKey = res.Value ?? string.Empty;
         HasConfirmedRecoverySaved = false;
@@ -1347,19 +1368,40 @@ public partial class MainViewModel : ObservableObject
 
     public async Task<Result> UnlockVaultAsync(string password)
     {
-        var res = await _vaultSession.UnlockWithPasswordAsync(password);
+        var res = await Gate.TryUnlockOrPrepareUpgradeAsync(password);
         if (!res.IsSuccess)
         {
             StatusMessage = res.ErrorMessage;
             return res;
         }
 
+        return Result.Ok();
+    }
+
+    private async Task HandleGateVaultUnlockedAsync()
+    {
         IsLocked = false;
         IsLoginVaultPathRevealed = false;
+        VaultExists = _vaultSession.Paths.VaultExists();
+        VaultDirectoryDisplay = _vaultSession.Paths.VaultFilePath;
+        VaultFolderName = _vaultSession.Paths.GetFolderLabel();
+
+        if (Gate.HasUserOverriddenLanguage && _vaultSession is VaultSessionService concrete)
+        {
+            concrete.UpdateHeaderUiLanguage(Gate.SelectedLanguageCode);
+            using var db = _vaultSession.CreateDbContext();
+            var settings = await db.Settings.FirstOrDefaultAsync();
+            if (settings is not null && !string.Equals(settings.UiLanguage, Gate.SelectedLanguageCode, StringComparison.OrdinalIgnoreCase))
+            {
+                settings.UiLanguage = Gate.SelectedLanguageCode;
+                await db.SaveChangesAsync();
+            }
+        }
+
         StatusMessage = Strings.VM_WelcomeBack;
         await RefreshOwnerContextsAsync();
         await RefreshCurrentSectionAsync();
-        return Result.Ok();
+        _ = RefreshRemoteCompatibilityInBackgroundAsync();
     }
 
     public async Task<Result> RecoverVaultAsync(string recoveryKey, string newPassword)
@@ -1373,10 +1415,50 @@ public partial class MainViewModel : ObservableObject
 
         IsLocked = false;
         IsLoginVaultPathRevealed = false;
+        Gate.RefreshPathDisplay();
         StatusMessage = Strings.VM_PasswordResetWithRecovery;
         await RefreshOwnerContextsAsync();
         await RefreshCurrentSectionAsync();
+        _ = RefreshRemoteCompatibilityInBackgroundAsync();
         return Result.Ok();
+    }
+
+    private async Task RefreshRemoteCompatibilityInBackgroundAsync()
+    {
+        if (_remoteAccountFacade is null || IsLocked || !_vaultSession.IsVaultOpened)
+            return;
+
+        try
+        {
+            var results = await _remoteAccountFacade.CheckAllConnectedAccountsAsync();
+            var blocking = results.FirstOrDefault(kv =>
+                kv.Value.Status is SyncHealthStatus.RequiresAppUpdate or SyncHealthStatus.RemoteSchemaNewer);
+
+            if (blocking.Value is not null)
+            {
+                IsSyncBlockedByCompatibility = true;
+                SyncCompatibilityWarningText = blocking.Value.Message ?? Strings.GoogleCompat_RequiresAppUpdate;
+                PendingRemoteUpgradeAccountId = null;
+                return;
+            }
+
+            var needsUpgrade = results.FirstOrDefault(kv => kv.Value.Status == SyncHealthStatus.RemoteNeedsUpgrade);
+            if (needsUpgrade.Value is not null)
+            {
+                IsSyncBlockedByCompatibility = false;
+                SyncCompatibilityWarningText = needsUpgrade.Value.Message;
+                PendingRemoteUpgradeAccountId = needsUpgrade.Key;
+                return;
+            }
+
+            IsSyncBlockedByCompatibility = false;
+            SyncCompatibilityWarningText = null;
+            PendingRemoteUpgradeAccountId = null;
+        }
+        catch
+        {
+            // Offline or transient probe errors must never disrupt local vault work
+        }
     }
 
     [RelayCommand]
@@ -1428,6 +1510,15 @@ public partial class MainViewModel : ObservableObject
         ChangeHistoryItems.Clear();
         FilteredChangeHistoryItems.Clear();
         TransferOperationItems.Clear();
+        ConnectedAccounts.Clear();
+        OAuthProfileChoices.Clear();
+        MutedPeople.Clear();
+        VaultSchemaHistoryEntries.Clear();
+        Settings = new VaultSettings();
+        IsSyncBlockedByCompatibility = false;
+        SyncCompatibilityWarningText = null;
+        PendingRemoteUpgradeAccountId = null;
+        HasSavedGoogleOAuthCredentials = false;
         ActiveAlertsCount = 0;
         ActiveAlertsBadge = string.Empty;
         HasNoAvailableOwnerContext = false;
@@ -1445,6 +1536,7 @@ public partial class MainViewModel : ObservableObject
         SelectedSubscription = null;
         IsVaultPathRevealed = false;
         IsLoginVaultPathRevealed = false;
+        Gate.RefreshPathDisplay();
         StatusMessage = Strings.VM_InterfaceLocked;
     }
 
@@ -2735,6 +2827,32 @@ public partial class MainViewModel : ObservableObject
         RefreshGoogleOAuthStatus();
         await RefreshOwnerContextsAsync();
         await RefreshOAuthProfilesAsync();
+        await LoadVaultSchemaHistoryAsync();
+    }
+
+    private async Task LoadVaultSchemaHistoryAsync()
+    {
+        VaultSchemaHistoryEntries.Clear();
+        var entries = await _vaultSession.GetSchemaHistoryAsync();
+        foreach (var entry in entries)
+        {
+            VaultSchemaHistoryEntries.Add(new VaultSchemaHistoryDisplayItem(
+                entry.FromSchemaVersion,
+                entry.ToSchemaVersion,
+                entry.SeriesLabel,
+                entry.AppVersion,
+                entry.EngineUsed,
+                entry.StepKey,
+                entry.AppliedAtUtc.ToLocalTime().ToString("dd/MM/yyyy HH:mm"),
+                entry.VerifiedTablesCount,
+                Strings.Format(
+                    Strings.Settings_VaultHistoryRowFormat,
+                    entry.FromSchemaVersion,
+                    entry.SeriesLabel,
+                    entry.AppliedAtUtc.ToLocalTime().ToString("dd/MM/yyyy HH:mm"),
+                    entry.AppVersion,
+                    entry.VerifiedTablesCount)));
+        }
     }
 
     public ObservableCollection<OAuthProfileSummary> OAuthProfileChoices { get; } = [];
@@ -2761,7 +2879,8 @@ public partial class MainViewModel : ObservableObject
 
     private void RefreshGoogleOAuthStatus()
     {
-        var hasEnvFallback = !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("MERIDIAN_GOOGLE_CLIENT_ID"));
+        var allowEnvFallback = _deploymentEnvironment?.IsZeroResidueActive(_vaultSession.Paths.VaultFilePath) != true;
+        var hasEnvFallback = allowEnvFallback && !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("MERIDIAN_GOOGLE_CLIENT_ID"));
         var configured = HasSavedGoogleOAuthCredentials || hasEnvFallback;
         IsGoogleOAuthConfigured = configured;
 
@@ -2924,4 +3043,35 @@ public partial class MainViewModel : ObservableObject
         StatusMessage = msg;
         return msg;
     }
+
+    private sealed class VaultSessionGateAdapter(IVaultSession session) : IVaultGateFacade
+    {
+        public VaultPaths CurrentPaths => session.Paths;
+        public bool VaultExists => session.Paths.VaultExists();
+        public VaultInspectionResult InspectCurrent() => new Infrastructure.VaultUpgrade.VaultInspector().InspectFile(session.Paths.VaultFilePath);
+        public VaultInspectionResult InspectFile(string filePath) => new Infrastructure.VaultUpgrade.VaultInspector().InspectFile(filePath);
+        public VaultDiscoveryReport DiscoverVaultsAndBackups() => new Infrastructure.VaultUpgrade.VaultInspector().DiscoverAroundApplication([session.Paths.DataDirectory]);
+        public void SelectVaultPath(VaultPaths paths) => session.UpdatePaths(paths);
+        public Task<Result<string>> CreateVaultAsync(string password, string? vaultName = null, Argon2Parameters? kdfOverride = null, string? uiLanguage = null, CancellationToken cancellationToken = default) =>
+            session.CreateVaultAsync(password, vaultName, kdfOverride, uiLanguage, cancellationToken);
+        public Task<Result> UnlockWithPasswordAsync(string password, CancellationToken cancellationToken = default) =>
+            session.UnlockWithPasswordAsync(password, cancellationToken);
+        public Task<Result> UnlockWithRecoveryKeyAsync(string recoveryKey, string newPassword, Argon2Parameters? kdfOverride = null, CancellationToken cancellationToken = default) =>
+            session.UnlockWithRecoveryKeyAsync(recoveryKey, newPassword, kdfOverride, cancellationToken);
+        public Task<VaultUpgradeResult> UpgradeAndOpenAsync(string sourceVaultPath, string secret, bool isRecoveryKey, IProgress<VaultUpgradeProgress>? progress = null, CancellationToken cancellationToken = default) =>
+            Task.FromResult(new VaultUpgradeResult(false, null, null, 0, 0, null, null, 0, Strings.Common_UnavailableParen));
+        public Task<VaultRestoreResult> RestoreBackupAsync(string backupFilePath, string? secret = null, bool isRecoveryKey = false, CancellationToken cancellationToken = default) =>
+            Task.FromResult(new VaultRestoreResult(false, false, null, 0, null, null, Strings.Common_UnavailableParen));
+    }
 }
+
+public sealed record VaultSchemaHistoryDisplayItem(
+    int FromSchemaVersion,
+    int ToSchemaVersion,
+    string SeriesLabel,
+    string AppVersion,
+    string EngineUsed,
+    string StepKey,
+    string AppliedAtDisplay,
+    int VerifiedTablesCount,
+    string SummaryText);
