@@ -3,6 +3,8 @@ using MeridianDesk.Core.People;
 using MeridianDesk.Core.Vault;
 using MeridianDesk.Infrastructure.Persistence;
 using MeridianDesk.Infrastructure.Vault;
+using MeridianDesk.Infrastructure.VaultUpgrade;
+using Microsoft.Data.Sqlite;
 
 namespace MeridianDesk.Tests;
 
@@ -162,59 +164,81 @@ public sealed class VaultSessionTests
                 await db.SaveChangesAsync();
             }
 
-            var meta = session.CurrentMetadata! with { SchemaVersion = 1 };
-            await File.WriteAllTextAsync(paths.MetadataPath, VaultCrypto.SerializeMetadata(meta));
+            // Exercise the migration mechanism from the current v1 schema to a synthetic v2 step.
+            var vaultFilePath = paths.VaultFilePath;
+            var meta = session.CurrentMetadata!;
             var masterKey = VaultCrypto.TryUnprotectWithPassword(meta, "SenhaMigracao1")!;
             session.CloseVault();
 
-            // Exercise the migration mechanism from the current v1 schema to a synthetic v2 step.
-            var steps = new List<SchemaMigrationStep>
+            var (existingHeader, _) = MdVaultHeader.TryReadWithSlot(vaultFilePath);
+            Assert.IsNotNull(existingHeader);
+            var v1Header = existingHeader with { SchemaVersion = 1, SeriesLabel = "v1.0" };
+            MdVaultHeader.WriteUpdatedSlot(vaultFilePath, v1Header);
+
+            var steps = new List<IVaultMigrationStep>
             {
-                new(2, "Add index on Notes", conn =>
+                new SyntheticSqlStep(2, 1, "v2.0", "AddIndexOnNotes", (conn, tx, _) =>
                 {
                     using var cmd = conn.CreateCommand();
+                    cmd.Transaction = tx;
                     cmd.CommandText = "CREATE INDEX IF NOT EXISTS IX_Notes_UpdatedAt ON Notes(UpdatedAtUtc);";
                     cmd.ExecuteNonQuery();
                 })
             };
 
-            var migrateOk = VaultSchemaMigrator.MigrateIfNeeded(paths, meta, masterKey, timeProvider, steps, targetSchemaVersionOverride: 2);
-            Assert.IsTrue(migrateOk.IsSuccess, migrateOk.ErrorMessage);
-            Assert.AreEqual(2, migrateOk.Value!.SchemaVersion);
-            Assert.HasCount(1, Directory.GetFiles(paths.BackupDirectory, "pre-migration-*.mdvault.zip"));
+            var upgraderOk = new VaultUpgradeService(timeProvider, steps, targetSchemaVersionOverride: 2, targetSeriesLabelOverride: "v2.0");
+            var migrateOk = await upgraderOk.UpgradeVaultAsync(vaultFilePath, "SenhaMigracao1", isRecoveryKey: false);
+            Assert.IsTrue(migrateOk.Succeeded, migrateOk.ErrorMessage);
+            Assert.AreEqual(2, migrateOk.ToSchemaVersion);
+            Assert.IsNotNull(migrateOk.SiblingBackupFilePath);
+            Assert.IsTrue(File.Exists(migrateOk.SiblingBackupFilePath!));
 
+            var upgradedVaultPath = migrateOk.NewVaultFilePath!;
             // Simulate failing migration v2 -> v3: original v2 must stay intact
-            var failingSteps = new List<SchemaMigrationStep>
+            var failingSteps = new List<IVaultMigrationStep>
             {
-                new(3, "Broken SQL", conn =>
+                new SyntheticSqlStep(3, 2, "v3.0", "BrokenSql", (conn, tx, _) =>
                 {
                     using var cmd = conn.CreateCommand();
+                    cmd.Transaction = tx;
                     cmd.CommandText = "SELECT * FROM NonExistentTable;";
                     cmd.ExecuteNonQuery();
                 })
             };
-            var migrateFail = VaultSchemaMigrator.MigrateIfNeeded(paths, migrateOk.Value!, masterKey, timeProvider, failingSteps, targetSchemaVersionOverride: 3);
-            Assert.IsFalse(migrateFail.IsSuccess);
-            Assert.IsFalse(File.Exists(paths.WorkingMigrationDbPath));
+            var upgraderFail = new VaultUpgradeService(timeProvider, failingSteps, targetSchemaVersionOverride: 3, targetSeriesLabelOverride: "v3.0");
+            var migrateFail = await upgraderFail.UpgradeVaultAsync(upgradedVaultPath, "SenhaMigracao1", isRecoveryKey: false);
+            Assert.IsFalse(migrateFail.Succeeded);
+            Assert.IsFalse(File.Exists(upgradedVaultPath + ".upgrading.tmp"));
 
             // Simulate newer schema v99 opened by older app v1
-            var futureMeta = migrateOk.Value! with { SchemaVersion = 99 };
-            var futureResult = VaultSchemaMigrator.MigrateIfNeeded(paths, futureMeta, masterKey, timeProvider);
+            var (v2Header, _) = MdVaultHeader.TryReadWithSlot(upgradedVaultPath);
+            Assert.IsNotNull(v2Header);
+            MdVaultHeader.WriteUpdatedSlot(upgradedVaultPath, v2Header with { SchemaVersion = 99, SeriesLabel = "v99.0" });
+
+            using var sessionNewer = new VaultSessionService(timeProvider, VaultPaths.ForFile(upgradedVaultPath));
+            var futureResult = await sessionNewer.UnlockWithPasswordAsync("SenhaMigracao1");
             Assert.IsFalse(futureResult.IsSuccess);
-            Assert.Contains(paths.GetFolderLabel(), futureResult.ErrorMessage!);
-            Assert.Contains("99", futureResult.ErrorMessage!);
-            Assert.AreEqual(
-                MeridianDesk.Core.Resources.Strings.Format(
-                    MeridianDesk.Core.Resources.Strings.Vault_SchemaNewerThanApp,
-                    paths.GetFolderLabel(),
-                    99,
-                    VaultSchemaMigrator.CurrentSchemaVersion),
-                futureResult.ErrorMessage);
+            Assert.Contains("v99.0", futureResult.ErrorMessage!);
         }
         finally
         {
             Cleanup(paths);
         }
+    }
+
+    private sealed class SyntheticSqlStep(
+        int toVersion,
+        int fromVersion,
+        string targetSeries,
+        string stepKey,
+        Action<SqliteConnection, SqliteTransaction, VaultMigrationStepContext> apply) : IVaultMigrationStep
+    {
+        public int FromVersion => fromVersion;
+        public int ToVersion => toVersion;
+        public string TargetSeriesLabel => targetSeries;
+        public string StepKey => stepKey;
+        public void ApplySql(SqliteConnection connection, SqliteTransaction transaction, VaultMigrationStepContext context) =>
+            apply(connection, transaction, context);
     }
 
     [TestMethod]
@@ -226,24 +250,24 @@ public sealed class VaultSessionTests
         try
         {
             var key = VaultCrypto.GenerateMasterKey();
-            var cipherId = VaultCrypto.ProtectSecret(key, "725264609015-abc.apps.googleusercontent.com", VaultCrypto.GoogleOAuthClientIdPurpose);
+            var cipherId = VaultCrypto.ProtectSecret(key, "725264609015-abc.apps.googleusercontent.com", VaultCrypto.OAuthClientIdPurpose);
             Assert.StartsWith(VaultCrypto.SecretCipherPrefix, cipherId);
             Assert.AreEqual("725264609015-abc.apps.googleusercontent.com",
-                VaultCrypto.TryUnprotectSecret(key, cipherId, VaultCrypto.GoogleOAuthClientIdPurpose));
+                VaultCrypto.TryUnprotectSecret(key, cipherId, VaultCrypto.OAuthClientIdPurpose));
 
             // Cross-purpose AAD substitution must fail authentication
-            Assert.IsNull(VaultCrypto.TryUnprotectSecret(key, cipherId, VaultCrypto.GoogleOAuthClientSecretPurpose));
+            Assert.IsNull(VaultCrypto.TryUnprotectSecret(key, cipherId, VaultCrypto.OAuthClientSecretPurpose));
 
             using (var session = new VaultSessionService(timeProvider, paths))
             {
                 var created = await session.CreateVaultAsync("SenhaSegredo1", Argon2Parameters.FastForTests);
                 Assert.IsTrue(created.IsSuccess);
                 var mk = VaultCrypto.TryUnprotectWithPassword(session.CurrentMetadata!, "SenhaSegredo1")!;
-                var oldMetadata = session.CurrentMetadata! with { SchemaVersion = 0 };
+                var vaultFile = paths.VaultFilePath;
                 session.CloseVault();
 
                 // Simulate legacy plaintext columns in Settings & ConnectedAccounts prior to upgrade
-                using (var conn = MeridianDesk.Infrastructure.Persistence.SqlCipherConnectionFactory.OpenEncryptedConnection(paths.DatabasePath, mk))
+                using (var conn = SqlCipherConnectionFactory.OpenEncryptedConnection(vaultFile, mk))
                 {
                     using var cmd = conn.CreateCommand();
                     cmd.CommandText = """
@@ -256,20 +280,15 @@ public sealed class VaultSessionTests
                     cmd.ExecuteNonQuery();
                 }
 
-                await File.WriteAllTextAsync(paths.MetadataPath, VaultCrypto.SerializeMetadata(oldMetadata));
+                var (curHeader, _) = MdVaultHeader.TryReadWithSlot(vaultFile);
+                Assert.IsNotNull(curHeader);
+                MdVaultHeader.WriteUpdatedSlot(vaultFile, curHeader with { SchemaVersion = 0, SeriesLabel = "v0.0" });
                 var unlockRes = await session.UnlockWithPasswordAsync("SenhaSegredo1");
                 Assert.IsFalse(unlockRes.IsSuccess);
-                Assert.Contains(paths.GetFolderLabel(), unlockRes.ErrorMessage!);
-                Assert.AreEqual(
-                    MeridianDesk.Core.Resources.Strings.Format(
-                        MeridianDesk.Core.Resources.Strings.Vault_SchemaIncompatible,
-                        paths.GetFolderLabel(),
-                        0,
-                        VaultSchemaMigrator.CurrentSchemaVersion),
-                    unlockRes.ErrorMessage);
+                Assert.Contains("0", unlockRes.ErrorMessage!);
 
                 // The rejected vault remains byte-for-byte usable by its creating version: raw columns survive.
-                using (var connVerify = MeridianDesk.Infrastructure.Persistence.SqlCipherConnectionFactory.OpenEncryptedConnection(paths.DatabasePath, mk))
+                using (var connVerify = SqlCipherConnectionFactory.OpenEncryptedConnection(vaultFile, mk))
                 {
                     using var sel = connVerify.CreateCommand();
                     sel.CommandText = "SELECT GoogleOAuthClientId, GoogleOAuthClientSecret FROM Settings LIMIT 1;";

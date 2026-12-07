@@ -307,8 +307,8 @@ public sealed class MainViewModelTests
 
             var accountA = (await orchestrator.ConnectAccountAsync(["contacts", "calendar", "tasks"])).Value!;
             var accountB = (await orchestrator.ConnectAccountAsync(["contacts", "calendar", "tasks"])).Value!;
-            var tokenA = session.UnprotectSecret(accountA.EncryptedAccessToken, MeridianDesk.Core.Vault.VaultCrypto.GoogleAccountAccessTokenPurpose)!;
-            var tokenB = session.UnprotectSecret(accountB.EncryptedAccessToken, MeridianDesk.Core.Vault.VaultCrypto.GoogleAccountAccessTokenPurpose)!;
+            var tokenA = session.UnprotectSecret(accountA.EncryptedAccessToken, MeridianDesk.Core.Vault.VaultCrypto.AccountAccessTokenPurpose)!;
+            var tokenB = session.UnprotectSecret(accountB.EncryptedAccessToken, MeridianDesk.Core.Vault.VaultCrypto.AccountAccessTokenPurpose)!;
 
             await contexts.SetCurrentAsync(OwnerContext.ForAccount(accountA.Id));
             await vm.RefreshOwnerContextsAsync();
@@ -821,9 +821,9 @@ public sealed class MainViewModelTests
                 Assert.StartsWith(VaultCrypto.SecretCipherPrefix, persistedProfile.EncryptedClientId);
                 Assert.DoesNotContain("12345.apps.googleusercontent.com", persistedProfile.EncryptedClientId);
                 Assert.AreEqual("12345.apps.googleusercontent.com",
-                    session.UnprotectSecret(persistedProfile.EncryptedClientId, VaultCrypto.GoogleOAuthClientIdPurpose));
+                    session.UnprotectSecret(persistedProfile.EncryptedClientId, VaultCrypto.OAuthClientIdPurpose));
                 Assert.AreEqual("sec-abc",
-                    session.UnprotectSecret(persistedProfile.EncryptedClientSecret, VaultCrypto.GoogleOAuthClientSecretPurpose));
+                    session.UnprotectSecret(persistedProfile.EncryptedClientSecret, VaultCrypto.OAuthClientSecretPurpose));
             }
 
             // Substituição (overwrite) funciona apenas preenchendo nova credencial completa e conectando novamente
@@ -837,8 +837,8 @@ public sealed class MainViewModelTests
             {
                 var replacedProfiles = await dbReplaced.GoogleOAuthProfiles.AsNoTracking().ToListAsync();
                 Assert.IsTrue(replacedProfiles.Any(profile =>
-                    session.UnprotectSecret(profile.EncryptedClientId, VaultCrypto.GoogleOAuthClientIdPurpose) == "99999.apps.googleusercontent.com" &&
-                    session.UnprotectSecret(profile.EncryptedClientSecret, VaultCrypto.GoogleOAuthClientSecretPurpose) == "sec-xyz"));
+                    session.UnprotectSecret(profile.EncryptedClientId, VaultCrypto.OAuthClientIdPurpose) == "99999.apps.googleusercontent.com" &&
+                    session.UnprotectSecret(profile.EncryptedClientSecret, VaultCrypto.OAuthClientSecretPurpose) == "sec-xyz"));
             }
 
             // 4. Barra rápida oculta em Configurações e Sobre
@@ -1056,7 +1056,7 @@ public sealed class MainViewModelTests
             await using (var dbTok = session.CreateDbContext())
             {
                 var dbAcc = await dbTok.ConnectedAccounts.AsNoTracking().SingleAsync(a => a.Id == connectedId);
-                accToken = session.UnprotectSecret(dbAcc.EncryptedAccessToken, VaultCrypto.GoogleAccountAccessTokenPurpose)!;
+                accToken = session.UnprotectSecret(dbAcc.EncryptedAccessToken, VaultCrypto.AccountAccessTokenPurpose)!;
             }
             fakeSync.ContactsByToken[accToken] =
             [
@@ -1246,7 +1246,7 @@ public sealed class MainViewModelTests
             await using (var dbTok2 = session.CreateDbContext())
             {
                 var dbAcc2 = await dbTok2.ConnectedAccounts.AsNoTracking().SingleAsync();
-                accToken = session.UnprotectSecret(dbAcc2.EncryptedAccessToken, VaultCrypto.GoogleAccountAccessTokenPurpose)!;
+                accToken = session.UnprotectSecret(dbAcc2.EncryptedAccessToken, VaultCrypto.AccountAccessTokenPurpose)!;
             }
             fakeSync.ContactsByToken[accToken] =
             [
@@ -1913,8 +1913,8 @@ public sealed class MainViewModelTests
             ExternalAccountId = "acc-a",
             Email = "main@example.test",
             UserLabel = "Principal",
-            EncryptedAccessToken = harness.Session.ProtectSecret("tok-acc-a", VaultCrypto.GoogleAccountAccessTokenPurpose),
-            EncryptedRefreshToken = harness.Session.ProtectSecret("ref-acc-a", VaultCrypto.GoogleAccountRefreshTokenPurpose),
+            EncryptedAccessToken = harness.Session.ProtectSecret("tok-acc-a", VaultCrypto.AccountAccessTokenPurpose),
+            EncryptedRefreshToken = harness.Session.ProtectSecret("ref-acc-a", VaultCrypto.AccountRefreshTokenPurpose),
             TokenExpiresAtUtc = harness.Time.GetUtcNow().AddHours(2),
             GrantedScopes = "https://www.googleapis.com/auth/drive.appdata https://www.googleapis.com/auth/contacts https://www.googleapis.com/auth/calendar https://www.googleapis.com/auth/tasks",
             EnableMeridianDataBackup = true,

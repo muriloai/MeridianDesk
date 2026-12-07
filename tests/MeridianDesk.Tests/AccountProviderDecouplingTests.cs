@@ -100,17 +100,17 @@ public sealed class AccountProviderDecouplingTests
         public Task<Result> PushSingleAuditEntryAsync(SyncAuditEntry entry, CancellationToken cancellationToken = default) =>
             Task.FromResult(Result.Ok());
 
-        public Task<GoogleRecordDeletionReview?> BeginRecordDeletionAsync(TransferRecordKind kind, Guid recordId, CancellationToken cancellationToken = default) =>
-            Task.FromResult<GoogleRecordDeletionReview?>(null);
+        public Task<RecordDeletionReview?> BeginRecordDeletionAsync(TransferRecordKind kind, Guid recordId, CancellationToken cancellationToken = default) =>
+            Task.FromResult<RecordDeletionReview?>(null);
 
-        public Task<GoogleRecordDeletionReview?> RefreshRecordDeletionAsync(Guid operationId, CancellationToken cancellationToken = default) =>
-            Task.FromResult<GoogleRecordDeletionReview?>(null);
+        public Task<RecordDeletionReview?> RefreshRecordDeletionAsync(Guid operationId, CancellationToken cancellationToken = default) =>
+            Task.FromResult<RecordDeletionReview?>(null);
 
-        public Task<GoogleRecordDeletionReview?> AcceptRemoteVersionForDeletionAsync(Guid operationId, string confirmationFingerprint, CancellationToken cancellationToken = default) =>
-            Task.FromResult<GoogleRecordDeletionReview?>(null);
+        public Task<RecordDeletionReview?> AcceptRemoteVersionForDeletionAsync(Guid operationId, string confirmationFingerprint, CancellationToken cancellationToken = default) =>
+            Task.FromResult<RecordDeletionReview?>(null);
 
-        public Task<GoogleRecordDeletionReview?> ConfirmRecordDeletionAsync(Guid operationId, string confirmationFingerprint, CancellationToken cancellationToken = default) =>
-            Task.FromResult<GoogleRecordDeletionReview?>(null);
+        public Task<RecordDeletionReview?> ConfirmRecordDeletionAsync(Guid operationId, string confirmationFingerprint, CancellationToken cancellationToken = default) =>
+            Task.FromResult<RecordDeletionReview?>(null);
 
         public Task CancelRecordDeletionAsync(Guid operationId, CancellationToken cancellationToken = default) =>
             Task.CompletedTask;

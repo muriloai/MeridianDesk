@@ -63,7 +63,7 @@ public sealed class GoogleRecordTransferTests
                 ExternalAccountId = "google-user-1",
                 Email = "owner@example.test",
                 DisplayName = "Owner",
-                EncryptedAccessToken = "valid-token",
+                EncryptedAccessToken = session.ProtectSecret("valid-token", VaultCrypto.AccountAccessTokenPurpose),
                 TokenExpiresAtUtc = time.GetUtcNow().AddHours(1),
                 EnableTasksSync = true
             };
@@ -129,7 +129,7 @@ public sealed class GoogleRecordTransferTests
         Assert.IsTrue(opened.IsSuccess, opened.ErrorMessage);
         try
         {
-            var destination = CreateConnectedAccount("google-destination-local-task", "destination-local-task-token", time);
+            var destination = CreateConnectedAccount("google-destination-local-task", "destination-local-task-token", time, session);
             var destinationList = new TaskListSource { ConnectedAccountId = destination.Id, ExternalTaskListId = "destination-list", Name = "Destination" };
             var task = new TodoTask
             {
@@ -214,7 +214,7 @@ public sealed class GoogleRecordTransferTests
                 ExternalAccountId = "google-source",
                 Email = "source@example.test",
                 DisplayName = "Source",
-                EncryptedAccessToken = "source-token",
+                EncryptedAccessToken = session.ProtectSecret("source-token", VaultCrypto.AccountAccessTokenPurpose),
                 TokenExpiresAtUtc = time.GetUtcNow().AddHours(1)
             };
             var destination = new ConnectedAccount
@@ -222,7 +222,7 @@ public sealed class GoogleRecordTransferTests
                 ExternalAccountId = "google-destination",
                 Email = "destination@example.test",
                 DisplayName = "Destination",
-                EncryptedAccessToken = "destination-token",
+                EncryptedAccessToken = session.ProtectSecret("destination-token", VaultCrypto.AccountAccessTokenPurpose),
                 TokenExpiresAtUtc = time.GetUtcNow().AddHours(1)
             };
             var sourceCalendar = new CalendarSource { ConnectedAccountId = source.Id, ExternalCalendarId = "shared-calendar" };
@@ -277,8 +277,8 @@ public sealed class GoogleRecordTransferTests
         Assert.IsTrue(opened.IsSuccess, opened.ErrorMessage);
         try
         {
-            var source = CreateConnectedAccount("google-source-task", "source-task-token", time);
-            var destination = CreateConnectedAccount("google-destination-task", "destination-task-token", time);
+            var source = CreateConnectedAccount("google-source-task", "source-task-token", time, session);
+            var destination = CreateConnectedAccount("google-destination-task", "destination-task-token", time, session);
             var sourceList = new TaskListSource { ConnectedAccountId = source.Id, ExternalTaskListId = "source-list", Name = "Source" };
             var destinationList = new TaskListSource { ConnectedAccountId = destination.Id, ExternalTaskListId = "destination-list", Name = "Destination" };
             var task = new TodoTask
@@ -326,8 +326,8 @@ public sealed class GoogleRecordTransferTests
         Assert.IsTrue(opened.IsSuccess, opened.ErrorMessage);
         try
         {
-            var source = CreateConnectedAccount("google-event-source", "event-source-token", time);
-            var destination = CreateConnectedAccount("google-event-dest", "event-dest-token", time);
+            var source = CreateConnectedAccount("google-event-source", "event-source-token", time, session);
+            var destination = CreateConnectedAccount("google-event-dest", "event-dest-token", time, session);
             var sourceCalendar = new CalendarSource { ConnectedAccountId = source.Id, ExternalCalendarId = "source-calendar" };
             var destinationCalendar = new CalendarSource { ConnectedAccountId = destination.Id, ExternalCalendarId = "destination-calendar" };
             var starts = time.GetUtcNow().AddDays(2);
@@ -383,8 +383,8 @@ public sealed class GoogleRecordTransferTests
         Assert.IsTrue(opened.IsSuccess, opened.ErrorMessage);
         try
         {
-            var source = CreateConnectedAccount("google-event-no-etag-source", "event-no-etag-source-token", time);
-            var destination = CreateConnectedAccount("google-event-no-etag-dest", "event-no-etag-dest-token", time);
+            var source = CreateConnectedAccount("google-event-no-etag-source", "event-no-etag-source-token", time, session);
+            var destination = CreateConnectedAccount("google-event-no-etag-dest", "event-no-etag-dest-token", time, session);
             var sourceCalendar = new CalendarSource { ConnectedAccountId = source.Id, ExternalCalendarId = "source-event-list" };
             var destinationCalendar = new CalendarSource { ConnectedAccountId = destination.Id, ExternalCalendarId = "destination-event-list" };
             var starts = time.GetUtcNow().AddDays(2);
@@ -442,8 +442,8 @@ public sealed class GoogleRecordTransferTests
         Assert.IsTrue(opened.IsSuccess, opened.ErrorMessage);
         try
         {
-            var source = CreateConnectedAccount("google-source-change", "source-change-token", time);
-            var destination = CreateConnectedAccount("google-destination-change", "destination-change-token", time);
+            var source = CreateConnectedAccount("google-source-change", "source-change-token", time, session);
+            var destination = CreateConnectedAccount("google-destination-change", "destination-change-token", time, session);
             var sourceCalendar = new CalendarSource { ConnectedAccountId = source.Id, ExternalCalendarId = "primary", Name = "Origem" };
             var destinationCalendar = new CalendarSource { ConnectedAccountId = destination.Id, ExternalCalendarId = "destination-primary", Name = "Destino" };
             var sourceList = new TaskListSource { ConnectedAccountId = source.Id, ExternalTaskListId = "list-1", Name = "Origem" };
@@ -562,7 +562,7 @@ public sealed class GoogleRecordTransferTests
         Assert.IsTrue(opened.IsSuccess, opened.ErrorMessage);
         try
         {
-            var destination = CreateConnectedAccount("google-cancel-dest", "cancel-token", time);
+            var destination = CreateConnectedAccount("google-cancel-dest", "cancel-token", time, session);
             var list = new TaskListSource { ConnectedAccountId = destination.Id, ExternalTaskListId = "cancel-list", Name = "Destination" };
             var task = new TodoTask { Title = "Original title" };
             await using (var db = session.CreateDbContext())
@@ -628,7 +628,7 @@ public sealed class GoogleRecordTransferTests
         Assert.IsTrue(opened.IsSuccess, opened.ErrorMessage);
         try
         {
-            var destination = CreateConnectedAccount("google-race-dest", "race-token", time);
+            var destination = CreateConnectedAccount("google-race-dest", "race-token", time, session);
             var list = new TaskListSource { ConnectedAccountId = destination.Id, ExternalTaskListId = "race-list", Name = "Destination" };
             var task = new TodoTask { Title = "Task under transfer" };
             await using (var db = session.CreateDbContext())
@@ -684,7 +684,7 @@ public sealed class GoogleRecordTransferTests
         Assert.IsTrue(opened.IsSuccess, opened.ErrorMessage);
         try
         {
-            var destination = CreateConnectedAccount("google-retry-dest", "retry-token", time);
+            var destination = CreateConnectedAccount("google-retry-dest", "retry-token", time, session);
             var list = new TaskListSource { ConnectedAccountId = destination.Id, ExternalTaskListId = "retry-list", Name = "Destination" };
             var task = new TodoTask { Title = "Ambiguous task", DueDate = new DateOnly(2026, 12, 10) };
             await using (var db = session.CreateDbContext())
@@ -729,7 +729,7 @@ public sealed class GoogleRecordTransferTests
         Assert.IsTrue(opened.IsSuccess, opened.ErrorMessage);
         try
         {
-            var destination = CreateConnectedAccount("google-finance-dest", "finance-token", time);
+            var destination = CreateConnectedAccount("google-finance-dest", "finance-token", time, session);
             var sourcePaymentAccount = new PaymentAccount { Name = "Cartão pessoal", Kind = PaymentAccountKind.CreditCard };
             var destinationPaymentAccount = new PaymentAccount
             {
@@ -818,12 +818,14 @@ public sealed class GoogleRecordTransferTests
         }
     }
 
-    private static ConnectedAccount CreateConnectedAccount(string externalId, string accessToken, TimeProvider time) => new()
+    private static ConnectedAccount CreateConnectedAccount(string externalId, string accessToken, TimeProvider time, IVaultSession? session = null) => new()
     {
         ExternalAccountId = externalId,
         Email = externalId + "@example.test",
         DisplayName = externalId,
-        EncryptedAccessToken = accessToken,
+        EncryptedAccessToken = session is not null
+            ? session.ProtectSecret(accessToken, VaultCrypto.AccountAccessTokenPurpose)
+            : accessToken,
         TokenExpiresAtUtc = time.GetUtcNow().AddHours(1)
     };
 
@@ -847,9 +849,9 @@ public sealed class GoogleRecordTransferTests
         Assert.IsTrue(opened.IsSuccess, opened.ErrorMessage);
         try
         {
-            var source = CreateConnectedAccount("src-contact", "src-contact-tok", time);
+            var source = CreateConnectedAccount("src-contact", "src-contact-tok", time, session);
             source.EnableContactsSync = true;
-            var destination = CreateConnectedAccount("dest-contact", "dest-contact-tok", time);
+            var destination = CreateConnectedAccount("dest-contact", "dest-contact-tok", time, session);
             destination.EnableContactsSync = true;
             var person = new Person
             {
@@ -927,9 +929,9 @@ public sealed class GoogleRecordTransferTests
         Assert.IsTrue(opened.IsSuccess, opened.ErrorMessage);
         try
         {
-            var source = CreateConnectedAccount("src-ev", "src-ev-tok", time);
+            var source = CreateConnectedAccount("src-ev", "src-ev-tok", time, session);
             source.EnableCalendarSync = true;
-            var destination = CreateConnectedAccount("dest-ev", "dest-ev-tok", time);
+            var destination = CreateConnectedAccount("dest-ev", "dest-ev-tok", time, session);
             destination.EnableCalendarSync = true;
             var srcCal = new CalendarSource { ConnectedAccountId = source.Id, ExternalCalendarId = "cal-src", Name = "Origem" };
             var destCal = new CalendarSource { ConnectedAccountId = destination.Id, ExternalCalendarId = "cal-dest", Name = "Destino" };
@@ -1005,9 +1007,9 @@ public sealed class GoogleRecordTransferTests
         Assert.IsTrue(opened.IsSuccess, opened.ErrorMessage);
         try
         {
-            var source = CreateConnectedAccount("src-task", "src-task-tok", time);
+            var source = CreateConnectedAccount("src-task", "src-task-tok", time, session);
             source.EnableTasksSync = true;
-            var destination = CreateConnectedAccount("dest-task", "dest-task-tok", time);
+            var destination = CreateConnectedAccount("dest-task", "dest-task-tok", time, session);
             destination.EnableTasksSync = true;
             var srcList = new TaskListSource { ConnectedAccountId = source.Id, ExternalTaskListId = "list-src", Name = "Origem" };
             var destList = new TaskListSource { ConnectedAccountId = destination.Id, ExternalTaskListId = "list-dest", Name = "Destino" };
@@ -1078,7 +1080,7 @@ public sealed class GoogleRecordTransferTests
                 ExternalAccountId = "priv-src-sub",
                 Email = "priv-src@example.test",
                 DisplayName = "PrivSource",
-                EncryptedAccessToken = "priv-src-tok",
+                EncryptedAccessToken = session.ProtectSecret("priv-src-tok", VaultCrypto.AccountAccessTokenPurpose),
                 TokenExpiresAtUtc = time.GetUtcNow().AddHours(1),
                 GrantedScopes = "https://www.googleapis.com/auth/drive.appdata",
                 EnableMeridianDataBackup = true,
@@ -1091,7 +1093,7 @@ public sealed class GoogleRecordTransferTests
                 ExternalAccountId = "priv-dest-sub",
                 Email = "priv-dest@example.test",
                 DisplayName = "PrivDest",
-                EncryptedAccessToken = "priv-dest-tok",
+                EncryptedAccessToken = session.ProtectSecret("priv-dest-tok", VaultCrypto.AccountAccessTokenPurpose),
                 TokenExpiresAtUtc = time.GetUtcNow().AddHours(1),
                 GrantedScopes = "https://www.googleapis.com/auth/drive.appdata",
                 EnableMeridianDataBackup = true,
@@ -1186,13 +1188,13 @@ public sealed class GoogleRecordTransferTests
             Assert.IsTrue(finResult.Succeeded, finResult.Message);
 
             // Verify using a fresh vault reading only from MemoryAppDataDrive for destination & source.
-            var checkDest = CreateConnectedAccount("priv-dest-sub", "priv-dest-tok", time);
+            var checkDest = CreateConnectedAccount("priv-dest-sub", "priv-dest-tok", time, verifySession);
             checkDest.GrantedScopes = "https://www.googleapis.com/auth/drive.appdata";
             checkDest.EnableMeridianDataBackup = true;
             checkDest.EnableNotesBackup = true;
             checkDest.EnableSubscriptionsBackup = true;
             checkDest.EnableFinanceBackup = true;
-            var checkSource = CreateConnectedAccount("priv-src-sub", "priv-src-tok", time);
+            var checkSource = CreateConnectedAccount("priv-src-sub", "priv-src-tok", time, verifySession);
             checkSource.GrantedScopes = "https://www.googleapis.com/auth/drive.appdata";
             checkSource.EnableMeridianDataBackup = true;
             checkSource.EnableNotesBackup = true;
@@ -1243,7 +1245,7 @@ public sealed class GoogleRecordTransferTests
         Assert.IsTrue((await session.CreateVaultAsync("SenhaConc123", Argon2Parameters.FastForTests)).IsSuccess);
         try
         {
-            var account = CreateConnectedAccount("conc-acc", "conc-tok", time);
+            var account = CreateConnectedAccount("conc-acc", "conc-tok", time, session);
             account.EnableContactsSync = true;
             account.EnableTasksSync = true;
             var taskList = new TaskListSource { ConnectedAccountId = account.Id, ExternalTaskListId = "list-1", Name = "Principal" };
@@ -1345,7 +1347,7 @@ public sealed class GoogleRecordTransferTests
         Assert.IsTrue((await session.CreateVaultAsync("SenhaDockConc123", Argon2Parameters.FastForTests)).IsSuccess);
         try
         {
-            var account = CreateConnectedAccount("dock-acc", "dock-tok", time);
+            var account = CreateConnectedAccount("dock-acc", "dock-tok", time, session);
             var task = new TodoTask { OwnerAccountId = account.Id, Title = "Tarefa em foco" };
             await using (var db = session.CreateDbContext())
             {

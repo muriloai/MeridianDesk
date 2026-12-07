@@ -23,14 +23,14 @@ internal sealed class FakeGoogleAuthPort : IGoogleAuthPort
     public int RefreshCallCount { get; private set; }
     public Queue<OAuthTokenResult> NextAuthorizeResults { get; } = new();
     public bool SimulateAuthorizeFailure { get; set; }
-    public GoogleOAuthClientCredentials? LastCredentialOverride { get; private set; }
+    public OAuthClientCredentials? LastCredentialOverride { get; private set; }
 
     public Task<OAuthTokenResult> AuthorizeInteractiveAsync(IReadOnlyList<string> scopes, CancellationToken cancellationToken = default)
         => AuthorizeInteractiveAsync(scopes, credentialOverride: null, cancellationToken);
 
     public Task<OAuthTokenResult> AuthorizeInteractiveAsync(
         IReadOnlyList<string> scopes,
-        GoogleOAuthClientCredentials? credentialOverride,
+        OAuthClientCredentials? credentialOverride,
         CancellationToken cancellationToken = default)
     {
         LastCredentialOverride = credentialOverride;
@@ -908,7 +908,7 @@ public sealed class GoogleAndMetaTests
             }
 
             Assert.StartsWith(VaultCrypto.SecretCipherPrefix, acc1.EncryptedAccessToken!);
-            var acc1PlainToken = session.UnprotectSecret(acc1.EncryptedAccessToken, VaultCrypto.GoogleAccountAccessTokenPurpose)!;
+            var acc1PlainToken = session.UnprotectSecret(acc1.EncryptedAccessToken, VaultCrypto.AccountAccessTokenPurpose)!;
             sync.ContactsByToken[acc1PlainToken] =
             [
                 new RemoteContactPayload("people/c-rafael", "etag-mobile-3", "Rafael C. Mobile", null, null, null, null, [], [], [], null)

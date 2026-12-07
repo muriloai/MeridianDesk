@@ -31,7 +31,7 @@ public sealed class ActionIdempotencyTests
 
         public async Task<OAuthTokenResult> AuthorizeInteractiveAsync(
             IReadOnlyList<string> scopes,
-            GoogleOAuthClientCredentials? credentialOverride,
+            OAuthClientCredentials? credentialOverride,
             CancellationToken cancellationToken = default)
         {
             var seq = Interlocked.Increment(ref AuthorizeCalls);
@@ -51,7 +51,7 @@ public sealed class ActionIdempotencyTests
 
         public Task<OAuthTokenResult> RefreshTokenAsync(
             string refreshToken,
-            GoogleOAuthClientCredentials? credentialOverride,
+            OAuthClientCredentials? credentialOverride,
             CancellationToken cancellationToken = default) =>
             throw new NotSupportedException();
     }
