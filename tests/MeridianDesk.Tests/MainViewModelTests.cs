@@ -319,7 +319,7 @@ public sealed class MainViewModelTests
             await contexts.SetCurrentAsync(OwnerContext.Local);
             await vm.RefreshOwnerContextsAsync();
             await vm.SyncGoogleNowAsync();
-            Assert.AreEqual(0, syncPort.FetchedContactTokens.Count);
+            Assert.IsEmpty(syncPort.FetchedContactTokens);
 
             await contexts.SetCurrentAsync(OwnerContext.All);
             await vm.RefreshOwnerContextsAsync();

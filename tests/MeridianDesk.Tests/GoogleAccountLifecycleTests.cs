@@ -359,7 +359,7 @@ public sealed class GoogleAccountLifecycleTests
                 Assert.AreEqual(1, report.MeridianOnlyRecords);
                 Assert.AreEqual(0, report.PendingPrivateRecords);
                 Assert.AreEqual(0, report.PendingCount);
-                Assert.IsTrue(report.FocusTimeSegments == 0);
+                Assert.AreEqual(0, report.FocusTimeSegments);
             }
             finally { focus.Dispose(); }
         }
@@ -399,8 +399,8 @@ public sealed class GoogleAccountLifecycleTests
                 var removal = new AccountRemovalService(vault.Session, focus, privateSync);
                 var report = await removal.PreviewAsync(account.Id);
                 Assert.IsNotNull(report);
-                Assert.IsTrue(report.PendingPrivateRecords > 0);
-                Assert.IsTrue(report.PendingCount > 0);
+                Assert.IsGreaterThan(0, report.PendingPrivateRecords);
+                Assert.IsGreaterThan(0, report.PendingCount);
                 var result = await removal.RemoveLocallyAsync(account.Id, discardPending: false);
                 Assert.IsFalse(result.Removed);
                 Assert.IsTrue(result.NeedsDiscardConfirmation);
@@ -493,7 +493,7 @@ public sealed class GoogleAccountLifecycleTests
             Assert.AreEqual(targetAccount.Id, (await imported.FocusTimeSegments.SingleAsync(segment => segment.TaskTitle == "Focus archive segment")).OwnerAccountId);
             Assert.IsTrue(await imported.Subscriptions.AnyAsync(item => item.ServiceName == "Keep target account data" && item.OwnerAccountId == targetOtherAccount.Id));
             Assert.IsTrue(await imported.Subscriptions.AnyAsync(item => item.ServiceName == "Keep target local data" && item.OwnerAccountId == null));
-            Assert.AreEqual(0, (await targetSync.GetLocalPendingKeysAsync(imported, targetAccount.Id)).Count,
+            Assert.IsEmpty(await targetSync.GetLocalPendingKeysAsync(imported, targetAccount.Id),
                 "Owner IDs must be normalized before saving the remote baseline, or every imported record remains dirty forever.");
         }
         finally
@@ -875,7 +875,7 @@ public sealed class GoogleAccountLifecycleTests
         var key = GooglePrivateVaultCipher.CreateAccountKey();
         try
         {
-            Assert.AreEqual(32, key.Length);
+            Assert.HasCount(32, key);
             var anotherKey = GooglePrivateVaultCipher.CreateAccountKey();
             try
             { CollectionAssert.AreNotEqual(key, anotherKey, "The archive key must be random, not derived from app configuration."); }

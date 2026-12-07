@@ -302,7 +302,7 @@ public sealed class GoogleRecordTransferTests
             var result = await service.StartOnlineAsync(TransferRecordKind.Task, task.Id, destination.Id, destinationList.Id);
 
             Assert.IsFalse(result.Succeeded);
-            Assert.AreEqual(0, sync.UpsertedTasks.Count);
+            Assert.IsEmpty(sync.UpsertedTasks);
             Assert.AreEqual(0, sync.DeletedTasksCount);
             await using var verify = session.CreateDbContext();
             Assert.AreEqual(source.Id, (await verify.TodoTasks.SingleAsync(x => x.Id == task.Id)).OwnerAccountId);
@@ -656,13 +656,13 @@ public sealed class GoogleRecordTransferTests
             if (operation.State == TransferOperationState.Completed)
             {
                 Assert.AreEqual(destination.Id, finalTask.OwnerAccountId);
-                Assert.AreEqual(1, sync.UpsertedTasks.Count);
+                Assert.HasCount(1, sync.UpsertedTasks);
             }
             else
             {
                 Assert.AreEqual(TransferOperationState.Cancelled, operation.State);
                 Assert.IsNull(finalTask.OwnerAccountId);
-                Assert.AreEqual(0, sync.UpsertedTasks.Count);
+                Assert.IsEmpty(sync.UpsertedTasks);
             }
         }
         finally
@@ -700,13 +700,13 @@ public sealed class GoogleRecordTransferTests
             var firstAttempt = await service.StartOnlineAsync(TransferRecordKind.Task, task.Id, destination.Id, list.Id);
             Assert.IsFalse(firstAttempt.Succeeded);
             Assert.IsNotNull(firstAttempt.OperationId);
-            Assert.AreEqual(1, sync.UpsertedTasks.Count);
-            Assert.AreEqual(1, sync.Tasks.Count);
+            Assert.HasCount(1, sync.UpsertedTasks);
+            Assert.HasCount(1, sync.Tasks);
 
             var retry = await service.CompleteOnlineAsync(firstAttempt.OperationId.Value, proceedDespitePossibleDuplicate: true);
 
             Assert.IsFalse(retry.Succeeded);
-            Assert.AreEqual(1, sync.UpsertedTasks.Count);
+            Assert.HasCount(1, sync.UpsertedTasks);
             await using var verify = session.CreateDbContext();
             Assert.IsNull((await verify.TodoTasks.SingleAsync(x => x.Id == task.Id)).ExternalTaskId);
         }
