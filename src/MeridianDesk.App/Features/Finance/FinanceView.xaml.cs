@@ -5,7 +5,7 @@ using MeridianDesk.App.ViewModels;
 using MeridianDesk.Core.Common;
 using MeridianDesk.Core.Resources;
 
-namespace MeridianDesk.App.Views;
+namespace MeridianDesk.App.Features.Finance;
 
 /// <summary>
 /// Finance screen UserControl. Keeps file-dialog destination selection in the WPF adapter

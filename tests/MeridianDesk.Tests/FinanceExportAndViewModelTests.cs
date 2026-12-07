@@ -1,6 +1,6 @@
 using MeridianDesk.App;
 using MeridianDesk.App.ViewModels;
-using MeridianDesk.App.Views;
+using MeridianDesk.App.Features.Finance;
 using MeridianDesk.Core.Common;
 using MeridianDesk.Core.Finance;
 using MeridianDesk.Core.Resources;

@@ -4,7 +4,7 @@
         xmlns:scm="clr-namespace:System.ComponentModel;assembly=WindowsBase"
         xmlns:conv="clr-namespace:MeridianDesk.App.Converters"
         xmlns:res="clr-namespace:MeridianDesk.Core.Resources;assembly=MeridianDesk.Core"
-        xmlns:views="clr-namespace:MeridianDesk.App.Views"
+        xmlns:finance="clr-namespace:MeridianDesk.App.Features.Finance"
         Title="{x:Static res:Strings.App_Name}"
         Icon="pack://application:,,,/MeridianDesk;component/Assets/meridian.ico"
         Width="1340"
@@ -2627,7 +2627,7 @@
                     <!-- ================================================== -->
                     <!-- 4. FINANCEIRO (VOLUMETRIA MENSAL + MODAIS)         -->
                     <!-- ================================================== -->
-                    <views:FinanceView x:Name="FinanceSection" Visibility="Collapsed" DataContext="{Binding Finance}" />
+                    <finance:FinanceView x:Name="FinanceSection" Visibility="Collapsed" DataContext="{Binding Finance}" />
 
                     <!-- ================================================== -->
                     <!-- 5. ASSINATURAS (LIMPO + CADASTRO VIA MODAL)        -->
