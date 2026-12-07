@@ -1,6 +1,7 @@
 using System.Net;
 using System.Reflection;
 using System.Security.Cryptography;
+using System.Text.Json;
 using MeridianDesk.App.ViewModels;
 using MeridianDesk.Core.Common;
 using MeridianDesk.Core.Finance;
@@ -105,6 +106,82 @@ public sealed class VaultEvolutionAndPortabilityTests
             Assert.IsNotNull(recovered, "Header must recover from intact alternating slot.");
             Assert.AreEqual(latestHeader.VaultId, recovered.VaultId);
             Assert.AreEqual("pt-BR", recovered.UiLanguage);
+        }
+        finally
+        {
+            SafeDeleteDir(root);
+        }
+    }
+
+    [TestMethod]
+    public async Task LegacyFlatVault_IsRejectedByInspectionUnlockAndUpgradeWithoutChangingFiles()
+    {
+        var root = CreateTempRoot("legacy_flat_rejected");
+        var legacyDirectory = Path.Combine(root, "legacy");
+        var sourceDirectory = Path.Combine(root, "source");
+        Directory.CreateDirectory(legacyDirectory);
+        Directory.CreateDirectory(sourceDirectory);
+        var password = "SenhaLegado123";
+        var legacyDatabasePath = Path.Combine(legacyDirectory, "vault.db");
+        var legacyMetadataPath = Path.Combine(legacyDirectory, "vault.meta.json");
+
+        try
+        {
+            var sourcePaths = VaultPaths.ForFile(Path.Combine(sourceDirectory, "source.v1.0.mdvault"));
+            VaultMetadata metadata;
+            byte[] sourceBytes;
+            using (var sourceSession = new VaultSessionService(
+                       new FakeTimeProvider(new DateTimeOffset(2026, 7, 3, 12, 0, 0, TimeSpan.Zero)), sourcePaths))
+            {
+                var created = await sourceSession.CreateVaultAsync(
+                    password, "legacy fixture", Argon2Parameters.FastForTests);
+                Assert.IsTrue(created.IsSuccess, created.ErrorMessage);
+                metadata = sourceSession.CurrentMetadata!;
+                sourceBytes = await File.ReadAllBytesAsync(sourceSession.Paths.VaultFilePath);
+                sourceSession.CloseVault();
+            }
+
+            Assert.IsGreaterThan(MdVaultHeader.TotalHeaderSize, sourceBytes.Length);
+            await File.WriteAllBytesAsync(
+                legacyDatabasePath,
+                sourceBytes[MdVaultHeader.TotalHeaderSize..]);
+            await File.WriteAllTextAsync(legacyMetadataPath, JsonSerializer.Serialize(metadata));
+
+            var databaseHashBefore = Convert.ToHexString(
+                SHA256.HashData(await File.ReadAllBytesAsync(legacyDatabasePath)));
+            var metadataHashBefore = Convert.ToHexString(
+                SHA256.HashData(await File.ReadAllBytesAsync(legacyMetadataPath)));
+            var inspector = new VaultInspector();
+
+            var inspection = inspector.InspectFile(legacyDatabasePath);
+            Assert.AreEqual(VaultInspectionStatus.NotMeridianVault, inspection.Status);
+            Assert.IsFalse(string.IsNullOrWhiteSpace(inspection.ErrorMessage));
+            Assert.IsFalse(inspector.TryVerifyCredentialsReadOnly(
+                legacyDatabasePath, password, isRecoveryKey: false, out var legacyMasterKey));
+            Assert.IsNull(legacyMasterKey);
+
+            using (var session = new VaultSessionService(
+                       new FakeTimeProvider(new DateTimeOffset(2026, 7, 3, 12, 0, 0, TimeSpan.Zero)),
+                       VaultPaths.ForFile(legacyDatabasePath)))
+            {
+                var unlock = await session.UnlockWithPasswordAsync(password);
+                Assert.IsFalse(unlock.IsSuccess);
+                Assert.IsFalse(string.IsNullOrWhiteSpace(unlock.ErrorMessage));
+            }
+
+            var upgrade = await new VaultUpgradeService(
+                    new FakeTimeProvider(new DateTimeOffset(2026, 7, 3, 12, 0, 0, TimeSpan.Zero)))
+                .UpgradeVaultAsync(legacyDatabasePath, password, isRecoveryKey: false);
+            Assert.IsFalse(upgrade.Succeeded);
+            Assert.IsFalse(string.IsNullOrWhiteSpace(upgrade.ErrorMessage));
+
+            Assert.AreEqual(databaseHashBefore, Convert.ToHexString(
+                SHA256.HashData(await File.ReadAllBytesAsync(legacyDatabasePath))));
+            Assert.AreEqual(metadataHashBefore, Convert.ToHexString(
+                SHA256.HashData(await File.ReadAllBytesAsync(legacyMetadataPath))));
+            CollectionAssert.AreEquivalent(
+                new[] { legacyDatabasePath, legacyMetadataPath },
+                Directory.GetFiles(legacyDirectory));
         }
         finally
         {

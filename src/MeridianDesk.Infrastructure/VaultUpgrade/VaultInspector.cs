@@ -15,16 +15,6 @@ public sealed class VaultInspector(
 
         if (!File.Exists(fullPath))
         {
-            var dir = Path.GetDirectoryName(fullPath);
-            if (!string.IsNullOrWhiteSpace(dir))
-            {
-                var legacyPaths = VaultPaths.CreateDefault(dir);
-                if (legacyPaths.IsLegacyFlatLayout())
-                {
-                    return InspectLegacyFlatFolder(legacyPaths);
-                }
-            }
-
             return new VaultInspectionResult(
                 VaultInspectionStatus.NotFound,
                 fullPath,
@@ -237,90 +227,7 @@ public sealed class VaultInspector(
             return masterKey is not null;
         }
 
-        // Legacy flat layout fallback
-        var dir = Path.GetDirectoryName(Path.GetFullPath(filePath));
-        if (!string.IsNullOrWhiteSpace(dir))
-        {
-            var legacyMetaPath = Path.Combine(dir, "vault.meta.json");
-            if (File.Exists(legacyMetaPath))
-            {
-                try
-                {
-                    var meta = VaultCrypto.DeserializeMetadata(File.ReadAllText(legacyMetaPath));
-                    if (meta is not null)
-                    {
-                        masterKey = isRecoveryKey
-                            ? VaultCrypto.TryUnprotectWithRecoveryKey(meta, passwordOrRecoveryKey)
-                            : VaultCrypto.TryUnprotectWithPassword(meta, passwordOrRecoveryKey);
-                        return masterKey is not null;
-                    }
-                }
-                catch
-                {
-                    return false;
-                }
-            }
-        }
-
         return false;
-    }
-
-    private VaultInspectionResult InspectLegacyFlatFolder(VaultPaths legacyPaths)
-    {
-        try
-        {
-            var json = File.ReadAllText(legacyPaths.LegacyMetadataPath);
-            var meta = VaultCrypto.DeserializeMetadata(json);
-            if (meta is null)
-            {
-                return new VaultInspectionResult(
-                    VaultInspectionStatus.CorruptedHeader,
-                    legacyPaths.LegacyDatabasePath,
-                    Path.GetFileName(legacyPaths.LegacyDatabasePath),
-                    0,
-                    "v0",
-                    supportedSchemaVersion,
-                    supportedSeriesLabel,
-                    null,
-                    null,
-                    null,
-                    null,
-                    File.Exists(legacyPaths.LegacyDatabasePath) ? new FileInfo(legacyPaths.LegacyDatabasePath).Length : 0,
-                    Strings.Vault_InvalidOrCorruptedMetadata);
-            }
-
-            var size = new FileInfo(legacyPaths.LegacyDatabasePath).Length;
-            return new VaultInspectionResult(
-                VaultInspectionStatus.LegacyFlatNeedsUpgrade,
-                legacyPaths.LegacyDatabasePath,
-                Path.GetFileName(legacyPaths.LegacyDatabasePath),
-                meta.SchemaVersion,
-                $"v{meta.SchemaVersion}.0",
-                supportedSchemaVersion,
-                supportedSeriesLabel,
-                meta.VaultId,
-                meta.UpdatedAtUtc,
-                meta.CreatedAtUtc,
-                "en",
-                size);
-        }
-        catch
-        {
-            return new VaultInspectionResult(
-                VaultInspectionStatus.CorruptedHeader,
-                legacyPaths.LegacyDatabasePath,
-                "vault.db",
-                0,
-                string.Empty,
-                supportedSchemaVersion,
-                supportedSeriesLabel,
-                null,
-                null,
-                null,
-                null,
-                0,
-                Strings.Vault_InvalidOrCorruptedMetadata);
-        }
     }
 
     private static string FormatLagSummary(TimeSpan span, string mainFileName, bool isOlder)

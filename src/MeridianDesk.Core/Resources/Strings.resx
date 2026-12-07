@@ -368,7 +368,7 @@
     <value>The vault name could not be updated.</value>
   </data>
   <data name="Vault_NoneFoundInSelectedFolder" xml:space="preserve">
-    <value>No vault was found in the selected folder.</value>
+    <value>No supported .mdvault file was found in the selected folder. Legacy or unknown formats are unsupported and remain untouched.</value>
   </data>
   <data name="Vault_InvalidOrCorruptedMetadata" xml:space="preserve">
     <value>The metadata for the selected vault is invalid or corrupted.</value>
@@ -420,12 +420,6 @@
   </data>
   <data name="Vault_DestinationAlreadyHasVault" xml:space="preserve">
     <value>The destination folder already contains a vault. Choose an empty folder.</value>
-  </data>
-  <data name="Vault_InvalidBackupMissingDb" xml:space="preserve">
-    <value>Invalid backup: missing vault.db.</value>
-  </data>
-  <data name="Vault_InvalidBackupMissingMeta" xml:space="preserve">
-    <value>Invalid backup: missing vault.meta.json.</value>
   </data>
   <data name="Vault_BackupRestoreFailed" xml:space="preserve">
     <value>Could not restore the backup.</value>
@@ -5089,7 +5083,7 @@ Projected balance: {3}</value>
     <value>Vault version {0} (last updated {1}). Please download Meridian Desk {2} or newer. To restore an older backup (not recommended), use Settings → Restore Backup on this screen.</value>
   </data>
   <data name="Vault_BackupNotValidMeridian" xml:space="preserve">
-    <value>This file is not a valid Meridian Desk vault or backup. The original file was left untouched.</value>
+    <value>This file uses an unsupported or invalid Meridian Desk vault or backup format. The original file was left untouched.</value>
   </data>
   <data name="Vault_BackupCorruptedUntouched" xml:space="preserve">
     <value>The backup header or integrity check failed. The original file was left untouched (same name, extension, and bytes).</value>

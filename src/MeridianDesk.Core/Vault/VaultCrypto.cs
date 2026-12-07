@@ -1,6 +1,5 @@
 using System.Security.Cryptography;
 using System.Text;
-using System.Text.Json;
 using Konscious.Security.Cryptography;
 
 namespace MeridianDesk.Core.Vault;
@@ -332,9 +331,4 @@ public static class VaultCrypto
         }
     }
 
-    public static string SerializeMetadata(VaultMetadata metadata)
-        => JsonSerializer.Serialize(metadata, new JsonSerializerOptions { WriteIndented = true });
-
-    public static VaultMetadata? DeserializeMetadata(string json)
-        => JsonSerializer.Deserialize<VaultMetadata>(json);
 }

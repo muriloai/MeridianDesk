@@ -140,8 +140,6 @@ public static class Strings
     public static string Vault_BackupFileNotFound => Get();
     public static string Vault_NoWritePermissionDestination => Get();
     public static string Vault_DestinationAlreadyHasVault => Get();
-    public static string Vault_InvalidBackupMissingDb => Get();
-    public static string Vault_InvalidBackupMissingMeta => Get();
     public static string Vault_BackupRestoreFailed => Get();
     public static string Vault_SchemaNewerThanApp => Get();
     public static string Vault_SchemaIncompatible => Get();

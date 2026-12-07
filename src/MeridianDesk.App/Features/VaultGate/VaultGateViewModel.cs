@@ -305,7 +305,7 @@ public sealed partial class VaultGateViewModel : ObservableObject
             return Result.Fail(GateStatusMessage);
         }
 
-        if (inspection.Status is VaultInspectionStatus.NeedsUpgrade or VaultInspectionStatus.LegacyFlatNeedsUpgrade)
+        if (inspection.Status == VaultInspectionStatus.NeedsUpgrade)
         {
             PreparePremiereUpgradePrompt(inspection);
             return Result.Fail(Strings.Format(

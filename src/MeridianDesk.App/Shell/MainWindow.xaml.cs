@@ -349,7 +349,6 @@ public partial class MainWindow : Window
                 IsBackupFile: true,
                 IsValidMeridianFile: inspected.Status is MeridianDesk.Core.Ports.VaultInspectionStatus.ValidCompatible
                     or MeridianDesk.Core.Ports.VaultInspectionStatus.NeedsUpgrade
-                    or MeridianDesk.Core.Ports.VaultInspectionStatus.LegacyFlatNeedsUpgrade
                     or MeridianDesk.Core.Ports.VaultInspectionStatus.NewerThanApp,
                 inspected.VaultId,
                 inspected.FileSchemaVersion,
@@ -357,8 +356,7 @@ public partial class MainWindow : Window
                 inspected.LastDataWriteAtUtc,
                 inspected.FileSizeBytes,
                 inspected.Status == MeridianDesk.Core.Ports.VaultInspectionStatus.ValidCompatible,
-                inspected.Status is MeridianDesk.Core.Ports.VaultInspectionStatus.NeedsUpgrade
-                    or MeridianDesk.Core.Ports.VaultInspectionStatus.LegacyFlatNeedsUpgrade,
+                inspected.Status == MeridianDesk.Core.Ports.VaultInspectionStatus.NeedsUpgrade,
                 inspected.Status == MeridianDesk.Core.Ports.VaultInspectionStatus.NewerThanApp,
                 inspected.LastDataWriteAtUtc?.ToLocalTime().ToString("dd/MM/yyyy HH:mm") ?? inspected.FileSeriesLabel);
             _vm.Gate.DiscoveredBackups.Insert(0, item);

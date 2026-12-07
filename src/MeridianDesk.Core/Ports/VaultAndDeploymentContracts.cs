@@ -53,9 +53,8 @@ public enum VaultInspectionStatus
     ValidCompatible = 1,
     NeedsUpgrade = 2,
     NewerThanApp = 3,
-    LegacyFlatNeedsUpgrade = 4,
-    NotMeridianVault = 5,
-    CorruptedHeader = 6
+    NotMeridianVault = 4,
+    CorruptedHeader = 5
 }
 
 public sealed record VaultInspectionResult(

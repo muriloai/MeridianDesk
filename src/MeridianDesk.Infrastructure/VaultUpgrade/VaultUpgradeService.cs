@@ -75,31 +75,7 @@ public sealed class VaultUpgradeService(
                     inspection.FileSeriesLabel));
         }
 
-        var isLegacyFlat = inspection.Status == VaultInspectionStatus.LegacyFlatNeedsUpgrade;
-        MdVaultHeaderData sourceHeader;
-        if (isLegacyFlat)
-        {
-            var legacyMeta = VaultCrypto.DeserializeMetadata(File.ReadAllText(Path.Combine(targetDir, "vault.meta.json")))!;
-            sourceHeader = new MdVaultHeaderData(
-                MdVaultHeader.CurrentContainerFormatVersion,
-                1,
-                legacyMeta.SchemaVersion,
-                legacyMeta.VaultId,
-                legacyMeta.CreatedAtUtc,
-                legacyMeta.UpdatedAtUtc,
-                legacyMeta.UpdatedAtUtc,
-                $"v{legacyMeta.SchemaVersion}.0",
-                "1.0.0",
-                "en",
-                legacyMeta.PasswordEnvelope,
-                legacyMeta.RecoveryEnvelope,
-                DisplayName: legacyMeta.DisplayName);
-            fullSourcePath = Path.Combine(targetDir, "vault.db");
-        }
-        else
-        {
-            sourceHeader = MdVaultHeader.TryRead(fullSourcePath)!;
-        }
+        var sourceHeader = MdVaultHeader.TryRead(fullSourcePath)!;
 
         progress?.Report(new VaultUpgradeProgress(VaultUpgradePhase.ValidatingPassword, Strings.Upgrade_ProgressValidating));
         if (!inspector.TryVerifyCredentialsReadOnly(fullSourcePath, secret, isRecoveryKey, out var masterKey) || masterKey is null)
@@ -163,7 +139,7 @@ public sealed class VaultUpgradeService(
 
             VaultAuditSnapshot sourceSnapshot;
             using (var sourceConn = SqlCipherConnectionFactory.OpenEncryptedConnection(
-                fullSourcePath, masterKey, readOnly: false, useMdVaultVfs: !isLegacyFlat, synchronousFull: true))
+                fullSourcePath, masterKey, readOnly: false, useMdVaultVfs: true, synchronousFull: true))
             {
                 using (var chk = sourceConn.CreateCommand())
                 {
@@ -297,20 +273,6 @@ public sealed class VaultUpgradeService(
                     }
                 }
 
-                if (stepChain.Count == 0 && isLegacyFlat)
-                {
-                    var sw = Stopwatch.StartNew();
-                    using var tx = workConn.BeginTransaction();
-                    VaultSchemaSignatureHelper.WriteUserVersion(workConn, tx, CurrentSchemaVersion);
-                    var sig = VaultSchemaSignatureHelper.ComputeSchemaSignature(workConn);
-                    var tableCount = VaultIntegrityAuditor.CaptureSnapshot(workConn).Tables.Count;
-                    sw.Stop();
-                    VaultSchemaSignatureHelper.InsertHistoryEntry(
-                        workConn, tx, sourceHeader.SchemaVersion, CurrentSchemaVersion, CurrentSeriesLabel,
-                        appVersion, "ContainerUpgrade", "UpgradeLegacyFlatToSingleFile", now, sw.ElapsedMilliseconds, tableCount, sig);
-                    tx.Commit();
-                }
-
                 progress?.Report(new VaultUpgradeProgress(VaultUpgradePhase.AuditingIntegrity, Strings.Upgrade_ProgressAuditing));
                 var afterSnapshot = VaultIntegrityAuditor.CaptureSnapshot(workConn);
                 VaultIntegrityAuditor.VerifyUpgrade(sourceSnapshot, afterSnapshot, workConn, masterKey, stepChain);
@@ -345,7 +307,7 @@ public sealed class VaultUpgradeService(
                 if (File.Exists(newVaultPath))
                     throw new IOException("Destination vault file already exists; refusing to overwrite.");
                 File.Move(upgradingTmpPath, newVaultPath, overwrite: false);
-                if (!isLegacyFlat && File.Exists(fullSourcePath))
+                if (File.Exists(fullSourcePath))
                 {
                     SqlCipherConnectionFactory.CheckpointAndClearPools(fullSourcePath, masterKey, useMdVaultVfs: true);
                     TryDeleteSidecarFiles(fullSourcePath);

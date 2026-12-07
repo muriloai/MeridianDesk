@@ -18,19 +18,12 @@ public sealed partial record VaultPaths(
         : ResolveVaultFileInDirectory(DataDirectory);
 
     public string DatabasePath => VaultFilePath;
-    public string LegacyDatabasePath => Path.Combine(DataDirectory, "vault.db");
-    public string LegacyMetadataPath => Path.Combine(DataDirectory, "vault.meta.json");
-    public string MetadataPath => LegacyMetadataPath;
     public string LockFilePath => VaultFilePath + ".lock";
     public string MigrationStatePath => Path.Combine(DataDirectory, "migration.state.json");
     public string WorkingMigrationDbPath => VaultFilePath + ".upgrading.tmp";
     public string PreviousBackupDbPath => VaultFilePath + ".pre-upgrade.tmp";
 
-    public bool IsLegacyFlatLayout() =>
-        !File.Exists(VaultFilePath) && File.Exists(LegacyMetadataPath) && File.Exists(LegacyDatabasePath);
-
-    public bool VaultExists() =>
-        File.Exists(VaultFilePath) || IsLegacyFlatLayout();
+    public bool VaultExists() => File.Exists(VaultFilePath);
 
     public static VaultPaths ForFile(string vaultFilePath)
     {
@@ -112,9 +105,6 @@ public sealed partial record VaultPaths(
             name = name[..^BackupExtension.Length];
         if (name.EndsWith(VaultExtension, StringComparison.OrdinalIgnoreCase))
             name = name[..^VaultExtension.Length];
-        else if (name.EndsWith(".db", StringComparison.OrdinalIgnoreCase))
-            name = name[..^3];
-
         name = StripTimestampAndVersionSuffix(name);
         return string.IsNullOrWhiteSpace(name) ? DefaultVaultBaseName : name;
     }

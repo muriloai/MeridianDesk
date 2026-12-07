@@ -368,7 +368,7 @@
     <value>Não foi possível atualizar o nome do cofre.</value>
   </data>
   <data name="Vault_NoneFoundInSelectedFolder" xml:space="preserve">
-    <value>Nenhum cofre encontrado na pasta selecionada.</value>
+    <value>Nenhum arquivo .mdvault compatível foi encontrado na pasta selecionada. Formatos antigos ou desconhecidos não são compatíveis e permanecem intactos.</value>
   </data>
   <data name="Vault_InvalidOrCorruptedMetadata" xml:space="preserve">
     <value>Os metadados do cofre selecionado são inválidos ou estão corrompidos.</value>
@@ -420,12 +420,6 @@
   </data>
   <data name="Vault_DestinationAlreadyHasVault" xml:space="preserve">
     <value>A pasta de destino já contém um cofre. Escolha uma pasta vazia.</value>
-  </data>
-  <data name="Vault_InvalidBackupMissingDb" xml:space="preserve">
-    <value>Backup inválido: vault.db ausente.</value>
-  </data>
-  <data name="Vault_InvalidBackupMissingMeta" xml:space="preserve">
-    <value>Backup inválido: vault.meta.json ausente.</value>
   </data>
   <data name="Vault_BackupRestoreFailed" xml:space="preserve">
     <value>Não foi possível restaurar o backup.</value>
@@ -5089,7 +5083,7 @@ Saldo projetado: {3}</value>
     <value>Cofre na versão {0} (última atualização em {1}). Recomendado: baixe o Meridian Desk {2} ou mais atual. Para restaurar um backup antigo (não recomendado), acesse Configurações → Restaurar Backup nesta tela de login.</value>
   </data>
   <data name="Vault_BackupNotValidMeridian" xml:space="preserve">
-    <value>Este arquivo não é um cofre ou backup válido do Meridian Desk. O arquivo original foi mantido sem alterações.</value>
+    <value>O formato deste cofre ou backup do Meridian Desk é inválido ou não compatível. O arquivo original foi mantido sem alterações.</value>
   </data>
   <data name="Vault_BackupCorruptedUntouched" xml:space="preserve">
     <value>Falha na verificação do cabeçalho ou integridade do backup. O arquivo original foi mantido intacto (mesmo nome, extensão e bytes).</value>

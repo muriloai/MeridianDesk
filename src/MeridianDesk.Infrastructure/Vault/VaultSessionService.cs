@@ -306,7 +306,7 @@ public sealed class VaultSessionService(
                 inspection.FileSeriesLabel));
         }
 
-        if (inspection.Status is VaultInspectionStatus.NeedsUpgrade or VaultInspectionStatus.LegacyFlatNeedsUpgrade)
+        if (inspection.Status == VaultInspectionStatus.NeedsUpgrade)
         {
             return Result.Fail(Strings.Format(
                 Strings.Vault_SchemaIncompatible,
@@ -400,7 +400,7 @@ public sealed class VaultSessionService(
                 inspection.FileSeriesLabel));
         }
 
-        if (inspection.Status is VaultInspectionStatus.NeedsUpgrade or VaultInspectionStatus.LegacyFlatNeedsUpgrade)
+        if (inspection.Status == VaultInspectionStatus.NeedsUpgrade)
         {
             return Result.Fail(Strings.Format(
                 Strings.Vault_SchemaIncompatible,
