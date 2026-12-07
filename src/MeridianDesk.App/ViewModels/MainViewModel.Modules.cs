@@ -17,7 +17,7 @@ using MeridianDesk.Core.Sync;
 using MeridianDesk.Infrastructure.Sync;
 using MeridianDesk.Core.Vault;
 using MeridianDesk.Infrastructure.Finance;
-using MeridianDesk.Infrastructure.Import;
+using MeridianDesk.Infrastructure.People.Import;
 using MeridianDesk.Infrastructure.People;
 using MeridianDesk.Infrastructure.Today;
 using Microsoft.EntityFrameworkCore;

@@ -9,7 +9,7 @@ using MeridianDesk.Core.Schedule;
 using MeridianDesk.Core.Sync;
 using MeridianDesk.Core.Vault;
 using MeridianDesk.Infrastructure.Contexts;
-using MeridianDesk.Infrastructure.Import;
+using MeridianDesk.Infrastructure.People.Import;
 using MeridianDesk.Infrastructure.People;
 using MeridianDesk.Infrastructure.Vault;
 using MeridianDesk.Integrations.Google;
@@ -312,8 +312,8 @@ public sealed class GoogleAndMetaTests
             Assert.AreEqual(0, report.ContactsPulled);
             Assert.AreEqual(0, report.OutboxProcessed);
             Assert.AreEqual(0, auth.RefreshCallCount, "Disabled contact sync must return before OAuth refresh.");
-            Assert.AreEqual(0, sync.FetchedContactTokens.Count, "Disabled contact sync must not call Google APIs.");
-            Assert.AreEqual(0, sync.UpsertedContacts.Count);
+            Assert.IsEmpty(sync.FetchedContactTokens, "Disabled contact sync must not call Google APIs.");
+            Assert.IsEmpty(sync.UpsertedContacts);
             using var after = session.CreateDbContext();
             Assert.AreEqual("Preservar contato", (await after.People.SingleAsync(person => person.Id == personId)).FullName);
         }

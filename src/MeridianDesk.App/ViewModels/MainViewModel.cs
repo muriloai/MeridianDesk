@@ -24,7 +24,7 @@ using MeridianDesk.Infrastructure.Alerts;
 using MeridianDesk.Infrastructure.Contexts;
 using MeridianDesk.Infrastructure.Sync;
 using MeridianDesk.Infrastructure.Finance;
-using MeridianDesk.Infrastructure.Import;
+using MeridianDesk.Infrastructure.People.Import;
 using MeridianDesk.Infrastructure.Notes;
 using MeridianDesk.Infrastructure.People;
 using MeridianDesk.Infrastructure.Subscriptions;

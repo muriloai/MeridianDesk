@@ -2,7 +2,7 @@ using System.IO.Compression;
 using System.Text.Json;
 using MeridianDesk.Core.People;
 
-namespace MeridianDesk.Infrastructure.Import;
+namespace MeridianDesk.Infrastructure.People.Import;
 
 public sealed record MetaParseResult(
     string FormatName,
