@@ -246,8 +246,8 @@ public sealed partial class CoreDomainTests
         Assert.Throws<InvalidDataException>(() => MdVaultHeader.EncodeSlot(header with { VaultId = Guid.Empty }));
         Assert.Throws<InvalidDataException>(() => MdVaultHeader.EncodeSlot(header with { MinAppVersion = "one.point.zero" }));
         Assert.Throws<InvalidDataException>(() => MdVaultHeader.EncodeSlot(header with { SeriesLabel = new string('é', 8) }));
-        Assert.IsGreaterThan(0, MdVaultHeader.CompareAppVersions("1.0.0-rc.1", "1.0.0-rc.2"));
-        Assert.IsGreaterThan(0, MdVaultHeader.CompareAppVersions("1.0.0-rc.2", "1.0.0"));
+        Assert.IsLessThan(0, MdVaultHeader.CompareAppVersions("1.0.0-rc.1", "1.0.0-rc.2"));
+        Assert.IsLessThan(0, MdVaultHeader.CompareAppVersions("1.0.0-rc.2", "1.0.0"));
     }
 
     [TestMethod]

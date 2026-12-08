@@ -5103,6 +5103,12 @@ Saldo projetado: {3}</value>
   <data name="Restore_CompareSameTime" xml:space="preserve">
     <value>Mesma data de {0}</value>
   </data>
+  <data name="Restore_CompareDifferentVault" xml:space="preserve">
+    <value>Linhagem diferente do cofre {0}; autentique os dois cofres para comparar os registros.</value>
+  </data>
+  <data name="Restore_LagLessThanMinute" xml:space="preserve">
+    <value>Menos de um minuto</value>
+  </data>
   <data name="Restore_LagDays" xml:space="preserve">
     <value>{0} dia(s)</value>
   </data>
@@ -5257,6 +5263,141 @@ Saldo projetado: {3}</value>
   </data>
   <data name="Gate_RestoreNoBackups" xml:space="preserve">
     <value>Nenhum backup .bkp encontrado automaticamente. Você pode selecionar qualquer arquivo .bkp abaixo.</value>
+  </data>
+  <data name="Gate_DiscoveredVaultDetailsFormat" xml:space="preserve">
+    <value>ID {0} · série {1} · contêiner {2} · esquema {3} · leitor mínimo {4}</value>
+  </data>
+  <data name="Gate_DiscoveredDataWrittenFormat" xml:space="preserve">
+    <value>Última gravação de dados: {0}</value>
+  </data>
+  <data name="Gate_DiscoveredKindMain" xml:space="preserve">
+    <value>Cofre principal</value>
+  </data>
+  <data name="Gate_DiscoveredKindBackup" xml:space="preserve">
+    <value>Backup</value>
+  </data>
+  <data name="Gate_CompatibilityCompatible" xml:space="preserve">
+    <value>Compatível</value>
+  </data>
+  <data name="Gate_CompatibilityNeedsUpgrade" xml:space="preserve">
+    <value>Atualização necessária</value>
+  </data>
+  <data name="Gate_CompatibilityNewer" xml:space="preserve">
+    <value>Requer um aplicativo mais novo</value>
+  </data>
+  <data name="Gate_CompatibilityCorrupted" xml:space="preserve">
+    <value>Inválido ou ilegível</value>
+  </data>
+  <data name="Gate_CompatibilityUnknown" xml:space="preserve">
+    <value>Arquivo não compatível</value>
+  </data>
+  <data name="Gate_CompareNotAvailable" xml:space="preserve">
+    <value>Escolha um cofre principal para comparar este backup.</value>
+  </data>
+  <data name="Gate_PinnedVaultsTitle" xml:space="preserve">
+    <value>Cofres fixados</value>
+  </data>
+  <data name="Gate_NoPinnedVaults" xml:space="preserve">
+    <value>Nenhum cofre fixado. Fixe um pela lista de cofres.</value>
+  </data>
+  <data name="Gate_PinButton" xml:space="preserve">
+    <value>Fixar</value>
+  </data>
+  <data name="Gate_UnpinButton" xml:space="preserve">
+    <value>Desafixar</value>
+  </data>
+  <data name="Gate_OpenPinnedButton" xml:space="preserve">
+    <value>Usar</value>
+  </data>
+  <data name="Gate_LocatePinnedButton" xml:space="preserve">
+    <value>Localizar</value>
+  </data>
+  <data name="Gate_PinReady" xml:space="preserve">
+    <value>Pronto para autenticar · ID {0}</value>
+  </data>
+  <data name="Gate_PinMissing" xml:space="preserve">
+    <value>Arquivo não encontrado neste caminho · ID {0}</value>
+  </data>
+  <data name="Gate_PinIdentityChanged" xml:space="preserve">
+    <value>Outro cofre neste caminho · ID esperado {0}</value>
+  </data>
+  <data name="Gate_PinCannotOpen" xml:space="preserve">
+    <value>Este cofre fixado não pode ser aberto. Localize o arquivo esperado ou confirme uma nova identidade.</value>
+  </data>
+  <data name="Gate_PinSaveFailed" xml:space="preserve">
+    <value>Não foi possível salvar esta seleção no dispositivo. Verifique se a pasta do aplicativo permite gravação.</value>
+  </data>
+  <data name="Gate_PinIdentityChangedPrompt" xml:space="preserve">
+    <value>O arquivo escolhido tem outro VaultId. Deseja substituir a identidade fixada e associar este arquivo?</value>
+  </data>
+  <data name="Gate_SelectedVaultIdentityChanged" xml:space="preserve">
+    <value>A seleção salva esperava o ID {0}, mas este caminho agora contém o ID {1}. Deseja associar a seleção a este arquivo?</value>
+  </data>
+  <data name="Gate_SelectedVaultUnavailable" xml:space="preserve">
+    <value>O cofre salvo (ID {0}) não foi encontrado ou está ilegível. Use “Abrir outro cofre” para localizá-lo ou escolha outro. A seleção salva será mantida até você escolher um substituto.</value>
+  </data>
+  <data name="Gate_CompareUnavailable" xml:space="preserve"><value>A comparação autenticada de registros está indisponível.</value></data>
+  <data name="Gate_CompareSameFile" xml:space="preserve"><value>Escolha um arquivo de origem diferente do cofre principal selecionado.</value></data>
+  <data name="Gate_CompareSameLineage" xml:space="preserve"><value>Estes arquivos pertencem à mesma linhagem. Use a comparação por data para este backup.</value></data>
+  <data name="Gate_CompareCredentialsRequired" xml:space="preserve"><value>Informe uma credencial para cada cofre.</value></data>
+  <data name="Gate_CompareVaultInUse" xml:space="preserve"><value>Um dos arquivos está aberto em outro lugar. Feche-o antes da comparação.</value></data>
+  <data name="Gate_CompareAuthenticationFailed" xml:space="preserve"><value>Não foi possível autenticar um ou ambos os cofres. Confira as credenciais e tente novamente.</value></data>
+  <data name="Gate_CompareReadFailed" xml:space="preserve"><value>Não foi possível verificar e comparar estes cofres. Nenhum registro foi alterado.</value></data>
+  <data name="Gate_CompareLockPrincipalFirst" xml:space="preserve"><value>Bloqueie a sessão atual antes de comparar cofres.</value></data>
+  <data name="Gate_CompareIdentityChanged" xml:space="preserve"><value>Um dos cofres selecionados mudou de identidade antes da comparação. Atualize a lista e confirme os arquivos antes de tentar novamente.</value></data>
+  <data name="Gate_CompareTargetsFormat" xml:space="preserve"><value>Principal: {0} [{1}] — {2}
+Origem: {3} [{4}] — {5}</value></data>
+  <data name="Gate_CompareButton" xml:space="preserve"><value>Comparar registros</value></data>
+  <data name="Gate_CompareTitle" xml:space="preserve"><value>Comparar linhagens diferentes</value></data>
+  <data name="Gate_CompareDesc" xml:space="preserve"><value>Autentique o principal selecionado e esta origem. O Meridian Desk verifica os arquivos e compara registros em modo somente leitura. Credenciais e conteúdo dos registros não são salvos.</value></data>
+  <data name="Gate_ComparePrincipalCredential" xml:space="preserve"><value>Senha ou chave de recuperação do principal</value></data>
+  <data name="Gate_CompareSourceCredential" xml:space="preserve"><value>Senha ou chave de recuperação da origem</value></data>
+  <data name="Gate_CompareUseRecoveryKey" xml:space="preserve"><value>Usar chave de recuperação</value></data>
+  <data name="Gate_CompareProgress" xml:space="preserve"><value>Autenticando e comparando registros…</value></data>
+  <data name="Gate_CompareCompleted" xml:space="preserve"><value>Comparação concluída. Nenhum dos cofres foi alterado.</value></data>
+  <data name="Gate_CompareNoRecords" xml:space="preserve"><value>Nenhum dos cofres contém registros nos domínios comparados.</value></data>
+  <data name="Gate_CompareSummaryLine" xml:space="preserve"><value>{0}: {1} iguais, {2} divergentes, {3} somente no principal, {4} somente na origem, {5} possíveis duplicatas na origem.</value></data>
+  <data name="Gate_CompareDomainContacts" xml:space="preserve"><value>Contatos e detalhes</value></data>
+  <data name="Gate_CompareDomainEvents" xml:space="preserve"><value>Eventos</value></data>
+  <data name="Gate_CompareDomainTasks" xml:space="preserve"><value>Tarefas</value></data>
+  <data name="Gate_CompareDomainFocus" xml:space="preserve"><value>Tempo de foco</value></data>
+  <data name="Gate_CompareDomainFinance" xml:space="preserve"><value>Finanças</value></data>
+  <data name="Gate_CompareDomainSubscriptions" xml:space="preserve"><value>Assinaturas</value></data>
+  <data name="Gate_CompareDomainNotes" xml:space="preserve"><value>Notas</value></data>
+  <data name="Gate_CompareDomainAlerts" xml:space="preserve"><value>Alertas</value></data>
+  <data name="Gate_CompareDomainChangeHistory" xml:space="preserve"><value>Histórico de alterações</value></data>
+  <data name="Gate_SelectedVaultIdentityTitle" xml:space="preserve">
+    <value>A identidade do cofre mudou</value>
+  </data>
+  <data name="Gate_ConfirmNewVaultIdentityButton" xml:space="preserve">
+    <value>Associar novo ID</value>
+  </data>
+  <data name="Gate_SelectVaultButton" xml:space="preserve">
+    <value>Usar como principal</value>
+  </data>
+  <data name="Gate_SelectedPrincipal" xml:space="preserve">
+    <value>Principal selecionado</value>
+  </data>
+  <data name="Gate_NewVaultButton" xml:space="preserve">
+    <value>Novo cofre</value>
+  </data>
+  <data name="Gate_CancelNewVaultButton" xml:space="preserve">
+    <value>Voltar ao login</value>
+  </data>
+  <data name="Gate_CloseAndSwitchVault" xml:space="preserve">
+    <value>Fechar e trocar de cofre</value>
+  </data>
+  <data name="Gate_CloseAndSwitchPrompt" xml:space="preserve">
+    <value>Fechar o cofre atual, aguardar as operações de banco em andamento, descartar uma configuração Google não salva, limpar os dados da sessão e voltar ao login?</value>
+  </data>
+  <data name="Gate_ClosedForSwitch" xml:space="preserve">
+    <value>Cofre fechado. Escolha outro cofre e autentique para abri-lo.</value>
+  </data>
+  <data name="Gate_SwitchingVault" xml:space="preserve">
+    <value>Fechando o cofre atual e aguardando as operações de banco em andamento…</value>
+  </data>
+  <data name="VM_DiscardUnsavedBeforeClose" xml:space="preserve">
+    <value>Salve ou descarte o formulário aberto antes de trocar de cofre.</value>
   </data>
   <data name="Gate_RestoreBrowseBkpButton" xml:space="preserve">
     <value>Procurar arquivo .bkp...</value>

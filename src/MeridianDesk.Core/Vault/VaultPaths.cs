@@ -142,11 +142,17 @@ public sealed partial record VaultPaths(
         var fullDir = Path.GetFullPath(dataDirectory);
         if (Directory.Exists(fullDir))
         {
-            var existing = Directory.EnumerateFiles(fullDir, $"*{VaultExtension}", SearchOption.TopDirectoryOnly)
-                .OrderByDescending(File.GetLastWriteTimeUtc)
-                .FirstOrDefault();
-            if (!string.IsNullOrWhiteSpace(existing))
-                return existing;
+            var existing = Directory.EnumerateFiles(fullDir, $"*{VaultExtension}", SearchOption.TopDirectoryOnly).ToArray();
+            if (existing.Length == 1)
+                return existing[0];
+
+            var canonicalDefault = BuildVersionedVaultFilePath(fullDir, DefaultVaultBaseName, CurrentDefaultSeriesLabel);
+            if (existing.Any(path => string.Equals(path, canonicalDefault, StringComparison.OrdinalIgnoreCase)))
+                return canonicalDefault;
+
+            // Multiple files have no implicit principal. Resolve to the normal creation path;
+            // discovery and explicit selection decide which existing vault is active.
+            return canonicalDefault;
         }
         return BuildVersionedVaultFilePath(fullDir, DefaultVaultBaseName, CurrentDefaultSeriesLabel);
     }

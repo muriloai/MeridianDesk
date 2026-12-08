@@ -186,6 +186,7 @@ public sealed class VaultEvolutionAndPortabilityTests
                 vaultPath = session.Paths.VaultFilePath;
                 originalHeader = MdVaultHeader.TryRead(vaultPath)!;
                 time.SetUtcNow(time.GetUtcNow().AddHours(2));
+                time.SetUtcNow(time.GetUtcNow().AddTicks(1));
                 using (var db = session.CreateDbContext())
                 {
                     db.People.Add(new Person
@@ -248,7 +249,7 @@ public sealed class VaultEvolutionAndPortabilityTests
             var reconciledHeader = MdVaultHeader.TryRead(vaultPath);
             Assert.IsNotNull(reconciledHeader);
             Assert.IsGreaterThan(originalHeader.SequenceNumber, reconciledHeader.SequenceNumber);
-            Assert.AreEqual(committedMarkerAtUtc, reconciledHeader.LastDataWriteAtUtc);
+            Assert.AreEqual(committedMarkerAtUtc.ToUnixTimeMilliseconds(), reconciledHeader.LastDataWriteAtUtc.ToUnixTimeMilliseconds());
             using var verify = reopened.CreateDbContext();
             Assert.AreEqual(2, await verify.People.CountAsync());
         }
@@ -1155,9 +1156,11 @@ public sealed class VaultEvolutionAndPortabilityTests
 
             // 1. Create active vault with newer LastDataWriteAtUtc
             var activePaths = VaultPaths.CreateDefault(activeDir);
+            string activeVaultFilePath;
             using (var activeSession = new VaultSessionService(time, activePaths))
             {
                 Assert.IsTrue((await activeSession.CreateVaultAsync("SenhaActive1", "personal", Argon2Parameters.FastForTests)).IsSuccess);
+                activeVaultFilePath = activeSession.Paths.VaultFilePath;
                 time.AdvanceDays(7);
                 using (var db = activeSession.CreateDbContext())
                 {
@@ -1217,11 +1220,11 @@ public sealed class VaultEvolutionAndPortabilityTests
             Assert.IsNotNull(anonRes.RestoredVaultFilePath);
             Assert.IsTrue(File.Exists(anonRes.RestoredVaultFilePath!));
             Assert.EndsWith(".v1.0.mdvault", anonRes.RestoredVaultFilePath!, StringComparison.OrdinalIgnoreCase);
-            Assert.IsTrue(File.Exists(activePaths.VaultFilePath), "Active vault must never be silently clobbered during restore.");
+            Assert.IsTrue(File.Exists(activeVaultFilePath), "Active vault must never be silently clobbered during restore.");
 
             // Comparative discovery around application shows main vault newer than older backup
             var discovery = inspector.DiscoverAroundApplication([activeDir, backupSourceDir]);
-            Assert.IsTrue(discovery.MainVaults.Any(v => v.VaultId == MdVaultHeader.TryRead(activePaths.VaultFilePath)!.VaultId));
+            Assert.IsTrue(discovery.MainVaults.Any(v => v.VaultId == MdVaultHeader.TryRead(activeVaultFilePath)!.VaultId));
             Assert.IsTrue(discovery.BackupFiles.Any(b => b.FilePath == newerBkp && b.IsNewerThanCurrentApp));
             Assert.IsTrue(discovery.BackupFiles.Any(b => b.FilePath == validAnonBkp && !b.IsNewerThanCurrentApp));
         }

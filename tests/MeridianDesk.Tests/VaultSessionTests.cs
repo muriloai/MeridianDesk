@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Security.Cryptography;
+using MeridianDesk.Core.Common;
 using MeridianDesk.Core.Finance;
 using MeridianDesk.Core.People;
 using MeridianDesk.Core.Ports;
@@ -149,7 +150,8 @@ public sealed class VaultSessionTests
             var secondPath = second.Paths.VaultFilePath;
             second.CloseVault();
 
-            Assert.AreEqual(Path.GetFullPath(secondPath), VaultPaths.CreateDefault(root).VaultFilePath);
+            Assert.AreEqual(Path.GetFullPath(firstPath), VaultPaths.CreateDefault(root).VaultFilePath,
+                "A directory containing multiple vaults must not select a principal by filesystem timestamp.");
             Assert.AreEqual(Path.GetFullPath(firstPath), first.Paths.VaultFilePath);
 
             time.SetUtcNow(time.GetUtcNow().AddMinutes(1));
@@ -185,6 +187,36 @@ public sealed class VaultSessionTests
                     Directory.Delete(root, recursive: true);
             }
             catch { }
+        }
+    }
+
+    [TestMethod]
+    public async Task CloseVaultAsyncWaitsForOpenContextsAndRejectsNewOnesBeforeReleasingLock()
+    {
+        var paths = CreateTempPaths();
+        var time = new FakeTimeProvider(new DateTimeOffset(2026, 12, 7, 13, 0, 0, TimeSpan.Zero));
+        try
+        {
+            using var session = new VaultSessionService(time, paths);
+            Assert.IsTrue((await session.CreateVaultAsync("SenhaTroca123", "troca", Argon2Parameters.FastForTests)).IsSuccess);
+            var activeContext = session.CreateDbContext();
+
+            var closeTask = session.CloseVaultAsync();
+            Assert.IsFalse(closeTask.IsCompleted, "Close must wait while an authenticated DB context is still alive.");
+            Assert.IsTrue(session.IsVaultOpened);
+            Assert.Throws<UserSafeException>(() => session.CreateDbContext());
+
+            await activeContext.DisposeAsync();
+            await closeTask.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.IsFalse(session.IsVaultOpened);
+
+            using var reopened = new VaultSessionService(time, session.Paths);
+            Assert.IsTrue((await reopened.UnlockWithPasswordAsync("SenhaTroca123")).IsSuccess,
+                "The next session must acquire the released vault lock.");
+        }
+        finally
+        {
+            Cleanup(paths);
         }
     }
 

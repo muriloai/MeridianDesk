@@ -99,7 +99,8 @@ public partial class MainViewModel : ObservableObject
         AccountOperationCoordinator? accountOperationCoordinator = null,
         ConnectedAccountService? connectedAccountService = null,
         IAppDeploymentEnvironment? deploymentEnvironment = null,
-        IRemoteAccountFacade? remoteAccountFacade = null)
+        IRemoteAccountFacade? remoteAccountFacade = null,
+        IVaultSelectionPreferences? vaultSelectionPreferences = null)
     {
         _vaultSession = vaultSession;
         _todayService = todayService;
@@ -122,7 +123,8 @@ public partial class MainViewModel : ObservableObject
         _connectedAccountService = connectedAccountService ?? new ConnectedAccountService(_vaultSession, _accountOperationCoordinator);
         Gate = new VaultGateViewModel(
             vaultSession as IVaultGateFacade ?? new VaultSessionGateAdapter(vaultSession),
-            _deploymentEnvironment);
+            _deploymentEnvironment,
+            vaultSelectionPreferences);
         Gate.VaultUnlocked += async (_, _) => await HandleGateVaultUnlockedAsync();
         PropertyChanged += OnModalDraftPropertyChanged;
 
@@ -1322,6 +1324,7 @@ public partial class MainViewModel : ObservableObject
     [ObservableProperty] private bool _isSyncBlockedByCompatibility;
     [ObservableProperty] private string? _syncCompatibilityWarningText;
     [ObservableProperty] private Guid? _pendingRemoteUpgradeAccountId;
+    [ObservableProperty] private bool _isSwitchingVault;
 
     public async Task<Result> CreateVaultAsync(string password, string confirmPassword, Argon2Parameters? kdf = null)
     {
@@ -1355,6 +1358,7 @@ public partial class MainViewModel : ObservableObject
         VaultFolderName = _vaultSession.Paths.GetFolderLabel();
         RefreshVaultIdentityDisplay();
         Gate.RefreshPathDisplay();
+        Gate.SaveCurrentVaultSelection();
         await RefreshOwnerContextsAsync();
         PendingRecoveryKey = res.Value ?? string.Empty;
         HasConfirmedRecoverySaved = false;
@@ -1375,6 +1379,7 @@ public partial class MainViewModel : ObservableObject
 
         PendingRecoveryKey = string.Empty;
         AwaitingRecoveryConfirmation = false;
+        Gate.SaveCurrentVaultSelection();
         IsLocked = false;
         RecoveryKeyBanner = null;
         await RefreshOwnerContextsAsync();
@@ -1517,6 +1522,59 @@ public partial class MainViewModel : ObservableObject
     {
         DiscardPendingGoogleOAuthDraft();
         _vaultSession.LockUi();
+        ClearSensitiveWorkspaceState();
+        StatusMessage = Strings.VM_InterfaceLocked;
+    }
+
+    public async Task CloseAndSwitchVaultAsync(
+        bool discardPendingGoogleOAuthDraft = false,
+        CancellationToken cancellationToken = default)
+    {
+        if (!_vaultSession.IsVaultOpened)
+            return;
+        if (ModalHasChanges)
+        {
+            StatusMessage = Strings.VM_DiscardUnsavedBeforeClose;
+            return;
+        }
+        if (TryGuardInlineUnsavedChanges(() => CloseAndSwitchVaultAsync(discardPendingGoogleOAuthDraft, cancellationToken)))
+            return;
+        if (HasPendingGoogleOAuthDraft && !discardPendingGoogleOAuthDraft)
+        {
+            StatusMessage = Strings.VM_DiscardOAuthDraftOnLockBody;
+            return;
+        }
+
+        IsSwitchingVault = true;
+        IsLocked = true;
+        Gate.GateStatusMessage = Strings.Gate_SwitchingVault;
+        try
+        {
+            if (discardPendingGoogleOAuthDraft)
+                DiscardPendingGoogleOAuthDraft();
+            await _vaultSession.CloseVaultAsync(cancellationToken);
+            _contextService?.ResetForVaultSwitch();
+            ClearSensitiveWorkspaceState();
+            Gate.GateStatusMessage = Strings.Gate_ClosedForSwitch;
+            StatusMessage = Strings.Gate_ClosedForSwitch;
+        }
+        catch (Exception ex)
+        {
+            IsLocked = false;
+            Gate.GateStatusMessage = ErrorSanitizer.ToUserSafeMessage(
+                ex,
+                Strings.Error_DockOperationFailed,
+                Strings.Error_Cancelled);
+            StatusMessage = Gate.GateStatusMessage;
+        }
+        finally
+        {
+            IsSwitchingVault = false;
+        }
+    }
+
+    private void ClearSensitiveWorkspaceState()
+    {
         IsLocked = true;
         CloseModal();
         TodayBirthdays.Clear();
@@ -1526,9 +1584,26 @@ public partial class MainViewModel : ObservableObject
         TodayPeriodItems.Clear();
         _allPeopleCache.Clear();
         PeopleList.Clear();
+        PendingImportEvaluations.Clear();
         Finance.ClearSensitiveState();
+        EventsList.Clear();
+        CalendarSources.Clear();
+        TaskListSources.Clear();
+        ModalCalendarSources.Clear();
+        ModalTaskListSources.Clear();
+        CalendarFilterChoices.Clear();
+        SelectedDayEvents.Clear();
+        CalendarDays.Clear();
+        TasksList.Clear();
+        FilteredTasksList.Clear();
+        SubscriptionsList.Clear();
+        NoteGroups.Clear();
+        ModalNoteGroups.Clear();
+        InlineNoteEditorGroups.Clear();
         NotesList.Clear();
         ActiveAlerts.Clear();
+        AlertHistory.Clear();
+        AlertHistoryDisplay.Clear();
         SyncModuleSummaries.Clear();
         SyncAuditEntries.Clear();
         FilteredSyncAuditEntries.Clear();
@@ -1536,9 +1611,19 @@ public partial class MainViewModel : ObservableObject
         FilteredChangeHistoryItems.Clear();
         TransferOperationItems.Clear();
         ConnectedAccounts.Clear();
+        PrivateVaultConflictChoices.Clear();
+        ModalPurchaseAccounts.Clear();
         OAuthProfileChoices.Clear();
         MutedPeople.Clear();
         VaultSchemaHistoryEntries.Clear();
+        ContextChoices.Clear();
+        AvailableOwnerChoices.Clear();
+        OwnerFilterChoices.Clear();
+        SelectedContextChoice = null;
+        SelectedDefaultOwnerChoice = null;
+        SelectedCreationOwnerChoice = null;
+        _pendingTransferRecordIds = [];
+        OwnerContextLabel = Strings.VM_NoAccountAvailable;
         Settings = new VaultSettings();
         IsSyncBlockedByCompatibility = false;
         SyncCompatibilityWarningText = null;
@@ -1559,10 +1644,12 @@ public partial class MainViewModel : ObservableObject
         SelectedTask = null;
         SelectedEvent = null;
         SelectedSubscription = null;
+        SelectedCreationOwnerChoice = null;
+        CurrentSection = AppSection.Today;
         IsVaultPathRevealed = false;
         IsLoginVaultPathRevealed = false;
+        Gate.ClearSessionTransientState();
         Gate.RefreshPathDisplay();
-        StatusMessage = Strings.VM_InterfaceLocked;
     }
 
     partial void OnPeopleSearchChanged(string value)
@@ -3095,7 +3182,8 @@ public partial class MainViewModel : ObservableObject
         public bool VaultExists => session.Paths.VaultExists();
         public VaultInspectionResult InspectCurrent() => new Infrastructure.VaultUpgrade.VaultInspector().InspectFile(session.Paths.VaultFilePath);
         public VaultInspectionResult InspectFile(string filePath) => new Infrastructure.VaultUpgrade.VaultInspector().InspectFile(filePath);
-        public VaultDiscoveryReport DiscoverVaultsAndBackups() => new Infrastructure.VaultUpgrade.VaultInspector().DiscoverAroundApplication([session.Paths.DataDirectory]);
+        public VaultDiscoveryReport DiscoverVaultsAndBackups() => new Infrastructure.VaultUpgrade.VaultInspector().DiscoverAroundApplication([session.Paths.DataDirectory], session.Paths.VaultFilePath);
+        public VaultBackupDiscoveryItem InspectBackupAgainstPrincipal(string backupFilePath) => new Infrastructure.VaultUpgrade.VaultInspector().InspectBackupAgainstPrincipal(backupFilePath, session.Paths.VaultFilePath);
         public void SelectVaultPath(VaultPaths paths) => session.UpdatePaths(paths);
         public Task<Result<string>> CreateVaultAsync(string password, string? vaultName = null, Argon2Parameters? kdfOverride = null, string? uiLanguage = null, string? currencyCode = null, string? defaultPhoneCountryCode = null, CancellationToken cancellationToken = default) =>
             session.CreateVaultAsync(password, vaultName, kdfOverride, uiLanguage, currencyCode, defaultPhoneCountryCode, cancellationToken);

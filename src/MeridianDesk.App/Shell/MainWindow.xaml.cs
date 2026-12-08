@@ -19,6 +19,7 @@ public partial class MainWindow : Window
     private readonly Func<bool> _isExiting;
     private readonly Action? _onMinimizedToTray;
     private readonly Action? _openDock;
+    private readonly Func<Task<bool>>? _requestCloseDock;
     private readonly ActionExecutionGate _buttonGate = new();
     private bool _isClearingOAuthBoxes;
 
@@ -26,13 +27,15 @@ public partial class MainWindow : Window
         MainViewModel vm,
         Func<bool> isExiting,
         Action? onMinimizedToTray = null,
-        Action? openDock = null)
+        Action? openDock = null,
+        Func<Task<bool>>? requestCloseDock = null)
     {
         InitializeComponent();
         _vm = vm;
         _isExiting = isExiting;
         _onMinimizedToTray = onMinimizedToTray;
         _openDock = openDock;
+        _requestCloseDock = requestCloseDock;
         DataContext = _vm;
 
         _vm.PropertyChanged += OnVmPropertyChanged;
@@ -194,8 +197,8 @@ public partial class MainWindow : Window
             else
             {
                 RecoveryKeyConfirmationPanel.Visibility = Visibility.Collapsed;
-                UnlockPanel.Visibility = _vm.VaultExists ? Visibility.Visible : Visibility.Collapsed;
-                CreateVaultPanel.Visibility = _vm.VaultExists ? Visibility.Collapsed : Visibility.Visible;
+                UnlockPanel.Visibility = _vm.VaultExists && !_vm.Gate.IsCreatingNewVault ? Visibility.Visible : Visibility.Collapsed;
+                CreateVaultPanel.Visibility = !_vm.VaultExists || _vm.Gate.IsCreatingNewVault ? Visibility.Visible : Visibility.Collapsed;
                 RecoveryPanel.Visibility = Visibility.Collapsed;
             }
             FocusActiveGateControl();
@@ -252,6 +255,18 @@ public partial class MainWindow : Window
         UnlockPasswordBox.Clear();
         await _vm.UnlockVaultAsync(pwd);
     });
+
+    private void OnConfirmSelectedVaultIdentityChangeClick(object sender, RoutedEventArgs e)
+    {
+        var choice = MessageBox.Show(
+            this,
+            _vm.Gate.SelectedVaultIdentityConflictText ?? Strings.Gate_PinCannotOpen,
+            Strings.Gate_SelectedVaultIdentityTitle,
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Warning);
+        if (choice == MessageBoxResult.Yes)
+            _vm.Gate.ConfirmSelectedVaultIdentityChange();
+    }
 
     private async void OnCreateVaultClick(object sender, RoutedEventArgs e) => await RunButtonActionAsync(sender, "vault:create", async () =>
     {
@@ -334,6 +349,95 @@ public partial class MainWindow : Window
         }
     }
 
+    private void OnStartNewVaultCreationClick(object sender, RoutedEventArgs e)
+    {
+        _vm.Gate.StartNewVaultCreation();
+        UpdateLockPanels();
+        FocusActiveGateControl();
+    }
+
+    private void OnCancelNewVaultCreationClick(object sender, RoutedEventArgs e)
+    {
+        _vm.Gate.CancelNewVaultCreation();
+        SyncGateDisplayToMainViewModel();
+    }
+
+    private void OnSelectDiscoveredVaultClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement { DataContext: VaultDiscoveryDisplayItem item })
+            return;
+        _vm.Gate.SelectDiscoveredVault(item);
+        _vm.Gate.CloseRestoreBackupViewCommand.Execute(null);
+        SyncGateDisplayToMainViewModel();
+    }
+
+    private void OnToggleDiscoveredVaultPinClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement { DataContext: VaultDiscoveryDisplayItem item })
+            return;
+        if (_vm.Gate.IsPinIdentityConflict(item))
+        {
+            var choice = MessageBox.Show(this, Strings.Gate_PinIdentityChangedPrompt, Strings.Gate_PinnedVaultsTitle,
+                MessageBoxButton.YesNo, MessageBoxImage.Warning);
+            if (choice != MessageBoxResult.Yes)
+                return;
+            _vm.Gate.TogglePinnedVault(item, confirmIdentityChange: true);
+        }
+        else
+        {
+            _vm.Gate.TogglePinnedVault(item);
+        }
+    }
+
+    private void OnOpenPinnedVaultClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: PinnedVaultDisplayItem item })
+        {
+            _vm.Gate.OpenPinnedVault(item);
+            SyncGateDisplayToMainViewModel();
+        }
+    }
+
+    private void OnUnpinPinnedVaultClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: PinnedVaultDisplayItem item })
+            _vm.Gate.UnpinVault(item);
+    }
+
+    private void OnLocatePinnedVaultClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement { Tag: PinnedVaultDisplayItem item })
+            return;
+
+        var dialog = new Microsoft.Win32.OpenFileDialog { Filter = Strings.Gate_VaultFileFilter };
+        if (dialog.ShowDialog() != true)
+            return;
+
+        var result = _vm.Gate.ReassociatePinnedVault(item, dialog.FileName, confirmIdentityChange: false);
+        if (result == PinnedVaultReassociationResult.NeedsIdentityConfirmation)
+        {
+            var choice = MessageBox.Show(this, Strings.Gate_PinIdentityChangedPrompt, Strings.Gate_PinnedVaultsTitle,
+                MessageBoxButton.YesNo, MessageBoxImage.Warning);
+            if (choice == MessageBoxResult.Yes)
+                _vm.Gate.ReassociatePinnedVault(item, dialog.FileName, confirmIdentityChange: true);
+        }
+        SyncGateDisplayToMainViewModel();
+    }
+
+    private async void OnCloseAndSwitchVaultClick(object sender, RoutedEventArgs e) => await RunButtonActionAsync(sender, "vault:close-and-switch", async () =>
+    {
+        var choice = MessageBox.Show(this, Strings.Gate_CloseAndSwitchPrompt, Strings.Gate_CloseAndSwitchVault,
+            MessageBoxButton.YesNo, MessageBoxImage.Warning);
+        if (choice != MessageBoxResult.Yes)
+            return;
+
+        if (_requestCloseDock is not null && !await _requestCloseDock())
+            return;
+
+        await _vm.CloseAndSwitchVaultAsync(discardPendingGoogleOAuthDraft: true);
+        SyncGateDisplayToMainViewModel();
+    });
+
     private void OnGateBrowseBkpClick(object sender, RoutedEventArgs e)
     {
         var dialog = new Microsoft.Win32.OpenFileDialog
@@ -342,25 +446,8 @@ public partial class MainWindow : Window
         };
         if (dialog.ShowDialog() == true)
         {
-            var inspected = _vm.Gate.InspectFile(dialog.FileName);
-            var item = new MeridianDesk.Core.Ports.VaultBackupDiscoveryItem(
-                inspected.FilePath,
-                inspected.FileName,
-                IsBackupFile: true,
-                IsValidMeridianFile: inspected.Status is MeridianDesk.Core.Ports.VaultInspectionStatus.ValidCompatible
-                    or MeridianDesk.Core.Ports.VaultInspectionStatus.NeedsUpgrade
-                    or MeridianDesk.Core.Ports.VaultInspectionStatus.NewerThanApp,
-                inspected.VaultId,
-                inspected.FileSchemaVersion,
-                inspected.FileSeriesLabel,
-                inspected.LastDataWriteAtUtc,
-                inspected.FileSizeBytes,
-                inspected.Status == MeridianDesk.Core.Ports.VaultInspectionStatus.ValidCompatible,
-                inspected.Status == MeridianDesk.Core.Ports.VaultInspectionStatus.NeedsUpgrade,
-                inspected.Status == MeridianDesk.Core.Ports.VaultInspectionStatus.NewerThanApp,
-                inspected.LastDataWriteAtUtc?.ToLocalTime().ToString("dd/MM/yyyy HH:mm") ?? inspected.FileSeriesLabel);
-            _vm.Gate.DiscoveredBackups.Insert(0, item);
-            _vm.Gate.SelectedBackupItem = item;
+            var item = _vm.Gate.InspectBackupAgainstPrincipal(dialog.FileName);
+            _vm.Gate.AddDiscoveredBackup(item);
         }
     }
 
@@ -370,9 +457,34 @@ public partial class MainWindow : Window
         if (selected is null)
             return;
 
-        await _vm.Gate.RestoreBackupAsync(selected.FilePath);
+        await _vm.Gate.RestoreBackupAsync(selected.Item.FilePath);
         SyncGateDisplayToMainViewModel();
     });
+
+    private async void OnCompareSelectedVaultRecordsClick(object sender, RoutedEventArgs e) => await RunButtonActionAsync(sender, "gate:compare-vault-records", async () =>
+    {
+        var principalSecret = VaultComparePrincipalSecretBox.Password;
+        var sourceSecret = VaultCompareSourceSecretBox.Password;
+        var principalUsesRecoveryKey = VaultComparePrincipalRecoveryCheck.IsChecked == true;
+        var sourceUsesRecoveryKey = VaultCompareSourceRecoveryCheck.IsChecked == true;
+        VaultComparePrincipalSecretBox.Clear();
+        VaultCompareSourceSecretBox.Clear();
+
+        await _vm.Gate.CompareSelectedBackupAsync(
+            principalSecret,
+            principalUsesRecoveryKey,
+            sourceSecret,
+            sourceUsesRecoveryKey);
+    });
+
+    private void OnCloseVaultRecordComparisonClick(object sender, RoutedEventArgs e)
+    {
+        VaultComparePrincipalSecretBox.Clear();
+        VaultCompareSourceSecretBox.Clear();
+        VaultComparePrincipalRecoveryCheck.IsChecked = false;
+        VaultCompareSourceRecoveryCheck.IsChecked = false;
+        _vm.Gate.CloseVaultRecordComparisonCommand.Execute(null);
+    }
 
     private async void OnGateConfirmPremiereUpgradeClick(object sender, RoutedEventArgs e) => await RunButtonActionAsync(sender, "gate:premiere-upgrade", async () =>
     {

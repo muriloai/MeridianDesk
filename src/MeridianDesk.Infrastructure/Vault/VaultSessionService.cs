@@ -30,6 +30,11 @@ public interface IVaultSessionState
 public interface IVaultSession : IVaultSessionState, IUnlockedVaultSession, IDisposable
 {
     MeridianDeskDbContext CreateDbContext();
+    Task CloseVaultAsync(CancellationToken cancellationToken = default)
+    {
+        CloseVault();
+        return Task.CompletedTask;
+    }
     void UpdatePaths(VaultPaths newPaths);
     Task<Result<string>> CreateVaultAsync(string password, Argon2Parameters? kdfOverride = null, CancellationToken cancellationToken = default);
     Task<Result<string>> CreateVaultAsync(string password, string? vaultName, Argon2Parameters? kdfOverride = null, string? uiLanguage = null, string? currencyCode = null, string? defaultPhoneCountryCode = null, CancellationToken cancellationToken = default);
@@ -44,17 +49,22 @@ public sealed class VaultSessionService(
     TimeProvider timeProvider,
     VaultPaths? initialPaths = null,
     IAppDeploymentEnvironment? deploymentEnvironment = null,
-    Action<string, DateTimeOffset>? headerTimestampWriter = null)
+    Action<string, DateTimeOffset>? headerTimestampWriter = null,
+    VaultRecordComparisonService? recordComparisonService = null)
     : IVaultSession, IVaultGateFacade
 {
     private readonly object _sync = new();
     private readonly VaultInspector _inspector = new();
+    private readonly VaultRecordComparisonService _recordComparisonService = recordComparisonService ?? new VaultRecordComparisonService();
     private readonly VaultUpgradeService _upgrader = new(timeProvider);
     private readonly Action<string, DateTimeOffset> _headerTimestampWriter =
         headerTimestampWriter ?? MdVaultHeader.UpdateLastDataWriteTimestamp;
     private byte[]? _masterKey;
     private FileStream? _lockStream;
     private MdVaultHeaderData? _currentHeader;
+    private int _activeDbContexts;
+    private bool _isClosing;
+    private TaskCompletionSource? _dbContextsDrained;
 
     public VaultPaths Paths { get; private set; } = initialPaths ?? VaultPaths.CreateDefault();
     public VaultPaths CurrentPaths => Paths;
@@ -74,7 +84,35 @@ public sealed class VaultSessionService(
     {
         var dirs = deploymentEnvironment?.GetVaultDiscoveryDirectories(Paths.VaultFilePath)
             ?? [Paths.DataDirectory, Paths.BackupDirectory, AppContext.BaseDirectory];
-        return _inspector.DiscoverAroundApplication(dirs);
+        return _inspector.DiscoverAroundApplication(dirs, Paths.VaultFilePath);
+    }
+
+    public VaultBackupDiscoveryItem InspectBackupAgainstPrincipal(string backupFilePath) =>
+        _inspector.InspectBackupAgainstPrincipal(backupFilePath, Paths.VaultFilePath);
+
+    public Task<Result<VaultRecordComparisonReport>> CompareVaultRecordsAsync(
+        Guid expectedPrincipalVaultId,
+        string principalSecret,
+        bool principalUsesRecoveryKey,
+        string sourceVaultFilePath,
+        Guid expectedSourceVaultId,
+        string sourceSecret,
+        bool sourceUsesRecoveryKey,
+        CancellationToken cancellationToken = default)
+    {
+        if (IsVaultOpened)
+            return Task.FromResult(Result<VaultRecordComparisonReport>.Fail(Strings.Gate_CompareLockPrincipalFirst));
+
+        return _recordComparisonService.CompareAsync(
+            Paths.VaultFilePath,
+            expectedPrincipalVaultId,
+            principalSecret,
+            principalUsesRecoveryKey,
+            sourceVaultFilePath,
+            expectedSourceVaultId,
+            sourceSecret,
+            sourceUsesRecoveryKey,
+            cancellationToken);
     }
 
     public void SelectVaultPath(VaultPaths paths) => UpdatePaths(paths);
@@ -105,16 +143,26 @@ public sealed class VaultSessionService(
     {
         lock (_sync)
         {
-            if (_masterKey is null)
+            if (_masterKey is null || _isClosing)
             {
                 throw new UserSafeException(Strings.Vault_NotOpen);
             }
-            return SqlCipherConnectionFactory.CreateDbContext(
-                Paths.VaultFilePath,
-                _masterKey,
-                onDataCommitted: StampLastDataWrite,
-                useMdVaultVfs: true,
-                dataWriteTimeProvider: timeProvider.GetUtcNow);
+            _activeDbContexts++;
+            try
+            {
+                return SqlCipherConnectionFactory.CreateDbContext(
+                    Paths.VaultFilePath,
+                    _masterKey,
+                    onDataCommitted: StampLastDataWrite,
+                    useMdVaultVfs: true,
+                    dataWriteTimeProvider: timeProvider.GetUtcNow,
+                    onDisposed: OnTrackedDbContextDisposed);
+            }
+            catch
+            {
+                _activeDbContexts--;
+                throw;
+            }
         }
     }
 
@@ -881,9 +929,57 @@ public sealed class VaultSessionService(
             _currentHeader = null;
             CurrentMetadata = null;
             IsUiLocked = true;
+            _isClosing = false;
             ReleaseLock();
         }
         StateChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    public async Task CloseVaultAsync(CancellationToken cancellationToken = default)
+    {
+        Task? drained = null;
+        lock (_sync)
+        {
+            _isClosing = true;
+            if (_activeDbContexts > 0)
+            {
+                _dbContextsDrained = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                drained = _dbContextsDrained.Task;
+            }
+        }
+
+        try
+        {
+            if (drained is not null)
+                await drained.WaitAsync(cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+            CloseVault();
+        }
+        catch
+        {
+            lock (_sync)
+            {
+                _isClosing = false;
+                _dbContextsDrained = null;
+            }
+            throw;
+        }
+    }
+
+    private void OnTrackedDbContextDisposed()
+    {
+        TaskCompletionSource? drained = null;
+        lock (_sync)
+        {
+            if (_activeDbContexts > 0)
+                _activeDbContexts--;
+            if (_isClosing && _activeDbContexts == 0)
+            {
+                drained = _dbContextsDrained;
+                _dbContextsDrained = null;
+            }
+        }
+        drained?.TrySetResult();
     }
 
     public void Dispose() => CloseVault();
@@ -944,7 +1040,9 @@ public sealed class VaultSessionService(
 
             _headerTimestampWriter(vaultPath, markerAtUtc);
             var reconciled = MdVaultHeader.TryRead(vaultPath);
-            if (reconciled is null || reconciled.VaultId != header.VaultId || reconciled.LastDataWriteAtUtc < markerAtUtc)
+            if (reconciled is null ||
+                reconciled.VaultId != header.VaultId ||
+                reconciled.LastDataWriteAtUtc.ToUnixTimeMilliseconds() < markerAtUtc.ToUnixTimeMilliseconds())
                 throw new InvalidDataException("Vault data timestamp could not be reconciled into the public header.");
 
             return reconciled;

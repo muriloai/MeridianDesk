@@ -91,6 +91,18 @@ public sealed class AppDeploymentEnvironment : IAppDeploymentEnvironment
             ? _installedVaultsDirectory
             : Path.Combine(_baseDirectory, "vaults");
 
+    public string GetVaultSelectionPreferencesPath()
+    {
+        if (Mode == DeploymentMode.Installed)
+        {
+            var applicationDataDirectory = Path.GetDirectoryName(_installedVaultsDirectory)
+                ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MeridianDesk");
+            return Path.Combine(applicationDataDirectory, "vault-selection.json");
+        }
+
+        return Path.Combine(_baseDirectory, "vault-selection.json");
+    }
+
     public IReadOnlyList<string> GetVaultDiscoveryDirectories(string? currentVaultPath = null)
     {
         var list = new List<string>();

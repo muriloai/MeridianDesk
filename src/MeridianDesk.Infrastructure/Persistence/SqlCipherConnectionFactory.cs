@@ -53,7 +53,8 @@ public static class SqlCipherConnectionFactory
         byte[] masterKey,
         Action<DateTimeOffset>? onDataCommitted = null,
         bool? useMdVaultVfs = null,
-        Func<DateTimeOffset>? dataWriteTimeProvider = null)
+        Func<DateTimeOffset>? dataWriteTimeProvider = null,
+        Action? onDisposed = null)
     {
         var conn = OpenEncryptedConnection(databasePath, masterKey, readOnly: false, useMdVaultVfs: useMdVaultVfs);
         if (onDataCommitted is not null)
@@ -64,7 +65,14 @@ public static class SqlCipherConnectionFactory
             builder.AddInterceptors(new DataWriteTransactionInterceptor());
         var options = builder.Options;
 
-        return new MeridianDeskDbContext(options, conn, onDataCommitted, dataWriteTimeProvider);
+        return new MeridianDeskDbContext(options, conn, onDataCommitted, dataWriteTimeProvider, onDisposed);
+    }
+
+    public static MeridianDeskDbContext CreateReadOnlyDbContext(string databasePath, byte[] masterKey)
+    {
+        var conn = OpenEncryptedConnection(databasePath, masterKey, readOnly: true, useMdVaultVfs: true);
+        var options = new DbContextOptionsBuilder<MeridianDeskDbContext>().UseSqlite(conn).Options;
+        return new MeridianDeskDbContext(options, conn);
     }
 
     public static void CheckpointAndClearPools(string databasePath, byte[] masterKey, bool? useMdVaultVfs = null)

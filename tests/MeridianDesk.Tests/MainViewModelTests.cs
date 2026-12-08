@@ -15,6 +15,7 @@ using MeridianDesk.Core.Vault;
 using MeridianDesk.Infrastructure.Accounts;
 using MeridianDesk.Infrastructure.Alerts;
 using MeridianDesk.Infrastructure.Contexts;
+using MeridianDesk.Infrastructure.Deployment;
 using MeridianDesk.Infrastructure.Finance;
 using MeridianDesk.Infrastructure.Focus;
 using MeridianDesk.Infrastructure.Notes;
@@ -33,10 +34,12 @@ public sealed class MainViewModelTests
 {
     private static (MainViewModel Vm, VaultSessionService Session, string Root) CreateVm(
         DateTimeOffset nowUtc,
-        FakeGoogleAuthPort? authPort = null)
+        FakeGoogleAuthPort? authPort = null,
+        IVaultSelectionPreferences? vaultSelectionPreferences = null,
+        VaultPaths? initialPaths = null)
     {
         var root = Path.Combine(Path.GetTempPath(), $"md_vm_{Guid.NewGuid():N}");
-        var paths = VaultPaths.CreateDefault(Path.Combine(root, "data"), Path.Combine(root, "backups"));
+        var paths = initialPaths ?? VaultPaths.CreateDefault(Path.Combine(root, "data"), Path.Combine(root, "backups"));
         var time = new FakeTimeProvider(nowUtc);
         var session = new VaultSessionService(time, paths);
 
@@ -49,7 +52,17 @@ public sealed class MainViewModelTests
         var google = new GoogleSyncOrchestrator(session, authPort ?? new FakeGoogleAuthPort(), new FakeGoogleSyncPort(), time);
         var accountSync = new AccountSyncRouter(session, [google]);
 
-        var vm = new MainViewModel(session, today, alertEngine, import, finance, subs, notes, accountSync, time);
+        var vm = new MainViewModel(
+            session,
+            today,
+            alertEngine,
+            import,
+            finance,
+            subs,
+            notes,
+            accountSync,
+            time,
+            vaultSelectionPreferences: vaultSelectionPreferences);
         return (vm, session, root);
     }
 
@@ -106,6 +119,78 @@ public sealed class MainViewModelTests
             session.Dispose();
             if (Directory.Exists(root))
                 Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [TestMethod]
+    public async Task CreatingNewVaultSavesItAsPrincipalForTheNextLaunch()
+    {
+        var setupRoot = Path.Combine(Path.GetTempPath(), $"md_vm_selected_{Guid.NewGuid():N}");
+        var dataDirectory = Path.Combine(setupRoot, "vaults");
+        var portableDirectory = Path.Combine(setupRoot, "portable");
+        Directory.CreateDirectory(dataDirectory);
+        Directory.CreateDirectory(portableDirectory);
+        var environment = new AppDeploymentEnvironment(
+            Path.Combine(portableDirectory, "MeridianDesk.exe"),
+            portableDirectory,
+            Path.Combine(setupRoot, "installed"),
+            Path.Combine(setupRoot, "local", "vaults"));
+        var preferences = new JsonVaultSelectionPreferences(environment);
+        var time = new FakeTimeProvider(new DateTimeOffset(2026, 12, 7, 16, 0, 0, TimeSpan.Zero));
+
+        try
+        {
+            Guid firstVaultId;
+            string firstVaultPath;
+            using (var first = new VaultSessionService(time, VaultPaths.CreateDefault(dataDirectory)))
+            {
+                Assert.IsTrue((await first.CreateVaultAsync("SenhaPrimeiro123", "A", Argon2Parameters.FastForTests)).IsSuccess);
+                firstVaultId = first.CurrentMetadata!.VaultId;
+                firstVaultPath = first.Paths.VaultFilePath;
+                first.CloseVault();
+            }
+            preferences.SetSelectedVault(new VaultSelectionReference(firstVaultPath, firstVaultId));
+
+            var (vm, session, root) = CreateVm(
+                time.GetUtcNow(),
+                vaultSelectionPreferences: preferences,
+                initialPaths: VaultPaths.CreateDefault(dataDirectory));
+            try
+            {
+                vm.Gate.StartNewVaultCreation();
+                vm.Gate.VaultNameInput = "B";
+                var created = await vm.CreateVaultAsync("SenhaSegundo123", "SenhaSegundo123", Argon2Parameters.FastForTests);
+                Assert.IsTrue(created.IsSuccess, created.ErrorMessage);
+
+                var selected = preferences.GetSelectedVault();
+                Assert.IsNotNull(selected);
+                Assert.AreEqual(Path.GetFullPath(session.Paths.VaultFilePath), selected.FilePath);
+                Assert.IsFalse(firstVaultId == selected.ExpectedVaultId, "Creating a new vault must assign a new VaultId.");
+                Assert.AreEqual(selected.ExpectedVaultId, session.CurrentMetadata!.VaultId);
+
+                vm.HasConfirmedRecoverySaved = true;
+                await vm.ConfirmRecoveryKeySavedCommand.ExecuteAsync(null);
+                await session.CloseVaultAsync();
+
+                var reopenedPaths = VaultPaths.ForFile(selected.FilePath);
+                using var reopened = new VaultSessionService(time, reopenedPaths);
+                var gate = new VaultGateViewModel(reopened, vaultSelectionPreferences: preferences);
+                Assert.AreEqual(Path.GetFullPath(selected.FilePath), reopened.Paths.VaultFilePath);
+                Assert.IsFalse(gate.HasSelectedVaultIdentityConflict);
+                Assert.IsTrue((await gate.TryUnlockOrPrepareUpgradeAsync("SenhaSegundo123")).IsSuccess);
+                Assert.AreEqual(selected.ExpectedVaultId, reopened.CurrentMetadata!.VaultId);
+            }
+            finally
+            {
+                session.Dispose();
+                if (Directory.Exists(root))
+                    Directory.Delete(root, recursive: true);
+            }
+        }
+        finally
+        {
+            if (Directory.Exists(setupRoot))
+                Directory.Delete(setupRoot, recursive: true);
         }
     }
 
@@ -2039,5 +2124,30 @@ public sealed class MainViewModelTests
         vm.ChangeHistoryActionFilter = "Transferido";
         Assert.HasCount(1, vm.FilteredChangeHistoryItems);
         Assert.AreEqual(ChangeHistoryKind.Transfer, vm.FilteredChangeHistoryItems[0].Entry.ChangeKind);
+
+        await vm.NavigateAsync(AppSection.Schedule);
+        vm.SelectedTask = vm.TasksList.Single(t => t.Id == taskOne.Id);
+        vm.SelectedTaskTitleDraft = "Edição que deve ser descartada conscientemente";
+        await vm.CloseAndSwitchVaultAsync();
+        Assert.AreEqual(ActiveModalKind.ConfirmAction, vm.ActiveModal);
+        Assert.IsTrue(harness.Session.IsVaultOpened);
+        vm.RequestModalClose();
+        Assert.AreEqual(AppSection.Schedule, vm.CurrentSection);
+        Assert.AreEqual("Edição que deve ser descartada conscientemente", vm.SelectedTaskTitleDraft);
+        Assert.IsTrue(harness.Session.IsVaultOpened, "Canceling the discard prompt must leave the current vault open.");
+
+        await vm.CloseAndSwitchVaultAsync();
+        Assert.AreEqual(ActiveModalKind.ConfirmAction, vm.ActiveModal);
+        Assert.IsNotEmpty(vm.TasksList);
+        await vm.RequestModalPrimaryActionCommand.ExecuteAsync(null);
+        Assert.IsFalse(harness.Session.IsVaultOpened);
+        Assert.IsTrue(vm.IsLocked);
+        Assert.IsNull(vm.SelectedTask);
+        Assert.IsEmpty(vm.TasksList);
+        Assert.IsEmpty(vm.FilteredTasksList);
+        Assert.IsEmpty(vm.EventsList);
+        Assert.IsEmpty(vm.SubscriptionsList);
+        Assert.IsEmpty(vm.NoteGroups);
+        Assert.IsEmpty(vm.AlertHistory);
     }
 }

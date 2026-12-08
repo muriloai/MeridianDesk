@@ -35,12 +35,15 @@ public sealed class MeridianDeskDbContext(
     DbContextOptions<MeridianDeskDbContext> options,
     SqliteConnection? ownedConnection = null,
     Action<DateTimeOffset>? onDataCommitted = null,
-    Func<DateTimeOffset>? dataWriteTimeProvider = null) : DbContext(options)
+    Func<DateTimeOffset>? dataWriteTimeProvider = null,
+    Action? onDisposed = null) : DbContext(options)
 {
     public const string DataWriteMarkerStepKey = "__last_data_write_marker__";
     private const long DataWriteMarkerId = -1;
     private readonly Action<DateTimeOffset>? _onDataCommitted = onDataCommitted;
     private readonly Func<DateTimeOffset> _dataWriteTimeProvider = dataWriteTimeProvider ?? (() => DateTimeOffset.UtcNow);
+    private readonly Action? _onDisposed = onDisposed;
+    private int _disposeNotified;
     private bool _suppressDataWriteStamp;
     private Guid? _pendingDataWriteTransactionId;
     private DateTimeOffset? _pendingDataWriteTimestampUtc;
@@ -208,19 +211,37 @@ public sealed class MeridianDeskDbContext(
     {
         _pendingDataWriteTransactionId = null;
         _pendingDataWriteTimestampUtc = null;
-        base.Dispose();
-        ownedConnection?.Dispose();
+        try
+        {
+            base.Dispose();
+            ownedConnection?.Dispose();
+        }
+        finally
+        {
+            NotifyDisposed();
+        }
     }
 
     public override async ValueTask DisposeAsync()
     {
         _pendingDataWriteTransactionId = null;
         _pendingDataWriteTimestampUtc = null;
-        await base.DisposeAsync();
-        if (ownedConnection is not null)
+        try
         {
-            await ownedConnection.DisposeAsync();
+            await base.DisposeAsync();
+            if (ownedConnection is not null)
+                await ownedConnection.DisposeAsync();
         }
+        finally
+        {
+            NotifyDisposed();
+        }
+    }
+
+    private void NotifyDisposed()
+    {
+        if (Interlocked.Exchange(ref _disposeNotified, 1) == 0)
+            _onDisposed?.Invoke();
     }
 
     public DbSet<VaultSchemaHistoryRecord> VaultSchemaHistory => Set<VaultSchemaHistoryRecord>();

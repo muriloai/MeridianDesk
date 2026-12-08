@@ -26,6 +26,13 @@ public sealed class ContextService(IVaultSession vaultSession) : IContextService
     }
     public event EventHandler? CurrentContextChanged;
 
+    public void ResetForVaultSwitch()
+    {
+        current = OwnerContext.Unavailable;
+        boundVaultPath = vaultSession.Paths.DatabasePath;
+        CurrentContextChanged?.Invoke(this, EventArgs.Empty);
+    }
+
     public async Task InitializeAsync(CancellationToken cancellationToken = default)
     {
         _ = CurrentContext;

@@ -125,11 +125,14 @@ public sealed class VaultInspector(
             MinAppVersion: header.MinAppVersion);
     }
 
-    public VaultDiscoveryReport DiscoverAroundApplication(IEnumerable<string> searchDirectories)
+    public VaultDiscoveryReport DiscoverAroundApplication(IEnumerable<string> searchDirectories, string? principalVaultFilePath = null)
     {
         var seenPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var mainVaults = new List<VaultBackupDiscoveryItem>();
         var backupFiles = new List<VaultBackupDiscoveryItem>();
+        var principal = string.IsNullOrWhiteSpace(principalVaultFilePath)
+            ? null
+            : InspectFile(principalVaultFilePath);
 
         foreach (var dir in searchDirectories.Where(d => !string.IsNullOrWhiteSpace(d)))
         {
@@ -167,78 +170,109 @@ public sealed class VaultInspector(
                 if (inspection.Status is VaultInspectionStatus.NotFound)
                     continue;
 
-                var isValid = inspection.Status is VaultInspectionStatus.ValidCompatible
-                    or VaultInspectionStatus.NeedsUpgrade
-                    or VaultInspectionStatus.NewerThanApp;
-
-                var item = new VaultBackupDiscoveryItem(
-                    FilePath: inspection.FilePath,
-                    FileName: inspection.FileName,
-                    IsBackupFile: isBkp,
-                    IsValidMeridianFile: isValid,
-                    VaultId: inspection.VaultId,
-                    SchemaVersion: inspection.FileSchemaVersion,
-                    SeriesLabel: string.IsNullOrWhiteSpace(inspection.FileSeriesLabel) ? "-" : inspection.FileSeriesLabel,
-                    LastDataWriteAtUtc: inspection.LastDataWriteAtUtc,
-                    FileSizeBytes: inspection.FileSizeBytes,
-                    IsCompatibleWithCurrentApp: inspection.Status == VaultInspectionStatus.ValidCompatible,
-                    NeedsUpgradeInCurrentApp: inspection.Status == VaultInspectionStatus.NeedsUpgrade,
-                    IsNewerThanCurrentApp: inspection.Status == VaultInspectionStatus.NewerThanApp,
-                    ComparisonSummary: null,
-                    ContainerFormatVersion: inspection.ContainerFormatVersion,
-                    MinAppVersion: inspection.MinAppVersion);
+                var item = CreateDiscoveryItem(inspection, isBkp);
 
                 if (isBkp)
                     backupFiles.Add(item);
-                else if (isValid)
+                else
                     mainVaults.Add(item);
             }
         }
 
-        // Enrich backups with clear time comparison against matching active main vault
-        var latestMainByVaultId = mainVaults
-            .Where(v => v.VaultId.HasValue)
-            .GroupBy(v => v.VaultId!.Value)
-            .ToDictionary(
-                g => g.Key,
-                g => g.OrderByDescending(v => v.LastDataWriteAtUtc ?? DateTimeOffset.MinValue).First());
-
-        var enrichedBackups = backupFiles.Select(b =>
-        {
-            if (!b.IsValidMeridianFile || !b.VaultId.HasValue || !b.LastDataWriteAtUtc.HasValue)
-                return b;
-
-            if (!latestMainByVaultId.TryGetValue(b.VaultId.Value, out var main))
-                return b;
-
-            if (!main.LastDataWriteAtUtc.HasValue)
-                return b;
-
-            var delta = main.LastDataWriteAtUtc.Value - b.LastDataWriteAtUtc.Value;
-            string summary;
-            if (delta == TimeSpan.Zero)
-            {
-                summary = Strings.Format(Strings.Restore_CompareSameTime, main.FileName);
-            }
-            else if (delta > TimeSpan.Zero)
-            {
-                summary = FormatLagSummary(delta, main.FileName, isOlder: true);
-            }
-            else
-            {
-                summary = FormatLagSummary(-delta, main.FileName, isOlder: false);
-            }
-
-            return b with { ComparisonSummary = summary };
-        })
-        .OrderByDescending(b => b.LastDataWriteAtUtc ?? DateTimeOffset.MinValue)
-        .ToList();
+        var enrichedBackups = backupFiles
+            .Select(b => EnrichBackupComparison(b, principal))
+            .OrderByDescending(b => b.LastDataWriteAtUtc ?? DateTimeOffset.MinValue)
+            .ToList();
 
         mainVaults.Sort((a, b) => DateTimeOffset.Compare(
             b.LastDataWriteAtUtc ?? DateTimeOffset.MinValue,
             a.LastDataWriteAtUtc ?? DateTimeOffset.MinValue));
 
         return new VaultDiscoveryReport(mainVaults, enrichedBackups);
+    }
+
+    public VaultBackupDiscoveryItem InspectBackupAgainstPrincipal(string backupFilePath, string? principalVaultFilePath = null)
+    {
+        var inspected = InspectFile(backupFilePath);
+        var principal = string.IsNullOrWhiteSpace(principalVaultFilePath)
+            ? null
+            : InspectFile(principalVaultFilePath);
+        return EnrichBackupComparison(CreateDiscoveryItem(inspected, isBackupFile: true), principal);
+    }
+
+    private static VaultBackupDiscoveryItem CreateDiscoveryItem(VaultInspectionResult inspection, bool isBackupFile)
+    {
+        var isValid = inspection.Status is VaultInspectionStatus.ValidCompatible
+            or VaultInspectionStatus.NeedsUpgrade
+            or VaultInspectionStatus.NewerThanApp;
+
+        return new VaultBackupDiscoveryItem(
+            FilePath: inspection.FilePath,
+            FileName: inspection.FileName,
+            IsBackupFile: isBackupFile,
+            IsValidMeridianFile: isValid,
+            VaultId: inspection.VaultId,
+            SchemaVersion: inspection.FileSchemaVersion,
+            SeriesLabel: string.IsNullOrWhiteSpace(inspection.FileSeriesLabel) ? "-" : inspection.FileSeriesLabel,
+            LastDataWriteAtUtc: inspection.LastDataWriteAtUtc,
+            FileSizeBytes: inspection.FileSizeBytes,
+            IsCompatibleWithCurrentApp: inspection.Status == VaultInspectionStatus.ValidCompatible,
+            NeedsUpgradeInCurrentApp: inspection.Status == VaultInspectionStatus.NeedsUpgrade,
+            IsNewerThanCurrentApp: inspection.Status == VaultInspectionStatus.NewerThanApp,
+            ComparisonSummary: null,
+            ContainerFormatVersion: inspection.ContainerFormatVersion,
+            MinAppVersion: inspection.MinAppVersion,
+            CreatedAtUtc: inspection.CreatedAtUtc,
+            DisplayName: string.IsNullOrWhiteSpace(inspection.DisplayName)
+                ? VaultPaths.ExtractBaseName(inspection.FileName)
+                : inspection.DisplayName,
+            InspectionStatus: inspection.Status,
+            InspectionErrorMessage: inspection.ErrorMessage);
+    }
+
+    private static VaultBackupDiscoveryItem EnrichBackupComparison(VaultBackupDiscoveryItem b, VaultInspectionResult? principal)
+    {
+        if (!b.IsValidMeridianFile)
+            return b with { ComparisonKind = VaultBackupComparisonKind.InvalidFile };
+        if (principal is not { VaultId: { } principalId } || principal.Status is
+            VaultInspectionStatus.NotFound or VaultInspectionStatus.NotMeridianVault or VaultInspectionStatus.CorruptedHeader)
+            return b;
+        if (b.VaultId is not { } backupId)
+            return b with { ComparisonKind = VaultBackupComparisonKind.TimestampUnavailable };
+        if (backupId != principalId)
+        {
+            return b with
+            {
+                ComparisonKind = VaultBackupComparisonKind.DifferentLineage,
+                ComparisonSummary = Strings.Format(Strings.Restore_CompareDifferentVault, principal.DisplayName ?? principal.FileName)
+            };
+        }
+
+        if (!principal.LastDataWriteAtUtc.HasValue || !b.LastDataWriteAtUtc.HasValue)
+        {
+            return b with { ComparisonKind = VaultBackupComparisonKind.TimestampUnavailable };
+        }
+
+        var delta = b.LastDataWriteAtUtc.Value - principal.LastDataWriteAtUtc.Value;
+        string summary;
+        VaultBackupComparisonKind comparisonKind;
+        if (delta == TimeSpan.Zero)
+        {
+            comparisonKind = VaultBackupComparisonKind.SameTimestamp;
+            summary = Strings.Format(Strings.Restore_CompareSameTime, principal.FileName);
+        }
+        else if (delta < TimeSpan.Zero)
+        {
+            comparisonKind = VaultBackupComparisonKind.OlderThanPrincipal;
+            summary = FormatLagSummary(-delta, principal.FileName, isOlder: true);
+        }
+        else
+        {
+            comparisonKind = VaultBackupComparisonKind.NewerThanPrincipal;
+            summary = FormatLagSummary(delta, principal.FileName, isOlder: false);
+        }
+
+        return b with { ComparisonKind = comparisonKind, ComparisonSummary = summary };
     }
 
     public bool TryVerifyCredentialsReadOnly(
@@ -268,8 +302,10 @@ public sealed class VaultInspector(
             durationText = Strings.Format(Strings.Restore_LagDays, (int)Math.Floor(span.TotalDays));
         else if (span.TotalHours >= 1)
             durationText = Strings.Format(Strings.Restore_LagHours, (int)Math.Floor(span.TotalHours));
+        else if (span.TotalMinutes < 1)
+            durationText = Strings.Restore_LagLessThanMinute;
         else
-            durationText = Strings.Format(Strings.Restore_LagMinutes, Math.Max(1, (int)Math.Floor(span.TotalMinutes)));
+            durationText = Strings.Format(Strings.Restore_LagMinutes, (int)Math.Floor(span.TotalMinutes));
 
         return isOlder
             ? Strings.Format(Strings.Restore_CompareOlderFormat, durationText, mainFileName)
