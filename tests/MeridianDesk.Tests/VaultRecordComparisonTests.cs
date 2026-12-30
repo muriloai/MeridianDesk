@@ -352,6 +352,75 @@ public sealed class VaultRecordComparisonTests
         }
     }
 
+    [TestMethod]
+    public async Task SameLineageBackupComparison_AuthenticatesAndCountsDifferencesWithoutWrites()
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"md_vault_same_lineage_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(root);
+        var time = new FakeTimeProvider(new DateTimeOffset(2026, 12, 8, 10, 0, 0, TimeSpan.Zero));
+        const string password = "SameLineagePass123";
+
+        try
+        {
+            var principalPaths = VaultPaths.CreateDefault(root);
+            string principalPath;
+            string backupPath;
+            Guid vaultId;
+            using (var session = new VaultSessionService(time, principalPaths))
+            {
+                Assert.IsTrue((await session.CreateVaultAsync(password, "Cofre Pessoal", Argon2Parameters.FastForTests)).IsSuccess);
+                principalPath = session.Paths.VaultFilePath;
+                vaultId = session.CurrentMetadata!.VaultId;
+                using (var db = session.CreateDbContext())
+                {
+                    db.People.Add(Person(Guid.NewGuid(), "Base Contact", time.GetUtcNow()));
+                    await db.SaveChangesAsync();
+                }
+
+                var bkpRes = await session.CreateEncryptedBackupAsync(root);
+                Assert.IsTrue(bkpRes.IsSuccess, bkpRes.ErrorMessage);
+                backupPath = bkpRes.Value!;
+
+                time.SetUtcNow(time.GetUtcNow().AddMinutes(5));
+                using (var db = session.CreateDbContext())
+                {
+                    db.People.Add(Person(Guid.NewGuid(), "New Contact After Backup", time.GetUtcNow()));
+                    await db.SaveChangesAsync();
+                }
+                session.CloseVault();
+            }
+
+            var principalHashBefore = Sha256Hex(principalPath);
+            var backupHashBefore = Sha256Hex(backupPath);
+
+            var service = new VaultRecordComparisonService();
+            var result = await service.CompareAsync(
+                principalPath, vaultId, password, false,
+                backupPath, vaultId, password, false);
+
+            Assert.IsTrue(result.IsSuccess, result.ErrorMessage);
+            var contacts = result.Value!.Groups.Single(g => g.Domain == VaultRecordComparisonDomain.Contacts);
+            Assert.AreEqual(2, contacts.PrincipalRecordCount);
+            Assert.AreEqual(1, contacts.SourceRecordCount);
+            Assert.AreEqual(1, contacts.IdenticalRecords);
+            Assert.AreEqual(1, contacts.PrincipalOnlyRecords);
+            Assert.AreEqual(0, contacts.SourceOnlyRecords);
+            Assert.AreEqual(principalHashBefore, Sha256Hex(principalPath));
+            Assert.AreEqual(backupHashBefore, Sha256Hex(backupPath));
+
+            // Comparing the exact same physical file against itself must still be rejected.
+            var sameFileResult = await service.CompareAsync(
+                principalPath, vaultId, password, false,
+                principalPath, vaultId, password, false);
+            Assert.IsFalse(sameFileResult.IsSuccess);
+            Assert.AreEqual(Strings.Gate_CompareSameFile, sameFileResult.ErrorMessage);
+        }
+        finally
+        {
+            try { Directory.Delete(root, recursive: true); } catch { }
+        }
+    }
+
     private static string Sha256Hex(string filePath)
     {
         using var stream = File.OpenRead(filePath);

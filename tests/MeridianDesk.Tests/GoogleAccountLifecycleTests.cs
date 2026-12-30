@@ -1165,4 +1165,272 @@ public sealed class GoogleAccountLifecycleTests
             Cleanup(secondVault);
         }
     }
+
+    [TestMethod]
+    public async Task InspectRemoteAsync_ReadsDriveWithoutModifyingLocalVaultOrUploading()
+    {
+        var drive = new MemoryAppDataDrive();
+        var firstVault = await CreateVaultAsync("SenhaInspect1");
+        var secondVault = await CreateVaultAsync("SenhaInspect2");
+        try
+        {
+            var sourceAccount = await AddAccountAsync(firstVault.Session, "inspect-sub", "inspect@example.test", status: AccountStatus.Active);
+            using (var db = firstVault.Session.CreateDbContext())
+            {
+                db.Notes.Add(new NoteItem { OwnerAccountId = sourceAccount.Id, Title = "Nota Remota", Body = "Na nuvem" });
+                await db.SaveChangesAsync();
+                var sourceSync = new GooglePrivateVaultSyncService(drive, firstVault.Session, TimeProvider.System);
+                var pushed = await sourceSync.SyncAsync(db, await db.ConnectedAccounts.SingleAsync(a => a.Id == sourceAccount.Id), "tok-1", allowUpload: true);
+                Assert.IsFalse(pushed.HasConflicts);
+            }
+
+            var uploadsAfterSeed = drive.CommitUploadCount;
+            var targetAccount = await AddAccountAsync(secondVault.Session, "inspect-sub", "inspect@example.test", status: AccountStatus.Active);
+            using (var db = secondVault.Session.CreateDbContext())
+            {
+                db.Notes.Add(new NoteItem { OwnerAccountId = targetAccount.Id, Title = "Nota Local", Body = "Só aqui por enquanto" });
+                await db.SaveChangesAsync();
+            }
+
+            var targetSync = new GooglePrivateVaultSyncService(drive, secondVault.Session, TimeProvider.System);
+            using (var db = secondVault.Session.CreateDbContext())
+            {
+                var acc = await db.ConnectedAccounts.SingleAsync(a => a.Id == targetAccount.Id);
+                var report = await targetSync.InspectRemoteAsync(db, acc, "tok-2");
+
+                Assert.IsTrue(report.HasRemoteCopy);
+                Assert.IsFalse(report.HasConflicts);
+                Assert.IsFalse(report.HasDivergentHeads);
+                Assert.AreEqual(1, report.LocalRecordCount);
+                Assert.AreEqual(1, report.RemoteRecordCount);
+                Assert.AreEqual(1, report.RemotePendingApplyCount);
+                Assert.AreEqual(1, report.LocalPendingUploadCount);
+                Assert.AreEqual(uploadsAfterSeed, drive.CommitUploadCount, "Read-only inspection must never upload to Drive.");
+            }
+
+            // Confirm local database was NOT modified by InspectRemoteAsync
+            using (var verifyDb = secondVault.Session.CreateDbContext())
+            {
+                var titles = await verifyDb.Notes.Select(n => n.Title).ToListAsync();
+                CollectionAssert.AreEquivalent(new[] { "Nota Local" }, titles);
+                Assert.IsFalse(await verifyDb.PrivateVaultSyncStates.AnyAsync(s => s.ConnectedAccountId == targetAccount.Id),
+                    "Read-only inspection must not create or mutate local PrivateVaultSyncState.");
+            }
+        }
+        finally
+        {
+            Cleanup(firstVault);
+            Cleanup(secondVault);
+        }
+    }
+
+    [TestMethod]
+    public async Task ManualCloudBackups_Survive30DayCompactionAfterDeletingSecond_AndRestoreEachIsolatedInCleanVault()
+    {
+        var time = new FakeTimeProvider(new DateTimeOffset(2026, 5, 1, 10, 0, 0, TimeSpan.Zero));
+        var drive = new MemoryAppDataDrive();
+        var root = Path.Combine(Path.GetTempPath(), $"meridian-manual-bkp-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(root);
+        var sourceSession = new VaultSessionService(time, VaultPaths.CreateDefault(root));
+        Assert.IsTrue((await sourceSession.CreateVaultAsync("SenhaManual1", "origem", Argon2Parameters.FastForTests)).IsSuccess);
+        var cleanVault1 = await CreateVaultAsync("SenhaLimpa1");
+        var cleanVault3 = await CreateVaultAsync("SenhaLimpa3");
+
+        try
+        {
+            var account = await AddAccountAsync(sourceSession, "manual-bkp-sub", "manualbkp@example.test", status: AccountStatus.Active);
+            var group = new NoteGroup { OwnerAccountId = account.Id, Name = "Projeto Alpha", SortOrder = 1 };
+            var note = new NoteItem { OwnerAccountId = account.Id, GroupId = group.Id, Title = "Versão 1", Body = "Estado inicial" };
+            var payAcc = new PaymentAccount { OwnerAccountId = account.Id, Name = "Cartão Alpha", Kind = PaymentAccountKind.CreditCard };
+            var purchase = new Purchase
+            {
+                OwnerAccountId = account.Id,
+                Description = "Licença",
+                PaymentAccountId = payAcc.Id,
+                TotalAmountCents = 15000,
+                PurchaseDate = new DateOnly(2026, 5, 1),
+                Modality = PurchaseModality.CashOrSingle,
+                CreatedAtUtc = time.GetUtcNow()
+            };
+            var obligation = new FinancialObligation
+            {
+                OwnerAccountId = account.Id,
+                PurchaseId = purchase.Id,
+                PaymentAccountId = payAcc.Id,
+                StableKey = "obg-alpha-1",
+                Description = "Licença",
+                DueDate = new DateOnly(2026, 5, 10),
+                InvoiceReferenceMonth = new DateOnly(2026, 5, 1),
+                AmountCents = 15000
+            };
+
+            var sync = new GooglePrivateVaultSyncService(drive, sourceSession, time);
+            ManualCloudBackupInfo backup1;
+            ManualCloudBackupInfo backup2;
+            ManualCloudBackupInfo backup3;
+            Guid extraNoteV3Id;
+
+            using (var db = sourceSession.CreateDbContext())
+            {
+                db.NoteGroups.Add(group);
+                db.Notes.Add(note);
+                db.PaymentAccounts.Add(payAcc);
+                db.Purchases.Add(purchase);
+                db.FinancialObligations.Add(obligation);
+                await db.SaveChangesAsync();
+
+                var acc = await db.ConnectedAccounts.SingleAsync(a => a.Id == account.Id);
+                backup1 = await sync.CreateManualCloudBackupAsync(db, acc, "tok");
+                await sync.SyncAsync(db, acc, "tok", allowUpload: true);
+            }
+
+            // Advance 2 days -> edit to V2 -> create Backup #2 + sync
+            time.AdvanceDays(2);
+            using (var db = sourceSession.CreateDbContext())
+            {
+                var tracked = await db.Notes.SingleAsync(n => n.Id == note.Id);
+                tracked.Title = "Versão 2";
+                tracked.Body = "Estado intermediário";
+                tracked.UpdatedAtUtc = time.GetUtcNow();
+                await db.SaveChangesAsync();
+
+                var acc = await db.ConnectedAccounts.SingleAsync(a => a.Id == account.Id);
+                backup2 = await sync.CreateManualCloudBackupAsync(db, acc, "tok");
+                await sync.SyncAsync(db, acc, "tok", allowUpload: true);
+            }
+
+            // Advance 2 days -> edit to V3 + add unsynced pending note -> create Backup #3 (without syncing V3 first)
+            time.AdvanceDays(2);
+            using (var db = sourceSession.CreateDbContext())
+            {
+                var tracked = await db.Notes.SingleAsync(n => n.Id == note.Id);
+                tracked.Title = "Versão 3";
+                tracked.Body = "Estado final";
+                tracked.UpdatedAtUtc = time.GetUtcNow();
+                var extraV3 = new NoteItem { OwnerAccountId = account.Id, GroupId = group.Id, Title = "Extra V3", Body = "Pendente local" };
+                extraNoteV3Id = extraV3.Id;
+                db.Notes.Add(extraV3);
+                await db.SaveChangesAsync();
+
+                var acc = await db.ConnectedAccounts.SingleAsync(a => a.Id == account.Id);
+                backup3 = await sync.CreateManualCloudBackupAsync(db, acc, "tok");
+                Assert.IsGreaterThan(0, backup3.PendingRecordCount, "Backup #3 must record unsynced pending items.");
+            }
+
+            // Delete Backup #2 explicitly
+            using (var db = sourceSession.CreateDbContext())
+            {
+                var acc = await db.ConnectedAccounts.AsNoTracking().SingleAsync(a => a.Id == account.Id);
+                Assert.IsTrue(await sync.DeleteManualCloudBackupAsync(acc, "tok", backup2.BackupId));
+            }
+
+            // Advance past 30 days and trigger active stream compaction
+            time.AdvanceDays(31);
+            using (var db = sourceSession.CreateDbContext())
+            {
+                var acc = await db.ConnectedAccounts.SingleAsync(a => a.Id == account.Id);
+                await sync.SyncAsync(db, acc, "tok", allowUpload: true);
+                var remaining = await sync.ListManualCloudBackupsAsync(acc, "tok");
+                Assert.HasCount(2, remaining);
+                Assert.IsTrue(remaining.Any(b => b.BackupId == backup1.BackupId));
+                Assert.IsTrue(remaining.Any(b => b.BackupId == backup3.BackupId));
+                Assert.IsFalse(remaining.Any(b => b.BackupId == backup2.BackupId));
+            }
+
+            var uploadsBeforeRestore = drive.CommitUploadCount;
+
+            // Clean install #1: restore Backup #1 in strict isolation (forbid reading Backup #3 or any active stream commit!)
+            var isolatedDrive1 = new IsolatedReadDrive(drive, allowedBackupFilePrefix: backup1.FileName);
+            var cleanAcc1 = await AddAccountAsync(cleanVault1.Session, "manual-bkp-sub", "manualbkp@example.test", status: AccountStatus.Active);
+            var restoreSync1 = new GooglePrivateVaultSyncService(isolatedDrive1, cleanVault1.Session, time);
+            using (var db = cleanVault1.Session.CreateDbContext())
+            {
+                var acc = await db.ConnectedAccounts.SingleAsync(a => a.Id == cleanAcc1.Id);
+                var preview1 = await restoreSync1.PreviewManualCloudBackupRestoreAsync(db, acc, "tok-clean-1", backup1.BackupId);
+                Assert.AreEqual(backup1.BackupId, preview1.Backup.BackupId);
+                Assert.AreEqual(0, preview1.LocalRecordCount);
+                Assert.IsGreaterThan(0, preview1.NewRecordsInBackup);
+                Assert.IsEmpty(await db.Notes.ToListAsync(), "Restore preview must not write to clean vault.");
+
+                var restored1 = await restoreSync1.RestoreManualCloudBackupLocallyAsync(db, acc, "tok-clean-1", backup1.BackupId);
+                Assert.IsFalse(restored1.HasConflicts);
+                Assert.AreEqual(uploadsBeforeRestore, drive.CommitUploadCount, "Restoring a manual backup must not upload to Drive.");
+
+                var restoredGroup = await db.NoteGroups.SingleAsync(g => g.Id == group.Id);
+                var restoredNote = await db.Notes.SingleAsync(n => n.Id == note.Id);
+                var restoredObl = await db.FinancialObligations.SingleAsync(o => o.Id == obligation.Id);
+                Assert.AreEqual("Projeto Alpha", restoredGroup.Name);
+                Assert.AreEqual(restoredGroup.Id, restoredNote.GroupId);
+                Assert.AreEqual("Versão 1", restoredNote.Title);
+                Assert.AreEqual(15000L, restoredObl.AmountCents);
+            }
+
+            // Clean install #2: restore Backup #3 in strict isolation (forbid reading Backup #1 or any active stream commit!)
+            var isolatedDrive3 = new IsolatedReadDrive(drive, allowedBackupFilePrefix: backup3.FileName);
+            var cleanAcc3 = await AddAccountAsync(cleanVault3.Session, "manual-bkp-sub", "manualbkp@example.test", status: AccountStatus.Active);
+            var restoreSync3 = new GooglePrivateVaultSyncService(isolatedDrive3, cleanVault3.Session, time);
+            using (var db = cleanVault3.Session.CreateDbContext())
+            {
+                var acc = await db.ConnectedAccounts.SingleAsync(a => a.Id == cleanAcc3.Id);
+                var preview3 = await restoreSync3.PreviewManualCloudBackupRestoreAsync(db, acc, "tok-clean-3", backup3.BackupId);
+                Assert.AreEqual(backup3.BackupId, preview3.Backup.BackupId);
+                Assert.IsNotEmpty(preview3.PendingOperationKeys, "Preview must expose pending keys saved in Backup #3 before any push.");
+
+                var restored3 = await restoreSync3.RestoreManualCloudBackupLocallyAsync(db, acc, "tok-clean-3", backup3.BackupId);
+                Assert.IsFalse(restored3.HasConflicts);
+                Assert.AreEqual(uploadsBeforeRestore, drive.CommitUploadCount, "Restoring Backup #3 must not upload to Drive.");
+
+                var restoredNote3 = await db.Notes.SingleAsync(n => n.Id == note.Id);
+                var restoredExtra3 = await db.Notes.SingleAsync(n => n.Id == extraNoteV3Id);
+                Assert.AreEqual("Versão 3", restoredNote3.Title);
+                Assert.AreEqual("Extra V3", restoredExtra3.Title);
+                Assert.AreEqual(group.Id, restoredExtra3.GroupId);
+            }
+        }
+        finally
+        {
+            sourceSession.Dispose();
+            if (Directory.Exists(root))
+                Directory.Delete(root, recursive: true);
+            Cleanup(cleanVault1);
+            Cleanup(cleanVault3);
+        }
+    }
+
+    private sealed class IsolatedReadDrive(MemoryAppDataDrive inner, string allowedBackupFilePrefix) : IGooglePrivateVaultDrivePort
+    {
+        private readonly Dictionary<string, string> _idToName = new(StringComparer.Ordinal);
+
+        public async Task<GoogleAppDataFile?> FindAsync(string accessToken, string name, CancellationToken cancellationToken = default)
+        {
+            var found = await inner.FindAsync(accessToken, name, cancellationToken);
+            if (found is not null)
+                _idToName[found.Id] = found.Name;
+            return found;
+        }
+
+        public async Task<IReadOnlyList<GoogleAppDataFile>> FindAllAsync(string accessToken, string namePrefix, CancellationToken cancellationToken = default)
+        {
+            var list = await inner.FindAllAsync(accessToken, namePrefix, cancellationToken);
+            foreach (var item in list)
+                _idToName[item.Id] = item.Name;
+            return list;
+        }
+
+        public Task<byte[]> DownloadAsync(string accessToken, string fileId, CancellationToken cancellationToken = default)
+        {
+            if (_idToName.TryGetValue(fileId, out var name) &&
+                !name.StartsWith(allowedBackupFilePrefix, StringComparison.Ordinal))
+            {
+                throw new InvalidOperationException($"Isolated restore must not read unrelated file '{name}'.");
+            }
+            return inner.DownloadAsync(accessToken, fileId, cancellationToken);
+        }
+
+        public Task<GoogleAppDataFile> UploadAsync(string accessToken, string name, string? existingFileId, byte[] content, CancellationToken cancellationToken = default) =>
+            throw new InvalidOperationException("Isolated restore must not upload to Drive.");
+
+        public Task DeleteAsync(string accessToken, string fileId, CancellationToken cancellationToken = default) =>
+            throw new InvalidOperationException("Isolated restore must not delete from Drive.");
+    }
 }

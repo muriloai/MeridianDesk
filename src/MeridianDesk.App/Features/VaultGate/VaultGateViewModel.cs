@@ -114,11 +114,11 @@ public sealed partial class VaultGateViewModel : ObservableObject
         _observedPrincipalIsCompatible &&
         _observedPrincipalVaultId is { } principalId &&
         principalId != Guid.Empty &&
+        !string.IsNullOrWhiteSpace(_observedPrincipalFilePath) &&
         SelectedBackupItem?.Item.IsCompatibleWithCurrentApp == true &&
-        SelectedBackupItem?.Item.ComparisonKind == VaultBackupComparisonKind.DifferentLineage &&
         SelectedBackupItem.Item.VaultId is { } sourceId &&
         sourceId != Guid.Empty &&
-        sourceId != principalId;
+        !string.Equals(Path.GetFullPath(SelectedBackupItem.FilePath), _observedPrincipalFilePath, StringComparison.OrdinalIgnoreCase);
 
     public string? VaultRecordComparisonTargetsText
     {
@@ -428,12 +428,12 @@ public sealed partial class VaultGateViewModel : ObservableObject
         var currentPrincipalPath = Path.GetFullPath(_gateFacade.CurrentPaths.VaultFilePath);
         if (!_observedPrincipalIsCompatible ||
             selected?.Item.IsCompatibleWithCurrentApp != true ||
-            selected.Item.ComparisonKind != VaultBackupComparisonKind.DifferentLineage ||
             selected.Item.VaultId is not { } expectedSourceId ||
             expectedSourceId == Guid.Empty ||
             _observedPrincipalVaultId is not { } expectedPrincipalId ||
             expectedPrincipalId == Guid.Empty ||
-            !string.Equals(_observedPrincipalFilePath, currentPrincipalPath, StringComparison.OrdinalIgnoreCase))
+            !string.Equals(_observedPrincipalFilePath, currentPrincipalPath, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(Path.GetFullPath(selected.FilePath), currentPrincipalPath, StringComparison.OrdinalIgnoreCase))
         {
             VaultRecordComparisonStatusMessage = Strings.Gate_CompareUnavailable;
             return false;

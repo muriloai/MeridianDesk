@@ -890,8 +890,9 @@ public sealed class VaultSessionService(
 
         var stamp = timeProvider.GetUtcNow().ToString("yyyyMMdd-HHmmss");
         var baseName = VaultPaths.ExtractBaseName(Paths.VaultFilePath);
-        var bkpPath = Path.Combine(targetDir, $"{baseName}.{_currentHeader.SeriesLabel}.{stamp}{VaultPaths.VaultExtension}{VaultPaths.BackupExtension}");
-        var tempBkpPath = bkpPath + ".tmp";
+        var seriesLabel = _currentHeader.SeriesLabel;
+        var bkpPath = BuildUniqueBackupPath(targetDir, baseName, seriesLabel, stamp);
+        var tempBkpPath = Path.Combine(targetDir, $"{baseName}.{seriesLabel}.{stamp}.{Guid.NewGuid():N}{VaultPaths.VaultExtension}{VaultPaths.BackupExtension}.tmp");
 
         try
         {
@@ -928,7 +929,7 @@ public sealed class VaultSessionService(
                 }
                 SqliteConnection.ClearAllPools();
 
-                File.Move(tempBkpPath, bkpPath, overwrite: false);
+                bkpPath = MoveToUniqueBackupPath(tempBkpPath, targetDir, baseName, seriesLabel, stamp);
             }, cancellationToken);
 
             return Result<string>.Ok(bkpPath);
@@ -1179,6 +1180,37 @@ public sealed class VaultSessionService(
         {
             SqliteConnection.ClearAllPools();
         }
+    }
+
+    private static string BuildUniqueBackupPath(string targetDir, string baseName, string seriesLabel, string stamp, int sequence = 0)
+    {
+        var suffix = sequence <= 0 ? string.Empty : $".{sequence:D3}";
+        return Path.Combine(targetDir, $"{baseName}.{seriesLabel}.{stamp}{suffix}{VaultPaths.VaultExtension}{VaultPaths.BackupExtension}");
+    }
+
+    private static string MoveToUniqueBackupPath(string tempBkpPath, string targetDir, string baseName, string seriesLabel, string stamp)
+    {
+        for (var seq = 0; seq < 1000; seq++)
+        {
+            var candidate = BuildUniqueBackupPath(targetDir, baseName, seriesLabel, stamp, seq);
+            if (File.Exists(candidate))
+                continue;
+            try
+            {
+                File.Move(tempBkpPath, candidate, overwrite: false);
+                return candidate;
+            }
+            catch (IOException) when (File.Exists(candidate))
+            {
+                // Another backup completed in the same instant; try the next sequence number.
+            }
+        }
+
+        var fallback = Path.Combine(
+            targetDir,
+            $"{baseName}.{seriesLabel}.{stamp}.{Guid.NewGuid().ToString("N")[..8]}{VaultPaths.VaultExtension}{VaultPaths.BackupExtension}");
+        File.Move(tempBkpPath, fallback, overwrite: false);
+        return fallback;
     }
 
     private static string ResolveAppVersion()

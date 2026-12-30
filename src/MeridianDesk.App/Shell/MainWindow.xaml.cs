@@ -500,12 +500,34 @@ public partial class MainWindow : Window
 
     private void OnCopyRecoveryKeyClick(object sender, RoutedEventArgs e)
     {
-        if (!string.IsNullOrWhiteSpace(_vm.PendingRecoveryKey))
+        var sheet = _vm.BuildRecoverySheetText();
+        if (!string.IsNullOrWhiteSpace(sheet))
         {
-            System.Windows.Clipboard.SetText(_vm.PendingRecoveryKey);
+            System.Windows.Clipboard.SetText(sheet);
             _vm.StatusMessage = Strings.Login_RecoveryKeyCopied;
         }
     }
+
+    private async void OnDownloadRecoverySheetClick(object sender, RoutedEventArgs e) => await RunButtonActionAsync(sender, "gate:download-recovery-sheet", async () =>
+    {
+        var idPrefix = string.IsNullOrWhiteSpace(_vm.VaultIdDisplay)
+            ? "vault"
+            : _vm.VaultIdDisplay.Replace("-", string.Empty, StringComparison.Ordinal)[..Math.Min(8, _vm.VaultIdDisplay.Replace("-", string.Empty, StringComparison.Ordinal).Length)];
+
+        var dialog = new Microsoft.Win32.SaveFileDialog
+        {
+            Title = Strings.Login_DownloadSheetButton,
+            Filter = Strings.Login_RecoverySheetFileFilter,
+            DefaultExt = ".txt",
+            FileName = $"meridian-recovery-{idPrefix}.txt",
+            OverwritePrompt = true
+        };
+
+        if (dialog.ShowDialog(this) == true)
+        {
+            await _vm.SaveRecoverySheetToFileAsync(dialog.FileName);
+        }
+    });
 
     private void OnShowRecoveryPanelClick(object sender, RoutedEventArgs e)
     {

@@ -298,6 +298,33 @@
   <data name="Login_CopyKeyButton" xml:space="preserve">
     <value>Copiar chave</value>
   </data>
+  <data name="Login_RecoverySheetVaultIdLabel" xml:space="preserve">
+    <value>Número do cofre (VaultId)</value>
+  </data>
+  <data name="Login_RecoverySheetKeyLabel" xml:space="preserve">
+    <value>Chave de recuperação</value>
+  </data>
+  <data name="Login_CopySheetButton" xml:space="preserve">
+    <value>Copiar ficha</value>
+  </data>
+  <data name="Login_DownloadSheetButton" xml:space="preserve">
+    <value>Baixar ficha de recuperação</value>
+  </data>
+  <data name="Login_RecoverySheetHeader" xml:space="preserve">
+    <value>Meridian Desk · Ficha de recuperação</value>
+  </data>
+  <data name="Login_RecoverySheetWarning" xml:space="preserve">
+    <value>Guarde esta ficha em lugar seguro, separado do arquivo .mdvault. Quem tiver os dois poderá acessar os dados.</value>
+  </data>
+  <data name="Login_RecoverySheetSavedFormat" xml:space="preserve">
+    <value>Ficha de recuperação salva e verificada em {0}.</value>
+  </data>
+  <data name="Login_RecoverySheetSaveFailed" xml:space="preserve">
+    <value>Não foi possível verificar a ficha de recuperação salva. Mantenha esta tela aberta e tente novamente.</value>
+  </data>
+  <data name="Login_RecoverySheetFileFilter" xml:space="preserve">
+    <value>Arquivo de texto (*.txt)|*.txt</value>
+  </data>
   <data name="Login_ConfirmRecoverySavedCheck" xml:space="preserve">
     <value>Confirmo que salvei esta chave em local seguro</value>
   </data>
@@ -4406,6 +4433,60 @@ Saldo projetado: {3}</value>
   </data>
   <data name="SyncUI_UpdatePrivateCopyNowButton" xml:space="preserve">
     <value>Atualizar cópia privada agora</value>
+  </data>
+  <data name="SyncUI_PreviewPrivateCopyButton" xml:space="preserve">
+    <value>Prévia (somente leitura)</value>
+  </data>
+  <data name="SyncUI_PrivatePreviewTitle" xml:space="preserve">
+    <value>Prévia somente leitura do Google Drive</value>
+  </data>
+  <data name="SyncUI_PrivatePreviewSummaryFormat" xml:space="preserve">
+    <value>Local: {0} · Drive: {1} · Para enviar: {2} · Para aplicar localmente: {3} · Conflitos: {4}</value>
+  </data>
+  <data name="SyncUI_ClosePreviewButton" xml:space="preserve">
+    <value>Fechar prévia</value>
+  </data>
+  <data name="SyncUI_CreateManualBackupButton" xml:space="preserve">
+    <value>Criar backup no Drive</value>
+  </data>
+  <data name="SyncUI_ManualBackupsTitle" xml:space="preserve">
+    <value>Backups manuais no Drive (independentes da compactação de 30 dias)</value>
+  </data>
+  <data name="SyncUI_NoManualBackups" xml:space="preserve">
+    <value>Nenhum backup manual salvo no Drive ainda.</value>
+  </data>
+  <data name="SyncUI_ManualBackupCreatedFormat" xml:space="preserve">
+    <value>Backup manual no Drive {0} criado e verificado ({1} registros).</value>
+  </data>
+  <data name="SyncUI_ManualBackupItemSummaryFormat" xml:space="preserve">
+    <value>Backup {0} · {1} · {2} registros ({3} pendentes)</value>
+  </data>
+  <data name="SyncUI_PreviewRestoreBackupButton" xml:space="preserve">
+    <value>Simular restauração</value>
+  </data>
+  <data name="SyncUI_DeleteBackupButton" xml:space="preserve">
+    <value>Excluir backup</value>
+  </data>
+  <data name="SyncUI_ManualBackupRestorePreviewTitle" xml:space="preserve">
+    <value>Prévia de restauração isolada (sem envio ao Drive)</value>
+  </data>
+  <data name="SyncUI_ManualBackupRestoreSummaryFormat" xml:space="preserve">
+    <value>Backup {0} · Novos: {1} · Alterados: {2} · Somente locais: {3} · Pendências: {4}</value>
+  </data>
+  <data name="SyncUI_RestoreLocallyNoPushButton" xml:space="preserve">
+    <value>Restaurar localmente (sem enviar)</value>
+  </data>
+  <data name="SyncUI_ManualBackupRestoredFormat" xml:space="preserve">
+    <value>Backup manual {0} restaurado localmente ({1} registros aplicados). Nenhum dado foi enviado ao Drive.</value>
+  </data>
+  <data name="SyncUI_DeleteManualBackupTitle" xml:space="preserve">
+    <value>Excluir backup manual do Drive</value>
+  </data>
+  <data name="SyncUI_DeleteManualBackupBodyFormat" xml:space="preserve">
+    <value>Excluir definitivamente o backup manual {0} do Drive? Os demais backups, o segmento ativo no Drive e os registros locais permanecem intactos.</value>
+  </data>
+  <data name="SyncUI_ManualBackupDeletedFormat" xml:space="preserve">
+    <value>Backup manual {0} excluído do Drive.</value>
   </data>
   <data name="SyncUI_RefreshConflictsButton" xml:space="preserve">
     <value>Atualizar conflitos</value>

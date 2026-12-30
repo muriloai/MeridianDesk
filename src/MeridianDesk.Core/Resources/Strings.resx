@@ -298,6 +298,33 @@
   <data name="Login_CopyKeyButton" xml:space="preserve">
     <value>Copy key</value>
   </data>
+  <data name="Login_RecoverySheetVaultIdLabel" xml:space="preserve">
+    <value>Vault number (VaultId)</value>
+  </data>
+  <data name="Login_RecoverySheetKeyLabel" xml:space="preserve">
+    <value>Recovery key</value>
+  </data>
+  <data name="Login_CopySheetButton" xml:space="preserve">
+    <value>Copy recovery sheet</value>
+  </data>
+  <data name="Login_DownloadSheetButton" xml:space="preserve">
+    <value>Download recovery sheet</value>
+  </data>
+  <data name="Login_RecoverySheetHeader" xml:space="preserve">
+    <value>Meridian Desk · Recovery Sheet</value>
+  </data>
+  <data name="Login_RecoverySheetWarning" xml:space="preserve">
+    <value>Keep this sheet in a safe place, separate from your .mdvault file. Anyone with both can access your data.</value>
+  </data>
+  <data name="Login_RecoverySheetSavedFormat" xml:space="preserve">
+    <value>Recovery sheet saved and verified at {0}.</value>
+  </data>
+  <data name="Login_RecoverySheetSaveFailed" xml:space="preserve">
+    <value>Could not verify the saved recovery sheet. Keep this screen open and try again.</value>
+  </data>
+  <data name="Login_RecoverySheetFileFilter" xml:space="preserve">
+    <value>Text file (*.txt)|*.txt</value>
+  </data>
   <data name="Login_ConfirmRecoverySavedCheck" xml:space="preserve">
     <value>I confirm that I saved this key in a safe place</value>
   </data>
@@ -4406,6 +4433,60 @@ Projected balance: {3}</value>
   </data>
   <data name="SyncUI_UpdatePrivateCopyNowButton" xml:space="preserve">
     <value>Update private copy now</value>
+  </data>
+  <data name="SyncUI_PreviewPrivateCopyButton" xml:space="preserve">
+    <value>Preview (read-only)</value>
+  </data>
+  <data name="SyncUI_PrivatePreviewTitle" xml:space="preserve">
+    <value>Read-only Google Drive preview</value>
+  </data>
+  <data name="SyncUI_PrivatePreviewSummaryFormat" xml:space="preserve">
+    <value>Local: {0} · Drive: {1} · To upload: {2} · To apply locally: {3} · Conflicts: {4}</value>
+  </data>
+  <data name="SyncUI_ClosePreviewButton" xml:space="preserve">
+    <value>Close preview</value>
+  </data>
+  <data name="SyncUI_CreateManualBackupButton" xml:space="preserve">
+    <value>Create Drive backup</value>
+  </data>
+  <data name="SyncUI_ManualBackupsTitle" xml:space="preserve">
+    <value>Manual Drive backups (independent of 30-day compaction)</value>
+  </data>
+  <data name="SyncUI_NoManualBackups" xml:space="preserve">
+    <value>No manual Drive backups saved yet.</value>
+  </data>
+  <data name="SyncUI_ManualBackupCreatedFormat" xml:space="preserve">
+    <value>Manual Drive backup {0} created and verified ({1} records).</value>
+  </data>
+  <data name="SyncUI_ManualBackupItemSummaryFormat" xml:space="preserve">
+    <value>Backup {0} · {1} · {2} records ({3} pending)</value>
+  </data>
+  <data name="SyncUI_PreviewRestoreBackupButton" xml:space="preserve">
+    <value>Preview restore</value>
+  </data>
+  <data name="SyncUI_DeleteBackupButton" xml:space="preserve">
+    <value>Delete backup</value>
+  </data>
+  <data name="SyncUI_ManualBackupRestorePreviewTitle" xml:space="preserve">
+    <value>Isolated restore preview (no Drive upload)</value>
+  </data>
+  <data name="SyncUI_ManualBackupRestoreSummaryFormat" xml:space="preserve">
+    <value>Backup {0} · New: {1} · Changed: {2} · Local only: {3} · Pending keys: {4}</value>
+  </data>
+  <data name="SyncUI_RestoreLocallyNoPushButton" xml:space="preserve">
+    <value>Restore locally (no upload)</value>
+  </data>
+  <data name="SyncUI_ManualBackupRestoredFormat" xml:space="preserve">
+    <value>Manual Drive backup {0} restored locally ({1} records applied). No data was uploaded to Drive.</value>
+  </data>
+  <data name="SyncUI_DeleteManualBackupTitle" xml:space="preserve">
+    <value>Delete manual Drive backup</value>
+  </data>
+  <data name="SyncUI_DeleteManualBackupBodyFormat" xml:space="preserve">
+    <value>Permanently delete manual Drive backup {0}? Other backups, active Drive data, and local vault records remain intact.</value>
+  </data>
+  <data name="SyncUI_ManualBackupDeletedFormat" xml:space="preserve">
+    <value>Manual Drive backup {0} deleted.</value>
   </data>
   <data name="SyncUI_RefreshConflictsButton" xml:space="preserve">
     <value>Refresh conflicts</value>

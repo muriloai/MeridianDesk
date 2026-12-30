@@ -79,7 +79,21 @@ public sealed class MainViewModelTests
             Assert.IsTrue(createRes.IsSuccess, createRes.ErrorMessage);
             Assert.IsTrue(vm.AwaitingRecoveryConfirmation);
             Assert.IsFalse(string.IsNullOrWhiteSpace(vm.PendingRecoveryKey));
+            Assert.IsFalse(string.IsNullOrWhiteSpace(vm.VaultIdDisplay));
             Assert.IsTrue(vm.IsLocked);
+
+            var sheetText = vm.BuildRecoverySheetText();
+            Assert.Contains(vm.VaultIdDisplay, sheetText);
+            Assert.Contains(vm.PendingRecoveryKey, sheetText);
+            Assert.DoesNotContain("SenhaVm123", sheetText);
+
+            var sheetPath = Path.Combine(root, "ficha-recuperacao.txt");
+            var saveSheetRes = await vm.SaveRecoverySheetToFileAsync(sheetPath);
+            Assert.IsTrue(saveSheetRes.IsSuccess, saveSheetRes.ErrorMessage);
+            var savedSheetContent = await File.ReadAllTextAsync(sheetPath);
+            Assert.Contains(vm.VaultIdDisplay, savedSheetContent);
+            Assert.Contains(vm.PendingRecoveryKey, savedSheetContent);
+            Assert.DoesNotContain("SenhaVm123", savedSheetContent);
 
             // Cannot enter without confirming recovery key saved
             await vm.ConfirmRecoveryKeySavedCommand.ExecuteAsync(null);
@@ -2149,5 +2163,218 @@ public sealed class MainViewModelTests
         Assert.IsEmpty(vm.SubscriptionsList);
         Assert.IsEmpty(vm.NoteGroups);
         Assert.IsEmpty(vm.AlertHistory);
+    }
+
+    [TestMethod]
+    public async Task OpenPrivateVaultPreviewAndCancel_LeavesLocalRecordsSyncStateAndDriveUntouched()
+    {
+        var time = new FakeTimeProvider(new DateTimeOffset(2026, 12, 30, 12, 0, 0, TimeSpan.Zero));
+        var drive = new GoogleAccountLifecycleTests.MemoryAppDataDrive();
+        var seedRoot = Path.Combine(Path.GetTempPath(), $"md_pv_seed_{Guid.NewGuid():N}");
+        var uiRoot = Path.Combine(Path.GetTempPath(), $"md_pv_ui_{Guid.NewGuid():N}");
+        try
+        {
+            // Seed remote Drive with one note from another vault using the same Google account
+            using (var seedSession = new VaultSessionService(time, VaultPaths.CreateDefault(seedRoot)))
+            {
+                Assert.IsTrue((await seedSession.CreateVaultAsync("SenhaSeed1", "seed", Argon2Parameters.FastForTests)).IsSuccess);
+                Guid seedAccId;
+                using (var db = seedSession.CreateDbContext())
+                {
+                    var acc = new ConnectedAccount
+                    {
+                        ExternalAccountId = "ui-preview-sub",
+                        Email = "preview@example.test",
+                        DisplayName = "Preview User",
+                        EncryptedAccessToken = seedSession.ProtectSecret("tok-seed", VaultCrypto.AccountAccessTokenPurpose),
+                        EncryptedRefreshToken = seedSession.ProtectSecret("ref-seed", VaultCrypto.AccountRefreshTokenPurpose),
+                        TokenExpiresAtUtc = time.GetUtcNow().AddHours(2),
+                        GrantedScopes = "https://www.googleapis.com/auth/drive.appdata",
+                        EnableMeridianDataBackup = true,
+                        EnableNotesBackup = true
+                    };
+                    db.ConnectedAccounts.Add(acc);
+                    db.Notes.Add(new NoteItem { OwnerAccountId = acc.Id, Title = "Nota Remota Preview", Body = "Conteúdo na nuvem" });
+                    await db.SaveChangesAsync();
+                    seedAccId = acc.Id;
+                }
+                var seedSync = new GooglePrivateVaultSyncService(drive, seedSession, time);
+                using (var db = seedSession.CreateDbContext())
+                {
+                    var acc = await db.ConnectedAccounts.SingleAsync(a => a.Id == seedAccId);
+                    var pushed = await seedSync.SyncAsync(db, acc, "tok-seed", allowUpload: true);
+                    Assert.IsFalse(pushed.HasConflicts);
+                }
+                seedSession.CloseVault();
+            }
+
+            var driveFilesBefore = drive.ListNames().ToArray();
+            var uploadsBefore = drive.CommitUploadCount;
+
+            using var session = new VaultSessionService(time, VaultPaths.CreateDefault(uiRoot));
+            Assert.IsTrue((await session.CreateVaultAsync("SenhaUi1", "ui", Argon2Parameters.FastForTests)).IsSuccess);
+
+            Guid uiAccId;
+            using (var db = session.CreateDbContext())
+            {
+                var acc = new ConnectedAccount
+                {
+                    ExternalAccountId = "ui-preview-sub",
+                    Email = "preview@example.test",
+                    DisplayName = "Preview User",
+                    EncryptedAccessToken = session.ProtectSecret("tok-ui", VaultCrypto.AccountAccessTokenPurpose),
+                    EncryptedRefreshToken = session.ProtectSecret("ref-ui", VaultCrypto.AccountRefreshTokenPurpose),
+                    TokenExpiresAtUtc = time.GetUtcNow().AddHours(2),
+                    GrantedScopes = "https://www.googleapis.com/auth/drive.appdata",
+                    EnableMeridianDataBackup = true,
+                    EnableNotesBackup = true
+                };
+                db.ConnectedAccounts.Add(acc);
+                db.Notes.Add(new NoteItem { OwnerAccountId = acc.Id, Title = "Nota Local Intacta", Body = "Sem aplicar remoto" });
+                await db.SaveChangesAsync();
+                uiAccId = acc.Id;
+            }
+
+            var privateSync = new GooglePrivateVaultSyncService(drive, session, time);
+            var contexts = new ContextService(session);
+            var today = new TodayQueryService(session, time);
+            var alerts = new AlertEngineService(session, time);
+            var import = new ContactImportService(session, time);
+            var finance = new FinanceService(session, time);
+            var subs = new SubscriptionService(session, time, contexts);
+            var notes = new NotesService(session, time, contexts);
+            var google = new GoogleSyncOrchestrator(session, new FakeGoogleAuthPort(), new FakeGoogleSyncPort(), time, privateSync);
+            var router = new AccountSyncRouter(session, [google]);
+            var vm = new MainViewModel(session, today, alerts, import, finance, subs, notes, router, time, contexts);
+
+            await vm.LoadSettingsAsync();
+            vm.SelectedPrivateVaultAccount = vm.ConnectedAccounts.Single(a => a.Id == uiAccId);
+
+            await vm.OpenPrivateVaultPreviewCommand.ExecuteAsync(null);
+            Assert.IsTrue(vm.IsPrivateVaultPreviewOpen);
+            Assert.IsNotNull(vm.PrivateVaultPreview);
+            Assert.IsTrue(vm.PrivateVaultPreview.HasRemoteCopy);
+            Assert.AreEqual(1, vm.PrivateVaultPreview.LocalRecordCount);
+            Assert.AreEqual(1, vm.PrivateVaultPreview.RemoteRecordCount);
+            Assert.AreEqual(1, vm.PrivateVaultPreview.RemotePendingApplyCount);
+            Assert.AreEqual(1, vm.PrivateVaultPreview.LocalPendingUploadCount);
+
+            vm.CancelPrivateVaultPreviewCommand.Execute(null);
+            Assert.IsFalse(vm.IsPrivateVaultPreviewOpen);
+            Assert.IsNull(vm.PrivateVaultPreview);
+
+            // Verify local records, PrivateVaultSyncStates, and Drive remained 100% untouched
+            using (var db = session.CreateDbContext())
+            {
+                var localTitles = await db.Notes.Select(n => n.Title).ToListAsync();
+                CollectionAssert.AreEquivalent(new[] { "Nota Local Intacta" }, localTitles);
+                Assert.IsFalse(await db.PrivateVaultSyncStates.AnyAsync(s => s.ConnectedAccountId == uiAccId));
+            }
+            CollectionAssert.AreEqual(driveFilesBefore, drive.ListNames().ToArray());
+            Assert.AreEqual(uploadsBefore, drive.CommitUploadCount);
+        }
+        finally
+        {
+            if (Directory.Exists(seedRoot)) Directory.Delete(seedRoot, recursive: true);
+            if (Directory.Exists(uiRoot)) Directory.Delete(uiRoot, recursive: true);
+        }
+    }
+
+    [TestMethod]
+    public async Task ManualCloudBackups_CreatePreviewRestoreAndDeleteThroughViewModel_WorksAndClearsOnLock()
+    {
+        var time = new FakeTimeProvider(new DateTimeOffset(2026, 12, 30, 15, 0, 0, TimeSpan.Zero));
+        var drive = new GoogleAccountLifecycleTests.MemoryAppDataDrive();
+        var root = Path.Combine(Path.GetTempPath(), $"md_vm_manual_bkp_{Guid.NewGuid():N}");
+        try
+        {
+            using var session = new VaultSessionService(time, VaultPaths.CreateDefault(root));
+            Assert.IsTrue((await session.CreateVaultAsync("SenhaVmBkp1", "vm-bkp", Argon2Parameters.FastForTests)).IsSuccess);
+
+            Guid accId;
+            Guid noteId;
+            using (var db = session.CreateDbContext())
+            {
+                var acc = new ConnectedAccount
+                {
+                    ExternalAccountId = "vm-manual-sub",
+                    Email = "vm-manual@example.test",
+                    DisplayName = "VM Manual",
+                    EncryptedAccessToken = session.ProtectSecret("tok-vm", VaultCrypto.AccountAccessTokenPurpose),
+                    EncryptedRefreshToken = session.ProtectSecret("ref-vm", VaultCrypto.AccountRefreshTokenPurpose),
+                    TokenExpiresAtUtc = time.GetUtcNow().AddHours(2),
+                    GrantedScopes = "https://www.googleapis.com/auth/drive.appdata",
+                    EnableMeridianDataBackup = true,
+                    EnableNotesBackup = true
+                };
+                db.ConnectedAccounts.Add(acc);
+                var note = new NoteItem { OwnerAccountId = acc.Id, Title = "Nota para Backup Manual", Body = "Conteúdo salvo" };
+                db.Notes.Add(note);
+                await db.SaveChangesAsync();
+                accId = acc.Id;
+                noteId = note.Id;
+            }
+
+            var privateSync = new GooglePrivateVaultSyncService(drive, session, time);
+            var contexts = new ContextService(session);
+            var today = new TodayQueryService(session, time);
+            var alerts = new AlertEngineService(session, time);
+            var import = new ContactImportService(session, time);
+            var finance = new FinanceService(session, time);
+            var subs = new SubscriptionService(session, time, contexts);
+            var notes = new NotesService(session, time, contexts);
+            var google = new GoogleSyncOrchestrator(session, new FakeGoogleAuthPort(), new FakeGoogleSyncPort(), time, privateSync);
+            var router = new AccountSyncRouter(session, [google]);
+            var vm = new MainViewModel(session, today, alerts, import, finance, subs, notes, router, time, contexts);
+
+            await vm.LoadSettingsAsync();
+            vm.SelectedPrivateVaultAccount = vm.ConnectedAccounts.Single(a => a.Id == accId);
+
+            // 1. Create manual backup through ViewModel command
+            await vm.CreateManualCloudBackupCommand.ExecuteAsync(null);
+            Assert.HasCount(1, vm.ManualCloudBackups);
+            var backupItem = vm.ManualCloudBackups[0];
+            Assert.AreEqual(1, backupItem.Info.RecordCount);
+            Assert.AreEqual(0, drive.CommitUploadCount, "Manual cloud backup must not alter active stream commits.");
+
+            // 2. Delete local note and preview restore without mutating local DB
+            using (var db = session.CreateDbContext())
+            {
+                db.Notes.Remove(await db.Notes.SingleAsync(n => n.Id == noteId));
+                await db.SaveChangesAsync();
+            }
+
+            await vm.PreviewManualCloudBackupRestoreCommand.ExecuteAsync(backupItem);
+            Assert.IsTrue(vm.IsManualCloudBackupPreviewOpen);
+            Assert.IsNotNull(vm.ManualCloudBackupPreview);
+            Assert.AreEqual(1, vm.ManualCloudBackupPreview.NewRecordsInBackup);
+            using (var db = session.CreateDbContext())
+                Assert.IsEmpty(await db.Notes.ToListAsync(), "Restore preview must remain strictly read-only.");
+
+            // 3. Confirm local restore (no Drive upload)
+            await vm.ConfirmRestoreManualCloudBackupCommand.ExecuteAsync(null);
+            Assert.IsFalse(vm.IsManualCloudBackupPreviewOpen);
+            Assert.IsNull(vm.ManualCloudBackupPreview);
+            Assert.AreEqual(0, drive.CommitUploadCount);
+            using (var db = session.CreateDbContext())
+                Assert.AreEqual("Nota para Backup Manual", (await db.Notes.SingleAsync(n => n.Id == noteId)).Title);
+
+            // 4. Delete manual backup through confirmation modal
+            vm.RequestDeleteManualCloudBackupCommand.Execute(backupItem);
+            Assert.AreEqual(ActiveModalKind.ConfirmAction, vm.ActiveModal);
+            Assert.HasCount(1, vm.ManualCloudBackups, "Backup must remain until confirmation modal is accepted.");
+            await vm.RequestModalPrimaryActionCommand.ExecuteAsync(null);
+            Assert.IsEmpty(vm.ManualCloudBackups);
+
+            // 5. Lock clears state cleanly
+            vm.Lock();
+            Assert.IsFalse(vm.IsPrivateVaultPreviewOpen);
+            Assert.IsFalse(vm.IsManualCloudBackupPreviewOpen);
+            Assert.IsEmpty(vm.ManualCloudBackups);
+        }
+        finally
+        {
+            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+        }
     }
 }

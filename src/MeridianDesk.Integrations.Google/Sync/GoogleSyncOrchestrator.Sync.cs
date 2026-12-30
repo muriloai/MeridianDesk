@@ -140,6 +140,81 @@ public sealed partial class GoogleSyncOrchestrator
         return await privateVaultSync.GetStatusAsync(db, account, accessToken, cancellationToken);
     }
 
+    public async Task<PrivateVaultInspectionReport> InspectPrivateVaultAsync(Guid accountId, CancellationToken cancellationToken = default)
+    {
+        if (privateVaultSync is null)
+            throw new UserSafeInvalidOperationException(Strings.Sync_PrivateVaultStateUnavailable);
+        await using var accountOperation = await _operationCoordinator
+            .AcquireAsync([accountId], cancellationToken);
+        using var db = vaultSession.CreateDbContext();
+        var account = await db.ConnectedAccounts.AsNoTracking().FirstOrDefaultAsync(item => item.Id == accountId, cancellationToken)
+            ?? throw new UserSafeInvalidOperationException(Strings.PrivateVault_GoogleAccountNotFound);
+        if (!account.EnableMeridianDataBackup || !account.GrantedScopes.Contains("drive.appdata", StringComparison.OrdinalIgnoreCase))
+            return await privateVaultSync.InspectRemoteAsync(db, account, string.Empty, cancellationToken);
+        var accessToken = await EnsureValidAccessTokenAsync(account, cancellationToken);
+        return await privateVaultSync.InspectRemoteAsync(db, account, accessToken, cancellationToken);
+    }
+
+    public async Task<ManualCloudBackupInfo> CreateManualCloudBackupAsync(Guid accountId, CancellationToken cancellationToken = default)
+    {
+        if (privateVaultSync is null)
+            throw new UserSafeInvalidOperationException(Strings.Sync_PrivateVaultSyncUnavailable);
+        await using var accountOperation = await _operationCoordinator.AcquireAsync([accountId], cancellationToken);
+        using var db = vaultSession.CreateDbContext();
+        var account = await db.ConnectedAccounts.AsNoTracking().FirstOrDefaultAsync(item => item.Id == accountId, cancellationToken)
+            ?? throw new UserSafeInvalidOperationException(Strings.PrivateVault_GoogleAccountNotFound);
+        var accessToken = await EnsureValidAccessTokenAsync(account, cancellationToken);
+        return await privateVaultSync.CreateManualCloudBackupAsync(db, account, accessToken, cancellationToken);
+    }
+
+    public async Task<IReadOnlyList<ManualCloudBackupInfo>> ListManualCloudBackupsAsync(Guid accountId, CancellationToken cancellationToken = default)
+    {
+        if (privateVaultSync is null)
+            throw new UserSafeInvalidOperationException(Strings.Sync_PrivateVaultStateUnavailable);
+        await using var accountOperation = await _operationCoordinator.AcquireAsync([accountId], cancellationToken);
+        using var db = vaultSession.CreateDbContext();
+        var account = await db.ConnectedAccounts.AsNoTracking().FirstOrDefaultAsync(item => item.Id == accountId, cancellationToken)
+            ?? throw new UserSafeInvalidOperationException(Strings.PrivateVault_GoogleAccountNotFound);
+        var accessToken = await EnsureValidAccessTokenAsync(account, cancellationToken);
+        return await privateVaultSync.ListManualCloudBackupsAsync(account, accessToken, cancellationToken);
+    }
+
+    public async Task<bool> DeleteManualCloudBackupAsync(Guid accountId, string backupId, CancellationToken cancellationToken = default)
+    {
+        if (privateVaultSync is null)
+            throw new UserSafeInvalidOperationException(Strings.Sync_PrivateVaultSyncUnavailable);
+        await using var accountOperation = await _operationCoordinator.AcquireAsync([accountId], cancellationToken);
+        using var db = vaultSession.CreateDbContext();
+        var account = await db.ConnectedAccounts.AsNoTracking().FirstOrDefaultAsync(item => item.Id == accountId, cancellationToken)
+            ?? throw new UserSafeInvalidOperationException(Strings.PrivateVault_GoogleAccountNotFound);
+        var accessToken = await EnsureValidAccessTokenAsync(account, cancellationToken);
+        return await privateVaultSync.DeleteManualCloudBackupAsync(account, accessToken, backupId, cancellationToken);
+    }
+
+    public async Task<ManualCloudBackupRestorePreview> PreviewManualCloudBackupRestoreAsync(Guid accountId, string backupId, CancellationToken cancellationToken = default)
+    {
+        if (privateVaultSync is null)
+            throw new UserSafeInvalidOperationException(Strings.Sync_PrivateVaultStateUnavailable);
+        await using var accountOperation = await _operationCoordinator.AcquireAsync([accountId], cancellationToken);
+        using var db = vaultSession.CreateDbContext();
+        var account = await db.ConnectedAccounts.AsNoTracking().FirstOrDefaultAsync(item => item.Id == accountId, cancellationToken)
+            ?? throw new UserSafeInvalidOperationException(Strings.PrivateVault_GoogleAccountNotFound);
+        var accessToken = await EnsureValidAccessTokenAsync(account, cancellationToken);
+        return await privateVaultSync.PreviewManualCloudBackupRestoreAsync(db, account, accessToken, backupId, cancellationToken);
+    }
+
+    public async Task<PrivateVaultSyncResult> RestoreManualCloudBackupLocallyAsync(Guid accountId, string backupId, CancellationToken cancellationToken = default)
+    {
+        if (privateVaultSync is null)
+            throw new UserSafeInvalidOperationException(Strings.Sync_PrivateVaultSyncUnavailable);
+        await using var accountOperation = await _operationCoordinator.AcquireAsync([accountId], cancellationToken);
+        using var db = vaultSession.CreateDbContext();
+        var account = await db.ConnectedAccounts.FirstOrDefaultAsync(item => item.Id == accountId, cancellationToken)
+            ?? throw new UserSafeInvalidOperationException(Strings.PrivateVault_GoogleAccountNotFound);
+        var accessToken = await EnsureValidAccessTokenAsync(account, cancellationToken);
+        return await privateVaultSync.RestoreManualCloudBackupLocallyAsync(db, account, accessToken, backupId, cancellationToken);
+    }
+
     public async Task<PrivateVaultSyncResult> SyncPrivateVaultNowAsync(Guid accountId, CancellationToken cancellationToken = default)
     {
         if (privateVaultSync is null)

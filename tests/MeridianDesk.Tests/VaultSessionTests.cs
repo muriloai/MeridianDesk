@@ -357,6 +357,37 @@ public sealed class VaultSessionTests
         }
     }
 
+    [TestMethod]
+    public async Task CreateEncryptedBackupAsync_CalledTwiceInSameSecond_CreatesDistinctVerifiedBackups()
+    {
+        var paths = CreateTempPaths();
+        var fixedTime = new FakeTimeProvider(new DateTimeOffset(2026, 12, 30, 14, 25, 10, TimeSpan.Zero));
+
+        try
+        {
+            using var session = new VaultSessionService(fixedTime, paths);
+            var created = await session.CreateVaultAsync("SenhaBkpRapido1", "pessoal", Argon2Parameters.FastForTests);
+            Assert.IsTrue(created.IsSuccess, created.ErrorMessage);
+
+            var first = await session.CreateEncryptedBackupAsync(paths.BackupDirectory);
+            var second = await session.CreateEncryptedBackupAsync(paths.BackupDirectory);
+
+            Assert.IsTrue(first.IsSuccess, first.ErrorMessage);
+            Assert.IsTrue(second.IsSuccess, second.ErrorMessage);
+            Assert.AreNotEqual(first.Value, second.Value);
+            Assert.IsTrue(File.Exists(first.Value!));
+            Assert.IsTrue(File.Exists(second.Value!));
+
+            var inspector = new VaultInspector();
+            Assert.AreEqual(VaultInspectionStatus.ValidCompatible, inspector.InspectFile(first.Value!).Status);
+            Assert.AreEqual(VaultInspectionStatus.ValidCompatible, inspector.InspectFile(second.Value!).Status);
+        }
+        finally
+        {
+            Cleanup(paths);
+        }
+    }
+
     private static void RewriteHeaderSchemaVersion(string filePath, int schemaVersion)
     {
         const int slotSize = MdVaultHeader.SlotSize;

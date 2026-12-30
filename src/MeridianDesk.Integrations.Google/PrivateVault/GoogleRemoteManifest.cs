@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text.Json;
 
 namespace MeridianDesk.Integrations.Google;
@@ -15,6 +16,21 @@ public sealed record GoogleRemoteHeadManifest(
     string? ActiveHeadCommitId,
     DateTimeOffset LastSyncedWriteAtUtc);
 
+/// <summary>
+/// Self-contained encrypted payload for a manual cloud backup stored in Drive appDataFolder.
+/// Independent of active stream compaction and of any other backup version.
+/// </summary>
+public sealed record ManualCloudBackupPayload(
+    int BackupFormatVersion,
+    string BackupId,
+    string GoogleAccountId,
+    int SchemaVersion,
+    string SeriesLabel,
+    DateTimeOffset CreatedAtUtc,
+    IReadOnlyList<string> IncludedDomains,
+    Dictionary<string, string> Records,
+    IReadOnlyList<string> PendingKeys);
+
 public static class GoogleRemoteManifestCodec
 {
     public const string ManifestFileName = "meridian-remote-head.json";
@@ -23,6 +39,12 @@ public static class GoogleRemoteManifestCodec
 
     public static string GetStreamPrefixForSchema(int remoteSchemaVersion) =>
         $"meridian-private-vault-s{remoteSchemaVersion}-";
+
+    public static string BuildManualBackupFileName(int schemaVersion, DateTimeOffset utcNow, string backupId) =>
+        $"{BackupFilePrefix}s{schemaVersion}-{utcNow:yyyyMMdd-HHmmss}-{backupId}.json";
+
+    public static string BuildManualBackupKeyFileName(string dataFileName) =>
+        $"{dataFileName}.key.json";
 
     public static bool IsProtectedCloudFile(string fileName) =>
         string.Equals(fileName, ManifestFileName, StringComparison.Ordinal) ||
@@ -37,7 +59,7 @@ public static class GoogleRemoteManifestCodec
         }
         finally
         {
-            System.Security.Cryptography.CryptographicOperations.ZeroMemory(json);
+            CryptographicOperations.ZeroMemory(json);
         }
     }
 
@@ -53,7 +75,54 @@ public static class GoogleRemoteManifestCodec
         }
         finally
         {
-            System.Security.Cryptography.CryptographicOperations.ZeroMemory(plaintext);
+            CryptographicOperations.ZeroMemory(plaintext);
+        }
+    }
+
+    public static (byte[] EncryptedBytes, string Sha256Hex) EncryptManualBackup(
+        string externalAccountId,
+        byte[] accountKey,
+        ManualCloudBackupPayload payload)
+    {
+        var json = JsonSerializer.SerializeToUtf8Bytes(payload, JsonOptions);
+        try
+        {
+            var sha = Convert.ToHexString(SHA256.HashData(json)).ToLowerInvariant();
+            var encrypted = GooglePrivateVaultCipher.Encrypt(externalAccountId, accountKey, json);
+            return (encrypted, sha);
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(json);
+        }
+    }
+
+    public static (ManualCloudBackupPayload Payload, string Sha256Hex) DecryptManualBackup(
+        string externalAccountId,
+        byte[] accountKey,
+        byte[] encrypted,
+        string? expectedSha256Hex = null)
+    {
+        var plaintext = GooglePrivateVaultCipher.Decrypt(externalAccountId, accountKey, encrypted);
+        try
+        {
+            var actualSha = Convert.ToHexString(SHA256.HashData(plaintext)).ToLowerInvariant();
+            if (!string.IsNullOrWhiteSpace(expectedSha256Hex) &&
+                !string.Equals(actualSha, expectedSha256Hex, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new CryptographicException("Manual cloud backup SHA-256 verification failed.");
+            }
+
+            var payload = JsonSerializer.Deserialize<ManualCloudBackupPayload>(plaintext, JsonOptions)
+                ?? throw new InvalidDataException("Invalid manual cloud backup payload.");
+            if (!string.Equals(payload.GoogleAccountId, externalAccountId, StringComparison.Ordinal))
+                throw new InvalidDataException("Manual cloud backup belongs to a different Google account.");
+
+            return (payload, actualSha);
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(plaintext);
         }
     }
 }

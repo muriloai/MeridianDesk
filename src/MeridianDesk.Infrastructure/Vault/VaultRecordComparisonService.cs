@@ -50,8 +50,6 @@ public sealed class VaultRecordComparisonService(
     {
         if (expectedPrincipalVaultId == Guid.Empty || expectedSourceVaultId == Guid.Empty)
             return Result<VaultRecordComparisonReport>.Fail(Strings.Gate_CompareUnavailable);
-        if (expectedPrincipalVaultId == expectedSourceVaultId)
-            return Result<VaultRecordComparisonReport>.Fail(Strings.Gate_CompareSameLineage);
 
         string principalPath;
         string sourcePath;
@@ -113,9 +111,6 @@ public sealed class VaultRecordComparisonService(
             {
                 return Result<VaultRecordComparisonReport>.Fail(Strings.Gate_CompareIdentityChanged);
             }
-
-            if (principalHeader.VaultId == sourceHeader.VaultId)
-                return Result<VaultRecordComparisonReport>.Fail(Strings.Gate_CompareSameLineage);
 
             byte[]? principalKey = null;
             byte[]? sourceKey = null;

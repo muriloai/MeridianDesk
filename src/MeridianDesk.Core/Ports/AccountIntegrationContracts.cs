@@ -136,6 +136,39 @@ public interface IPrivateVaultBackupProvider : IAccountProviderCapability
         Guid accountId,
         CancellationToken cancellationToken = default);
 
+    Task<PrivateVaultInspectionReport> InspectPrivateVaultAsync(
+        Guid accountId,
+        CancellationToken cancellationToken = default) =>
+        Task.FromResult(new PrivateVaultInspectionReport(false, 1, "v1.0", [], false, 0, 0, 0, 0, [], null));
+
+    Task<ManualCloudBackupInfo> CreateManualCloudBackupAsync(
+        Guid accountId,
+        CancellationToken cancellationToken = default) =>
+        throw new NotSupportedException();
+
+    Task<IReadOnlyList<ManualCloudBackupInfo>> ListManualCloudBackupsAsync(
+        Guid accountId,
+        CancellationToken cancellationToken = default) =>
+        Task.FromResult<IReadOnlyList<ManualCloudBackupInfo>>([]);
+
+    Task<bool> DeleteManualCloudBackupAsync(
+        Guid accountId,
+        string backupId,
+        CancellationToken cancellationToken = default) =>
+        Task.FromResult(false);
+
+    Task<ManualCloudBackupRestorePreview> PreviewManualCloudBackupRestoreAsync(
+        Guid accountId,
+        string backupId,
+        CancellationToken cancellationToken = default) =>
+        throw new NotSupportedException();
+
+    Task<PrivateVaultSyncResult> RestoreManualCloudBackupLocallyAsync(
+        Guid accountId,
+        string backupId,
+        CancellationToken cancellationToken = default) =>
+        throw new NotSupportedException();
+
     Task<PrivateVaultSyncResult> SyncPrivateVaultNowAsync(
         Guid accountId,
         CancellationToken cancellationToken = default);
@@ -274,6 +307,39 @@ public interface IAccountSyncService
     Task<PrivateVaultStatus> GetPrivateVaultStatusAsync(
         Guid accountId,
         CancellationToken cancellationToken = default);
+
+    Task<PrivateVaultInspectionReport> InspectPrivateVaultAsync(
+        Guid accountId,
+        CancellationToken cancellationToken = default) =>
+        Task.FromResult(new PrivateVaultInspectionReport(false, 1, "v1.0", [], false, 0, 0, 0, 0, [], null));
+
+    Task<ManualCloudBackupInfo> CreateManualCloudBackupAsync(
+        Guid accountId,
+        CancellationToken cancellationToken = default) =>
+        throw new NotSupportedException();
+
+    Task<IReadOnlyList<ManualCloudBackupInfo>> ListManualCloudBackupsAsync(
+        Guid accountId,
+        CancellationToken cancellationToken = default) =>
+        Task.FromResult<IReadOnlyList<ManualCloudBackupInfo>>([]);
+
+    Task<bool> DeleteManualCloudBackupAsync(
+        Guid accountId,
+        string backupId,
+        CancellationToken cancellationToken = default) =>
+        Task.FromResult(false);
+
+    Task<ManualCloudBackupRestorePreview> PreviewManualCloudBackupRestoreAsync(
+        Guid accountId,
+        string backupId,
+        CancellationToken cancellationToken = default) =>
+        throw new NotSupportedException();
+
+    Task<PrivateVaultSyncResult> RestoreManualCloudBackupLocallyAsync(
+        Guid accountId,
+        string backupId,
+        CancellationToken cancellationToken = default) =>
+        throw new NotSupportedException();
 
     Task<PrivateVaultSyncResult> SyncPrivateVaultNowAsync(
         Guid accountId,
