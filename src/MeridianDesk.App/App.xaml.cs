@@ -21,7 +21,6 @@ using MeridianDesk.Infrastructure.Persistence;
 using MeridianDesk.Infrastructure.Subscriptions;
 using MeridianDesk.Infrastructure.Today;
 using MeridianDesk.Infrastructure.Vault;
-using MeridianDesk.Infrastructure.VaultUpgrade;
 using MeridianDesk.Infrastructure.Sync;
 using MeridianDesk.Integrations.Google;
 using Microsoft.Extensions.DependencyInjection;
@@ -55,7 +54,7 @@ public partial class App : System.Windows.Application
 
         if (e.Args.Contains("--uninstall", StringComparer.OrdinalIgnoreCase))
         {
-            DiagnosticPathResolver.IsZeroResidueEnabled = true;
+            DiagnosticPathResolver.IsPortableMode = true;
             var uninstallEnv = new AppDeploymentEnvironment();
             var uninstallRes = await uninstallEnv.UninstallFromUserAsync(removeUserVaults: false);
             Shutdown(uninstallRes.IsSuccess ? 0 : 1);
@@ -63,7 +62,7 @@ public partial class App : System.Windows.Application
         }
 
         var startupDeployment = new AppDeploymentEnvironment();
-        DiagnosticPathResolver.IsZeroResidueEnabled = startupDeployment.Mode != DeploymentMode.Installed;
+        DiagnosticPathResolver.IsPortableMode = startupDeployment.Mode != DeploymentMode.Installed;
 
         RegisterGlobalExceptionHandlers();
         SqlCipherInitializer.EnsureInitialized();
@@ -100,7 +99,7 @@ public partial class App : System.Windows.Application
 
         var deployment = _host.Services.GetRequiredService<IAppDeploymentEnvironment>();
         var startup = _host.Services.GetRequiredService<IStartupRegistrationService>();
-        if (!deployment.IsZeroResidueActive() && startup is WindowsStartupService ws && Environment.ProcessPath is string exePath)
+        if (!deployment.IsPortableMode() && startup is WindowsStartupService ws && Environment.ProcessPath is string exePath)
         {
             ws.RevalidatePathIfRegistered(exePath);
         }
@@ -111,7 +110,7 @@ public partial class App : System.Windows.Application
         _focusService = _host.Services.GetRequiredService<FocusDockService>();
         _focusService.TasksChanged += OnFocusTasksChanged;
         _vaultSession = _host.Services.GetRequiredService<IVaultSession>();
-        DiagnosticPathResolver.IsZeroResidueEnabled = deployment.IsZeroResidueActive(_vaultSession.Paths.VaultFilePath);
+        DiagnosticPathResolver.IsPortableMode = deployment.IsPortableMode(_vaultSession.Paths.VaultFilePath);
         _vaultSession.StateChanged += OnVaultStateChanged;
         vm.SettingsSaved += OnSettingsSaved;
         var worker = _host.Services.GetRequiredService<VaultBackgroundWorker>();
@@ -200,7 +199,7 @@ public partial class App : System.Windows.Application
                 var deployment = _host.Services.GetService<IAppDeploymentEnvironment>();
                 if (deployment is not null)
                 {
-                    DiagnosticPathResolver.IsZeroResidueEnabled = deployment.IsZeroResidueActive(_vaultSession.Paths.VaultFilePath);
+                    DiagnosticPathResolver.IsPortableMode = deployment.IsPortableMode(_vaultSession.Paths.VaultFilePath);
                 }
             }
             if (_wasUiLocked && _vaultSession.IsVaultOpened && !_vaultSession.IsUiLocked)
@@ -517,7 +516,7 @@ public partial class App : System.Windows.Application
         VaultPaths? vaultPathsOverride = null)
     {
         var deployment = new AppDeploymentEnvironment();
-        DiagnosticPathResolver.IsZeroResidueEnabled = deployment.Mode != DeploymentMode.Installed;
+        DiagnosticPathResolver.IsPortableMode = deployment.Mode != DeploymentMode.Installed;
         var vaultSelectionPreferences = new JsonVaultSelectionPreferences(deployment);
         var defaultVaultPaths = vaultPathsOverride ?? ResolveStartupVaultPaths(deployment, vaultSelectionPreferences);
 
@@ -534,7 +533,6 @@ public partial class App : System.Windows.Application
         builder.Services.AddSingleton<IAppDeploymentEnvironment>(deployment);
         builder.Services.AddSingleton<IVaultSelectionPreferences>(vaultSelectionPreferences);
         builder.Services.AddSingleton<IVaultInspector, VaultInspector>();
-        builder.Services.AddSingleton<IVaultUpgrader, VaultUpgradeService>();
         builder.Services.AddSingleton<IRecordVersionedCodec, RecordVersionedCodec>();
         builder.Services.AddSingleton<VaultRecordComparisonService>();
         builder.Services.AddSingleton(defaultVaultPaths);

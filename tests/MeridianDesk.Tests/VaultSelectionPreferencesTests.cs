@@ -5,7 +5,6 @@ using MeridianDesk.Core.Vault;
 using MeridianDesk.App.ViewModels;
 using MeridianDesk.Infrastructure.Deployment;
 using MeridianDesk.Infrastructure.Vault;
-using MeridianDesk.Infrastructure.VaultUpgrade;
 
 namespace MeridianDesk.Tests;
 
@@ -33,7 +32,7 @@ public sealed class VaultSelectionPreferencesTests
         try
         {
             var portable = CreatePortableEnvironment(root);
-            Assert.AreEqual(DeploymentMode.PortableZeroResidue, portable.Mode);
+            Assert.AreEqual(DeploymentMode.Portable, portable.Mode);
             Assert.AreEqual(Path.Combine(root, "portable", "vault-selection.json"), portable.GetVaultSelectionPreferencesPath());
 
             var installedDirectory = Path.Combine(root, "installed-program");

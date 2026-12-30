@@ -1,5 +1,4 @@
 using MeridianDesk.Core.Vault;
-using MeridianDesk.Infrastructure.VaultUpgrade;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 
@@ -58,7 +57,7 @@ public static class SqlCipherConnectionFactory
     {
         var conn = OpenEncryptedConnection(databasePath, masterKey, readOnly: false, useMdVaultVfs: useMdVaultVfs);
         if (onDataCommitted is not null)
-            VaultSchemaSignatureHelper.EnsureSchemaHistoryTable(conn);
+            VaultSchemaHelper.EnsureSchemaHistoryTable(conn);
 
         var builder = new DbContextOptionsBuilder<MeridianDeskDbContext>().UseSqlite(conn);
         if (onDataCommitted is not null)

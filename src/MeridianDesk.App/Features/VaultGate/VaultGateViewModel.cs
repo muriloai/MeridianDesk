@@ -163,26 +163,12 @@ public sealed partial class VaultGateViewModel : ObservableObject
     partial void OnLastVaultRecordComparisonChanged(VaultRecordComparisonReport? value) =>
         OnPropertyChanged(nameof(VaultRecordComparisonTargetsText));
 
-    // Adobe Premiere Style Upgrade Flow
-    [ObservableProperty] private bool _isPremiereUpgradeOpen;
-    [ObservableProperty] private string _premiereSourceVaultPath = string.Empty;
-    [ObservableProperty] private string _premiereFromSeries = string.Empty;
-    [ObservableProperty] private string _premiereToSeries = string.Empty;
-    [ObservableProperty] private string _premiereBackupFileName = string.Empty;
-    [ObservableProperty] private string _premiereBodyText = string.Empty;
-    [ObservableProperty] private string _premiereProgressText = string.Empty;
-    [ObservableProperty] private bool _isUpgradingVault;
-    [ObservableProperty] private bool _isPromotionCollisionOpen;
-    [ObservableProperty] private VaultUpgradeCollisionPreview? _promotionCollisionPreview;
     [ObservableProperty] private string? _gateStatusMessage;
-    [ObservableProperty] private string? _promotionCollisionStatusText;
-
-    private VaultPromotionConfirmation? _promotionConfirmation;
 
     // Deployment Mode
     [ObservableProperty] private bool _isInstalledMode;
     [ObservableProperty] private bool _hasKnownDeploymentMode;
-    [ObservableProperty] private bool _isZeroResidueMode;
+    [ObservableProperty] private bool _isPortableMode;
     [ObservableProperty] private string _deploymentModeLabel = string.Empty;
 
     public IReadOnlyList<CurrencyOption> AvailableCurrencies => DomainPrimitives.SupportedCurrencies;
@@ -192,42 +178,6 @@ public sealed partial class VaultGateViewModel : ObservableObject
     public ObservableCollection<VaultDiscoveryDisplayItem> DiscoveredMainVaults { get; } = [];
     public ObservableCollection<VaultDiscoveryDisplayItem> DiscoveredBackups { get; } = [];
     public ObservableCollection<PinnedVaultDisplayItem> PinnedVaults { get; } = [];
-
-    public string PromotionCollisionActionText => PromotionCollisionPreview?.DestinationExists == false
-        ? Strings.Upgrade_CollisionCreate
-        : Strings.Upgrade_CollisionReplace;
-
-    public string PromotionCollisionDestinationStatusText
-    {
-        get
-        {
-            if (PromotionCollisionPreview is not { } preview)
-                return string.Empty;
-
-            if (!preview.DestinationExists)
-                return Strings.Upgrade_CollisionMissingDestination;
-
-            var status = preview.Destination.Status switch
-            {
-                VaultInspectionStatus.ValidCompatible => Strings.Upgrade_CollisionStatusCompatible,
-                VaultInspectionStatus.NeedsUpgrade => Strings.Upgrade_CollisionStatusNeedsUpgrade,
-                VaultInspectionStatus.NewerThanApp => Strings.Upgrade_CollisionStatusNewer,
-                VaultInspectionStatus.CorruptedHeader => Strings.Upgrade_CollisionStatusCorrupted,
-                VaultInspectionStatus.NotFound => Strings.Upgrade_CollisionMissingDestination,
-                _ => Strings.Upgrade_CollisionStatusUnknown
-            };
-            var details = string.IsNullOrWhiteSpace(preview.Destination.ErrorMessage)
-                ? string.Empty
-                : $" — {preview.Destination.ErrorMessage}";
-            return Strings.Format(Strings.Upgrade_CollisionDestinationStatus, status + details);
-        }
-    }
-
-    partial void OnPromotionCollisionPreviewChanged(VaultUpgradeCollisionPreview? value)
-    {
-        OnPropertyChanged(nameof(PromotionCollisionActionText));
-        OnPropertyChanged(nameof(PromotionCollisionDestinationStatusText));
-    }
 
     partial void OnSelectedCurrencyCodeChanged(string value)
     {
@@ -278,7 +228,7 @@ public sealed partial class VaultGateViewModel : ObservableObject
     private void UpdateObservedPrincipal(VaultInspectionResult inspection)
     {
         if (inspection.VaultId is { } id && inspection.Status is
-            VaultInspectionStatus.ValidCompatible or VaultInspectionStatus.NeedsUpgrade or VaultInspectionStatus.NewerThanApp)
+            VaultInspectionStatus.ValidCompatible or VaultInspectionStatus.NewerThanApp)
         {
             _observedPrincipalVaultId = id;
             _observedPrincipalFilePath = Path.GetFullPath(inspection.FilePath);
@@ -386,14 +336,14 @@ public sealed partial class VaultGateViewModel : ObservableObject
         {
             IsInstalledMode = false;
             HasKnownDeploymentMode = false;
-            IsZeroResidueMode = false;
+            IsPortableMode = false;
             DeploymentModeLabel = string.Empty;
             return;
         }
 
         HasKnownDeploymentMode = true;
         IsInstalledMode = _deployment.Mode == DeploymentMode.Installed;
-        IsZeroResidueMode = _deployment.IsZeroResidueActive(_gateFacade.CurrentPaths.VaultFilePath);
+        IsPortableMode = _deployment.IsPortableMode(_gateFacade.CurrentPaths.VaultFilePath);
         DeploymentModeLabel = IsInstalledMode ? Strings.Deployment_InstalledLabel : Strings.Deployment_PortableLabel;
     }
 
@@ -825,7 +775,7 @@ public sealed partial class VaultGateViewModel : ObservableObject
             return;
         var inspection = _gateFacade.InspectCurrent();
         if (inspection.VaultId is not { } id || inspection.Status is not
-            (VaultInspectionStatus.ValidCompatible or VaultInspectionStatus.NeedsUpgrade or VaultInspectionStatus.NewerThanApp))
+            (VaultInspectionStatus.ValidCompatible or VaultInspectionStatus.NewerThanApp))
             return;
 
         if (TryGetSelectedVaultIdentityConflict(inspection, out _, out _))
@@ -892,7 +842,7 @@ public sealed partial class VaultGateViewModel : ObservableObject
 
     private void ApplyHeaderPreferencesFromInspection(VaultInspectionResult inspection, bool raiseLanguageEvent)
     {
-        if (inspection.Status is not (VaultInspectionStatus.ValidCompatible or VaultInspectionStatus.NeedsUpgrade or VaultInspectionStatus.NewerThanApp))
+        if (inspection.Status is not (VaultInspectionStatus.ValidCompatible or VaultInspectionStatus.NewerThanApp))
             return;
 
         if (!HasUserOverriddenLanguage && !string.IsNullOrWhiteSpace(inspection.UiLanguage))
@@ -961,16 +911,6 @@ public sealed partial class VaultGateViewModel : ObservableObject
             return Result.Fail(GateStatusMessage);
         }
 
-        if (inspection.Status == VaultInspectionStatus.NeedsUpgrade)
-        {
-            await PreparePremiereUpgradePromptAsync(inspection);
-            return Result.Fail(Strings.Format(
-                Strings.Vault_SchemaIncompatible,
-                inspection.FileName,
-                inspection.FileSchemaVersion,
-                inspection.AppSupportedSchemaVersion));
-        }
-
         var res = await _gateFacade.UnlockWithPasswordAsync(password);
         GateStatusMessage = res.IsSuccess ? null : res.ErrorMessage;
         if (res.IsSuccess)
@@ -982,130 +922,6 @@ public sealed partial class VaultGateViewModel : ObservableObject
         return res;
     }
 
-    public async Task PreparePremiereUpgradePromptAsync(VaultInspectionResult inspection)
-    {
-        PremiereSourceVaultPath = inspection.FilePath;
-        PremiereFromSeries = string.IsNullOrWhiteSpace(inspection.FileSeriesLabel)
-            ? $"v{inspection.FileSchemaVersion}.0"
-            : inspection.FileSeriesLabel;
-        PremiereToSeries = inspection.AppSeriesLabel;
-        PremiereBackupFileName = Path.GetFileName(VaultPaths.BuildSiblingBackupPath(inspection.FilePath, PremiereFromSeries));
-        PremiereBodyText = Strings.Format(
-            Strings.Gate_PremiereBodyFormat,
-            inspection.FileName,
-            PremiereFromSeries,
-            PremiereToSeries,
-            PremiereBackupFileName);
-        PremiereProgressText = string.Empty;
-        _promotionConfirmation = null;
-        PromotionCollisionPreview = null;
-        PromotionCollisionStatusText = null;
-
-        try
-        {
-            var collision = await _gateFacade.PreviewUpgradeCollisionAsync(PremiereSourceVaultPath);
-            if (collision is not null)
-            {
-                ShowPromotionCollision(collision);
-                return;
-            }
-        }
-        catch
-        {
-            GateStatusMessage = Strings.Upgrade_DestinationPreviewFailed;
-            return;
-        }
-
-        IsPremiereUpgradeOpen = true;
-    }
-
-    public async Task<VaultUpgradeResult> ExecutePremiereUpgradeAsync(string secret, bool isRecoveryKey)
-    {
-        if (IsUpgradingVault)
-        {
-            return new VaultUpgradeResult(false, null, null, 0, 0, null, null, 0, Strings.Upgrade_ErrorFileInUse);
-        }
-
-        IsUpgradingVault = true;
-        try
-        {
-            var progress = new Progress<VaultUpgradeProgress>(p => PremiereProgressText = p.Message);
-            var confirmation = _promotionConfirmation;
-            _promotionConfirmation = null;
-            var res = await _gateFacade.UpgradeAndOpenAsync(
-                PremiereSourceVaultPath,
-                secret,
-                isRecoveryKey,
-                progress,
-                promotionConfirmation: confirmation);
-            if (res.CollisionPreview is not null)
-            {
-                IsPremiereUpgradeOpen = false;
-                ShowPromotionCollision(res.CollisionPreview);
-                return res;
-            }
-
-            if (!res.Succeeded)
-            {
-                GateStatusMessage = res.ErrorMessage;
-                PremiereProgressText = res.ErrorMessage ?? string.Empty;
-                return res;
-            }
-
-            IsPremiereUpgradeOpen = false;
-            IsPromotionCollisionOpen = false;
-            PromotionCollisionPreview = null;
-            PremiereProgressText = string.Empty;
-            GateStatusMessage = null;
-            RefreshPathDisplay();
-            SaveCurrentVaultSelection();
-            VaultUnlocked?.Invoke(this, EventArgs.Empty);
-            return res;
-        }
-        finally
-        {
-            IsUpgradingVault = false;
-        }
-    }
-
-    [RelayCommand]
-    public void CancelPremiereUpgrade()
-    {
-        if (IsUpgradingVault)
-            return;
-        _promotionConfirmation = null;
-        PromotionCollisionPreview = null;
-        PromotionCollisionStatusText = null;
-        IsPromotionCollisionOpen = false;
-        IsPremiereUpgradeOpen = false;
-        PremiereProgressText = string.Empty;
-    }
-
-    [RelayCommand]
-    public void ConfirmPromotionCollisionReplacement()
-    {
-        if (PromotionCollisionPreview is null || IsUpgradingVault)
-            return;
-
-        _promotionConfirmation = PromotionCollisionPreview.ToConfirmation();
-        PromotionCollisionPreview = null;
-        PromotionCollisionStatusText = null;
-        IsPromotionCollisionOpen = false;
-        IsPremiereUpgradeOpen = true;
-    }
-
-    [RelayCommand]
-    public void CancelPromotionCollision() => CancelPremiereUpgrade();
-
-    private void ShowPromotionCollision(VaultUpgradeCollisionPreview preview)
-    {
-        PromotionCollisionPreview = preview;
-        PromotionCollisionStatusText = preview.DestinationChangedSinceReview
-            ? Strings.Upgrade_DestinationChangedReviewAgain
-            : null;
-        IsPromotionCollisionOpen = true;
-    }
-
     public async Task<VaultRestoreResult> RestoreBackupAsync(string backupFilePath, string? secret = null, bool isRecoveryKey = false)
     {
         var inspection = _gateFacade.InspectFile(backupFilePath);
@@ -1113,14 +929,14 @@ public sealed partial class VaultGateViewModel : ObservableObject
         {
             var err = inspection.ErrorMessage ?? Strings.Vault_BackupNotValidMeridian;
             RestoreStatusMessage = err;
-            return new VaultRestoreResult(false, false, null, 0, null, null, err);
+            return new VaultRestoreResult(false, null, 0, null, null, err);
         }
 
         if (inspection.Status == VaultInspectionStatus.NewerThanApp)
         {
             var err = inspection.ErrorMessage ?? Strings.Format(Strings.Vault_BackupNewerThanApp, inspection.FileSeriesLabel, inspection.AppSeriesLabel);
             RestoreStatusMessage = err;
-            return new VaultRestoreResult(false, false, null, inspection.FileSchemaVersion, inspection.FileSeriesLabel, inspection.LastDataWriteAtUtc, err);
+            return new VaultRestoreResult(false, null, inspection.FileSchemaVersion, inspection.FileSeriesLabel, inspection.LastDataWriteAtUtc, err);
         }
 
         var result = await _gateFacade.RestoreBackupAsync(backupFilePath, secret, isRecoveryKey);
@@ -1132,11 +948,6 @@ public sealed partial class VaultGateViewModel : ObservableObject
 
         IsRestoreBackupViewOpen = false;
         RefreshPathDisplay();
-        if (result.RequiresUpgrade && !string.IsNullOrWhiteSpace(result.RestoredVaultFilePath))
-        {
-            await PreparePremiereUpgradePromptAsync(_gateFacade.InspectFile(result.RestoredVaultFilePath));
-        }
-
         return result;
     }
 

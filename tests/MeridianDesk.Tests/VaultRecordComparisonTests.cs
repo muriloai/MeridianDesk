@@ -5,7 +5,6 @@ using MeridianDesk.Core.Ports;
 using MeridianDesk.Core.Resources;
 using MeridianDesk.Core.Vault;
 using MeridianDesk.Infrastructure.Vault;
-using MeridianDesk.Infrastructure.VaultUpgrade;
 using Microsoft.EntityFrameworkCore;
 
 namespace MeridianDesk.Tests;

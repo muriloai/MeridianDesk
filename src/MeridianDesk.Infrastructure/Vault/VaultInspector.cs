@@ -3,10 +3,10 @@ using MeridianDesk.Core.Ports;
 using MeridianDesk.Core.Resources;
 using MeridianDesk.Core.Vault;
 
-namespace MeridianDesk.Infrastructure.VaultUpgrade;
+namespace MeridianDesk.Infrastructure.Vault;
 
 public sealed class VaultInspector(
-    int supportedSchemaVersion = VaultUpgradeService.CurrentSchemaVersionValue,
+    int supportedSchemaVersion = VaultSessionService.CurrentSchemaVersionValue,
     string supportedSeriesLabel = VaultPaths.CurrentDefaultSeriesLabel,
     string? supportedAppVersion = null) : IVaultInspector
 {
@@ -93,13 +93,22 @@ public sealed class VaultInspector(
                 header.MinAppVersion,
                 _supportedAppVersion);
         }
+        else if (header.SchemaVersion > supportedSchemaVersion)
+        {
+            status = VaultInspectionStatus.NewerThanApp;
+        }
+        else if (header.SchemaVersion < supportedSchemaVersion)
+        {
+            status = VaultInspectionStatus.CorruptedHeader;
+            compatibilityError = Strings.Format(
+                Strings.Vault_SchemaIncompatible,
+                fileName,
+                header.SchemaVersion,
+                supportedSchemaVersion);
+        }
         else
         {
-            status = header.SchemaVersion == supportedSchemaVersion
-                ? VaultInspectionStatus.ValidCompatible
-                : header.SchemaVersion < supportedSchemaVersion
-                    ? VaultInspectionStatus.NeedsUpgrade
-                    : VaultInspectionStatus.NewerThanApp;
+            status = VaultInspectionStatus.ValidCompatible;
         }
 
         return new VaultInspectionResult(
@@ -203,7 +212,6 @@ public sealed class VaultInspector(
     private static VaultBackupDiscoveryItem CreateDiscoveryItem(VaultInspectionResult inspection, bool isBackupFile)
     {
         var isValid = inspection.Status is VaultInspectionStatus.ValidCompatible
-            or VaultInspectionStatus.NeedsUpgrade
             or VaultInspectionStatus.NewerThanApp;
 
         return new VaultBackupDiscoveryItem(
@@ -217,7 +225,6 @@ public sealed class VaultInspector(
             LastDataWriteAtUtc: inspection.LastDataWriteAtUtc,
             FileSizeBytes: inspection.FileSizeBytes,
             IsCompatibleWithCurrentApp: inspection.Status == VaultInspectionStatus.ValidCompatible,
-            NeedsUpgradeInCurrentApp: inspection.Status == VaultInspectionStatus.NeedsUpgrade,
             IsNewerThanCurrentApp: inspection.Status == VaultInspectionStatus.NewerThanApp,
             ComparisonSummary: null,
             ContainerFormatVersion: inspection.ContainerFormatVersion,

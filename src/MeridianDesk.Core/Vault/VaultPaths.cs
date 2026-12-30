@@ -19,9 +19,6 @@ public sealed partial record VaultPaths(
 
     public string DatabasePath => VaultFilePath;
     public string LockFilePath => VaultFilePath + ".lock";
-    public string MigrationStatePath => Path.Combine(DataDirectory, "migration.state.json");
-    public string WorkingMigrationDbPath => VaultFilePath + ".upgrading.tmp";
-    public string PreviousBackupDbPath => VaultFilePath + ".pre-upgrade.tmp";
 
     public bool VaultExists() => File.Exists(VaultFilePath);
 
@@ -207,22 +204,6 @@ public sealed partial record VaultPaths(
     [GeneratedRegex(@"\.\d{8}-\d{6}$", RegexOptions.CultureInvariant)]
     private static partial Regex TimestampSuffixRegex();
 }
-
-public enum MigrationPhase
-{
-    None = 0,
-    PreparingBackup = 1,
-    ApplyingMigrations = 2,
-    VerifyingIntegrity = 3,
-    SwappingFiles = 4
-}
-
-public sealed record MigrationState(
-    MigrationPhase Phase,
-    int FromSchemaVersion,
-    int ToSchemaVersion,
-    string PreMigrationBackupZipPath,
-    DateTimeOffset StartedAtUtc);
 
 public enum VaultLockState
 {

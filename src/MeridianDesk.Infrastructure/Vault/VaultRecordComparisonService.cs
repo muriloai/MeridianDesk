@@ -10,7 +10,7 @@ using MeridianDesk.Infrastructure.Sync;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 
-namespace MeridianDesk.Infrastructure.VaultUpgrade;
+namespace MeridianDesk.Infrastructure.Vault;
 
 /// <summary>
 /// Authenticates two compatible vaults and compares user records without writing either database.
@@ -95,13 +95,7 @@ public sealed class VaultRecordComparisonService(
                     : sourceInspection;
                 var message = !string.IsNullOrWhiteSpace(failed.ErrorMessage)
                     ? failed.ErrorMessage
-                    : failed.Status == VaultInspectionStatus.NeedsUpgrade
-                        ? Strings.Format(
-                            Strings.Vault_SchemaIncompatible,
-                            failed.FileName,
-                            failed.FileSchemaVersion,
-                            failed.AppSupportedSchemaVersion)
-                        : Strings.Gate_CompareReadFailed;
+                    : Strings.Gate_CompareReadFailed;
                 return Result<VaultRecordComparisonReport>.Fail(message);
             }
 
@@ -196,8 +190,8 @@ public sealed class VaultRecordComparisonService(
             masterKey,
             readOnly: true,
             useMdVaultVfs: true);
-        VaultIntegrityAuditor.VerifyLowLevelDatabaseIntegrity(connection);
-        if (VaultSchemaSignatureHelper.ReadUserVersion(connection) != expectedSchemaVersion)
+        VaultSchemaHelper.VerifyLowLevelDatabaseIntegrity(connection);
+        if (VaultSchemaHelper.ReadUserVersion(connection) != expectedSchemaVersion)
             throw new InvalidDataException(Strings.Gate_CompareReadFailed);
     }
 

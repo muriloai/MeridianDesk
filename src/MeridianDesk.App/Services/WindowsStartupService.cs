@@ -22,7 +22,7 @@ public sealed class WindowsStartupService : IStartupRegistrationService
 
     public void SetEnabled(bool enabled, string executablePath)
     {
-        if (enabled && _deployment?.IsZeroResidueActive() == true)
+        if (enabled && _deployment?.IsPortableMode() == true)
         {
             return;
         }
@@ -42,7 +42,7 @@ public sealed class WindowsStartupService : IStartupRegistrationService
 
     public void RevalidatePathIfRegistered(string executablePath)
     {
-        if (_deployment?.IsZeroResidueActive() == true || !IsRegistered())
+        if (_deployment?.IsPortableMode() == true || !IsRegistered())
             return;
         SetEnabled(true, executablePath);
     }

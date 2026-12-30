@@ -7,7 +7,6 @@ using MeridianDesk.Core.Ports;
 using MeridianDesk.Core.Vault;
 using MeridianDesk.Infrastructure.Persistence;
 using MeridianDesk.Infrastructure.Vault;
-using MeridianDesk.Infrastructure.VaultUpgrade;
 using Microsoft.Data.Sqlite;
 
 namespace MeridianDesk.Tests;
@@ -265,7 +264,7 @@ public sealed class VaultSessionTests
     }
 
     [TestMethod]
-    public async Task SchemaMigration_PreservesDataCreatesBackupAndRejectsNewerSchema()
+    public async Task VaultSession_RejectsNewerSchemaVersionWithoutModifyingFile()
     {
         var paths = CreateTempPaths();
         var timeProvider = TimeProvider.System;
@@ -273,96 +272,18 @@ public sealed class VaultSessionTests
         try
         {
             using var session = new VaultSessionService(timeProvider, paths);
-            var createResult = await session.CreateVaultAsync("SenhaMigracao1", Argon2Parameters.FastForTests);
+            var createResult = await session.CreateVaultAsync("SenhaFutura123", Argon2Parameters.FastForTests);
             Assert.IsTrue(createResult.IsSuccess);
 
-            using (var db = session.CreateDbContext())
-            {
-                db.People.Add(new Person
-                {
-                    FullName = "Carlos Eduardo",
-                    CreatedAtUtc = timeProvider.GetUtcNow(),
-                    UpdatedAtUtc = timeProvider.GetUtcNow()
-                });
-                var accountId = Guid.NewGuid();
-                db.PaymentAccounts.Add(new PaymentAccount { Id = accountId, Name = "Nubank", Kind = PaymentAccountKind.CreditCard });
-                var purchaseId = Guid.NewGuid();
-                db.Purchases.Add(new Purchase
-                {
-                    Id = purchaseId,
-                    Description = "Fone",
-                    PaymentAccountId = accountId,
-                    TotalAmountCents = 10000,
-                    PurchaseDate = new DateOnly(2026, 11, 1),
-                    Modality = PurchaseModality.CashOrSingle,
-                    CreatedAtUtc = timeProvider.GetUtcNow()
-                });
-                db.FinancialObligations.Add(new FinancialObligation
-                {
-                    PurchaseId = purchaseId,
-                    PaymentAccountId = accountId,
-                    StableKey = "obg-1",
-                    Description = "Fone",
-                    DueDate = new DateOnly(2026, 11, 10),
-                    InvoiceReferenceMonth = new DateOnly(2026, 11, 1),
-                    AmountCents = 10000
-                });
-                await db.SaveChangesAsync();
-            }
-
-            // Exercise the migration mechanism from the current v1 schema to a synthetic v2 step.
             var vaultFilePath = paths.VaultFilePath;
-            var meta = session.CurrentMetadata!;
-            var masterKey = VaultCrypto.TryUnprotectWithPassword(meta, "SenhaMigracao1")!;
             session.CloseVault();
 
             var (existingHeader, _) = MdVaultHeader.TryReadWithSlot(vaultFilePath);
             Assert.IsNotNull(existingHeader);
-            var v1Header = existingHeader with { SchemaVersion = 1, SeriesLabel = "v1.0" };
-            MdVaultHeader.WriteUpdatedSlot(vaultFilePath, v1Header);
+            MdVaultHeader.WriteUpdatedSlot(vaultFilePath, existingHeader with { SchemaVersion = 99, SeriesLabel = "v99.0" });
 
-            var steps = new List<IVaultMigrationStep>
-            {
-                new SyntheticSqlStep(2, 1, "v2.0", "AddIndexOnNotes", (conn, tx, _) =>
-                {
-                    using var cmd = conn.CreateCommand();
-                    cmd.Transaction = tx;
-                    cmd.CommandText = "CREATE INDEX IF NOT EXISTS IX_Notes_UpdatedAt ON Notes(UpdatedAtUtc);";
-                    cmd.ExecuteNonQuery();
-                })
-            };
-
-            var upgraderOk = new VaultUpgradeService(timeProvider, steps, targetSchemaVersionOverride: 2, targetSeriesLabelOverride: "v2.0");
-            var migrateOk = await upgraderOk.UpgradeVaultAsync(vaultFilePath, "SenhaMigracao1", isRecoveryKey: false);
-            Assert.IsTrue(migrateOk.Succeeded, migrateOk.ErrorMessage);
-            Assert.AreEqual(2, migrateOk.ToSchemaVersion);
-            Assert.IsNotNull(migrateOk.SiblingBackupFilePath);
-            Assert.IsTrue(File.Exists(migrateOk.SiblingBackupFilePath!));
-
-            var upgradedVaultPath = migrateOk.NewVaultFilePath!;
-            // Simulate failing migration v2 -> v3: original v2 must stay intact
-            var failingSteps = new List<IVaultMigrationStep>
-            {
-                new SyntheticSqlStep(3, 2, "v3.0", "BrokenSql", (conn, tx, _) =>
-                {
-                    using var cmd = conn.CreateCommand();
-                    cmd.Transaction = tx;
-                    cmd.CommandText = "SELECT * FROM NonExistentTable;";
-                    cmd.ExecuteNonQuery();
-                })
-            };
-            var upgraderFail = new VaultUpgradeService(timeProvider, failingSteps, targetSchemaVersionOverride: 3, targetSeriesLabelOverride: "v3.0");
-            var migrateFail = await upgraderFail.UpgradeVaultAsync(upgradedVaultPath, "SenhaMigracao1", isRecoveryKey: false);
-            Assert.IsFalse(migrateFail.Succeeded);
-            Assert.IsFalse(File.Exists(upgradedVaultPath + ".upgrading.tmp"));
-
-            // Simulate newer schema v99 opened by older app v1
-            var (v2Header, _) = MdVaultHeader.TryReadWithSlot(upgradedVaultPath);
-            Assert.IsNotNull(v2Header);
-            MdVaultHeader.WriteUpdatedSlot(upgradedVaultPath, v2Header with { SchemaVersion = 99, SeriesLabel = "v99.0" });
-
-            using var sessionNewer = new VaultSessionService(timeProvider, VaultPaths.ForFile(upgradedVaultPath));
-            var futureResult = await sessionNewer.UnlockWithPasswordAsync("SenhaMigracao1");
+            using var sessionNewer = new VaultSessionService(timeProvider, VaultPaths.ForFile(vaultFilePath));
+            var futureResult = await sessionNewer.UnlockWithPasswordAsync("SenhaFutura123");
             Assert.IsFalse(futureResult.IsSuccess);
             Assert.Contains("v99.0", futureResult.ErrorMessage!);
         }
@@ -372,23 +293,8 @@ public sealed class VaultSessionTests
         }
     }
 
-    private sealed class SyntheticSqlStep(
-        int toVersion,
-        int fromVersion,
-        string targetSeries,
-        string stepKey,
-        Action<SqliteConnection, SqliteTransaction, VaultMigrationStepContext> apply) : IVaultMigrationStep
-    {
-        public int FromVersion => fromVersion;
-        public int ToVersion => toVersion;
-        public string TargetSeriesLabel => targetSeries;
-        public string StepKey => stepKey;
-        public void ApplySql(SqliteConnection connection, SqliteTransaction transaction, VaultMigrationStepContext context) =>
-            apply(connection, transaction, context);
-    }
-
     [TestMethod]
-    public async Task SecretProtection_IsolatesPurposes_And_RejectsLegacyVaultWithoutChangingIt()
+    public async Task SecretProtection_IsolatesPurposes_And_RejectsUnsupportedSchemaWithoutChangingFile()
     {
         var paths = CreateTempPaths();
         var timeProvider = new FakeTimeProvider(new DateTimeOffset(2026, 5, 1, 12, 0, 0, TimeSpan.Zero));

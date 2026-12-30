@@ -78,7 +78,7 @@ public sealed class GoogleAccountLifecycleTests
             var metadata = new GoogleAppDataFile(existingFileId ?? $"appdata-{++_nextId}", name,
                 Guid.NewGuid().ToString("N"), DateTimeOffset.UtcNow);
             files[name] = (metadata, content.ToArray());
-            if (name.StartsWith("meridian-private-vault-v2-", StringComparison.Ordinal) &&
+            if (name.StartsWith("meridian-private-vault-s1-", StringComparison.Ordinal) &&
                 !name.EndsWith(".key.json", StringComparison.Ordinal))
             {
                 CommitUploadCount++;
@@ -187,8 +187,8 @@ public sealed class GoogleAccountLifecycleTests
         var recovery = Encoding.UTF8.GetBytes(GooglePrivateVaultCipher.SerializeRecoveryMaterial(externalAccountId, key));
         try
         {
-            await drive.UploadAsync("token", $"meridian-private-vault-v2-{commitId}", null, encrypted);
-            await drive.UploadAsync("token", $"meridian-private-vault-v2-{commitId}.key.json", null, recovery);
+            await drive.UploadAsync("token", $"meridian-private-vault-s1-{commitId}", null, encrypted);
+            await drive.UploadAsync("token", $"meridian-private-vault-s1-{commitId}.key.json", null, recovery);
         }
         finally
         {
@@ -672,9 +672,9 @@ public sealed class GoogleAccountLifecycleTests
                     compactedCommitIds = Array.Empty<string>()
                 }));
                 var encrypted = GooglePrivateVaultCipher.Encrypt(account.ExternalAccountId, key, payload);
-                await drive.UploadAsync("token", $"meridian-private-vault-v2-{commitId}", null, encrypted);
+                await drive.UploadAsync("token", $"meridian-private-vault-s1-{commitId}", null, encrypted);
                 var snapshotKey = Encoding.UTF8.GetBytes(GooglePrivateVaultCipher.SerializeRecoveryMaterial(account.ExternalAccountId, key));
-                await drive.UploadAsync("token", $"meridian-private-vault-v2-{commitId}.key.json", null, snapshotKey);
+                await drive.UploadAsync("token", $"meridian-private-vault-s1-{commitId}.key.json", null, snapshotKey);
                 CryptographicOperations.ZeroMemory(payload);
                 CryptographicOperations.ZeroMemory(encrypted);
                 CryptographicOperations.ZeroMemory(snapshotKey);
@@ -1091,7 +1091,7 @@ public sealed class GoogleAccountLifecycleTests
 
             var namesBeforeExpiry = drive.ListNames();
             var initialCommits = namesBeforeExpiry.Where(n =>
-                n.StartsWith("meridian-private-vault-v2-", StringComparison.Ordinal) &&
+                n.StartsWith("meridian-private-vault-s1-", StringComparison.Ordinal) &&
                 !n.EndsWith(".key.json", StringComparison.Ordinal)).ToList();
             Assert.HasCount(2, initialCommits);
             Assert.HasCount(2, namesBeforeExpiry.Where(n => n.EndsWith(".key.json", StringComparison.Ordinal)).ToList());
@@ -1134,7 +1134,7 @@ public sealed class GoogleAccountLifecycleTests
             }
             var namesAfterPruning = drive.ListNames();
             var remainingCommits = namesAfterPruning.Where(n =>
-                n.StartsWith("meridian-private-vault-v2-", StringComparison.Ordinal) &&
+                n.StartsWith("meridian-private-vault-s1-", StringComparison.Ordinal) &&
                 !n.EndsWith(".key.json", StringComparison.Ordinal)).ToList();
             var remainingKeys = namesAfterPruning.Where(n => n.EndsWith(".key.json", StringComparison.Ordinal)).ToList();
             Assert.HasCount(1, remainingCommits);

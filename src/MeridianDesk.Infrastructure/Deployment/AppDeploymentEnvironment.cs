@@ -5,7 +5,7 @@ using MeridianDesk.Core.Common;
 using MeridianDesk.Core.Ports;
 using MeridianDesk.Core.Resources;
 using MeridianDesk.Core.Vault;
-using MeridianDesk.Infrastructure.VaultUpgrade;
+using MeridianDesk.Infrastructure.Vault;
 using Microsoft.Win32;
 
 namespace MeridianDesk.Infrastructure.Deployment;
@@ -44,13 +44,13 @@ public sealed class AppDeploymentEnvironment : IAppDeploymentEnvironment
         {
             var marker = Path.Combine(_installedProgramDirectory, InstalledMarkerFile);
             if (!File.Exists(marker))
-                return DeploymentMode.PortableZeroResidue;
+                return DeploymentMode.Portable;
 
             var normalizedBase = _baseDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
             var normalizedInstall = _installedProgramDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
             return string.Equals(normalizedBase, normalizedInstall, StringComparison.OrdinalIgnoreCase)
                 ? DeploymentMode.Installed
-                : DeploymentMode.PortableZeroResidue;
+                : DeploymentMode.Portable;
         }
     }
 
@@ -72,8 +72,8 @@ public sealed class AppDeploymentEnvironment : IAppDeploymentEnvironment
         }
     }
 
-    public bool IsZeroResidueActive(string? activeVaultPath = null) =>
-        Mode == DeploymentMode.PortableZeroResidue ||
+    public bool IsPortableMode(string? activeVaultPath = null) =>
+        Mode == DeploymentMode.Portable ||
         IsRemovableMediaPath(_baseDirectory) ||
         IsRemovableMediaPath(activeVaultPath);
 

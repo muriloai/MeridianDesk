@@ -1323,7 +1323,6 @@ public partial class MainViewModel : ObservableObject
     public ObservableCollection<VaultSchemaHistoryDisplayItem> VaultSchemaHistoryEntries { get; } = [];
     [ObservableProperty] private bool _isSyncBlockedByCompatibility;
     [ObservableProperty] private string? _syncCompatibilityWarningText;
-    [ObservableProperty] private Guid? _pendingRemoteUpgradeAccountId;
     [ObservableProperty] private bool _isSwitchingVault;
 
     public async Task<Result> CreateVaultAsync(string password, string confirmPassword, Argon2Parameters? kdf = null)
@@ -1468,22 +1467,11 @@ public partial class MainViewModel : ObservableObject
             {
                 IsSyncBlockedByCompatibility = true;
                 SyncCompatibilityWarningText = blocking.Value.Message ?? Strings.GoogleCompat_RequiresAppUpdate;
-                PendingRemoteUpgradeAccountId = null;
-                return;
-            }
-
-            var needsUpgrade = results.FirstOrDefault(kv => kv.Value.Status == SyncHealthStatus.RemoteNeedsUpgrade);
-            if (needsUpgrade.Value is not null)
-            {
-                IsSyncBlockedByCompatibility = false;
-                SyncCompatibilityWarningText = needsUpgrade.Value.Message;
-                PendingRemoteUpgradeAccountId = needsUpgrade.Key;
                 return;
             }
 
             IsSyncBlockedByCompatibility = false;
             SyncCompatibilityWarningText = null;
-            PendingRemoteUpgradeAccountId = null;
         }
         catch
         {
@@ -1627,7 +1615,6 @@ public partial class MainViewModel : ObservableObject
         Settings = new VaultSettings();
         IsSyncBlockedByCompatibility = false;
         SyncCompatibilityWarningText = null;
-        PendingRemoteUpgradeAccountId = null;
         HasSavedGoogleOAuthCredentials = false;
         ActiveAlertsCount = 0;
         ActiveAlertsBadge = string.Empty;
@@ -3004,7 +2991,7 @@ public partial class MainViewModel : ObservableObject
 
     private void RefreshGoogleOAuthStatus()
     {
-        var allowEnvFallback = _deploymentEnvironment?.IsZeroResidueActive(_vaultSession.Paths.VaultFilePath) != true;
+        var allowEnvFallback = _deploymentEnvironment?.IsPortableMode(_vaultSession.Paths.VaultFilePath) != true;
         var hasEnvFallback = allowEnvFallback && !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("MERIDIAN_GOOGLE_CLIENT_ID"));
         var configured = HasSavedGoogleOAuthCredentials || hasEnvFallback;
         IsGoogleOAuthConfigured = configured;
@@ -3180,10 +3167,10 @@ public partial class MainViewModel : ObservableObject
     {
         public VaultPaths CurrentPaths => session.Paths;
         public bool VaultExists => session.Paths.VaultExists();
-        public VaultInspectionResult InspectCurrent() => new Infrastructure.VaultUpgrade.VaultInspector().InspectFile(session.Paths.VaultFilePath);
-        public VaultInspectionResult InspectFile(string filePath) => new Infrastructure.VaultUpgrade.VaultInspector().InspectFile(filePath);
-        public VaultDiscoveryReport DiscoverVaultsAndBackups() => new Infrastructure.VaultUpgrade.VaultInspector().DiscoverAroundApplication([session.Paths.DataDirectory], session.Paths.VaultFilePath);
-        public VaultBackupDiscoveryItem InspectBackupAgainstPrincipal(string backupFilePath) => new Infrastructure.VaultUpgrade.VaultInspector().InspectBackupAgainstPrincipal(backupFilePath, session.Paths.VaultFilePath);
+        public VaultInspectionResult InspectCurrent() => new Infrastructure.Vault.VaultInspector().InspectFile(session.Paths.VaultFilePath);
+        public VaultInspectionResult InspectFile(string filePath) => new Infrastructure.Vault.VaultInspector().InspectFile(filePath);
+        public VaultDiscoveryReport DiscoverVaultsAndBackups() => new Infrastructure.Vault.VaultInspector().DiscoverAroundApplication([session.Paths.DataDirectory], session.Paths.VaultFilePath);
+        public VaultBackupDiscoveryItem InspectBackupAgainstPrincipal(string backupFilePath) => new Infrastructure.Vault.VaultInspector().InspectBackupAgainstPrincipal(backupFilePath, session.Paths.VaultFilePath);
         public void SelectVaultPath(VaultPaths paths) => session.UpdatePaths(paths);
         public Task<Result<string>> CreateVaultAsync(string password, string? vaultName = null, Argon2Parameters? kdfOverride = null, string? uiLanguage = null, string? currencyCode = null, string? defaultPhoneCountryCode = null, CancellationToken cancellationToken = default) =>
             session.CreateVaultAsync(password, vaultName, kdfOverride, uiLanguage, currencyCode, defaultPhoneCountryCode, cancellationToken);
@@ -3191,16 +3178,8 @@ public partial class MainViewModel : ObservableObject
             session.UnlockWithPasswordAsync(password, cancellationToken);
         public Task<Result> UnlockWithRecoveryKeyAsync(string recoveryKey, string newPassword, Argon2Parameters? kdfOverride = null, CancellationToken cancellationToken = default) =>
             session.UnlockWithRecoveryKeyAsync(recoveryKey, newPassword, kdfOverride, cancellationToken);
-        public Task<VaultUpgradeResult> UpgradeAndOpenAsync(
-            string sourceVaultPath,
-            string secret,
-            bool isRecoveryKey,
-            IProgress<VaultUpgradeProgress>? progress = null,
-            CancellationToken cancellationToken = default,
-            VaultPromotionConfirmation? promotionConfirmation = null) =>
-            Task.FromResult(new VaultUpgradeResult(false, null, null, 0, 0, null, null, 0, Strings.Common_UnavailableParen));
         public Task<VaultRestoreResult> RestoreBackupAsync(string backupFilePath, string? secret = null, bool isRecoveryKey = false, CancellationToken cancellationToken = default) =>
-            Task.FromResult(new VaultRestoreResult(false, false, null, 0, null, null, Strings.Common_UnavailableParen));
+            Task.FromResult(new VaultRestoreResult(false, null, 0, null, null, Strings.Common_UnavailableParen));
     }
 }
 

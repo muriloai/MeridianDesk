@@ -12,7 +12,7 @@ namespace MeridianDesk.Core.Ports;
 
 public enum DeploymentMode
 {
-    PortableZeroResidue = 0,
+    Portable = 0,
     Installed = 1
 }
 
@@ -34,7 +34,7 @@ public sealed record InstallResult(
 public interface IAppDeploymentEnvironment
 {
     DeploymentMode Mode { get; }
-    bool IsZeroResidueActive(string? activeVaultPath = null);
+    bool IsPortableMode(string? activeVaultPath = null);
     bool IsRemovableMediaPath(string? path);
     AppDeploymentInfo GetInfo();
     string GetDefaultVaultsDirectory();
@@ -46,14 +46,13 @@ public interface IAppDeploymentEnvironment
 }
 
 // =========================================================================
-// 2. Vault Inspection, Upgrade & Restore Seams (Public Pre-Login Safe)
+// 2. Vault Inspection & Restore Seams (Public Pre-Login Safe)
 // =========================================================================
 
 public enum VaultInspectionStatus
 {
     NotFound = 0,
     ValidCompatible = 1,
-    NeedsUpgrade = 2,
     NewerThanApp = 3,
     NotMeridianVault = 4,
     CorruptedHeader = 5
@@ -90,7 +89,6 @@ public sealed record VaultBackupDiscoveryItem(
     DateTimeOffset? LastDataWriteAtUtc,
     long FileSizeBytes,
     bool IsCompatibleWithCurrentApp,
-    bool NeedsUpgradeInCurrentApp,
     bool IsNewerThanCurrentApp,
     string? ComparisonSummary,
     ushort? ContainerFormatVersion = null,
@@ -165,56 +163,8 @@ public interface IVaultSelectionPreferences
     bool ReplacePinnedVault(VaultSelectionReference previous, VaultSelectionReference replacement);
 }
 
-public enum VaultUpgradePhase
-{
-    ValidatingPassword = 0,
-    CreatingAndVerifyingBackup = 1,
-    MigratingSchema = 2,
-    AuditingIntegrity = 3,
-    ActivatingNewVault = 4,
-    Completed = 5
-}
-
-public sealed record VaultUpgradeProgress(VaultUpgradePhase Phase, string Message);
-
-public sealed record VaultUpgradeCollisionPreview(
-    VaultInspectionResult Source,
-    VaultInspectionResult Destination,
-    bool DestinationExists,
-    string? DestinationSha256,
-    bool DestinationChangedSinceReview = false)
-{
-    public string SourceDisplayName =>
-        string.IsNullOrWhiteSpace(Source.DisplayName) ? Source.FileName : Source.DisplayName!;
-
-    public string DestinationDisplayName =>
-        string.IsNullOrWhiteSpace(Destination.DisplayName) ? Destination.FileName : Destination.DisplayName!;
-
-    public VaultPromotionConfirmation ToConfirmation() =>
-        new(Destination.FilePath, DestinationExists, DestinationSha256);
-}
-
-public sealed record VaultPromotionConfirmation(
-    string DestinationPath,
-    bool DestinationExists,
-    string? DestinationSha256);
-
-public sealed record VaultUpgradeResult(
-    bool Succeeded,
-    string? NewVaultFilePath,
-    string? SiblingBackupFilePath,
-    int FromSchemaVersion,
-    int ToSchemaVersion,
-    string? FromSeriesLabel,
-    string? ToSeriesLabel,
-    int VerifiedTableCount,
-    string? ErrorMessage,
-    VaultUpgradeCollisionPreview? CollisionPreview = null,
-    string? DestinationBackupFilePath = null);
-
 public sealed record VaultRestoreResult(
     bool Succeeded,
-    bool RequiresUpgrade,
     string? RestoredVaultFilePath,
     int SchemaVersion,
     string? SeriesLabel,
@@ -242,31 +192,6 @@ public interface IVaultInspector
     bool TryVerifyCredentialsReadOnly(string filePath, string passwordOrRecoveryKey, bool isRecoveryKey, out byte[]? masterKey);
 }
 
-public interface IVaultUpgrader
-{
-    int CurrentSchemaVersion { get; }
-    string CurrentSeriesLabel { get; }
-    Task<VaultUpgradeResult> UpgradeVaultAsync(
-        string sourceVaultFilePath,
-        string secret,
-        bool isRecoveryKey,
-        IProgress<VaultUpgradeProgress>? progress = null,
-        CancellationToken cancellationToken = default,
-        VaultPromotionConfirmation? promotionConfirmation = null);
-
-    Task<VaultUpgradeCollisionPreview?> PreviewUpgradeCollisionAsync(
-        string sourceVaultFilePath,
-        CancellationToken cancellationToken = default) =>
-        Task.FromResult<VaultUpgradeCollisionPreview?>(null);
-
-    Task<VaultRestoreResult> RestoreFromBackupAsync(
-        string backupFilePath,
-        string destinationDirectory,
-        string? secret = null,
-        bool isRecoveryKey = false,
-        CancellationToken cancellationToken = default);
-}
-
 /// <summary>
 /// Public pre-login facade exposed to VaultGateViewModel.
 /// Contains zero access to unlocked database contexts, OAuth tokens, or restricted settings.
@@ -286,7 +211,6 @@ public interface IVaultGateFacade
             inspected.FileName,
             IsBackupFile: true,
             IsValidMeridianFile: inspected.Status is VaultInspectionStatus.ValidCompatible
-                or VaultInspectionStatus.NeedsUpgrade
                 or VaultInspectionStatus.NewerThanApp,
             inspected.VaultId,
             inspected.FileSchemaVersion,
@@ -294,7 +218,6 @@ public interface IVaultGateFacade
             inspected.LastDataWriteAtUtc,
             inspected.FileSizeBytes,
             inspected.Status == VaultInspectionStatus.ValidCompatible,
-            inspected.Status == VaultInspectionStatus.NeedsUpgrade,
             inspected.Status == VaultInspectionStatus.NewerThanApp,
             ComparisonSummary: null,
             ContainerFormatVersion: inspected.ContainerFormatVersion,
@@ -318,17 +241,6 @@ public interface IVaultGateFacade
     Task<Result<string>> CreateVaultAsync(string password, string? vaultName = null, Argon2Parameters? kdfOverride = null, string? uiLanguage = null, string? currencyCode = null, string? defaultPhoneCountryCode = null, CancellationToken cancellationToken = default);
     Task<Result> UnlockWithPasswordAsync(string password, CancellationToken cancellationToken = default);
     Task<Result> UnlockWithRecoveryKeyAsync(string recoveryKey, string newPassword, Argon2Parameters? kdfOverride = null, CancellationToken cancellationToken = default);
-    Task<VaultUpgradeResult> UpgradeAndOpenAsync(
-        string sourceVaultPath,
-        string secret,
-        bool isRecoveryKey,
-        IProgress<VaultUpgradeProgress>? progress = null,
-        CancellationToken cancellationToken = default,
-        VaultPromotionConfirmation? promotionConfirmation = null);
-    Task<VaultUpgradeCollisionPreview?> PreviewUpgradeCollisionAsync(
-        string sourceVaultPath,
-        CancellationToken cancellationToken = default) =>
-        Task.FromResult<VaultUpgradeCollisionPreview?>(null);
     Task<VaultRestoreResult> RestoreBackupAsync(string backupFilePath, string? secret = null, bool isRecoveryKey = false, CancellationToken cancellationToken = default);
 }
 
@@ -368,37 +280,15 @@ public enum SyncHealthStatus
     Healthy = 1,
     Offline = 2,
     RequiresAppUpdate = 3,
-    RemoteSchemaNewer = 4,
-    RemoteNeedsUpgrade = 5
+    RemoteSchemaNewer = 4
 }
-
-public sealed record RemoteCloudBackupInfo(
-    int SchemaVersion,
-    string SeriesLabel,
-    string BackupFileName,
-    string? SourceCommitId,
-    string Sha256,
-    DateTimeOffset CreatedAtUtc);
 
 public sealed record RemoteCompatibilityResult(
     SyncHealthStatus Status,
     int? RemoteSchemaVersion,
     string? RemoteSeriesLabel,
     DateTimeOffset? LastRemoteWriteAtUtc,
-    string? Message,
-    bool CanReadFrozenCloudBackup = false,
-    RemoteCloudBackupInfo? LatestCompatibleBackup = null);
-
-public sealed record RemoteUpgradePreview(
-    Guid AccountId,
-    string AccountEmail,
-    int FromRemoteSchemaVersion,
-    string FromSeriesLabel,
-    int ToRemoteSchemaVersion,
-    string ToSeriesLabel,
-    int LocalRecordsCount,
-    int RemoteRecordsCount,
-    string CloudBackupFileName);
+    string? Message);
 
 public interface IRemoteCompatibilityProbe
 {
@@ -411,7 +301,4 @@ public interface IRemoteAccountFacade
 {
     Task<RemoteCompatibilityResult> CheckPreConnectAsync(AccountProviderKind provider, CancellationToken cancellationToken = default);
     Task<IReadOnlyDictionary<Guid, RemoteCompatibilityResult>> CheckAllConnectedAccountsAsync(CancellationToken cancellationToken = default);
-    Task<RemoteUpgradePreview?> PreviewRemoteUpgradeAsync(Guid accountId, CancellationToken cancellationToken = default);
-    Task<PrivateVaultSyncResult> UpgradeRemoteAccountAsync(Guid accountId, CancellationToken cancellationToken = default);
-    Task<PrivateVaultSyncResult> ImportCompatibleCloudBackupLocallyAsync(Guid accountId, CancellationToken cancellationToken = default);
 }

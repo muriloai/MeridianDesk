@@ -24,7 +24,6 @@ public sealed record VaultDiscoveryDisplayItem(VaultBackupDiscoveryItem Item, bo
     public string CompatibilityText => Item.InspectionStatus switch
     {
         VaultInspectionStatus.ValidCompatible => Strings.Gate_CompatibilityCompatible,
-        VaultInspectionStatus.NeedsUpgrade => Strings.Gate_CompatibilityNeedsUpgrade,
         VaultInspectionStatus.NewerThanApp => Strings.Gate_CompatibilityNewer,
         VaultInspectionStatus.CorruptedHeader => Strings.Gate_CompatibilityCorrupted,
         _ => Strings.Gate_CompatibilityUnknown

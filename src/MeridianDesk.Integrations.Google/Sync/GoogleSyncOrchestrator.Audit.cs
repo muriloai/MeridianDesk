@@ -318,36 +318,6 @@ public sealed partial class GoogleSyncOrchestrator
                         CanKeepLocalOnly: false));
                 }
             }
-
-            var pendingEventDeletes = await db.SyncOutboxItems.AsNoTracking()
-                .Where(o => calAccountIds.Contains(o.ConnectedAccountId) &&
-                            o.OperationKind == OutboxOperationKind.DeleteEvent &&
-                            o.Status == OutboxStatus.Pending)
-                .ToListAsync(cancellationToken);
-
-            foreach (var del in pendingEventDeletes)
-            {
-                if (!accountsById.TryGetValue(del.ConnectedAccountId, out var acc))
-                    continue;
-                eventDeletes++;
-                var label = TryExtractTitleFromDeleteJson(del.PayloadJson) ?? Strings.Audit_EventDeletedLocally;
-                entries.Add(new SyncAuditEntry(
-                    del.Id,
-                    acc.Id,
-                    acc.Email,
-                    SyncAuditDomainKind.Event,
-                    Strings.Schedule_TabCalendar,
-                    label,
-                    Strings.Audit_PendingRemovalCalendar,
-                    SyncAuditItemState.PendingDelete,
-                    Strings.Audit_StatePendingDeletion,
-                    Strings.Format(Strings.Audit_EventPendingDeletionReason, acc.Email),
-                    del.UpdatedAtUtc,
-                    null,
-                    [new SyncFieldDiff(Strings.Audit_FieldRecord, Strings.Audit_ExistsInGoogle, Strings.Audit_DeletedLocally, null, true, false, false)],
-                    CanRevertToGoogleBase: false,
-                    CanKeepLocalOnly: false));
-            }
         }
 
         // --- 3. TAREFAS ---
@@ -474,36 +444,6 @@ public sealed partial class GoogleSyncOrchestrator
                         CanRevertToGoogleBase: false,
                         CanKeepLocalOnly: false));
                 }
-            }
-
-            var pendingTaskDeletes = await db.SyncOutboxItems.AsNoTracking()
-                .Where(o => taskAccountIds.Contains(o.ConnectedAccountId) &&
-                            o.OperationKind == OutboxOperationKind.DeleteTask &&
-                            o.Status == OutboxStatus.Pending)
-                .ToListAsync(cancellationToken);
-
-            foreach (var del in pendingTaskDeletes)
-            {
-                if (!accountsById.TryGetValue(del.ConnectedAccountId, out var acc))
-                    continue;
-                taskDeletes++;
-                var label = TryExtractTitleFromDeleteJson(del.PayloadJson) ?? Strings.Audit_TaskDeletedLocally;
-                entries.Add(new SyncAuditEntry(
-                    del.Id,
-                    acc.Id,
-                    acc.Email,
-                    SyncAuditDomainKind.Task,
-                    Strings.Schedule_TabTasks,
-                    label,
-                    Strings.Audit_PendingRemovalTasks,
-                    SyncAuditItemState.PendingDelete,
-                    Strings.Audit_StatePendingDeletion,
-                    Strings.Format(Strings.Audit_TaskPendingDeletionReason, acc.Email),
-                    del.UpdatedAtUtc,
-                    null,
-                    [new SyncFieldDiff(Strings.Audit_FieldRecord, Strings.Audit_ExistsInGoogle, Strings.Audit_DeletedLocally, null, true, false, false)],
-                    CanRevertToGoogleBase: false,
-                    CanKeepLocalOnly: false));
             }
         }
 
@@ -1230,8 +1170,8 @@ public sealed partial class GoogleSyncOrchestrator
     private static TransferRecordKind ToTransferKind(OutboxOperationKind operationKind) => operationKind switch
     {
         OutboxOperationKind.UpsertContact => TransferRecordKind.Contact,
-        OutboxOperationKind.UpsertEvent or OutboxOperationKind.DeleteEvent => TransferRecordKind.Event,
-        OutboxOperationKind.UpsertTask or OutboxOperationKind.DeleteTask => TransferRecordKind.Task,
+        OutboxOperationKind.UpsertEvent => TransferRecordKind.Event,
+        OutboxOperationKind.UpsertTask => TransferRecordKind.Task,
         _ => TransferRecordKind.Contact
     };
 }

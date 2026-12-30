@@ -826,8 +826,8 @@ public sealed partial class GoogleSyncOrchestrator
         kind switch
         {
             OutboxOperationKind.UpsertContact => contacts,
-            OutboxOperationKind.UpsertEvent or OutboxOperationKind.DeleteEvent => calendar,
-            OutboxOperationKind.UpsertTask or OutboxOperationKind.DeleteTask => tasks,
+            OutboxOperationKind.UpsertEvent => calendar,
+            OutboxOperationKind.UpsertTask => tasks,
             _ => false
         };
 
@@ -1236,13 +1236,6 @@ public sealed partial class GoogleSyncOrchestrator
                     item.UpdatedAtUtc = now;
                     break;
                 }
-            case OutboxOperationKind.DeleteEvent:
-                {
-                    item.Status = OutboxStatus.AmbiguousNeedsReview;
-                    item.LastError = Strings.Sync_LegacyDeletionBlocked;
-                    item.UpdatedAtUtc = now;
-                    break;
-                }
             case OutboxOperationKind.UpsertTask:
                 {
                     var task = await db.TodoTasks.FirstOrDefaultAsync(t => t.Id == item.EntityId, cancellationToken);
@@ -1251,13 +1244,6 @@ public sealed partial class GoogleSyncOrchestrator
 
                     await PushSingleTaskAsync(db, account, accessToken, task, now, cancellationToken);
                     item.Status = OutboxStatus.Completed;
-                    item.UpdatedAtUtc = now;
-                    break;
-                }
-            case OutboxOperationKind.DeleteTask:
-                {
-                    item.Status = OutboxStatus.AmbiguousNeedsReview;
-                    item.LastError = Strings.Sync_LegacyDeletionBlocked;
                     item.UpdatedAtUtc = now;
                     break;
                 }

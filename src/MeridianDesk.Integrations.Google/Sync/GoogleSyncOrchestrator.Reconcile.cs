@@ -160,9 +160,6 @@ public sealed partial class GoogleSyncOrchestrator
             operation.UpdatedAtUtc = now;
             operation.LastError = null;
         }
-        var pendingOutbox = await db.SyncOutboxItems.Where(item => item.EntityId == recordId && item.ConnectedAccountId == accountId &&
-            (item.OperationKind == OutboxOperationKind.DeleteEvent || item.OperationKind == OutboxOperationKind.DeleteTask)).ToListAsync(cancellationToken);
-        db.SyncOutboxItems.RemoveRange(pendingOutbox);
     }
 
     private static async Task<bool> ReconcileRemoteContactAsync(
@@ -575,24 +572,5 @@ public sealed partial class GoogleSyncOrchestrator
         task.IsCompleted = snap.IsCompleted;
         task.CompletedAtUtc = snap.IsCompleted ? (task.CompletedAtUtc ?? now) : null;
         task.UpdatedAtUtc = now;
-    }
-
-    private static string? TryExtractTitleFromDeleteJson(string? json)
-    {
-        if (string.IsNullOrWhiteSpace(json))
-            return null;
-        try
-        {
-            using var doc = JsonDocument.Parse(json);
-            if (doc.RootElement.TryGetProperty("Title", out var t))
-            {
-                return t.GetString();
-            }
-        }
-        catch
-        {
-            // ignore
-        }
-        return null;
     }
 }

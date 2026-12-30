@@ -8,7 +8,6 @@ using MeridianDesk.Core.Settings;
 using MeridianDesk.Core.Vault;
 using MeridianDesk.Infrastructure.Persistence;
 using MeridianDesk.Infrastructure.Sync;
-using MeridianDesk.Infrastructure.VaultUpgrade;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 
@@ -53,10 +52,11 @@ public sealed class VaultSessionService(
     VaultRecordComparisonService? recordComparisonService = null)
     : IVaultSession, IVaultGateFacade
 {
+    public const int CurrentSchemaVersionValue = 1;
+
     private readonly object _sync = new();
     private readonly VaultInspector _inspector = new();
     private readonly VaultRecordComparisonService _recordComparisonService = recordComparisonService ?? new VaultRecordComparisonService();
-    private readonly VaultUpgradeService _upgrader = new(timeProvider);
     private readonly Action<string, DateTimeOffset> _headerTimestampWriter =
         headerTimestampWriter ?? MdVaultHeader.UpdateLastDataWriteTimestamp;
     private byte[]? _masterKey;
@@ -261,7 +261,7 @@ public sealed class VaultSessionService(
             var (header, recoveryKey) = VaultCrypto.CreateVaultHeader(
                 masterKey,
                 password,
-                VaultUpgradeService.CurrentSchemaVersionValue,
+                CurrentSchemaVersionValue,
                 VaultPaths.CurrentDefaultSeriesLabel,
                 appVersion,
                 lang,
@@ -281,9 +281,9 @@ public sealed class VaultSessionService(
                 await db.Database.EnsureCreatedAsync(cancellationToken);
 
                 var conn = (SqliteConnection)db.Database.GetDbConnection();
-                VaultSchemaSignatureHelper.WriteUserVersion(conn, null, VaultUpgradeService.CurrentSchemaVersionValue);
-                var sig = VaultSchemaSignatureHelper.ComputeSchemaSignature(conn);
-                var tableCount = VaultIntegrityAuditor.CaptureSnapshot(conn).Tables.Count;
+                VaultSchemaHelper.WriteUserVersion(conn, null, CurrentSchemaVersionValue);
+                var sig = VaultSchemaHelper.ComputeSchemaSignature(conn);
+                var tableCount = VaultSchemaHelper.CountUserTables(conn);
 
                 db.Settings.Add(new VaultSettings
                 {
@@ -298,7 +298,7 @@ public sealed class VaultSessionService(
                 db.VaultSchemaHistory.Add(new VaultSchemaHistoryRecord
                 {
                     FromSchemaVersion = 0,
-                    ToSchemaVersion = VaultUpgradeService.CurrentSchemaVersionValue,
+                    ToSchemaVersion = CurrentSchemaVersionValue,
                     SeriesLabel = VaultPaths.CurrentDefaultSeriesLabel,
                     AppVersion = appVersion,
                     EngineUsed = "InitialCreate",
@@ -359,15 +359,6 @@ public sealed class VaultSessionService(
                 inspection.FileSeriesLabel,
                 lastWriteDisplay,
                 inspection.FileSeriesLabel));
-        }
-
-        if (inspection.Status == VaultInspectionStatus.NeedsUpgrade)
-        {
-            return Result.Fail(Strings.Format(
-                Strings.Vault_SchemaIncompatible,
-                Paths.GetFolderLabel(),
-                inspection.FileSchemaVersion,
-                VaultUpgradeService.CurrentSchemaVersionValue));
         }
 
         if (inspection.Status != VaultInspectionStatus.ValidCompatible)
@@ -467,15 +458,6 @@ public sealed class VaultSessionService(
                 inspection.FileSeriesLabel));
         }
 
-        if (inspection.Status == VaultInspectionStatus.NeedsUpgrade)
-        {
-            return Result.Fail(Strings.Format(
-                Strings.Vault_SchemaIncompatible,
-                Paths.GetFolderLabel(),
-                inspection.FileSchemaVersion,
-                VaultUpgradeService.CurrentSchemaVersionValue));
-        }
-
         var acquiredHere = false;
         if (_lockStream is null)
         {
@@ -554,53 +536,6 @@ public sealed class VaultSessionService(
         }
     }
 
-    public Task<VaultUpgradeResult> UpgradeAndOpenAsync(
-        string sourceVaultPath,
-        string secret,
-        bool isRecoveryKey,
-        IProgress<VaultUpgradeProgress>? progress = null,
-        CancellationToken cancellationToken = default,
-        VaultPromotionConfirmation? promotionConfirmation = null)
-        => UpgradeAndOpenAsync(sourceVaultPath, secret, isRecoveryKey, null, progress, cancellationToken, promotionConfirmation);
-
-    public async Task<VaultUpgradeResult> UpgradeAndOpenAsync(
-        string sourceVaultPath,
-        string secret,
-        bool isRecoveryKey,
-        string? newPasswordForRecovery,
-        IProgress<VaultUpgradeProgress>? progress = null,
-        CancellationToken cancellationToken = default,
-        VaultPromotionConfirmation? promotionConfirmation = null)
-    {
-        if (IsVaultOpened)
-            CloseVault();
-
-        var res = await _upgrader.UpgradeVaultAsync(sourceVaultPath, secret, isRecoveryKey, progress, cancellationToken, promotionConfirmation);
-        if (!res.Succeeded || string.IsNullOrWhiteSpace(res.NewVaultFilePath))
-            return res;
-
-        Paths = VaultPaths.ForFile(res.NewVaultFilePath);
-        // Só anuncia sucesso depois de autenticar o banco resultante.
-        // Recuperação por chave exige nova senha; sem ela a sessão não abre.
-        var unlock = isRecoveryKey
-            ? (string.IsNullOrEmpty(newPasswordForRecovery)
-                ? Result.Fail(Strings.Vault_InvalidRecoveryKey)
-                : await UnlockWithRecoveryKeyAsync(secret, newPasswordForRecovery, null, cancellationToken))
-            : await UnlockWithPasswordAsync(secret, cancellationToken);
-
-        if (!unlock.IsSuccess)
-        {
-            return res with { Succeeded = false, ErrorMessage = unlock.ErrorMessage };
-        }
-
-        return res;
-    }
-
-    public Task<VaultUpgradeCollisionPreview?> PreviewUpgradeCollisionAsync(
-        string sourceVaultPath,
-        CancellationToken cancellationToken = default) =>
-        _upgrader.PreviewUpgradeCollisionAsync(sourceVaultPath, cancellationToken);
-
     public async Task<VaultRestoreResult> RestoreBackupAsync(
         string backupFilePath,
         string? secret = null,
@@ -608,7 +543,7 @@ public sealed class VaultSessionService(
         CancellationToken cancellationToken = default)
     {
         var destDir = Paths.DataDirectory;
-        var res = await _upgrader.RestoreFromBackupAsync(backupFilePath, destDir, secret, isRecoveryKey, cancellationToken);
+        var res = await Task.Run(() => RestoreFromBackupCore(backupFilePath, destDir, secret, isRecoveryKey), cancellationToken);
         if (res.Succeeded && !string.IsNullOrWhiteSpace(res.RestoredVaultFilePath))
         {
             Paths = VaultPaths.ForFile(res.RestoredVaultFilePath);
@@ -626,7 +561,7 @@ public sealed class VaultSessionService(
             return Result.Fail(Strings.Vault_BackupFileNotFound);
 
         var destDir = targetPaths.DataDirectory;
-        var res = await _upgrader.RestoreFromBackupAsync(backupFilePath, destDir, secret: null, isRecoveryKey: false, cancellationToken);
+        var res = await Task.Run(() => RestoreFromBackupCore(backupFilePath, destDir, secret: null, isRecoveryKey: false), cancellationToken);
         if (!res.Succeeded || string.IsNullOrWhiteSpace(res.RestoredVaultFilePath))
             return Result.Fail(res.ErrorMessage ?? Strings.Vault_BackupRestoreFailed);
 
@@ -638,6 +573,120 @@ public sealed class VaultSessionService(
         }
 
         return Result.Ok();
+    }
+
+    private VaultRestoreResult RestoreFromBackupCore(
+        string backupFilePath,
+        string destinationDirectory,
+        string? secret,
+        bool isRecoveryKey)
+    {
+        var fullBkp = Path.GetFullPath(backupFilePath);
+        if (!File.Exists(fullBkp))
+            return new VaultRestoreResult(false, null, 0, null, null, Strings.Vault_BackupFileNotFound);
+
+        if (!MdVaultHeader.HasMagic(fullBkp))
+            return new VaultRestoreResult(false, null, 0, null, null, Strings.Vault_BackupNotValidMeridian);
+
+        var header = MdVaultHeader.TryRead(fullBkp);
+        if (header is null)
+            return new VaultRestoreResult(false, null, 0, null, null, Strings.Vault_BackupCorruptedUntouched);
+
+        if (header.SchemaVersion > CurrentSchemaVersionValue)
+        {
+            return new VaultRestoreResult(false, null, header.SchemaVersion, header.SeriesLabel, header.LastDataWriteAtUtc,
+                Strings.Format(Strings.Vault_BackupNewerThanApp, header.SeriesLabel, VaultPaths.CurrentDefaultSeriesLabel));
+        }
+
+        if (header.SchemaVersion != CurrentSchemaVersionValue ||
+            header.ContainerFormatVersion != MdVaultHeader.CurrentContainerFormatVersion)
+        {
+            return new VaultRestoreResult(false, null, header.SchemaVersion, header.SeriesLabel, header.LastDataWriteAtUtc,
+                Strings.Vault_BackupCorruptedUntouched);
+        }
+
+        if (!string.IsNullOrEmpty(secret))
+        {
+            if (!_inspector.TryVerifyCredentialsReadOnly(fullBkp, secret, isRecoveryKey, out var masterKey) || masterKey is null)
+            {
+                return new VaultRestoreResult(false, null, header.SchemaVersion, header.SeriesLabel, header.LastDataWriteAtUtc,
+                    isRecoveryKey ? Strings.Vault_InvalidRecoveryKey : Strings.Vault_IncorrectPassword);
+            }
+
+            try
+            {
+                using var conn = SqlCipherConnectionFactory.OpenEncryptedConnection(fullBkp, masterKey, readOnly: true, useMdVaultVfs: true);
+                VaultSchemaHelper.VerifyLowLevelDatabaseIntegrity(conn);
+            }
+            catch (Exception ex)
+            {
+                AppDiagnosticLog.Default.RecordException(nameof(VaultSessionService), "RestoreVerifyReadOnly", ex);
+                return new VaultRestoreResult(false, null, header.SchemaVersion, header.SeriesLabel, header.LastDataWriteAtUtc,
+                    Strings.Vault_BackupCorruptedUntouched);
+            }
+            finally
+            {
+                SqliteConnection.ClearAllPools();
+                CryptographicOperations.ZeroMemory(masterKey);
+            }
+        }
+
+        var targetDir = Path.GetFullPath(destinationDirectory);
+        if (!VaultPaths.CanWriteToDirectory(targetDir))
+        {
+            return new VaultRestoreResult(false, null, header.SchemaVersion, header.SeriesLabel, header.LastDataWriteAtUtc,
+                Strings.Format(Strings.Vault_RestoreNoWritePermission, targetDir));
+        }
+
+        var restoredPath = VaultPaths.BuildRestoredVaultFilePath(targetDir, Path.GetFileName(fullBkp), header.SeriesLabel, timeProvider.GetUtcNow());
+        var restoredTmpPath = restoredPath + ".restore.tmp";
+        try
+        {
+            using (var src = new FileStream(fullBkp, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+            using (var dst = new FileStream(restoredTmpPath, FileMode.Create, FileAccess.Write, FileShare.None))
+            {
+                src.CopyTo(dst);
+                dst.Flush(flushToDisk: true);
+            }
+
+            File.Move(restoredTmpPath, restoredPath, overwrite: false);
+
+            return new VaultRestoreResult(
+                Succeeded: true,
+                RestoredVaultFilePath: restoredPath,
+                SchemaVersion: header.SchemaVersion,
+                SeriesLabel: header.SeriesLabel,
+                LastDataWriteAtUtc: header.LastDataWriteAtUtc,
+                ErrorMessage: null);
+        }
+        catch (Exception ex)
+        {
+            try { if (File.Exists(restoredTmpPath)) File.Delete(restoredTmpPath); } catch { }
+            AppDiagnosticLog.Default.RecordException(nameof(VaultSessionService), "RestoreCopy", ex);
+            return new VaultRestoreResult(false, null, header.SchemaVersion, header.SeriesLabel, header.LastDataWriteAtUtc,
+                MapRestoreIoError(ex, targetDir, new FileInfo(fullBkp).Length));
+        }
+    }
+
+    private static string MapRestoreIoError(Exception ex, string directory, long requiredBytes)
+    {
+        if (ex is UnauthorizedAccessException)
+            return Strings.Format(Strings.Vault_RestoreNoWritePermission, directory);
+
+        if (ex is IOException ioEx)
+        {
+            var hresult = ioEx.HResult & 0xFFFF;
+            if (hresult is 0x70 or 0x27)
+            {
+                var neededMb = Math.Max(1, (long)Math.Ceiling(requiredBytes / (1024.0 * 1024.0)));
+                var root = Path.GetPathRoot(Path.GetFullPath(directory)) ?? directory;
+                return Strings.Format(Strings.Vault_RestoreInsufficientDiskSpace, neededMb, root);
+            }
+            if (hresult is 0x20 or 0x21)
+                return Strings.Vault_FileInUse;
+        }
+
+        return ErrorSanitizer.ToUserSafeMessage(ex, Strings.Vault_BackupRestoreFailed);
     }
 
     public async Task<IReadOnlyList<VaultSchemaHistoryEntry>> GetSchemaHistoryAsync(CancellationToken cancellationToken = default)
@@ -875,7 +924,7 @@ public sealed class VaultSessionService(
                 using (var verifyConn = SqlCipherConnectionFactory.OpenEncryptedConnection(
                     tempBkpPath, _masterKey, readOnly: true, useMdVaultVfs: true))
                 {
-                    VaultIntegrityAuditor.VerifyLowLevelDatabaseIntegrity(verifyConn);
+                    VaultSchemaHelper.VerifyLowLevelDatabaseIntegrity(verifyConn);
                 }
                 SqliteConnection.ClearAllPools();
 
@@ -1119,7 +1168,7 @@ public sealed class VaultSessionService(
             using var cmd = conn.CreateCommand();
             cmd.CommandText = "SELECT count(*) FROM sqlite_master;";
             _ = cmd.ExecuteScalar();
-            var userVersion = VaultSchemaSignatureHelper.ReadUserVersion(conn);
+            var userVersion = VaultSchemaHelper.ReadUserVersion(conn);
             return userVersion == expectedSchemaVersion;
         }
         catch

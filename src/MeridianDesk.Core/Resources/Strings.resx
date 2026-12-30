@@ -1648,9 +1648,6 @@
   <data name="Sync_CalendarReadOnly" xml:space="preserve">
     <value>Read-only calendar.</value>
   </data>
-  <data name="Sync_LegacyDeletionBlocked" xml:space="preserve">
-    <value>Legacy deletion without preview/versioning was blocked. Check the record in Audit before acting.</value>
-  </data>
   <data name="Sync_MaxAccountsReached" xml:space="preserve">
     <value>Limit of {0} Google accounts per vault reached.</value>
   </data>
@@ -5124,65 +5121,15 @@ Projected balance: {3}</value>
   <data name="Restore_CompareNewerFormat" xml:space="preserve">
     <value>{0} newer than {1}</value>
   </data>
-  <data name="Upgrade_ProgressValidating" xml:space="preserve">
-    <value>Validating credentials in read-only mode...</value>
+  <data name="Vault_RestoreNoWritePermission" xml:space="preserve">
+    <value>Cannot write the restored vault in "{0}". Unlock write protection on the drive or choose a writable folder and try again.</value>
   </data>
-  <data name="Upgrade_ProgressCreatingBackup" xml:space="preserve">
-    <value>Creating and verifying sibling .bkp backup...</value>
+  <data name="Vault_RestoreInsufficientDiskSpace" xml:space="preserve">
+    <value>Not enough free disk space on "{1}". Free at least {0} MB to restore the vault safely.</value>
   </data>
-  <data name="Upgrade_ProgressMigrating" xml:space="preserve">
-    <value>Converting vault structure in isolated copy...</value>
-  </data>
-  <data name="Upgrade_ProgressAuditing" xml:space="preserve">
-    <value>Auditing all tables, balances, and encrypted secrets...</value>
-  </data>
-  <data name="Upgrade_ProgressActivating" xml:space="preserve">
-    <value>Activating converted vault...</value>
-  </data>
-  <data name="Upgrade_ProgressCompleted" xml:space="preserve">
-    <value>Vault upgraded successfully.</value>
-  </data>
-  <data name="Upgrade_BackupVerificationFailed" xml:space="preserve">
-    <value>Could not verify the .bkp backup file. Upgrade cancelled and original vault kept intact.</value>
-  </data>
-  <data name="Upgrade_ErrorNoWritePermission" xml:space="preserve">
-    <value>Cannot write the .bkp backup in "{0}". Unlock write protection on the drive or copy the vault to a writable folder and try again.</value>
-  </data>
-  <data name="Upgrade_ErrorInsufficientDiskSpace" xml:space="preserve">
-    <value>Not enough free disk space on "{1}". Free at least {0} MB to safely create the .bkp backup and convert the vault.</value>
-  </data>
-  <data name="Upgrade_ErrorFileInUse" xml:space="preserve">
+  <data name="Vault_FileInUse" xml:space="preserve">
     <value>The vault file is in use by another program or cloud sync tool. Close the other program and try again.</value>
   </data>
-  <data name="Upgrade_CollisionTitle" xml:space="preserve"><value>Destination vault already exists</value></data>
-  <data name="Upgrade_CollisionIntro" xml:space="preserve"><value>Review both vaults before replacing the destination. The destination will be copied to a verified, uniquely named .bkp file.</value></data>
-  <data name="Upgrade_CollisionSource" xml:space="preserve"><value>Source vault</value></data>
-  <data name="Upgrade_CollisionDestination" xml:space="preserve"><value>Destination vault</value></data>
-  <data name="Upgrade_CollisionMissingDestination" xml:space="preserve"><value>The destination file is currently missing. Confirm again to create it.</value></data>
-  <data name="Upgrade_CollisionReplace" xml:space="preserve"><value>Replace</value></data>
-  <data name="Upgrade_CollisionCreate" xml:space="preserve"><value>Create at destination</value></data>
-  <data name="Upgrade_CollisionCancel" xml:space="preserve"><value>Cancel</value></data>
-  <data name="Upgrade_CollisionPath" xml:space="preserve"><value>Path: {0}</value></data>
-  <data name="Upgrade_CollisionName" xml:space="preserve"><value>Name: {0}</value></data>
-  <data name="Upgrade_CollisionVaultId" xml:space="preserve"><value>VaultId: {0}</value></data>
-  <data name="Upgrade_CollisionSeries" xml:space="preserve"><value>Series: {0}</value></data>
-  <data name="Upgrade_CollisionSchema" xml:space="preserve"><value>Schema version: {0}</value></data>
-  <data name="Upgrade_CollisionContainerFormat" xml:space="preserve"><value>Container format: {0}</value></data>
-  <data name="Upgrade_CollisionMinAppVersion" xml:space="preserve"><value>Minimum reader: {0}</value></data>
-  <data name="Upgrade_CollisionCreated" xml:space="preserve"><value>Created: {0}</value></data>
-  <data name="Upgrade_CollisionLastWrite" xml:space="preserve"><value>Last data write: {0}</value></data>
-  <data name="Upgrade_DestinationPreviewFailed" xml:space="preserve"><value>Could not inspect the destination vault. No upgrade was started.</value></data>
-  <data name="Upgrade_DestinationChangedReviewAgain" xml:space="preserve"><value>The destination changed after your review. Check the updated details and confirm again to continue.</value></data>
-  <data name="Upgrade_DestinationHasPendingWrites" xml:space="preserve"><value>The destination has pending database writes. Close the other program or sync process and try again.</value></data>
-  <data name="Upgrade_DestinationBackupVerificationFailed" xml:space="preserve"><value>The destination backup could not be verified. The destination was not replaced.</value></data>
-  <data name="Upgrade_DestinationRollbackFailed" xml:space="preserve"><value>The destination changed during promotion and could not be restored automatically. The captured file is preserved at {0}. Keep the source vault and recover or inspect this backup before continuing.</value></data>
-  <data name="Upgrade_DestinationPromotionUnverified" xml:space="preserve"><value>The replacement backup could not be verified, so the upgrade was stopped and the source was kept. The captured destination is preserved at {0}. Inspect it before continuing.</value></data>
-  <data name="Upgrade_CollisionDestinationStatus" xml:space="preserve"><value>Status: {0}</value></data>
-  <data name="Upgrade_CollisionStatusCompatible" xml:space="preserve"><value>Compatible Meridian vault</value></data>
-  <data name="Upgrade_CollisionStatusNeedsUpgrade" xml:space="preserve"><value>Meridian vault needs an upgrade</value></data>
-  <data name="Upgrade_CollisionStatusNewer" xml:space="preserve"><value>Meridian vault requires a newer app</value></data>
-  <data name="Upgrade_CollisionStatusCorrupted" xml:space="preserve"><value>Meridian vault header is corrupted or unsupported</value></data>
-  <data name="Upgrade_CollisionStatusUnknown" xml:space="preserve"><value>Unknown or unsupported file format</value></data>
   <data name="Deploy_ExistingInstallDetected" xml:space="preserve">
     <value>Meridian Desk {0} is already installed on this computer. Confirm replacing it with version {1} (your vaults will be preserved).</value>
   </data>
@@ -5207,12 +5154,6 @@ Projected balance: {3}</value>
   <data name="GoogleCompat_RemoteSchemaNewerShort" xml:space="preserve">
     <value>Google cloud vault is on {0} (last saved {1}). Update Meridian Desk to {2} or newer to sync this account.</value>
   </data>
-  <data name="GoogleCompat_RemoteNeedsUpgradeShort" xml:space="preserve">
-    <value>Google cloud data for this account is on {0} and needs conversion to {1} before syncing.</value>
-  </data>
-  <data name="GoogleCompat_ImportedFrozenCloudBackupNotice" xml:space="preserve">
-    <value>Read-only import completed from cloud backup {0}. Active cloud stream {1} was kept untouched.</value>
-  </data>
   <data name="Gate_LanguageLabel" xml:space="preserve">
     <value>Language</value>
   </data>
@@ -5233,18 +5174,6 @@ Projected balance: {3}</value>
   </data>
   <data name="Deployment_InstalledLabel" xml:space="preserve">
     <value>Installed</value>
-  </data>
-  <data name="Gate_PremiereTitle" xml:space="preserve">
-    <value>Convert vault format</value>
-  </data>
-  <data name="Gate_PremiereBodyFormat" xml:space="preserve">
-    <value>Vault "{0}" is on version {1} and must be converted to {2} to open in this Meridian Desk. After conversion, it can no longer be opened in {1}. A verified backup ({3}) will be created next to it first.</value>
-  </data>
-  <data name="Gate_PremiereBackupNoteFormat" xml:space="preserve">
-    <value>Sibling backup: {0}</value>
-  </data>
-  <data name="Gate_PremiereConvertButton" xml:space="preserve">
-    <value>Create .bkp and Convert</value>
   </data>
   <data name="Gate_RestoreTitle" xml:space="preserve">
     <value>Restore Backup (.bkp)</value>
@@ -5278,9 +5207,6 @@ Projected balance: {3}</value>
   </data>
   <data name="Gate_CompatibilityCompatible" xml:space="preserve">
     <value>Compatible</value>
-  </data>
-  <data name="Gate_CompatibilityNeedsUpgrade" xml:space="preserve">
-    <value>Upgrade required</value>
   </data>
   <data name="Gate_CompatibilityNewer" xml:space="preserve">
     <value>Requires a newer app</value>
@@ -5446,15 +5372,6 @@ Source: {3} [{4}] — {5}</value></data>
   </data>
   <data name="SyncUI_CompatWarningTitle" xml:space="preserve">
     <value>Sync paused: Meridian Desk update required</value>
-  </data>
-  <data name="SyncUI_RemoteUpgradePromptButton" xml:space="preserve">
-    <value>Convert Cloud Vault</value>
-  </data>
-  <data name="SyncUI_RemotePremiereTitle" xml:space="preserve">
-    <value>Convert Google Cloud Private Vault</value>
-  </data>
-  <data name="SyncUI_RemotePremiereBodyFormat" xml:space="preserve">
-    <value>Cloud data for {0} is on {1} and will be converted to {2}. Older Meridian Desk versions will stop syncing this account. A frozen {1} backup ({3}) will remain saved in your Google Drive.</value>
   </data>
   <data name="Conv_NoteGroupDefault" xml:space="preserve">
     <value>General</value>

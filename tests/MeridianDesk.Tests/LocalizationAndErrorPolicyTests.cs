@@ -9,6 +9,7 @@ using MeridianDesk.Core.Sync;
 using MeridianDesk.Core.Vault;
 using MeridianDesk.Infrastructure.Persistence;
 using MeridianDesk.Infrastructure.Sync;
+using MeridianDesk.Infrastructure.Vault;
 using Microsoft.Extensions.Logging;
 
 namespace MeridianDesk.Tests;
@@ -93,7 +94,7 @@ public sealed partial class LocalizationAndErrorPolicyTests
     [TestMethod]
     public void VaultSchemaVersion_IsV1_And_VersionIsConfiguredOnAppAssembly()
     {
-        int actualSchemaVersion = VaultSchemaMigrator.CurrentSchemaVersion;
+        int actualSchemaVersion = VaultSessionService.CurrentSchemaVersionValue;
         Assert.AreEqual(1, actualSchemaVersion);
 
         var paths = VaultPaths.CreateDefault(@"C:\temp\meridian\vault-data", @"C:\temp\meridian\backups");

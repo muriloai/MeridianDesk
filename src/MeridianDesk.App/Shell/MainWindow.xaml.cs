@@ -486,15 +486,6 @@ public partial class MainWindow : Window
         _vm.Gate.CloseVaultRecordComparisonCommand.Execute(null);
     }
 
-    private async void OnGateConfirmPremiereUpgradeClick(object sender, RoutedEventArgs e) => await RunButtonActionAsync(sender, "gate:premiere-upgrade", async () =>
-    {
-        var secret = GatePremiereSecretBox.Password;
-        GatePremiereSecretBox.Clear();
-        var isRecovery = GatePremiereRecoveryCheck.IsChecked == true;
-        await _vm.Gate.ExecutePremiereUpgradeAsync(secret, isRecovery);
-        SyncGateDisplayToMainViewModel();
-    });
-
     private void SyncGateDisplayToMainViewModel()
     {
         _vm.VaultExists = _vm.Gate.VaultExists;
