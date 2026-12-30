@@ -22,6 +22,8 @@ public interface IVaultSessionState
     bool IsVaultOpened { get; }
     bool IsUiLocked { get; }
     bool HasUnlockedOnce { get; }
+    long SessionGeneration => 0;
+    bool LastCloseVerifiedClean => true;
     VaultMetadata? CurrentMetadata { get; }
     event EventHandler? StateChanged;
 }
@@ -72,6 +74,8 @@ public sealed class VaultSessionService(
     public bool IsVaultOpened => _masterKey is not null;
     public bool IsUiLocked { get; private set; } = true;
     public bool HasUnlockedOnce { get; private set; }
+    public long SessionGeneration { get; private set; }
+    public bool LastCloseVerifiedClean { get; private set; } = true;
     public VaultMetadata? CurrentMetadata { get; private set; }
     public MdVaultHeaderData? CurrentHeader => _currentHeader;
     public event EventHandler? StateChanged;
@@ -267,7 +271,7 @@ public sealed class VaultSessionService(
                 lang,
                 now,
                 kdfOverride,
-                currency,
+                DomainPrimitives.DefaultCurrencyCode,
                 dialCode,
                 displayName);
 
@@ -292,7 +296,9 @@ public sealed class VaultSessionService(
                     FirstDayOfWeek = DayOfWeek.Monday,
                     TodayHorizonDays = 7,
                     BackupDirectory = Paths.DataDirectory,
-                    UiLanguage = lang
+                    UiLanguage = lang,
+                    CurrencyCode = currency,
+                    RotatingBackupLimit = 3
                 });
 
                 db.VaultSchemaHistory.Add(new VaultSchemaHistoryRecord
@@ -319,6 +325,8 @@ public sealed class VaultSessionService(
                 CurrentMetadata = header.ToVaultMetadata();
                 IsUiLocked = false;
                 HasUnlockedOnce = true;
+                LastCloseVerifiedClean = true;
+                SessionGeneration++;
             }
 
             StateChanged?.Invoke(this, EventArgs.Empty);
@@ -408,9 +416,11 @@ public sealed class VaultSessionService(
                 CurrentMetadata = meta;
                 IsUiLocked = false;
                 HasUnlockedOnce = true;
+                LastCloseVerifiedClean = true;
+                SessionGeneration++;
             }
 
-            DomainPrimitives.SetActiveCurrency(header.CurrencyCode);
+            ApplyEncryptedCurrencyPreference(header.CurrencyCode);
             MeridianDesk.Core.People.PhoneNormalizer.SetDefaultCountryCallingCode(header.DefaultPhoneCountryCode);
 
             StateChanged?.Invoke(this, EventArgs.Empty);
@@ -518,7 +528,12 @@ public sealed class VaultSessionService(
                 CurrentMetadata = updatedHeader.ToVaultMetadata();
                 IsUiLocked = false;
                 HasUnlockedOnce = true;
+                LastCloseVerifiedClean = true;
+                SessionGeneration++;
             }
+
+            ApplyEncryptedCurrencyPreference(updatedHeader.CurrencyCode);
+            MeridianDesk.Core.People.PhoneNormalizer.SetDefaultCountryCallingCode(updatedHeader.DefaultPhoneCountryCode);
 
             StateChanged?.Invoke(this, EventArgs.Empty);
             return Result.Ok();
@@ -803,15 +818,18 @@ public sealed class VaultSessionService(
             return;
 
         var nextLang = string.IsNullOrWhiteSpace(uiLanguage) ? _currentHeader.UiLanguage : uiLanguage.Trim();
-        var nextCurrency = string.IsNullOrWhiteSpace(currencyCode)
-            ? _currentHeader.CurrencyCode
-            : DomainPrimitives.NormalizeCurrencyCode(currencyCode);
         var nextDial = string.IsNullOrWhiteSpace(defaultPhoneCountryCode)
             ? _currentHeader.DefaultPhoneCountryCode
             : MeridianDesk.Core.People.CountryCallingCodeCatalog.NormalizeDialCode(defaultPhoneCountryCode);
 
+        if (!string.IsNullOrWhiteSpace(currencyCode))
+        {
+            var nextCurrency = DomainPrimitives.NormalizeCurrencyCode(currencyCode);
+            PersistEncryptedCurrencyPreference(nextCurrency);
+            DomainPrimitives.SetActiveCurrency(nextCurrency);
+        }
+
         if (string.Equals(_currentHeader.UiLanguage, nextLang, StringComparison.OrdinalIgnoreCase) &&
-            string.Equals(_currentHeader.CurrencyCode, nextCurrency, StringComparison.OrdinalIgnoreCase) &&
             string.Equals(_currentHeader.DefaultPhoneCountryCode, nextDial, StringComparison.OrdinalIgnoreCase))
         {
             return;
@@ -824,7 +842,6 @@ public sealed class VaultSessionService(
             var updated = MdVaultHeader.WriteUpdatedSlot(Paths.VaultFilePath, _currentHeader with
             {
                 UiLanguage = nextLang,
-                CurrencyCode = nextCurrency,
                 DefaultPhoneCountryCode = nextDial,
                 UpdatedAtUtc = timeProvider.GetUtcNow()
             });
@@ -832,8 +849,44 @@ public sealed class VaultSessionService(
             CurrentMetadata = updated.ToVaultMetadata();
         }
 
-        DomainPrimitives.SetActiveCurrency(nextCurrency);
         MeridianDesk.Core.People.PhoneNormalizer.SetDefaultCountryCallingCode(nextDial);
+    }
+
+    private void ApplyEncryptedCurrencyPreference(string fallbackHeaderCurrency)
+    {
+        try
+        {
+            using var db = CreateDbContext();
+            var encryptedCurrency = db.Settings.AsNoTracking()
+                .Where(s => s.Id == 1)
+                .Select(s => s.CurrencyCode)
+                .FirstOrDefault();
+            DomainPrimitives.SetActiveCurrency(!string.IsNullOrWhiteSpace(encryptedCurrency) ? encryptedCurrency : fallbackHeaderCurrency);
+        }
+        catch
+        {
+            DomainPrimitives.SetActiveCurrency(fallbackHeaderCurrency);
+        }
+    }
+
+    private void PersistEncryptedCurrencyPreference(string normalizedCurrency)
+    {
+        if (!IsVaultOpened)
+            return;
+        try
+        {
+            using var db = CreateDbContext();
+            var settings = db.Settings.FirstOrDefault(s => s.Id == 1);
+            if (settings is not null && !string.Equals(settings.CurrencyCode, normalizedCurrency, StringComparison.OrdinalIgnoreCase))
+            {
+                settings.CurrencyCode = normalizedCurrency;
+                db.SaveChanges();
+            }
+        }
+        catch
+        {
+            // Keep session active even if optional preference write fails.
+        }
     }
 
     public void LockUi()
@@ -915,8 +968,8 @@ public sealed class VaultSessionService(
                     sourceConn.BackupDatabase(destConn);
                 }
 
-                SqlCipherConnectionFactory.CheckpointAndClearPools(tempBkpPath, _masterKey, useMdVaultVfs: true);
-                DeleteSidecars(tempBkpPath);
+                if (SqlCipherConnectionFactory.CheckpointAndClearPools(tempBkpPath, _masterKey, useMdVaultVfs: true))
+                    DeleteSidecars(tempBkpPath);
                 using (var fs = new FileStream(tempBkpPath, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite))
                 {
                     fs.Flush(flushToDisk: true);
@@ -950,27 +1003,152 @@ public sealed class VaultSessionService(
         }
     }
 
+    public async Task<Result<string>> CreateRotatingProtectionBackupAsync(
+        int maxCopies = 3,
+        string? destinationDirectory = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (!IsVaultOpened || _masterKey is null || _currentHeader is null)
+            return Result<string>.Fail(Strings.Vault_MustBeOpenForBackup);
+
+        var effectiveLimit = Math.Clamp(maxCopies, 1, 50);
+        var targetDir = string.IsNullOrWhiteSpace(destinationDirectory)
+            ? Paths.DataDirectory
+            : Path.GetFullPath(destinationDirectory);
+
+        if (!VaultPaths.CanWriteToDirectory(targetDir))
+            return Result<string>.Fail(Strings.Vault_NoWritePermissionBackup);
+
+        var stamp = timeProvider.GetUtcNow().ToString("yyyyMMdd-HHmmss");
+        var baseName = VaultPaths.ExtractBaseName(Paths.VaultFilePath);
+        var seriesLabel = _currentHeader.SeriesLabel;
+        var currentVaultId = _currentHeader.VaultId;
+        var tempBkpPath = Path.Combine(targetDir, $"{baseName}.{seriesLabel}.{stamp}.{Guid.NewGuid():N}.protect{VaultPaths.VaultExtension}{VaultPaths.BackupExtension}.tmp");
+
+        try
+        {
+            var createdPath = await Task.Run(() =>
+            {
+                var currentHeader = MdVaultHeader.TryRead(Paths.VaultFilePath) ?? _currentHeader;
+                MdVaultHeader.InitializeNewFileHeader(tempBkpPath, currentHeader);
+
+                using (var sourceConn = SqlCipherConnectionFactory.OpenEncryptedConnection(
+                    Paths.VaultFilePath, _masterKey, readOnly: false, useMdVaultVfs: true, synchronousFull: true))
+                {
+                    using (var chk = sourceConn.CreateCommand())
+                    {
+                        chk.CommandText = "PRAGMA wal_checkpoint(TRUNCATE);";
+                        chk.ExecuteNonQuery();
+                    }
+
+                    using var destConn = SqlCipherConnectionFactory.OpenEncryptedConnection(
+                        tempBkpPath, _masterKey, readOnly: false, useMdVaultVfs: true, synchronousFull: true);
+                    sourceConn.BackupDatabase(destConn);
+                }
+
+                if (SqlCipherConnectionFactory.CheckpointAndClearPools(tempBkpPath, _masterKey, useMdVaultVfs: true))
+                    DeleteSidecars(tempBkpPath);
+                using (var fs = new FileStream(tempBkpPath, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite))
+                    fs.Flush(flushToDisk: true);
+
+                using (var verifyConn = SqlCipherConnectionFactory.OpenEncryptedConnection(
+                    tempBkpPath, _masterKey, readOnly: true, useMdVaultVfs: true))
+                {
+                    VaultSchemaHelper.VerifyLowLevelDatabaseIntegrity(verifyConn);
+                }
+                SqliteConnection.ClearAllPools();
+
+                var finalPath = MoveToUniqueBackupPath(tempBkpPath, targetDir, baseName, seriesLabel, stamp, isRotatingProtection: true);
+
+                // Prune oldest rotating protection copies ONLY for this same VaultId, NEVER touching manual backups.
+                var rotatingCopies = Directory.EnumerateFiles(targetDir, $"*.protect{VaultPaths.VaultExtension}{VaultPaths.BackupExtension}", SearchOption.TopDirectoryOnly)
+                    .Select(path => (Path: path, Header: MdVaultHeader.TryRead(path), WriteUtc: File.GetLastWriteTimeUtc(path)))
+                    .Where(item => item.Header is not null && item.Header.VaultId == currentVaultId)
+                    .OrderByDescending(item => item.Path, StringComparer.OrdinalIgnoreCase)
+                    .ThenByDescending(item => item.WriteUtc)
+                    .ToList();
+
+                foreach (var excess in rotatingCopies.Skip(effectiveLimit))
+                {
+                    if (!string.Equals(excess.Path, finalPath, StringComparison.OrdinalIgnoreCase))
+                    {
+                        try { File.Delete(excess.Path); } catch { }
+                    }
+                }
+
+                return finalPath;
+            }, cancellationToken);
+
+            return Result<string>.Ok(createdPath);
+        }
+        catch (Exception ex)
+        {
+            AppDiagnosticLog.Default.RecordException(nameof(VaultSessionService), "CreateRotatingProtectionBackupAsync", ex);
+            return Result<string>.Fail(ErrorSanitizer.ToUserSafeMessage(ex, Strings.Vault_BackupCreateFailed, Strings.Error_Cancelled));
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            if (File.Exists(tempBkpPath))
+            {
+                try { File.Delete(tempBkpPath); } catch { }
+            }
+            DeleteSidecars(tempBkpPath);
+        }
+    }
+
+    public Result<string> PromoteProtectionBackupToManual(string protectionBackupPath)
+    {
+        var full = Path.GetFullPath(protectionBackupPath);
+        const string suffix = ".protect" + VaultPaths.VaultExtension + VaultPaths.BackupExtension;
+        if (!File.Exists(full) || !full.EndsWith(suffix, StringComparison.OrdinalIgnoreCase))
+            return Result<string>.Fail(Strings.Vault_BackupFileNotFound);
+
+        var target = full[..^suffix.Length] + VaultPaths.VaultExtension + VaultPaths.BackupExtension;
+        if (File.Exists(target))
+        {
+            var dir = Path.GetDirectoryName(full) ?? Paths.DataDirectory;
+            var baseName = VaultPaths.ExtractBaseName(full);
+            var series = MdVaultHeader.TryRead(full)?.SeriesLabel ?? VaultPaths.CurrentDefaultSeriesLabel;
+            var stamp = timeProvider.GetUtcNow().ToString("yyyyMMdd-HHmmss");
+            target = MoveToUniqueBackupPath(full, dir, baseName, series, stamp, isRotatingProtection: false);
+            return Result<string>.Ok(target);
+        }
+
+        File.Move(full, target, overwrite: false);
+        return Result<string>.Ok(target);
+    }
+
     public void CloseVault()
     {
         lock (_sync)
         {
+            var checkpointClean = true;
             if (_masterKey is not null && File.Exists(Paths.VaultFilePath))
             {
                 try
                 {
-                    SqlCipherConnectionFactory.CheckpointAndClearPools(Paths.VaultFilePath, _masterKey, useMdVaultVfs: true);
+                    checkpointClean = SqlCipherConnectionFactory.CheckpointAndClearPools(Paths.VaultFilePath, _masterKey, useMdVaultVfs: true);
                 }
                 catch
                 {
+                    checkpointClean = false;
                     SqliteConnection.ClearAllPools();
                 }
-                DeleteSidecars(Paths.VaultFilePath);
+
+                // Never delete WAL/SHM sidecars if checkpoint was blocked or failed; preserve them for crash recovery.
+                if (checkpointClean)
+                {
+                    DeleteSidecars(Paths.VaultFilePath);
+                }
             }
             else
             {
                 SqliteConnection.ClearAllPools();
             }
 
+            LastCloseVerifiedClean = checkpointClean;
+            SessionGeneration++;
             if (_masterKey is not null)
             {
                 CryptographicOperations.ZeroMemory(_masterKey);
@@ -1182,17 +1360,18 @@ public sealed class VaultSessionService(
         }
     }
 
-    private static string BuildUniqueBackupPath(string targetDir, string baseName, string seriesLabel, string stamp, int sequence = 0)
+    private static string BuildUniqueBackupPath(string targetDir, string baseName, string seriesLabel, string stamp, int sequence = 0, bool isRotatingProtection = false)
     {
         var suffix = sequence <= 0 ? string.Empty : $".{sequence:D3}";
-        return Path.Combine(targetDir, $"{baseName}.{seriesLabel}.{stamp}{suffix}{VaultPaths.VaultExtension}{VaultPaths.BackupExtension}");
+        var kindTag = isRotatingProtection ? ".protect" : string.Empty;
+        return Path.Combine(targetDir, $"{baseName}.{seriesLabel}.{stamp}{suffix}{kindTag}{VaultPaths.VaultExtension}{VaultPaths.BackupExtension}");
     }
 
-    private static string MoveToUniqueBackupPath(string tempBkpPath, string targetDir, string baseName, string seriesLabel, string stamp)
+    private static string MoveToUniqueBackupPath(string tempBkpPath, string targetDir, string baseName, string seriesLabel, string stamp, bool isRotatingProtection = false)
     {
         for (var seq = 0; seq < 1000; seq++)
         {
-            var candidate = BuildUniqueBackupPath(targetDir, baseName, seriesLabel, stamp, seq);
+            var candidate = BuildUniqueBackupPath(targetDir, baseName, seriesLabel, stamp, seq, isRotatingProtection);
             if (File.Exists(candidate))
                 continue;
             try
@@ -1206,9 +1385,10 @@ public sealed class VaultSessionService(
             }
         }
 
+        var kindTag = isRotatingProtection ? ".protect" : string.Empty;
         var fallback = Path.Combine(
             targetDir,
-            $"{baseName}.{seriesLabel}.{stamp}.{Guid.NewGuid().ToString("N")[..8]}{VaultPaths.VaultExtension}{VaultPaths.BackupExtension}");
+            $"{baseName}.{seriesLabel}.{stamp}.{Guid.NewGuid().ToString("N")[..8]}{kindTag}{VaultPaths.VaultExtension}{VaultPaths.BackupExtension}");
         File.Move(tempBkpPath, fallback, overwrite: false);
         return fallback;
     }

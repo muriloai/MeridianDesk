@@ -504,7 +504,13 @@ public sealed class FinanceService(
                 var amount = (ob.AmountCents / 100m).ToString("F2", CultureInfo.InvariantCulture);
                 var paid = (ob.PaidAmountCents / 100m).ToString("F2", CultureInfo.InvariantCulture);
                 var rem = (ob.RemainingCents / 100m).ToString("F2", CultureInfo.InvariantCulture);
-                sb.AppendLine($"{group.AccountName};{ob.Description};{ob.VendorName ?? ""};{ob.DueDate:yyyy-MM-dd};{amount};{paid};{rem}");
+                var line = MeridianDesk.Infrastructure.DataTransfer.CsvCodec.Write(
+                    [],
+                    [[group.AccountName, ob.Description, ob.VendorName ?? string.Empty, ob.DueDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), amount, paid, rem]],
+                    delimiter: ';');
+                // CsvCodec.Write writes header line first; take only the data line.
+                var dataLine = line.TrimStart('\r', '\n').TrimEnd('\r', '\n');
+                sb.AppendLine(dataLine);
             }
         }
 

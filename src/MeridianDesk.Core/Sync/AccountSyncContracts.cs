@@ -55,6 +55,27 @@ public sealed record ManualCloudBackupRestorePreview(
     IReadOnlyList<string> IncludedDomains,
     IReadOnlyList<string> PendingOperationKeys);
 
+public sealed record ManualCloudBackupPromoteResult(
+    bool Promoted,
+    string NewHeadCommitId,
+    string NewGenerationId,
+    string? PreservedPreviousBackupId,
+    string? Message);
+
+public sealed record DriveDeletionPreview(
+    Guid AccountId,
+    string Email,
+    int TotalFiles,
+    int ActiveStreamFiles,
+    int ManualBackupFiles,
+    int KeyAndManifestFiles,
+    string RequiredConfirmationPhrase);
+
+public sealed record DriveDeletionResult(
+    bool Deleted,
+    int FilesDeleted,
+    string? Message);
+
 public sealed record PrivateVaultConflictHead(string CommitId, string Label, DateTimeOffset CreatedAtUtc);
 
 public sealed record PrivateVaultConflictAccount(Guid AccountId, string Email, string Summary);

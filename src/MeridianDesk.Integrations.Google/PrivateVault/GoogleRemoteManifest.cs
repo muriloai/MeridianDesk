@@ -14,7 +14,8 @@ public sealed record GoogleRemoteHeadManifest(
     string ActiveSeriesLabel,
     string ActiveStreamPrefix,
     string? ActiveHeadCommitId,
-    DateTimeOffset LastSyncedWriteAtUtc);
+    DateTimeOffset LastSyncedWriteAtUtc,
+    string? ActiveSegmentGenerationId = null);
 
 /// <summary>
 /// Self-contained encrypted payload for a manual cloud backup stored in Drive appDataFolder.

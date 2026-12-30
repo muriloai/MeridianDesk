@@ -5472,4 +5472,16 @@ Source: {3} [{4}] — {5}</value></data>
   <data name="Settings_UsePcTimeZoneButton" xml:space="preserve">
     <value>Use PC default</value>
   </data>
+  <data name="PrivateVault_ActiveSegmentReplaced" xml:space="preserve">
+    <value>The active Google Drive vault generation was replaced from another device or backup promotion. Review the remote state before syncing.</value>
+  </data>
+  <data name="PrivateVault_DeletePhraseMismatch" xml:space="preserve">
+    <value>Confirmation phrase does not match. Type the exact required phrase to delete all Meridian Desk data from Google Drive.</value>
+  </data>
+  <data name="PrivateVault_DeleteVerificationFailed" xml:space="preserve">
+    <value>Some Meridian Desk files remained in Google Drive after deletion. Check connectivity and try again.</value>
+  </data>
+  <data name="Reconcile_RemovedRemotelyWithLocalEdits" xml:space="preserve">
+    <value>This record was deleted on Google while you still have unsynced local changes. Review and decide how to resolve it.</value>
+  </data>
 </root>

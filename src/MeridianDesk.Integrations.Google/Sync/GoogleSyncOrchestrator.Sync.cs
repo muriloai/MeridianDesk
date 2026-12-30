@@ -215,6 +215,42 @@ public sealed partial class GoogleSyncOrchestrator
         return await privateVaultSync.RestoreManualCloudBackupLocallyAsync(db, account, accessToken, backupId, cancellationToken);
     }
 
+    public async Task<ManualCloudBackupPromoteResult> PromoteManualCloudBackupToActiveAsync(Guid accountId, string backupId, CancellationToken cancellationToken = default)
+    {
+        if (privateVaultSync is null)
+            throw new UserSafeInvalidOperationException(Strings.Sync_PrivateVaultSyncUnavailable);
+        await using var accountOperation = await _operationCoordinator.AcquireAsync([accountId], cancellationToken);
+        using var db = vaultSession.CreateDbContext();
+        var account = await db.ConnectedAccounts.FirstOrDefaultAsync(item => item.Id == accountId, cancellationToken)
+            ?? throw new UserSafeInvalidOperationException(Strings.PrivateVault_GoogleAccountNotFound);
+        var accessToken = await EnsureValidAccessTokenAsync(account, cancellationToken);
+        return await privateVaultSync.PromoteManualCloudBackupToActiveAsync(db, account, accessToken, backupId, cancellationToken);
+    }
+
+    public async Task<DriveDeletionPreview> PreviewFullDriveDeletionAsync(Guid accountId, CancellationToken cancellationToken = default)
+    {
+        if (privateVaultSync is null)
+            throw new UserSafeInvalidOperationException(Strings.Sync_PrivateVaultStateUnavailable);
+        await using var accountOperation = await _operationCoordinator.AcquireAsync([accountId], cancellationToken);
+        using var db = vaultSession.CreateDbContext();
+        var account = await db.ConnectedAccounts.AsNoTracking().FirstOrDefaultAsync(item => item.Id == accountId, cancellationToken)
+            ?? throw new UserSafeInvalidOperationException(Strings.PrivateVault_GoogleAccountNotFound);
+        var accessToken = await EnsureValidAccessTokenAsync(account, cancellationToken);
+        return await privateVaultSync.PreviewFullDriveDeletionAsync(account, accessToken, cancellationToken);
+    }
+
+    public async Task<DriveDeletionResult> DeleteAllMeridianDriveDataAsync(Guid accountId, string typedConfirmationPhrase, CancellationToken cancellationToken = default)
+    {
+        if (privateVaultSync is null)
+            throw new UserSafeInvalidOperationException(Strings.Sync_PrivateVaultSyncUnavailable);
+        await using var accountOperation = await _operationCoordinator.AcquireAsync([accountId], cancellationToken);
+        using var db = vaultSession.CreateDbContext();
+        var account = await db.ConnectedAccounts.FirstOrDefaultAsync(item => item.Id == accountId, cancellationToken)
+            ?? throw new UserSafeInvalidOperationException(Strings.PrivateVault_GoogleAccountNotFound);
+        var accessToken = await EnsureValidAccessTokenAsync(account, cancellationToken);
+        return await privateVaultSync.DeleteAllMeridianDriveDataAsync(db, account, accessToken, typedConfirmationPhrase, cancellationToken);
+    }
+
     public async Task<PrivateVaultSyncResult> SyncPrivateVaultNowAsync(Guid accountId, CancellationToken cancellationToken = default)
     {
         if (privateVaultSync is null)

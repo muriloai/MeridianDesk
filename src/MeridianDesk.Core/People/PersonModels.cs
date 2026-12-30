@@ -24,7 +24,7 @@ public enum ImportDecisionKind
     KeepSeparate = 1
 }
 
-public sealed class Person : IOwnedRecord
+public sealed class Person : IOwnedRecord, ISyncExcludableRecord
 {
     public Guid Id { get; set; } = Guid.NewGuid();
     public Guid? OwnerAccountId { get; set; }

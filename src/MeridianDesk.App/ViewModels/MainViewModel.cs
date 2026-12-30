@@ -1721,9 +1721,13 @@ public partial class MainViewModel : ObservableObject
         if (_remoteAccountFacade is null || IsLocked || !_vaultSession.IsVaultOpened)
             return;
 
+        var sessionGeneration = _vaultSession.SessionGeneration;
         try
         {
             var results = await _remoteAccountFacade.CheckAllConnectedAccountsAsync();
+            if (_vaultSession.SessionGeneration != sessionGeneration || IsLocked)
+                return;
+
             var blocking = results.FirstOrDefault(kv =>
                 kv.Value.Status is SyncHealthStatus.RequiresAppUpdate or SyncHealthStatus.RemoteSchemaNewer);
 

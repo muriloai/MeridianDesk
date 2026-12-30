@@ -40,6 +40,7 @@ public sealed class PrivateVaultSyncState
     public DateTimeOffset? LastDownloadedAtUtc { get; set; }
     public DateTimeOffset? LastUploadedAtUtc { get; set; }
     public int RemoteSchemaVersion { get; set; } = 1;
+    public string? LastAcceptedSegmentGenerationId { get; set; }
     public DateTimeOffset? LastSyncedWriteAtUtc { get; set; }
     public string? LastError { get; set; }
 }

@@ -26,6 +26,8 @@ public sealed class VaultSettings
     /// </summary>
     public Guid? DefaultOwnerAccountId { get; set; }
     public string UiLanguage { get; set; } = "en";
+    public string CurrencyCode { get; set; } = Common.DomainPrimitives.DefaultCurrencyCode;
+    public int RotatingBackupLimit { get; set; } = 3;
 
     public TimeZoneInfo ResolveTimeZone()
     {

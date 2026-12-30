@@ -5472,4 +5472,16 @@ Origem: {3} [{4}] — {5}</value></data>
   <data name="Settings_UsePcTimeZoneButton" xml:space="preserve">
     <value>Usar padrão do PC</value>
   </data>
+  <data name="PrivateVault_ActiveSegmentReplaced" xml:space="preserve">
+    <value>A geração ativa do cofre no Google Drive foi substituída em outro dispositivo ou pela promoção de um backup. Revise o estado remoto antes de sincronizar.</value>
+  </data>
+  <data name="PrivateVault_DeletePhraseMismatch" xml:space="preserve">
+    <value>A frase de confirmação não confere. Digite exatamente a frase solicitada para apagar todos os dados do Meridian Desk no Google Drive.</value>
+  </data>
+  <data name="PrivateVault_DeleteVerificationFailed" xml:space="preserve">
+    <value>Ainda restaram arquivos do Meridian Desk no Google Drive após a exclusão. Verifique a conexão e tente novamente.</value>
+  </data>
+  <data name="Reconcile_RemovedRemotelyWithLocalEdits" xml:space="preserve">
+    <value>Este registro foi excluído no Google enquanto você ainda tem alterações locais pendentes. Revise e decida como resolver.</value>
+  </data>
 </root>

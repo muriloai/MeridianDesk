@@ -309,6 +309,26 @@ public sealed class AccountSyncRouter : IAccountSyncService
         await (await ResolveProviderForAccountAsync(accountId, cancellationToken))
             .RestoreManualCloudBackupLocallyAsync(accountId, backupId, cancellationToken);
 
+    public async Task<ManualCloudBackupPromoteResult> PromoteManualCloudBackupToActiveAsync(
+        Guid accountId,
+        string backupId,
+        CancellationToken cancellationToken = default) =>
+        await (await ResolveProviderForAccountAsync(accountId, cancellationToken))
+            .PromoteManualCloudBackupToActiveAsync(accountId, backupId, cancellationToken);
+
+    public async Task<DriveDeletionPreview> PreviewFullDriveDeletionAsync(
+        Guid accountId,
+        CancellationToken cancellationToken = default) =>
+        await (await ResolveProviderForAccountAsync(accountId, cancellationToken))
+            .PreviewFullDriveDeletionAsync(accountId, cancellationToken);
+
+    public async Task<DriveDeletionResult> DeleteAllMeridianDriveDataAsync(
+        Guid accountId,
+        string typedConfirmationPhrase,
+        CancellationToken cancellationToken = default) =>
+        await (await ResolveProviderForAccountAsync(accountId, cancellationToken))
+            .DeleteAllMeridianDriveDataAsync(accountId, typedConfirmationPhrase, cancellationToken);
+
     public async Task<PrivateVaultSyncResult> SyncPrivateVaultNowAsync(
         Guid accountId,
         CancellationToken cancellationToken = default) =>

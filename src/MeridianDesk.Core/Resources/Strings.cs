@@ -1839,4 +1839,8 @@ public static class Strings
     public static string Gate_CountrySearchPlaceholder => Get();
     public static string Settings_TimeZoneLabel => Get();
     public static string Settings_UsePcTimeZoneButton => Get();
+    public static string PrivateVault_ActiveSegmentReplaced => Get();
+    public static string PrivateVault_DeletePhraseMismatch => Get();
+    public static string PrivateVault_DeleteVerificationFailed => Get();
+    public static string Reconcile_RemovedRemotelyWithLocalEdits => Get();
 }

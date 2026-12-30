@@ -49,7 +49,7 @@ public sealed class PaymentAccount : IOwnedRecord
     public DateTimeOffset? LastUsedAtUtc { get; set; }
 }
 
-public sealed class Purchase : IOwnedRecord
+public sealed class Purchase : IOwnedRecord, ISyncExcludableRecord
 {
     public Guid Id { get; set; } = Guid.NewGuid();
     public Guid? OwnerAccountId { get; set; }
@@ -63,6 +63,7 @@ public sealed class Purchase : IOwnedRecord
     public RecurrenceUnit? RecurrenceUnit { get; set; }
     public int? RecurrenceInterval { get; set; }
     public DateOnly? RecurrenceEndDate { get; set; }
+    public bool ExcludeFromGoogleSync { get; set; }
     public DateTimeOffset CreatedAtUtc { get; set; }
 }
 

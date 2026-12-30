@@ -169,6 +169,23 @@ public interface IPrivateVaultBackupProvider : IAccountProviderCapability
         CancellationToken cancellationToken = default) =>
         throw new NotSupportedException();
 
+    Task<ManualCloudBackupPromoteResult> PromoteManualCloudBackupToActiveAsync(
+        Guid accountId,
+        string backupId,
+        CancellationToken cancellationToken = default) =>
+        throw new NotSupportedException();
+
+    Task<DriveDeletionPreview> PreviewFullDriveDeletionAsync(
+        Guid accountId,
+        CancellationToken cancellationToken = default) =>
+        throw new NotSupportedException();
+
+    Task<DriveDeletionResult> DeleteAllMeridianDriveDataAsync(
+        Guid accountId,
+        string typedConfirmationPhrase,
+        CancellationToken cancellationToken = default) =>
+        throw new NotSupportedException();
+
     Task<PrivateVaultSyncResult> SyncPrivateVaultNowAsync(
         Guid accountId,
         CancellationToken cancellationToken = default);
@@ -338,6 +355,23 @@ public interface IAccountSyncService
     Task<PrivateVaultSyncResult> RestoreManualCloudBackupLocallyAsync(
         Guid accountId,
         string backupId,
+        CancellationToken cancellationToken = default) =>
+        throw new NotSupportedException();
+
+    Task<ManualCloudBackupPromoteResult> PromoteManualCloudBackupToActiveAsync(
+        Guid accountId,
+        string backupId,
+        CancellationToken cancellationToken = default) =>
+        throw new NotSupportedException();
+
+    Task<DriveDeletionPreview> PreviewFullDriveDeletionAsync(
+        Guid accountId,
+        CancellationToken cancellationToken = default) =>
+        throw new NotSupportedException();
+
+    Task<DriveDeletionResult> DeleteAllMeridianDriveDataAsync(
+        Guid accountId,
+        string typedConfirmationPhrase,
         CancellationToken cancellationToken = default) =>
         throw new NotSupportedException();
 
