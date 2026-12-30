@@ -21,6 +21,7 @@
     <UseWindowsForms>true</UseWindowsForms>
     <ApplicationIcon>Assets\meridian.ico</ApplicationIcon>
     <RuntimeIdentifiers>win-x64</RuntimeIdentifiers>
+    <SatelliteResourceLanguages>en;pt-BR</SatelliteResourceLanguages>
   </PropertyGroup>
 
   <ItemGroup>

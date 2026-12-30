@@ -124,7 +124,6 @@ function Assert-ValidPackageDirectory {
 
     $required = @(
         "MeridianDesk.exe",
-        "MeridianDesk.dll",
         "e_sqlcipher.dll",
         "LICENSE",
         "THIRD-PARTY-NOTICES.txt"
@@ -144,6 +143,11 @@ function Assert-ValidPackageDirectory {
     $forbidden = Get-ForbiddenEntries -RootDir $PackageDir
     if ($forbidden.Count -gt 0) {
         throw "Package inventory rejected due to forbidden files:`n - $($forbidden -join "`n - ")"
+    }
+
+    $pdbFiles = Get-ChildItem -LiteralPath $PackageDir -Recurse -Filter "*.pdb" -Force
+    if ($pdbFiles.Count -gt 0) {
+        throw "Package inventory rejected due to debug symbols (.pdb): $($pdbFiles.Name -join ', ')"
     }
 
     $exeInfo = [System.Diagnostics.FileVersionInfo]::GetVersionInfo((Join-Path $PackageDir "MeridianDesk.exe"))
@@ -246,8 +250,8 @@ if ([string]::IsNullOrWhiteSpace($TestProject)) {
 & dotnet @TestArgs
 if ($LASTEXITCODE -ne 0) { throw "Tests failed." }
 
-# Exclusive staging outside destination
-$StagingRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("MeridianDesk-publish-" + [System.Guid]::NewGuid().ToString("N"))
+# Exclusive staging outside Temp to avoid false-positive AV heuristics on Temp executables
+$StagingRoot = Join-Path $OutputRootCanonical (".staging-" + [System.Guid]::NewGuid().ToString("N"))
 $StagingPublishDir = Join-Path $StagingRoot "stage\$PackageName"
 $StagingZipPath = Join-Path $StagingRoot "$PackageName.zip"
 $StagingChecksumPath = "$StagingZipPath.sha256"
@@ -257,11 +261,17 @@ $BackupDir = Join-Path $StagingRoot "backup"
 try {
     New-Item -ItemType Directory -Force -Path $StagingPublishDir, $SmokeDir | Out-Null
 
-    Write-Host "Publishing self-contained win-x64 into exclusive staging..."
+    Write-Host "Publishing single-file self-contained win-x64 portable package (no %TEMP% native self-extraction)..."
     dotnet publish (Join-Path $RepoRoot "src\MeridianDesk.App\MeridianDesk.App.csproj") `
         -c Release `
         -r win-x64 `
         --self-contained true `
+        -p:NuGetLockFilePath="$StagingRoot\publish.lock.json" `
+        -p:PublishSingleFile=true `
+        -p:IncludeNativeLibrariesForSelfExtract=false `
+        -p:EnableCompressionInSingleFile=false `
+        -p:DebugType=none `
+        -p:DebugSymbols=false `
         -p:Version=$Version `
         -p:AssemblyVersion=$AssemblyVersion `
         -p:FileVersion=$AssemblyVersion `
@@ -309,14 +319,10 @@ try {
     }
 
     try {
-        Move-Item -LiteralPath $StagingPublishDir -Destination $PublishDir
         Move-Item -LiteralPath $StagingZipPath -Destination $ZipPath
         Move-Item -LiteralPath $StagingChecksumPath -Destination $ChecksumPath
     }
     catch {
-        if (Test-Path -LiteralPath (Join-Path $BackupDir "dir") -and -not (Test-Path -LiteralPath $PublishDir)) {
-            Move-Item -LiteralPath (Join-Path $BackupDir "dir") -Destination $PublishDir
-        }
         if (Test-Path -LiteralPath (Join-Path $BackupDir "zip") -and -not (Test-Path -LiteralPath $ZipPath)) {
             Move-Item -LiteralPath (Join-Path $BackupDir "zip") -Destination $ZipPath
         }
