@@ -575,9 +575,9 @@
         "type": "Project",
         "dependencies": {
           "CommunityToolkit.Mvvm": "[8.4.2, )",
-          "MeridianDesk.Core": "[0.1.0, )",
-          "MeridianDesk.Infrastructure": "[0.1.0, )",
-          "MeridianDesk.Integrations.Google": "[0.1.0, )",
+          "MeridianDesk.Core": "[1.0.0, )",
+          "MeridianDesk.Infrastructure": "[1.0.0, )",
+          "MeridianDesk.Integrations.Google": "[1.0.0, )",
           "Microsoft.Extensions.Hosting": "[11.0.0, )"
         }
       },
@@ -590,7 +590,7 @@
       "meridiandesk.infrastructure": {
         "type": "Project",
         "dependencies": {
-          "MeridianDesk.Core": "[0.1.0, )",
+          "MeridianDesk.Core": "[1.0.0, )",
           "Microsoft.Data.Sqlite.Core": "[10.0.15, )",
           "Microsoft.EntityFrameworkCore.Sqlite.Core": "[10.0.15, )",
           "Microsoft.Extensions.Logging.Abstractions": "[11.0.0, )",
@@ -601,8 +601,8 @@
       "meridiandesk.integrations.google": {
         "type": "Project",
         "dependencies": {
-          "MeridianDesk.Core": "[0.1.0, )",
-          "MeridianDesk.Infrastructure": "[0.1.0, )",
+          "MeridianDesk.Core": "[1.0.0, )",
+          "MeridianDesk.Infrastructure": "[1.0.0, )",
           "Microsoft.Extensions.DependencyInjection.Abstractions": "[11.0.0, )"
         }
       }

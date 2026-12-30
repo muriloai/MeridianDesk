@@ -219,7 +219,7 @@ public sealed class GoogleOAuthDesktopAdapter(
             }
         }
 
-        var allowHostEnvFallback = deploymentEnvironment?.IsZeroResidueActive(vaultSession?.Paths.VaultFilePath) != true;
+        var allowHostEnvFallback = deploymentEnvironment?.IsPortableMode(vaultSession?.Paths.VaultFilePath) != true;
         var envOrOptionId = allowHostEnvFallback ? Environment.GetEnvironmentVariable("MERIDIAN_GOOGLE_CLIENT_ID") : null;
         var clientId = !string.IsNullOrWhiteSpace(options.ClientId) ? options.ClientId : envOrOptionId ?? string.Empty;
         var clientSecret = !string.IsNullOrWhiteSpace(options.ClientSecret)

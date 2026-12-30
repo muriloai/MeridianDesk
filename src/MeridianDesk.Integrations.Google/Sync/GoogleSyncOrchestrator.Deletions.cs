@@ -749,9 +749,6 @@ public sealed partial class GoogleSyncOrchestrator
                     break;
                 }
         }
-        var oldDeletes = await db.SyncOutboxItems.Where(item => item.EntityId == operation.RecordId &&
-            (item.OperationKind == OutboxOperationKind.DeleteEvent || item.OperationKind == OutboxOperationKind.DeleteTask)).ToListAsync(cancellationToken);
-        db.SyncOutboxItems.RemoveRange(oldDeletes);
         operation.State = GoogleRecordDeletionState.Completed;
         operation.CompletedAtUtc = now;
         operation.UpdatedAtUtc = now;

@@ -206,9 +206,7 @@ public enum OutboxOperationKind
 {
     UpsertContact = 0,
     UpsertEvent = 1,
-    DeleteEvent = 2,
-    UpsertTask = 3,
-    DeleteTask = 4
+    UpsertTask = 3
 }
 
 public enum OutboxStatus

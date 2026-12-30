@@ -30,7 +30,7 @@ public sealed partial class TransferDiagnosticLog
 
     public async Task TryWriteAsync(RecordTransferOperation operation, string stage, Exception exception, CancellationToken cancellationToken = default)
     {
-        if (DiagnosticPathResolver.IsZeroResidueEnabled && !_hasExplicitPath)
+        if (DiagnosticPathResolver.IsPortableMode && !_hasExplicitPath)
             return;
 
         try

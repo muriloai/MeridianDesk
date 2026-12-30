@@ -11,7 +11,7 @@ public static class SqlCipherConnectionFactory
         byte[] masterKey,
         bool readOnly = false,
         bool? useMdVaultVfs = null,
-        bool synchronousFull = false)
+        bool synchronousFull = true)
     {
         SqlCipherInitializer.EnsureInitialized();
 
@@ -50,19 +50,33 @@ public static class SqlCipherConnectionFactory
     public static MeridianDeskDbContext CreateDbContext(
         string databasePath,
         byte[] masterKey,
-        Action? onDataCommitted = null,
-        bool? useMdVaultVfs = null)
+        Action<DateTimeOffset>? onDataCommitted = null,
+        bool? useMdVaultVfs = null,
+        Func<DateTimeOffset>? dataWriteTimeProvider = null,
+        Action? onDisposed = null)
     {
         var conn = OpenEncryptedConnection(databasePath, masterKey, readOnly: false, useMdVaultVfs: useMdVaultVfs);
-        var options = new DbContextOptionsBuilder<MeridianDeskDbContext>()
-            .UseSqlite(conn)
-            .Options;
+        if (onDataCommitted is not null)
+            VaultSchemaHelper.EnsureSchemaHistoryTable(conn);
 
-        return new MeridianDeskDbContext(options, conn, onDataCommitted);
+        var builder = new DbContextOptionsBuilder<MeridianDeskDbContext>().UseSqlite(conn);
+        if (onDataCommitted is not null)
+            builder.AddInterceptors(new DataWriteTransactionInterceptor());
+        var options = builder.Options;
+
+        return new MeridianDeskDbContext(options, conn, onDataCommitted, dataWriteTimeProvider, onDisposed);
     }
 
-    public static void CheckpointAndClearPools(string databasePath, byte[] masterKey, bool? useMdVaultVfs = null)
+    public static MeridianDeskDbContext CreateReadOnlyDbContext(string databasePath, byte[] masterKey)
     {
+        var conn = OpenEncryptedConnection(databasePath, masterKey, readOnly: true, useMdVaultVfs: true);
+        var options = new DbContextOptionsBuilder<MeridianDeskDbContext>().UseSqlite(conn).Options;
+        return new MeridianDeskDbContext(options, conn);
+    }
+
+    public static bool CheckpointAndClearPools(string databasePath, byte[] masterKey, bool? useMdVaultVfs = null)
+    {
+        var fullyCheckpointed = false;
         try
         {
             if (File.Exists(databasePath))
@@ -70,13 +84,25 @@ public static class SqlCipherConnectionFactory
                 using var conn = OpenEncryptedConnection(databasePath, masterKey, readOnly: false, useMdVaultVfs: useMdVaultVfs, synchronousFull: true);
                 using var cmd = conn.CreateCommand();
                 cmd.CommandText = "PRAGMA wal_checkpoint(TRUNCATE);";
-                cmd.ExecuteNonQuery();
+                using var reader = cmd.ExecuteReader();
+                if (reader.Read())
+                {
+                    var busy = reader.GetInt32(0);
+                    var log = reader.GetInt32(1);
+                    var checkpointed = reader.GetInt32(2);
+                    fullyCheckpointed = busy == 0 && (log <= 0 || checkpointed >= log);
+                }
+            }
+            else
+            {
+                fullyCheckpointed = true;
             }
         }
         finally
         {
             SqliteConnection.ClearAllPools();
         }
+        return fullyCheckpointed;
     }
 
     private static string BuildMdVaultUri(string fullPath)

@@ -1,13 +1,11 @@
 using System.Security.Cryptography;
-using System.Text;
 using System.Text.Json;
-using MeridianDesk.Core.Ports;
 
 namespace MeridianDesk.Integrations.Google;
 
 /// <summary>
 /// Encrypted remote version pointer stored in Drive appDataFolder as "meridian-remote-head.json".
-/// Prevents older clients from overwriting newer remote schemas and indexes immutable cloud .bkp files.
+/// Prevents older clients from overwriting newer remote schemas.
 /// </summary>
 public sealed record GoogleRemoteHeadManifest(
     int ManifestVersion,
@@ -17,34 +15,37 @@ public sealed record GoogleRemoteHeadManifest(
     string ActiveStreamPrefix,
     string? ActiveHeadCommitId,
     DateTimeOffset LastSyncedWriteAtUtc,
-    IReadOnlyList<RemoteCloudBackupInfo> CloudBackups);
+    string? ActiveSegmentGenerationId = null);
 
-public sealed record GoogleFrozenCloudBackupPayload(
+/// <summary>
+/// Self-contained encrypted payload for a manual cloud backup stored in Drive appDataFolder.
+/// Independent of active stream compaction and of any other backup version.
+/// </summary>
+public sealed record ManualCloudBackupPayload(
     int BackupFormatVersion,
+    string BackupId,
     string GoogleAccountId,
     int SchemaVersion,
     string SeriesLabel,
-    string? SourceCommitId,
     DateTimeOffset CreatedAtUtc,
-    Dictionary<string, string> Records);
+    IReadOnlyList<string> IncludedDomains,
+    Dictionary<string, string> Records,
+    IReadOnlyList<string> PendingKeys);
 
 public static class GoogleRemoteManifestCodec
 {
     public const string ManifestFileName = "meridian-remote-head.json";
     public const string BackupFilePrefix = "meridian-private-vault-bkp-";
-    public const string LegacyV1StreamPrefix = "meridian-private-vault-v2-";
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
     public static string GetStreamPrefixForSchema(int remoteSchemaVersion) =>
-        remoteSchemaVersion <= 1
-            ? LegacyV1StreamPrefix
-            : $"meridian-private-vault-s{remoteSchemaVersion}-";
+        $"meridian-private-vault-s{remoteSchemaVersion}-";
 
-    public static string BuildCloudBackupFileName(int schemaVersion, string seriesLabel, DateTimeOffset utcNow)
-    {
-        var cleanSeries = seriesLabel.Trim().TrimStart('v', 'V');
-        return $"{BackupFilePrefix}s{schemaVersion}-v{cleanSeries}-{utcNow:yyyyMMdd-HHmmss}.bkp";
-    }
+    public static string BuildManualBackupFileName(int schemaVersion, DateTimeOffset utcNow, string backupId) =>
+        $"{BackupFilePrefix}s{schemaVersion}-{utcNow:yyyyMMdd-HHmmss}-{backupId}.json";
+
+    public static string BuildManualBackupKeyFileName(string dataFileName) =>
+        $"{dataFileName}.key.json";
 
     public static bool IsProtectedCloudFile(string fileName) =>
         string.Equals(fileName, ManifestFileName, StringComparison.Ordinal) ||
@@ -79,10 +80,10 @@ public static class GoogleRemoteManifestCodec
         }
     }
 
-    public static (byte[] EncryptedBytes, string Sha256Hex) EncryptFrozenBackup(
+    public static (byte[] EncryptedBytes, string Sha256Hex) EncryptManualBackup(
         string externalAccountId,
         byte[] accountKey,
-        GoogleFrozenCloudBackupPayload payload)
+        ManualCloudBackupPayload payload)
     {
         var json = JsonSerializer.SerializeToUtf8Bytes(payload, JsonOptions);
         try
@@ -97,7 +98,7 @@ public static class GoogleRemoteManifestCodec
         }
     }
 
-    public static GoogleFrozenCloudBackupPayload DecryptFrozenBackup(
+    public static (ManualCloudBackupPayload Payload, string Sha256Hex) DecryptManualBackup(
         string externalAccountId,
         byte[] accountKey,
         byte[] encrypted,
@@ -106,20 +107,19 @@ public static class GoogleRemoteManifestCodec
         var plaintext = GooglePrivateVaultCipher.Decrypt(externalAccountId, accountKey, encrypted);
         try
         {
-            if (!string.IsNullOrWhiteSpace(expectedSha256Hex))
+            var actualSha = Convert.ToHexString(SHA256.HashData(plaintext)).ToLowerInvariant();
+            if (!string.IsNullOrWhiteSpace(expectedSha256Hex) &&
+                !string.Equals(actualSha, expectedSha256Hex, StringComparison.OrdinalIgnoreCase))
             {
-                var actualSha = Convert.ToHexString(SHA256.HashData(plaintext)).ToLowerInvariant();
-                if (!string.Equals(actualSha, expectedSha256Hex, StringComparison.OrdinalIgnoreCase))
-                    throw new CryptographicException("Frozen cloud backup SHA-256 verification failed.");
+                throw new CryptographicException("Manual cloud backup SHA-256 verification failed.");
             }
 
-            var payload = JsonSerializer.Deserialize<GoogleFrozenCloudBackupPayload>(plaintext, JsonOptions)
-                ?? throw new InvalidDataException("Invalid cloud backup payload.");
-
+            var payload = JsonSerializer.Deserialize<ManualCloudBackupPayload>(plaintext, JsonOptions)
+                ?? throw new InvalidDataException("Invalid manual cloud backup payload.");
             if (!string.Equals(payload.GoogleAccountId, externalAccountId, StringComparison.Ordinal))
-                throw new InvalidDataException("Cloud backup belongs to a different Google account.");
+                throw new InvalidDataException("Manual cloud backup belongs to a different Google account.");
 
-            return payload;
+            return (payload, actualSha);
         }
         finally
         {

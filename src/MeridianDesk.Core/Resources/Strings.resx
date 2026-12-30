@@ -298,6 +298,33 @@
   <data name="Login_CopyKeyButton" xml:space="preserve">
     <value>Copy key</value>
   </data>
+  <data name="Login_RecoverySheetVaultIdLabel" xml:space="preserve">
+    <value>Vault number (VaultId)</value>
+  </data>
+  <data name="Login_RecoverySheetKeyLabel" xml:space="preserve">
+    <value>Recovery key</value>
+  </data>
+  <data name="Login_CopySheetButton" xml:space="preserve">
+    <value>Copy recovery sheet</value>
+  </data>
+  <data name="Login_DownloadSheetButton" xml:space="preserve">
+    <value>Download recovery sheet</value>
+  </data>
+  <data name="Login_RecoverySheetHeader" xml:space="preserve">
+    <value>Meridian Desk · Recovery Sheet</value>
+  </data>
+  <data name="Login_RecoverySheetWarning" xml:space="preserve">
+    <value>Keep this sheet in a safe place, separate from your .mdvault file. Anyone with both can access your data.</value>
+  </data>
+  <data name="Login_RecoverySheetSavedFormat" xml:space="preserve">
+    <value>Recovery sheet saved and verified at {0}.</value>
+  </data>
+  <data name="Login_RecoverySheetSaveFailed" xml:space="preserve">
+    <value>Could not verify the saved recovery sheet. Keep this screen open and try again.</value>
+  </data>
+  <data name="Login_RecoverySheetFileFilter" xml:space="preserve">
+    <value>Text file (*.txt)|*.txt</value>
+  </data>
   <data name="Login_ConfirmRecoverySavedCheck" xml:space="preserve">
     <value>I confirm that I saved this key in a safe place</value>
   </data>
@@ -368,10 +395,16 @@
     <value>The vault name could not be updated.</value>
   </data>
   <data name="Vault_NoneFoundInSelectedFolder" xml:space="preserve">
-    <value>No vault was found in the selected folder.</value>
+    <value>No supported .mdvault file was found in the selected folder. Legacy or unknown formats are unsupported and remain untouched.</value>
   </data>
   <data name="Vault_InvalidOrCorruptedMetadata" xml:space="preserve">
     <value>The metadata for the selected vault is invalid or corrupted.</value>
+  </data>
+  <data name="Vault_UnsupportedContainerFormat" xml:space="preserve">
+    <value>This vault uses an unsupported container format (version {0}).</value>
+  </data>
+  <data name="Vault_RequiresNewerApp" xml:space="preserve">
+    <value>This vault requires Meridian Desk {0} or later; this installation is {1}.</value>
   </data>
   <data name="Vault_IncorrectPassword" xml:space="preserve">
     <value>Incorrect password.</value>
@@ -387,6 +420,9 @@
   </data>
   <data name="Vault_UnlockFailed" xml:space="preserve">
     <value>Could not unlock the selected vault.</value>
+  </data>
+  <data name="Vault_DataTimestampReconcileFailed" xml:space="preserve">
+    <value>Could not reconcile the vault data timestamp. The vault was not opened; try again.</value>
   </data>
   <data name="Vault_InvalidRecoveryKey" xml:space="preserve">
     <value>Invalid recovery key.</value>
@@ -420,12 +456,6 @@
   </data>
   <data name="Vault_DestinationAlreadyHasVault" xml:space="preserve">
     <value>The destination folder already contains a vault. Choose an empty folder.</value>
-  </data>
-  <data name="Vault_InvalidBackupMissingDb" xml:space="preserve">
-    <value>Invalid backup: missing vault.db.</value>
-  </data>
-  <data name="Vault_InvalidBackupMissingMeta" xml:space="preserve">
-    <value>Invalid backup: missing vault.meta.json.</value>
   </data>
   <data name="Vault_BackupRestoreFailed" xml:space="preserve">
     <value>Could not restore the backup.</value>
@@ -1644,9 +1674,6 @@
   </data>
   <data name="Sync_CalendarReadOnly" xml:space="preserve">
     <value>Read-only calendar.</value>
-  </data>
-  <data name="Sync_LegacyDeletionBlocked" xml:space="preserve">
-    <value>Legacy deletion without preview/versioning was blocked. Check the record in Audit before acting.</value>
   </data>
   <data name="Sync_MaxAccountsReached" xml:space="preserve">
     <value>Limit of {0} Google accounts per vault reached.</value>
@@ -4407,6 +4434,60 @@ Projected balance: {3}</value>
   <data name="SyncUI_UpdatePrivateCopyNowButton" xml:space="preserve">
     <value>Update private copy now</value>
   </data>
+  <data name="SyncUI_PreviewPrivateCopyButton" xml:space="preserve">
+    <value>Preview (read-only)</value>
+  </data>
+  <data name="SyncUI_PrivatePreviewTitle" xml:space="preserve">
+    <value>Read-only Google Drive preview</value>
+  </data>
+  <data name="SyncUI_PrivatePreviewSummaryFormat" xml:space="preserve">
+    <value>Local: {0} · Drive: {1} · To upload: {2} · To apply locally: {3} · Conflicts: {4}</value>
+  </data>
+  <data name="SyncUI_ClosePreviewButton" xml:space="preserve">
+    <value>Close preview</value>
+  </data>
+  <data name="SyncUI_CreateManualBackupButton" xml:space="preserve">
+    <value>Create Drive backup</value>
+  </data>
+  <data name="SyncUI_ManualBackupsTitle" xml:space="preserve">
+    <value>Manual Drive backups (independent of 30-day compaction)</value>
+  </data>
+  <data name="SyncUI_NoManualBackups" xml:space="preserve">
+    <value>No manual Drive backups saved yet.</value>
+  </data>
+  <data name="SyncUI_ManualBackupCreatedFormat" xml:space="preserve">
+    <value>Manual Drive backup {0} created and verified ({1} records).</value>
+  </data>
+  <data name="SyncUI_ManualBackupItemSummaryFormat" xml:space="preserve">
+    <value>Backup {0} · {1} · {2} records ({3} pending)</value>
+  </data>
+  <data name="SyncUI_PreviewRestoreBackupButton" xml:space="preserve">
+    <value>Preview restore</value>
+  </data>
+  <data name="SyncUI_DeleteBackupButton" xml:space="preserve">
+    <value>Delete backup</value>
+  </data>
+  <data name="SyncUI_ManualBackupRestorePreviewTitle" xml:space="preserve">
+    <value>Isolated restore preview (no Drive upload)</value>
+  </data>
+  <data name="SyncUI_ManualBackupRestoreSummaryFormat" xml:space="preserve">
+    <value>Backup {0} · New: {1} · Changed: {2} · Local only: {3} · Pending keys: {4}</value>
+  </data>
+  <data name="SyncUI_RestoreLocallyNoPushButton" xml:space="preserve">
+    <value>Restore locally (no upload)</value>
+  </data>
+  <data name="SyncUI_ManualBackupRestoredFormat" xml:space="preserve">
+    <value>Manual Drive backup {0} restored locally ({1} records applied). No data was uploaded to Drive.</value>
+  </data>
+  <data name="SyncUI_DeleteManualBackupTitle" xml:space="preserve">
+    <value>Delete manual Drive backup</value>
+  </data>
+  <data name="SyncUI_DeleteManualBackupBodyFormat" xml:space="preserve">
+    <value>Permanently delete manual Drive backup {0}? Other backups, active Drive data, and local vault records remain intact.</value>
+  </data>
+  <data name="SyncUI_ManualBackupDeletedFormat" xml:space="preserve">
+    <value>Manual Drive backup {0} deleted.</value>
+  </data>
   <data name="SyncUI_RefreshConflictsButton" xml:space="preserve">
     <value>Refresh conflicts</value>
   </data>
@@ -5089,7 +5170,7 @@ Projected balance: {3}</value>
     <value>Vault version {0} (last updated {1}). Please download Meridian Desk {2} or newer. To restore an older backup (not recommended), use Settings → Restore Backup on this screen.</value>
   </data>
   <data name="Vault_BackupNotValidMeridian" xml:space="preserve">
-    <value>This file is not a valid Meridian Desk vault or backup. The original file was left untouched.</value>
+    <value>This file uses an unsupported or invalid Meridian Desk vault or backup format. The original file was left untouched.</value>
   </data>
   <data name="Vault_BackupCorruptedUntouched" xml:space="preserve">
     <value>The backup header or integrity check failed. The original file was left untouched (same name, extension, and bytes).</value>
@@ -5099,6 +5180,12 @@ Projected balance: {3}</value>
   </data>
   <data name="Restore_CompareSameTime" xml:space="preserve">
     <value>Same timestamp as {0}</value>
+  </data>
+  <data name="Restore_CompareDifferentVault" xml:space="preserve">
+    <value>Different vault lineage from {0}; authenticate both vaults for a record comparison.</value>
+  </data>
+  <data name="Restore_LagLessThanMinute" xml:space="preserve">
+    <value>Less than one minute</value>
   </data>
   <data name="Restore_LagDays" xml:space="preserve">
     <value>{0} day(s)</value>
@@ -5115,34 +5202,13 @@ Projected balance: {3}</value>
   <data name="Restore_CompareNewerFormat" xml:space="preserve">
     <value>{0} newer than {1}</value>
   </data>
-  <data name="Upgrade_ProgressValidating" xml:space="preserve">
-    <value>Validating credentials in read-only mode...</value>
+  <data name="Vault_RestoreNoWritePermission" xml:space="preserve">
+    <value>Cannot write the restored vault in "{0}". Unlock write protection on the drive or choose a writable folder and try again.</value>
   </data>
-  <data name="Upgrade_ProgressCreatingBackup" xml:space="preserve">
-    <value>Creating and verifying sibling .bkp backup...</value>
+  <data name="Vault_RestoreInsufficientDiskSpace" xml:space="preserve">
+    <value>Not enough free disk space on "{1}". Free at least {0} MB to restore the vault safely.</value>
   </data>
-  <data name="Upgrade_ProgressMigrating" xml:space="preserve">
-    <value>Converting vault structure in isolated copy...</value>
-  </data>
-  <data name="Upgrade_ProgressAuditing" xml:space="preserve">
-    <value>Auditing all tables, balances, and encrypted secrets...</value>
-  </data>
-  <data name="Upgrade_ProgressActivating" xml:space="preserve">
-    <value>Activating converted vault...</value>
-  </data>
-  <data name="Upgrade_ProgressCompleted" xml:space="preserve">
-    <value>Vault upgraded successfully.</value>
-  </data>
-  <data name="Upgrade_BackupVerificationFailed" xml:space="preserve">
-    <value>Could not verify the .bkp backup file. Upgrade cancelled and original vault kept intact.</value>
-  </data>
-  <data name="Upgrade_ErrorNoWritePermission" xml:space="preserve">
-    <value>Cannot write the .bkp backup in "{0}". Unlock write protection on the drive or copy the vault to a writable folder and try again.</value>
-  </data>
-  <data name="Upgrade_ErrorInsufficientDiskSpace" xml:space="preserve">
-    <value>Not enough free disk space on "{1}". Free at least {0} MB to safely create the .bkp backup and convert the vault.</value>
-  </data>
-  <data name="Upgrade_ErrorFileInUse" xml:space="preserve">
+  <data name="Vault_FileInUse" xml:space="preserve">
     <value>The vault file is in use by another program or cloud sync tool. Close the other program and try again.</value>
   </data>
   <data name="Deploy_ExistingInstallDetected" xml:space="preserve">
@@ -5169,12 +5235,6 @@ Projected balance: {3}</value>
   <data name="GoogleCompat_RemoteSchemaNewerShort" xml:space="preserve">
     <value>Google cloud vault is on {0} (last saved {1}). Update Meridian Desk to {2} or newer to sync this account.</value>
   </data>
-  <data name="GoogleCompat_RemoteNeedsUpgradeShort" xml:space="preserve">
-    <value>Google cloud data for this account is on {0} and needs conversion to {1} before syncing.</value>
-  </data>
-  <data name="GoogleCompat_ImportedFrozenCloudBackupNotice" xml:space="preserve">
-    <value>Read-only import completed from cloud backup {0}. Active cloud stream {1} was kept untouched.</value>
-  </data>
   <data name="Gate_LanguageLabel" xml:space="preserve">
     <value>Language</value>
   </data>
@@ -5196,18 +5256,6 @@ Projected balance: {3}</value>
   <data name="Deployment_InstalledLabel" xml:space="preserve">
     <value>Installed</value>
   </data>
-  <data name="Gate_PremiereTitle" xml:space="preserve">
-    <value>Convert vault format</value>
-  </data>
-  <data name="Gate_PremiereBodyFormat" xml:space="preserve">
-    <value>Vault "{0}" is on version {1} and must be converted to {2} to open in this Meridian Desk. After conversion, it can no longer be opened in {1}. A verified backup ({3}) will be created next to it first.</value>
-  </data>
-  <data name="Gate_PremiereBackupNoteFormat" xml:space="preserve">
-    <value>Sibling backup: {0}</value>
-  </data>
-  <data name="Gate_PremiereConvertButton" xml:space="preserve">
-    <value>Create .bkp and Convert</value>
-  </data>
   <data name="Gate_RestoreTitle" xml:space="preserve">
     <value>Restore Backup (.bkp)</value>
   </data>
@@ -5225,6 +5273,138 @@ Projected balance: {3}</value>
   </data>
   <data name="Gate_RestoreNoBackups" xml:space="preserve">
     <value>No .bkp backups found automatically. You can browse any .bkp file below.</value>
+  </data>
+  <data name="Gate_DiscoveredVaultDetailsFormat" xml:space="preserve">
+    <value>ID {0} · Series {1} · container {2} · schema {3} · minimum app {4}</value>
+  </data>
+  <data name="Gate_DiscoveredDataWrittenFormat" xml:space="preserve">
+    <value>Last data write: {0}</value>
+  </data>
+  <data name="Gate_DiscoveredKindMain" xml:space="preserve">
+    <value>Main vault</value>
+  </data>
+  <data name="Gate_DiscoveredKindBackup" xml:space="preserve">
+    <value>Backup</value>
+  </data>
+  <data name="Gate_CompatibilityCompatible" xml:space="preserve">
+    <value>Compatible</value>
+  </data>
+  <data name="Gate_CompatibilityNewer" xml:space="preserve">
+    <value>Requires a newer app</value>
+  </data>
+  <data name="Gate_CompatibilityCorrupted" xml:space="preserve">
+    <value>Invalid or unreadable</value>
+  </data>
+  <data name="Gate_CompatibilityUnknown" xml:space="preserve">
+    <value>Unsupported file</value>
+  </data>
+  <data name="Gate_CompareNotAvailable" xml:space="preserve">
+    <value>Choose a principal vault to compare this backup.</value>
+  </data>
+  <data name="Gate_PinnedVaultsTitle" xml:space="preserve">
+    <value>Pinned vaults</value>
+  </data>
+  <data name="Gate_NoPinnedVaults" xml:space="preserve">
+    <value>No pinned vaults yet. Pin one from the vault list.</value>
+  </data>
+  <data name="Gate_PinButton" xml:space="preserve">
+    <value>Pin</value>
+  </data>
+  <data name="Gate_UnpinButton" xml:space="preserve">
+    <value>Unpin</value>
+  </data>
+  <data name="Gate_OpenPinnedButton" xml:space="preserve">
+    <value>Use</value>
+  </data>
+  <data name="Gate_LocatePinnedButton" xml:space="preserve">
+    <value>Locate</value>
+  </data>
+  <data name="Gate_PinReady" xml:space="preserve">
+    <value>Ready for authentication · ID {0}</value>
+  </data>
+  <data name="Gate_PinMissing" xml:space="preserve">
+    <value>File not found at this path · ID {0}</value>
+  </data>
+  <data name="Gate_PinIdentityChanged" xml:space="preserve">
+    <value>Different vault at this path · expected ID {0}</value>
+  </data>
+  <data name="Gate_PinCannotOpen" xml:space="preserve">
+    <value>This pinned vault cannot be opened. Locate the expected file or confirm a new identity.</value>
+  </data>
+  <data name="Gate_PinSaveFailed" xml:space="preserve">
+    <value>Could not save this selection on the device. Check that the app folder is writable.</value>
+  </data>
+  <data name="Gate_PinIdentityChangedPrompt" xml:space="preserve">
+    <value>The selected file has a different VaultId from the pinned item. Replace the pinned identity and associate this file?</value>
+  </data>
+  <data name="Gate_SelectedVaultIdentityChanged" xml:space="preserve">
+    <value>The saved selection expected vault ID {0}, but this path now contains ID {1}. Change the saved association to this file?</value>
+  </data>
+  <data name="Gate_SelectedVaultUnavailable" xml:space="preserve">
+    <value>The saved vault (ID {0}) is missing or unreadable. Use “Open another vault” to locate it or choose another vault. The saved selection will remain until you choose a replacement.</value>
+  </data>
+  <data name="Gate_CompareUnavailable" xml:space="preserve"><value>Authenticated record comparison is unavailable.</value></data>
+  <data name="Gate_CompareSameFile" xml:space="preserve"><value>Choose a source file different from the selected principal.</value></data>
+  <data name="Gate_CompareSameLineage" xml:space="preserve"><value>These files belong to the same vault lineage. Use the timestamp comparison for this backup.</value></data>
+  <data name="Gate_CompareCredentialsRequired" xml:space="preserve"><value>Enter a credential for both vaults.</value></data>
+  <data name="Gate_CompareVaultInUse" xml:space="preserve"><value>One of the vault files is open elsewhere. Close it before comparing.</value></data>
+  <data name="Gate_CompareAuthenticationFailed" xml:space="preserve"><value>Could not authenticate one or both vaults. Check the credentials and try again.</value></data>
+  <data name="Gate_CompareReadFailed" xml:space="preserve"><value>Could not verify and compare these vaults. No records were changed.</value></data>
+  <data name="Gate_CompareLockPrincipalFirst" xml:space="preserve"><value>Lock the current session before comparing vaults.</value></data>
+  <data name="Gate_CompareIdentityChanged" xml:space="preserve"><value>One of the selected vaults changed identity before comparison. Refresh the list and confirm both files before trying again.</value></data>
+  <data name="Gate_CompareTargetsFormat" xml:space="preserve"><value>Principal: {0} [{1}] — {2}
+Source: {3} [{4}] — {5}</value></data>
+  <data name="Gate_CompareButton" xml:space="preserve"><value>Compare records</value></data>
+  <data name="Gate_CompareTitle" xml:space="preserve"><value>Compare different vault lineages</value></data>
+  <data name="Gate_CompareDesc" xml:space="preserve"><value>Authenticate the selected principal and this source. Meridian Desk verifies both files and compares user records in read-only mode. Credentials and record contents are not saved.</value></data>
+  <data name="Gate_ComparePrincipalCredential" xml:space="preserve"><value>Selected principal password or recovery key</value></data>
+  <data name="Gate_CompareSourceCredential" xml:space="preserve"><value>Source password or recovery key</value></data>
+  <data name="Gate_CompareUseRecoveryKey" xml:space="preserve"><value>Use recovery key</value></data>
+  <data name="Gate_CompareProgress" xml:space="preserve"><value>Authenticating and comparing records…</value></data>
+  <data name="Gate_CompareCompleted" xml:space="preserve"><value>Comparison complete. Neither vault was changed.</value></data>
+  <data name="Gate_CompareNoRecords" xml:space="preserve"><value>Neither vault contains records in the compared domains.</value></data>
+  <data name="Gate_CompareSummaryLine" xml:space="preserve"><value>{0}: {1} identical, {2} changed, {3} only in principal, {4} only in source, {5} possible duplicates in source.</value></data>
+  <data name="Gate_CompareDomainContacts" xml:space="preserve"><value>Contacts and contact details</value></data>
+  <data name="Gate_CompareDomainEvents" xml:space="preserve"><value>Events</value></data>
+  <data name="Gate_CompareDomainTasks" xml:space="preserve"><value>Tasks</value></data>
+  <data name="Gate_CompareDomainFocus" xml:space="preserve"><value>Focus time</value></data>
+  <data name="Gate_CompareDomainFinance" xml:space="preserve"><value>Finance</value></data>
+  <data name="Gate_CompareDomainSubscriptions" xml:space="preserve"><value>Subscriptions</value></data>
+  <data name="Gate_CompareDomainNotes" xml:space="preserve"><value>Notes</value></data>
+  <data name="Gate_CompareDomainAlerts" xml:space="preserve"><value>Alerts</value></data>
+  <data name="Gate_CompareDomainChangeHistory" xml:space="preserve"><value>Change history</value></data>
+  <data name="Gate_SelectedVaultIdentityTitle" xml:space="preserve">
+    <value>Vault identity changed</value>
+  </data>
+  <data name="Gate_ConfirmNewVaultIdentityButton" xml:space="preserve">
+    <value>Associate new ID</value>
+  </data>
+  <data name="Gate_SelectVaultButton" xml:space="preserve">
+    <value>Use as principal</value>
+  </data>
+  <data name="Gate_SelectedPrincipal" xml:space="preserve">
+    <value>Selected principal</value>
+  </data>
+  <data name="Gate_NewVaultButton" xml:space="preserve">
+    <value>New vault</value>
+  </data>
+  <data name="Gate_CancelNewVaultButton" xml:space="preserve">
+    <value>Back to login</value>
+  </data>
+  <data name="Gate_CloseAndSwitchVault" xml:space="preserve">
+    <value>Close and switch vault</value>
+  </data>
+  <data name="Gate_CloseAndSwitchPrompt" xml:space="preserve">
+    <value>Close the current vault, wait for active database work, discard any unsaved Google account setup, clear session data, and return to vault login?</value>
+  </data>
+  <data name="Gate_ClosedForSwitch" xml:space="preserve">
+    <value>Vault closed. Choose another vault and authenticate to open it.</value>
+  </data>
+  <data name="Gate_SwitchingVault" xml:space="preserve">
+    <value>Closing the current vault and waiting for active database work…</value>
+  </data>
+  <data name="VM_DiscardUnsavedBeforeClose" xml:space="preserve">
+    <value>Save or discard the open form before switching vaults.</value>
   </data>
   <data name="Gate_RestoreBrowseBkpButton" xml:space="preserve">
     <value>Browse .bkp file...</value>
@@ -5274,15 +5454,6 @@ Projected balance: {3}</value>
   <data name="SyncUI_CompatWarningTitle" xml:space="preserve">
     <value>Sync paused: Meridian Desk update required</value>
   </data>
-  <data name="SyncUI_RemoteUpgradePromptButton" xml:space="preserve">
-    <value>Convert Cloud Vault</value>
-  </data>
-  <data name="SyncUI_RemotePremiereTitle" xml:space="preserve">
-    <value>Convert Google Cloud Private Vault</value>
-  </data>
-  <data name="SyncUI_RemotePremiereBodyFormat" xml:space="preserve">
-    <value>Cloud data for {0} is on {1} and will be converted to {2}. Older Meridian Desk versions will stop syncing this account. A frozen {1} backup ({3}) will remain saved in your Google Drive.</value>
-  </data>
   <data name="Conv_NoteGroupDefault" xml:space="preserve">
     <value>General</value>
   </data>
@@ -5300,5 +5471,113 @@ Projected balance: {3}</value>
   </data>
   <data name="Settings_UsePcTimeZoneButton" xml:space="preserve">
     <value>Use PC default</value>
+  </data>
+  <data name="PrivateVault_ActiveSegmentReplaced" xml:space="preserve">
+    <value>The active Google Drive vault generation was replaced from another device or backup promotion. Review the remote state before syncing.</value>
+  </data>
+  <data name="PrivateVault_DeletePhraseMismatch" xml:space="preserve">
+    <value>Confirmation phrase does not match. Type the exact required phrase to delete all Meridian Desk data from Google Drive.</value>
+  </data>
+  <data name="PrivateVault_DeleteVerificationFailed" xml:space="preserve">
+    <value>Some Meridian Desk files remained in Google Drive after deletion. Check connectivity and try again.</value>
+  </data>
+  <data name="Reconcile_RemovedRemotelyWithLocalEdits" xml:space="preserve">
+    <value>This record was deleted on Google while you still have unsynced local changes. Review and decide how to resolve it.</value>
+  </data>
+  <data name="SyncUI_PromoteBackupButton" xml:space="preserve">
+    <value>Promote to active</value>
+  </data>
+  <data name="SyncUI_PromoteBackupTitle" xml:space="preserve">
+    <value>Promote backup to active</value>
+  </data>
+  <data name="SyncUI_PromoteBackupBodyFormat" xml:space="preserve">
+    <value>Replace the active Google Drive vault with backup {0}? The current active version will be saved first as a recoverable manual backup.</value>
+  </data>
+  <data name="SyncUI_PromoteBackupDoneFormat" xml:space="preserve">
+    <value>Backup {0} promoted to active. Previous active saved as {1}.</value>
+  </data>
+  <data name="SyncUI_DeleteAllDriveButton" xml:space="preserve">
+    <value>Delete all Drive data...</value>
+  </data>
+  <data name="SyncUI_DeleteAllDriveTitle" xml:space="preserve">
+    <value>Delete all Meridian Desk data on Google Drive</value>
+  </data>
+  <data name="SyncUI_DeleteAllDriveInventoryFormat" xml:space="preserve">
+    <value>Found {0} file(s) in Drive appDataFolder ({1} active stream, {2} manual backups, {3} keys/manifest). Local vault data is kept intact.</value>
+  </data>
+  <data name="SyncUI_DeleteAllDrivePhrasePromptFormat" xml:space="preserve">
+    <value>Type exactly: {0}</value>
+  </data>
+  <data name="SyncUI_DeleteAllDriveConfirmButton" xml:space="preserve">
+    <value>Delete permanently from Drive</value>
+  </data>
+  <data name="SyncUI_DeleteAllDriveDoneFormat" xml:space="preserve">
+    <value>Deleted {0} Meridian Desk file(s) from Google Drive.</value>
+  </data>
+  <data name="Settings_RotatingBackupLimitLabel" xml:space="preserve">
+    <value>Rotating protection copies before remote deletions (1–50)</value>
+  </data>
+  <data name="Form_KeepLocalOnlyCheck" xml:space="preserve">
+    <value>Keep only in this vault (exclude from Google Drive backup)</value>
+  </data>
+  <data name="Modal_TransferCopyMode" xml:space="preserve">
+    <value>Copy (keep original in current owner)</value>
+  </data>
+  <data name="Modal_TransferCopyDoneFormat" xml:space="preserve">
+    <value>Record copied to {0}. Original preserved.</value>
+  </data>
+  <data name="Settings_BatchTransferTitle" xml:space="preserve">
+    <value>Batch Export &amp; Import (CSV, Excel .xlsx, JSON)</value>
+  </data>
+  <data name="Settings_BatchTransferDesc" xml:space="preserve">
+    <value>Export or import any of the 7 areas offline, with separate files per owner and official templates. Exported files are unencrypted.</value>
+  </data>
+  <data name="Settings_BatchDomainLabel" xml:space="preserve">
+    <value>Area</value>
+  </data>
+  <data name="Settings_BatchFormatLabel" xml:space="preserve">
+    <value>Format</value>
+  </data>
+  <data name="Settings_BatchTargetOwnerLabel" xml:space="preserve">
+    <value>Destination owner (import)</value>
+  </data>
+  <data name="Settings_BatchExportButton" xml:space="preserve">
+    <value>Export by owner...</value>
+  </data>
+  <data name="Settings_BatchTemplateEmptyButton" xml:space="preserve">
+    <value>Download empty template...</value>
+  </data>
+  <data name="Settings_BatchTemplateSampleButton" xml:space="preserve">
+    <value>Download sample template...</value>
+  </data>
+  <data name="Settings_BatchImportButton" xml:space="preserve">
+    <value>Import files...</value>
+  </data>
+  <data name="Settings_BatchApplyImportButton" xml:space="preserve">
+    <value>Confirm import</value>
+  </data>
+  <data name="Settings_BatchExportDoneFormat" xml:space="preserve">
+    <value>Exported {0} record(s) across {1} owner file group(s).</value>
+  </data>
+  <data name="Settings_BatchTemplateDoneFormat" xml:space="preserve">
+    <value>Template saved to {0}.</value>
+  </data>
+  <data name="Settings_BatchPreviewSummaryFormat" xml:space="preserve">
+    <value>Preview: {0} new, {1} duplicate(s), {2} validation error(s).</value>
+  </data>
+  <data name="Settings_BatchImportDoneFormat" xml:space="preserve">
+    <value>Imported {0} record(s) ({1} duplicate(s) skipped). No automatic cloud sync was triggered.</value>
+  </data>
+  <data name="Gate_ExportOtherVaultMenuItem" xml:space="preserve">
+    <value>Export from another vault (read-only)...</value>
+  </data>
+  <data name="Gate_ExportOtherVaultTitle" xml:space="preserve">
+    <value>Read-only export from another vault (.mdvault / .bkp)</value>
+  </data>
+  <data name="Gate_ExportOtherVaultDesc" xml:space="preserve">
+    <value>Authenticate a .mdvault or .bkp with password or recovery key to export data without opening or modifying the source file.</value>
+  </data>
+  <data name="Gate_ExportOtherVaultRunButton" xml:space="preserve">
+    <value>Export read-only...</value>
   </data>
 </root>

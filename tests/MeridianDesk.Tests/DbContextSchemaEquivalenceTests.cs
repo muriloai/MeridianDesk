@@ -8,7 +8,7 @@ namespace MeridianDesk.Tests;
 [TestClass]
 public sealed class DbContextSchemaEquivalenceTests
 {
-    private const string BaselineDdlSha256 = "B4C2BA745CFF2EA76DC06C9F2077AAD8964498E74FCD2EE621932D5D43FD0946";
+    private const string BaselineDdlSha256 = "350719EB0EA95F6168405B88FAC85FC432C3784D631E43C1C66D6E16F954205C";
 
     [TestMethod]
     public async Task DbContext_DomainSplitConfigurations_ProduceExactBaselineSchemaAndIndexes()

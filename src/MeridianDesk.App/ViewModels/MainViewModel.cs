@@ -99,7 +99,8 @@ public partial class MainViewModel : ObservableObject
         AccountOperationCoordinator? accountOperationCoordinator = null,
         ConnectedAccountService? connectedAccountService = null,
         IAppDeploymentEnvironment? deploymentEnvironment = null,
-        IRemoteAccountFacade? remoteAccountFacade = null)
+        IRemoteAccountFacade? remoteAccountFacade = null,
+        IVaultSelectionPreferences? vaultSelectionPreferences = null)
     {
         _vaultSession = vaultSession;
         _todayService = todayService;
@@ -122,7 +123,8 @@ public partial class MainViewModel : ObservableObject
         _connectedAccountService = connectedAccountService ?? new ConnectedAccountService(_vaultSession, _accountOperationCoordinator);
         Gate = new VaultGateViewModel(
             vaultSession as IVaultGateFacade ?? new VaultSessionGateAdapter(vaultSession),
-            _deploymentEnvironment);
+            _deploymentEnvironment,
+            vaultSelectionPreferences);
         Gate.VaultUnlocked += async (_, _) => await HandleGateVaultUnlockedAsync();
         PropertyChanged += OnModalDraftPropertyChanged;
 
@@ -440,6 +442,209 @@ public partial class MainViewModel : ObservableObject
         OnPropertyChanged(nameof(PrivateVaultRevisionIdentityText));
     }
 
+    [ObservableProperty] private PrivateVaultInspectionReport? _privateVaultPreview;
+    [ObservableProperty] private bool _isPrivateVaultPreviewOpen;
+    [ObservableProperty] private ManualCloudBackupRestorePreview? _manualCloudBackupPreview;
+    [ObservableProperty] private bool _isManualCloudBackupPreviewOpen;
+
+    public ObservableCollection<ManualCloudBackupDisplayItem> ManualCloudBackups { get; } = [];
+
+    public string PrivateVaultPreviewSummaryText => PrivateVaultPreview is null
+        ? string.Empty
+        : Strings.Format(
+            Strings.SyncUI_PrivatePreviewSummaryFormat,
+            PrivateVaultPreview.LocalRecordCount,
+            PrivateVaultPreview.RemoteRecordCount,
+            PrivateVaultPreview.LocalPendingUploadCount,
+            PrivateVaultPreview.RemotePendingApplyCount,
+            PrivateVaultPreview.ConflictKeys.Count);
+
+    public string ManualCloudBackupPreviewSummaryText => ManualCloudBackupPreview is null
+        ? string.Empty
+        : Strings.Format(
+            Strings.SyncUI_ManualBackupRestoreSummaryFormat,
+            ManualCloudBackupPreview.Backup.BackupId,
+            ManualCloudBackupPreview.NewRecordsInBackup,
+            ManualCloudBackupPreview.ChangedRecordsInBackup,
+            ManualCloudBackupPreview.LocalOnlyRecords,
+            ManualCloudBackupPreview.PendingOperationKeys.Count);
+
+    partial void OnPrivateVaultPreviewChanged(PrivateVaultInspectionReport? value) =>
+        OnPropertyChanged(nameof(PrivateVaultPreviewSummaryText));
+
+    partial void OnManualCloudBackupPreviewChanged(ManualCloudBackupRestorePreview? value) =>
+        OnPropertyChanged(nameof(ManualCloudBackupPreviewSummaryText));
+
+    [RelayCommand]
+    public async Task OpenPrivateVaultPreviewAsync()
+    {
+        var account = SelectedPrivateVaultAccount;
+        if (account is null || IsLoadingPrivateVaultConflicts)
+            return;
+
+        IsLoadingPrivateVaultConflicts = true;
+        try
+        {
+            PrivateVaultPreview = await _googleSync.InspectPrivateVaultAsync(account.Id);
+            IsPrivateVaultPreviewOpen = true;
+        }
+        catch (Exception ex)
+        {
+            AppDiagnosticLog.Default.RecordException("PrivateVault", "OpenPrivateVaultPreviewAsync", ex, account.Id.ToString("N"));
+            StatusMessage = ErrorSanitizer.ToUserSafeMessage(ex, Strings.Error_LoadPrivateVaultAudit, Strings.Error_Cancelled, Strings.Error_Unauthorized, Strings.Error_Forbidden);
+        }
+        finally
+        {
+            IsLoadingPrivateVaultConflicts = false;
+        }
+    }
+
+    [RelayCommand]
+    public void CancelPrivateVaultPreview()
+    {
+        IsPrivateVaultPreviewOpen = false;
+        PrivateVaultPreview = null;
+    }
+
+    [RelayCommand]
+    public async Task LoadManualCloudBackupsAsync()
+    {
+        var account = SelectedPrivateVaultAccount;
+        ManualCloudBackups.Clear();
+        if (account is null || !account.EnableMeridianDataBackup)
+            return;
+
+        try
+        {
+            var items = await _googleSync.ListManualCloudBackupsAsync(account.Id);
+            foreach (var item in items)
+                ManualCloudBackups.Add(new ManualCloudBackupDisplayItem(item));
+        }
+        catch (Exception ex)
+        {
+            AppDiagnosticLog.Default.RecordException("PrivateVault", "LoadManualCloudBackupsAsync", ex, account.Id.ToString("N"));
+        }
+    }
+
+    [RelayCommand]
+    public Task CreateManualCloudBackupAsync()
+    {
+        var account = SelectedPrivateVaultAccount;
+        if (account is null || IsLoadingPrivateVaultConflicts)
+            return Task.CompletedTask;
+
+        return _actionGate.TryRunAsync($"vault:manual-cloud-backup:{account.Id:N}", async () =>
+        {
+            IsLoadingPrivateVaultConflicts = true;
+            try
+            {
+                var created = await _googleSync.CreateManualCloudBackupAsync(account.Id);
+                StatusMessage = Strings.Format(Strings.SyncUI_ManualBackupCreatedFormat, created.BackupId, created.RecordCount);
+                await LoadManualCloudBackupsAsync();
+            }
+            catch (Exception ex)
+            {
+                AppDiagnosticLog.Default.RecordException("PrivateVault", "CreateManualCloudBackupAsync", ex, account.Id.ToString("N"));
+                StatusMessage = ErrorSanitizer.ToUserSafeMessage(ex, Strings.Error_UpdatePrivateVaultFailed, Strings.Error_Cancelled, Strings.Error_Unauthorized, Strings.Error_Forbidden);
+            }
+            finally
+            {
+                IsLoadingPrivateVaultConflicts = false;
+            }
+        });
+    }
+
+    [RelayCommand]
+    public async Task PreviewManualCloudBackupRestoreAsync(ManualCloudBackupDisplayItem? item)
+    {
+        var account = SelectedPrivateVaultAccount;
+        if (account is null || item is null || IsLoadingPrivateVaultConflicts)
+            return;
+
+        IsLoadingPrivateVaultConflicts = true;
+        try
+        {
+            ManualCloudBackupPreview = await _googleSync.PreviewManualCloudBackupRestoreAsync(account.Id, item.Info.BackupId);
+            IsManualCloudBackupPreviewOpen = true;
+        }
+        catch (Exception ex)
+        {
+            AppDiagnosticLog.Default.RecordException("PrivateVault", "PreviewManualCloudBackupRestoreAsync", ex, account.Id.ToString("N"));
+            StatusMessage = ErrorSanitizer.ToUserSafeMessage(ex, Strings.Error_LoadPrivateVaultAudit, Strings.Error_Cancelled, Strings.Error_Unauthorized, Strings.Error_Forbidden);
+        }
+        finally
+        {
+            IsLoadingPrivateVaultConflicts = false;
+        }
+    }
+
+    [RelayCommand]
+    public void CancelManualCloudBackupPreview()
+    {
+        IsManualCloudBackupPreviewOpen = false;
+        ManualCloudBackupPreview = null;
+    }
+
+    [RelayCommand]
+    public Task ConfirmRestoreManualCloudBackupAsync()
+    {
+        var account = SelectedPrivateVaultAccount;
+        var preview = ManualCloudBackupPreview;
+        if (account is null || preview is null || IsLoadingPrivateVaultConflicts)
+            return Task.CompletedTask;
+
+        return _actionGate.TryRunAsync($"vault:restore-manual-cloud-backup:{account.Id:N}:{preview.Backup.BackupId}", async () =>
+        {
+            IsLoadingPrivateVaultConflicts = true;
+            try
+            {
+                var result = await _googleSync.RestoreManualCloudBackupLocallyAsync(account.Id, preview.Backup.BackupId);
+                IsManualCloudBackupPreviewOpen = false;
+                ManualCloudBackupPreview = null;
+                StatusMessage = Strings.Format(Strings.SyncUI_ManualBackupRestoredFormat, preview.Backup.BackupId, result.ImportedOrMerged);
+                await RefreshSyncAuditIndicatorsAsync();
+                await RefreshCurrentSectionAsync();
+            }
+            catch (Exception ex)
+            {
+                AppDiagnosticLog.Default.RecordException("PrivateVault", "ConfirmRestoreManualCloudBackupAsync", ex, account.Id.ToString("N"));
+                StatusMessage = ErrorSanitizer.ToUserSafeMessage(ex, Strings.Error_UpdatePrivateVaultFailed, Strings.Error_Cancelled, Strings.Error_Unauthorized, Strings.Error_Forbidden);
+            }
+            finally
+            {
+                IsLoadingPrivateVaultConflicts = false;
+            }
+        });
+    }
+
+    [RelayCommand]
+    public void RequestDeleteManualCloudBackup(ManualCloudBackupDisplayItem? item)
+    {
+        var account = SelectedPrivateVaultAccount;
+        if (account is null || item is null)
+            return;
+
+        var backupId = item.Info.BackupId;
+        var body = Strings.Format(Strings.SyncUI_DeleteManualBackupBodyFormat, backupId);
+        OpenConfirmActionModal(
+            Strings.SyncUI_DeleteManualBackupTitle,
+            body,
+            [item.SummaryText],
+            Strings.SyncUI_DeleteBackupButton,
+            isDanger: true,
+            async () =>
+            {
+                var deleted = await _googleSync.DeleteManualCloudBackupAsync(account.Id, backupId);
+                if (deleted)
+                {
+                    if (ManualCloudBackupPreview?.Backup.BackupId == backupId)
+                        CancelManualCloudBackupPreview();
+                    StatusMessage = Strings.Format(Strings.SyncUI_ManualBackupDeletedFormat, backupId);
+                    await LoadManualCloudBackupsAsync();
+                }
+            });
+    }
+
     [RelayCommand]
     public Task SyncPrivateVaultNowAsync()
     {
@@ -551,6 +756,7 @@ public partial class MainViewModel : ObservableObject
             PrivateVaultConflictMessage = PrivateVaultConflictChoices.Count == 0
                 ? Strings.VM_NoPrivateConflictChoiceNeeded
                 : Strings.Format(Strings.VM_PrivateConflictsNeedChoiceFormat, PrivateVaultConflictChoices.Count);
+            await LoadManualCloudBackupsAsync();
         }
         catch (Exception ex)
         {
@@ -1321,7 +1527,7 @@ public partial class MainViewModel : ObservableObject
     public ObservableCollection<VaultSchemaHistoryDisplayItem> VaultSchemaHistoryEntries { get; } = [];
     [ObservableProperty] private bool _isSyncBlockedByCompatibility;
     [ObservableProperty] private string? _syncCompatibilityWarningText;
-    [ObservableProperty] private Guid? _pendingRemoteUpgradeAccountId;
+    [ObservableProperty] private bool _isSwitchingVault;
 
     public async Task<Result> CreateVaultAsync(string password, string confirmPassword, Argon2Parameters? kdf = null)
     {
@@ -1355,6 +1561,7 @@ public partial class MainViewModel : ObservableObject
         VaultFolderName = _vaultSession.Paths.GetFolderLabel();
         RefreshVaultIdentityDisplay();
         Gate.RefreshPathDisplay();
+        Gate.SaveCurrentVaultSelection();
         await RefreshOwnerContextsAsync();
         PendingRecoveryKey = res.Value ?? string.Empty;
         HasConfirmedRecoverySaved = false;
@@ -1362,6 +1569,66 @@ public partial class MainViewModel : ObservableObject
         IsLocked = true;
         StatusMessage = Strings.VM_VaultCreatedSaveKey;
         return Result.Ok();
+    }
+
+    public string BuildRecoverySheetText()
+    {
+        if (string.IsNullOrWhiteSpace(PendingRecoveryKey))
+            return string.Empty;
+
+        var vaultId = string.IsNullOrWhiteSpace(VaultIdDisplay)
+            ? (_vaultSession.CurrentMetadata?.VaultId.ToString("D") ?? string.Empty)
+            : VaultIdDisplay;
+
+        return string.Join(
+            Environment.NewLine,
+            Strings.Login_RecoverySheetHeader,
+            $"{Strings.Login_RecoverySheetVaultIdLabel}: {vaultId}",
+            $"{Strings.Login_RecoverySheetKeyLabel}: {PendingRecoveryKey}",
+            string.Empty,
+            Strings.Login_RecoverySheetWarning);
+    }
+
+    public async Task<Result> SaveRecoverySheetToFileAsync(string filePath, CancellationToken cancellationToken = default)
+    {
+        var content = BuildRecoverySheetText();
+        var vaultId = string.IsNullOrWhiteSpace(VaultIdDisplay)
+            ? (_vaultSession.CurrentMetadata?.VaultId.ToString("D") ?? string.Empty)
+            : VaultIdDisplay;
+        if (string.IsNullOrWhiteSpace(content) || string.IsNullOrWhiteSpace(vaultId) || string.IsNullOrWhiteSpace(PendingRecoveryKey))
+        {
+            StatusMessage = Strings.Login_RecoverySheetSaveFailed;
+            return Result.Fail(Strings.Login_RecoverySheetSaveFailed);
+        }
+
+        try
+        {
+            var fullPath = Path.GetFullPath(filePath);
+            var bytes = new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: false).GetBytes(content + Environment.NewLine);
+            await using (var fs = new FileStream(fullPath, FileMode.Create, FileAccess.Write, FileShare.None))
+            {
+                await fs.WriteAsync(bytes, cancellationToken);
+                await fs.FlushAsync(cancellationToken);
+                fs.Flush(flushToDisk: true);
+            }
+
+            var verifiedText = await File.ReadAllTextAsync(fullPath, System.Text.Encoding.UTF8, cancellationToken);
+            if (!verifiedText.Contains(vaultId, StringComparison.OrdinalIgnoreCase) ||
+                !verifiedText.Contains(PendingRecoveryKey, StringComparison.Ordinal))
+            {
+                StatusMessage = Strings.Login_RecoverySheetSaveFailed;
+                return Result.Fail(Strings.Login_RecoverySheetSaveFailed);
+            }
+
+            StatusMessage = Strings.Format(Strings.Login_RecoverySheetSavedFormat, fullPath);
+            return Result.Ok();
+        }
+        catch (Exception ex)
+        {
+            AppDiagnosticLog.Default.RecordException(nameof(MainViewModel), "SaveRecoverySheetToFileAsync", ex);
+            StatusMessage = Strings.Login_RecoverySheetSaveFailed;
+            return Result.Fail(Strings.Login_RecoverySheetSaveFailed);
+        }
     }
 
     [RelayCommand]
@@ -1375,6 +1642,7 @@ public partial class MainViewModel : ObservableObject
 
         PendingRecoveryKey = string.Empty;
         AwaitingRecoveryConfirmation = false;
+        Gate.SaveCurrentVaultSelection();
         IsLocked = false;
         RecoveryKeyBanner = null;
         await RefreshOwnerContextsAsync();
@@ -1453,9 +1721,13 @@ public partial class MainViewModel : ObservableObject
         if (_remoteAccountFacade is null || IsLocked || !_vaultSession.IsVaultOpened)
             return;
 
+        var sessionGeneration = _vaultSession.SessionGeneration;
         try
         {
             var results = await _remoteAccountFacade.CheckAllConnectedAccountsAsync();
+            if (_vaultSession.SessionGeneration != sessionGeneration || IsLocked)
+                return;
+
             var blocking = results.FirstOrDefault(kv =>
                 kv.Value.Status is SyncHealthStatus.RequiresAppUpdate or SyncHealthStatus.RemoteSchemaNewer);
 
@@ -1463,22 +1735,11 @@ public partial class MainViewModel : ObservableObject
             {
                 IsSyncBlockedByCompatibility = true;
                 SyncCompatibilityWarningText = blocking.Value.Message ?? Strings.GoogleCompat_RequiresAppUpdate;
-                PendingRemoteUpgradeAccountId = null;
-                return;
-            }
-
-            var needsUpgrade = results.FirstOrDefault(kv => kv.Value.Status == SyncHealthStatus.RemoteNeedsUpgrade);
-            if (needsUpgrade.Value is not null)
-            {
-                IsSyncBlockedByCompatibility = false;
-                SyncCompatibilityWarningText = needsUpgrade.Value.Message;
-                PendingRemoteUpgradeAccountId = needsUpgrade.Key;
                 return;
             }
 
             IsSyncBlockedByCompatibility = false;
             SyncCompatibilityWarningText = null;
-            PendingRemoteUpgradeAccountId = null;
         }
         catch
         {
@@ -1517,6 +1778,59 @@ public partial class MainViewModel : ObservableObject
     {
         DiscardPendingGoogleOAuthDraft();
         _vaultSession.LockUi();
+        ClearSensitiveWorkspaceState();
+        StatusMessage = Strings.VM_InterfaceLocked;
+    }
+
+    public async Task CloseAndSwitchVaultAsync(
+        bool discardPendingGoogleOAuthDraft = false,
+        CancellationToken cancellationToken = default)
+    {
+        if (!_vaultSession.IsVaultOpened)
+            return;
+        if (ModalHasChanges)
+        {
+            StatusMessage = Strings.VM_DiscardUnsavedBeforeClose;
+            return;
+        }
+        if (TryGuardInlineUnsavedChanges(() => CloseAndSwitchVaultAsync(discardPendingGoogleOAuthDraft, cancellationToken)))
+            return;
+        if (HasPendingGoogleOAuthDraft && !discardPendingGoogleOAuthDraft)
+        {
+            StatusMessage = Strings.VM_DiscardOAuthDraftOnLockBody;
+            return;
+        }
+
+        IsSwitchingVault = true;
+        IsLocked = true;
+        Gate.GateStatusMessage = Strings.Gate_SwitchingVault;
+        try
+        {
+            if (discardPendingGoogleOAuthDraft)
+                DiscardPendingGoogleOAuthDraft();
+            await _vaultSession.CloseVaultAsync(cancellationToken);
+            _contextService?.ResetForVaultSwitch();
+            ClearSensitiveWorkspaceState();
+            Gate.GateStatusMessage = Strings.Gate_ClosedForSwitch;
+            StatusMessage = Strings.Gate_ClosedForSwitch;
+        }
+        catch (Exception ex)
+        {
+            IsLocked = false;
+            Gate.GateStatusMessage = ErrorSanitizer.ToUserSafeMessage(
+                ex,
+                Strings.Error_DockOperationFailed,
+                Strings.Error_Cancelled);
+            StatusMessage = Gate.GateStatusMessage;
+        }
+        finally
+        {
+            IsSwitchingVault = false;
+        }
+    }
+
+    private void ClearSensitiveWorkspaceState()
+    {
         IsLocked = true;
         CloseModal();
         TodayBirthdays.Clear();
@@ -1526,9 +1840,26 @@ public partial class MainViewModel : ObservableObject
         TodayPeriodItems.Clear();
         _allPeopleCache.Clear();
         PeopleList.Clear();
+        PendingImportEvaluations.Clear();
         Finance.ClearSensitiveState();
+        EventsList.Clear();
+        CalendarSources.Clear();
+        TaskListSources.Clear();
+        ModalCalendarSources.Clear();
+        ModalTaskListSources.Clear();
+        CalendarFilterChoices.Clear();
+        SelectedDayEvents.Clear();
+        CalendarDays.Clear();
+        TasksList.Clear();
+        FilteredTasksList.Clear();
+        SubscriptionsList.Clear();
+        NoteGroups.Clear();
+        ModalNoteGroups.Clear();
+        InlineNoteEditorGroups.Clear();
         NotesList.Clear();
         ActiveAlerts.Clear();
+        AlertHistory.Clear();
+        AlertHistoryDisplay.Clear();
         SyncModuleSummaries.Clear();
         SyncAuditEntries.Clear();
         FilteredSyncAuditEntries.Clear();
@@ -1536,13 +1867,28 @@ public partial class MainViewModel : ObservableObject
         FilteredChangeHistoryItems.Clear();
         TransferOperationItems.Clear();
         ConnectedAccounts.Clear();
+        PrivateVaultConflictChoices.Clear();
+        ModalPurchaseAccounts.Clear();
         OAuthProfileChoices.Clear();
         MutedPeople.Clear();
         VaultSchemaHistoryEntries.Clear();
+        ContextChoices.Clear();
+        AvailableOwnerChoices.Clear();
+        OwnerFilterChoices.Clear();
+        SelectedContextChoice = null;
+        SelectedDefaultOwnerChoice = null;
+        SelectedCreationOwnerChoice = null;
+        _pendingTransferRecordIds = [];
+        OwnerContextLabel = Strings.VM_NoAccountAvailable;
         Settings = new VaultSettings();
         IsSyncBlockedByCompatibility = false;
         SyncCompatibilityWarningText = null;
-        PendingRemoteUpgradeAccountId = null;
+        IsPrivateVaultPreviewOpen = false;
+        PrivateVaultPreview = null;
+        IsManualCloudBackupPreviewOpen = false;
+        ManualCloudBackupPreview = null;
+        ManualCloudBackups.Clear();
+        ResetDataTransferAndDriveManagementState();
         HasSavedGoogleOAuthCredentials = false;
         ActiveAlertsCount = 0;
         ActiveAlertsBadge = string.Empty;
@@ -1559,10 +1905,12 @@ public partial class MainViewModel : ObservableObject
         SelectedTask = null;
         SelectedEvent = null;
         SelectedSubscription = null;
+        SelectedCreationOwnerChoice = null;
+        CurrentSection = AppSection.Today;
         IsVaultPathRevealed = false;
         IsLoginVaultPathRevealed = false;
+        Gate.ClearSessionTransientState();
         Gate.RefreshPathDisplay();
-        StatusMessage = Strings.VM_InterfaceLocked;
     }
 
     partial void OnPeopleSearchChanged(string value)
@@ -2851,6 +3199,7 @@ public partial class MainViewModel : ObservableObject
 
         RefreshGoogleOAuthStatus();
         await RefreshOwnerContextsAsync();
+        SelectedBatchTargetOwner ??= AvailableOwnerChoices.FirstOrDefault();
         await RefreshOAuthProfilesAsync();
         await LoadVaultSchemaHistoryAsync();
     }
@@ -2917,7 +3266,7 @@ public partial class MainViewModel : ObservableObject
 
     private void RefreshGoogleOAuthStatus()
     {
-        var allowEnvFallback = _deploymentEnvironment?.IsZeroResidueActive(_vaultSession.Paths.VaultFilePath) != true;
+        var allowEnvFallback = _deploymentEnvironment?.IsPortableMode(_vaultSession.Paths.VaultFilePath) != true;
         var hasEnvFallback = allowEnvFallback && !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("MERIDIAN_GOOGLE_CLIENT_ID"));
         var configured = HasSavedGoogleOAuthCredentials || hasEnvFallback;
         IsGoogleOAuthConfigured = configured;
@@ -2985,6 +3334,7 @@ public partial class MainViewModel : ObservableObject
                 existing.FloatingBannerEnabled = updated.FloatingBannerEnabled;
                 existing.TodayHorizonDays = updated.TodayHorizonDays;
                 existing.BackupDirectory = updated.BackupDirectory;
+                existing.RotatingBackupLimit = Math.Clamp(updated.RotatingBackupLimit, 1, 50);
                 existing.AllowLocalContext = updated.AllowLocalContext;
                 existing.DefaultOwnerAccountId = SelectedDefaultOwnerChoice is not null
                     ? SelectedDefaultOwnerChoice.AccountId
@@ -3093,9 +3443,10 @@ public partial class MainViewModel : ObservableObject
     {
         public VaultPaths CurrentPaths => session.Paths;
         public bool VaultExists => session.Paths.VaultExists();
-        public VaultInspectionResult InspectCurrent() => new Infrastructure.VaultUpgrade.VaultInspector().InspectFile(session.Paths.VaultFilePath);
-        public VaultInspectionResult InspectFile(string filePath) => new Infrastructure.VaultUpgrade.VaultInspector().InspectFile(filePath);
-        public VaultDiscoveryReport DiscoverVaultsAndBackups() => new Infrastructure.VaultUpgrade.VaultInspector().DiscoverAroundApplication([session.Paths.DataDirectory]);
+        public VaultInspectionResult InspectCurrent() => new Infrastructure.Vault.VaultInspector().InspectFile(session.Paths.VaultFilePath);
+        public VaultInspectionResult InspectFile(string filePath) => new Infrastructure.Vault.VaultInspector().InspectFile(filePath);
+        public VaultDiscoveryReport DiscoverVaultsAndBackups() => new Infrastructure.Vault.VaultInspector().DiscoverAroundApplication([session.Paths.DataDirectory], session.Paths.VaultFilePath);
+        public VaultBackupDiscoveryItem InspectBackupAgainstPrincipal(string backupFilePath) => new Infrastructure.Vault.VaultInspector().InspectBackupAgainstPrincipal(backupFilePath, session.Paths.VaultFilePath);
         public void SelectVaultPath(VaultPaths paths) => session.UpdatePaths(paths);
         public Task<Result<string>> CreateVaultAsync(string password, string? vaultName = null, Argon2Parameters? kdfOverride = null, string? uiLanguage = null, string? currencyCode = null, string? defaultPhoneCountryCode = null, CancellationToken cancellationToken = default) =>
             session.CreateVaultAsync(password, vaultName, kdfOverride, uiLanguage, currencyCode, defaultPhoneCountryCode, cancellationToken);
@@ -3103,11 +3454,23 @@ public partial class MainViewModel : ObservableObject
             session.UnlockWithPasswordAsync(password, cancellationToken);
         public Task<Result> UnlockWithRecoveryKeyAsync(string recoveryKey, string newPassword, Argon2Parameters? kdfOverride = null, CancellationToken cancellationToken = default) =>
             session.UnlockWithRecoveryKeyAsync(recoveryKey, newPassword, kdfOverride, cancellationToken);
-        public Task<VaultUpgradeResult> UpgradeAndOpenAsync(string sourceVaultPath, string secret, bool isRecoveryKey, IProgress<VaultUpgradeProgress>? progress = null, CancellationToken cancellationToken = default) =>
-            Task.FromResult(new VaultUpgradeResult(false, null, null, 0, 0, null, null, 0, Strings.Common_UnavailableParen));
         public Task<VaultRestoreResult> RestoreBackupAsync(string backupFilePath, string? secret = null, bool isRecoveryKey = false, CancellationToken cancellationToken = default) =>
-            Task.FromResult(new VaultRestoreResult(false, false, null, 0, null, null, Strings.Common_UnavailableParen));
+            Task.FromResult(new VaultRestoreResult(false, null, 0, null, null, Strings.Common_UnavailableParen));
     }
+}
+
+public sealed record ManualCloudBackupDisplayItem(ManualCloudBackupInfo Info)
+{
+    public string SummaryText => Strings.Format(
+        Strings.SyncUI_ManualBackupItemSummaryFormat,
+        Info.BackupId,
+        Info.CreatedAtUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture),
+        Info.RecordCount,
+        Info.PendingRecordCount);
+
+    public string DomainsText => Info.IncludedDomains.Count == 0
+        ? "—"
+        : string.Join(", ", Info.IncludedDomains);
 }
 
 public sealed record TimeZoneOption(string Id, string DisplayName)

@@ -768,21 +768,12 @@ public partial class MainViewModel
                 {
                     IsSyncBlockedByCompatibility = true;
                     SyncCompatibilityWarningText = blockingCompat.Value.Message ?? Strings.GoogleCompat_RequiresAppUpdate;
-                    PendingRemoteUpgradeAccountId = null;
                     StatusMessage = SyncCompatibilityWarningText;
-                    return;
-                }
-
-                var upgradeNeeded = targetCompat.FirstOrDefault(kv => kv.Value.Status == SyncHealthStatus.RemoteNeedsUpgrade);
-                if (upgradeNeeded.Value is not null)
-                {
-                    await PromptRemoteUpgradePremiereAsync(upgradeNeeded.Key);
                     return;
                 }
 
                 IsSyncBlockedByCompatibility = false;
                 SyncCompatibilityWarningText = null;
-                PendingRemoteUpgradeAccountId = null;
             }
 
             if (preCheck.IsSyncBlocked)
@@ -1771,21 +1762,12 @@ public partial class MainViewModel
                 {
                     IsSyncBlockedByCompatibility = true;
                     SyncCompatibilityWarningText = blockingCompat.Value.Message ?? Strings.GoogleCompat_RequiresAppUpdate;
-                    PendingRemoteUpgradeAccountId = null;
                     StatusMessage = SyncCompatibilityWarningText;
-                    return;
-                }
-
-                var upgradeNeeded = targetCompat.FirstOrDefault(kv => kv.Value.Status == SyncHealthStatus.RemoteNeedsUpgrade);
-                if (upgradeNeeded.Value is not null)
-                {
-                    await PromptRemoteUpgradePremiereAsync(upgradeNeeded.Key);
                     return;
                 }
 
                 IsSyncBlockedByCompatibility = false;
                 SyncCompatibilityWarningText = null;
-                PendingRemoteUpgradeAccountId = null;
             }
 
             var domainConflicts = preCheck.Entries.Where(e => e.Domain == domain && e.IsConflict).ToList();
@@ -2242,49 +2224,6 @@ public partial class MainViewModel
             : metadata.DisplayName;
         VaultRenameInput = VaultDisplayName;
         VaultIdDisplay = metadata?.VaultId.ToString("D") ?? string.Empty;
-    }
-
-    [RelayCommand]
-    public async Task PromptRemoteUpgradePremiereAsync(Guid accountId)
-    {
-        if (_remoteAccountFacade is null)
-        {
-            return;
-        }
-
-        var preview = await _remoteAccountFacade.PreviewRemoteUpgradeAsync(accountId);
-        if (preview is null)
-        {
-            StatusMessage = Strings.GoogleCompat_RequiresAppUpdate;
-            return;
-        }
-
-        var promptBody = Strings.Format(
-            Strings.SyncUI_RemotePremiereBodyFormat,
-            preview.AccountEmail,
-            preview.FromSeriesLabel,
-            preview.ToSeriesLabel,
-            preview.CloudBackupFileName);
-        var details = new List<string> { promptBody };
-
-        OpenConfirmActionModal(
-            Strings.SyncUI_RemotePremiereTitle,
-            promptBody,
-            details,
-            Strings.SyncUI_RemoteUpgradePromptButton,
-            isDanger: false,
-            async () =>
-            {
-                var upgradeResult = await _remoteAccountFacade.UpgradeRemoteAccountAsync(accountId);
-                PendingRemoteUpgradeAccountId = null;
-                IsSyncBlockedByCompatibility = false;
-                SyncCompatibilityWarningText = null;
-                StatusMessage = string.IsNullOrWhiteSpace(upgradeResult.Notice)
-                    ? Strings.Upgrade_ProgressCompleted
-                    : upgradeResult.Notice;
-                await RefreshSyncAuditIndicatorsAsync();
-                await RefreshCurrentSectionAsync();
-            });
     }
 
     public async Task<Result> RestoreBackupIntoCurrentFolderAsync(string backupFilePath)

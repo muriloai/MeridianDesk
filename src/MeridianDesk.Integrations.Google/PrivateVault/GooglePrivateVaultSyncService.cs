@@ -47,6 +47,200 @@ public sealed class GooglePrivateVaultSyncService(
         return (await GetLocalPendingKeysAsync(db, accountId, cancellationToken)).Count;
     }
 
+    /// <summary>
+    /// Strictly read-only remote inspection: reads Drive metadata/commits and compares with local state
+    /// without writing to the local database, creating keys, or uploading/deleting any Drive files.
+    /// </summary>
+    public async Task<PrivateVaultInspectionReport> InspectRemoteAsync(
+        MeridianDeskDbContext db,
+        ConnectedAccount account,
+        string accessToken,
+        CancellationToken cancellationToken = default)
+    {
+        var enabledDomains = GetEnabledPrivateDomains(account);
+        var localRecords = await BuildLocalRecordsAsync(db, account.Id, cancellationToken, enabledDomains);
+
+        if (!account.EnableMeridianDataBackup)
+        {
+            return new PrivateVaultInspectionReport(
+                false, CurrentRemoteSchemaVersion, CurrentRemoteSeriesLabel, [], false,
+                localRecords.Count, 0, 0, 0, [], Strings.PrivateVault_DisabledOnAccount);
+        }
+
+        if (!account.GrantedScopes.Contains("drive.appdata", StringComparison.OrdinalIgnoreCase))
+        {
+            return new PrivateVaultInspectionReport(
+                false, CurrentRemoteSchemaVersion, CurrentRemoteSeriesLabel, [], false,
+                localRecords.Count, 0, 0, 0, [], Strings.PrivateVault_NotAuthorized);
+        }
+
+        var state = await db.PrivateVaultSyncStates.AsNoTracking()
+            .FirstOrDefaultAsync(s => s.ConnectedAccountId == account.Id, cancellationToken);
+
+        var keyFile = await drivePort.FindAsync(accessToken, KeyFileName, cancellationToken);
+        var commitFiles = await drivePort.FindAllAsync(accessToken, DataFileName, cancellationToken);
+        var manifestFile = await drivePort.FindAsync(accessToken, GoogleRemoteManifestCodec.ManifestFileName, cancellationToken);
+        var key = TryUnprotectLocalKey(state?.EncryptedAccountKey);
+        try
+        {
+            if (key is null && keyFile is not null)
+                key = await DownloadRecoveryKeyAsync(accessToken, keyFile.Id, account.ExternalAccountId, cancellationToken);
+
+            if (key is null)
+            {
+                var snapshotKeyFile = commitFiles.FirstOrDefault(file => file.Name.EndsWith(".key.json", StringComparison.Ordinal));
+                if (snapshotKeyFile is not null)
+                    key = await DownloadRecoveryKeyAsync(accessToken, snapshotKeyFile.Id, account.ExternalAccountId, cancellationToken);
+            }
+
+            if (key is not null && manifestFile is not null)
+            {
+                var manifestBytes = await drivePort.DownloadAsync(accessToken, manifestFile.Id, cancellationToken);
+                var existingManifest = GoogleRemoteManifestCodec.TryDecryptManifest(account.ExternalAccountId, key, manifestBytes);
+                if (existingManifest is not null && existingManifest.ActiveRemoteSchemaVersion > CurrentRemoteSchemaVersion)
+                {
+                    var newerMsg = Strings.Format(
+                        Strings.GoogleCompat_RemoteSchemaNewerShort,
+                        existingManifest.ActiveSeriesLabel,
+                        existingManifest.LastSyncedWriteAtUtc.ToLocalTime().ToString("dd/MM/yyyy HH:mm"),
+                        existingManifest.ActiveSeriesLabel);
+                    return new PrivateVaultInspectionReport(
+                        true,
+                        existingManifest.ActiveRemoteSchemaVersion,
+                        existingManifest.ActiveSeriesLabel,
+                        existingManifest.ActiveHeadCommitId is null ? [] : [existingManifest.ActiveHeadCommitId],
+                        false,
+                        localRecords.Count, 0, 0, 0, ["remote-schema-newer"], newerMsg);
+                }
+
+                if (existingManifest is not null &&
+                    !string.IsNullOrWhiteSpace(existingManifest.ActiveSegmentGenerationId) &&
+                    !string.IsNullOrWhiteSpace(state?.LastAcceptedSegmentGenerationId) &&
+                    !string.Equals(existingManifest.ActiveSegmentGenerationId, state.LastAcceptedSegmentGenerationId, StringComparison.Ordinal))
+                {
+                    return new PrivateVaultInspectionReport(
+                        true,
+                        existingManifest.ActiveRemoteSchemaVersion,
+                        existingManifest.ActiveSeriesLabel,
+                        existingManifest.ActiveHeadCommitId is null ? [] : [existingManifest.ActiveHeadCommitId],
+                        false,
+                        localRecords.Count, 0, 0, 0, ["active-segment-replaced"], Strings.PrivateVault_ActiveSegmentReplaced);
+                }
+            }
+
+            var dataCommitFiles = commitFiles
+                .Where(file => !file.Name.EndsWith(".key.json", StringComparison.Ordinal) &&
+                               !GoogleRemoteManifestCodec.IsProtectedCloudFile(file.Name))
+                .ToList();
+
+            if (key is null && dataCommitFiles.Count > 0)
+            {
+                return new PrivateVaultInspectionReport(
+                    true, CurrentRemoteSchemaVersion, CurrentRemoteSeriesLabel, [], false,
+                    localRecords.Count, 0, 0, 0, ["missing-key"], Strings.PrivateVault_MissingRecoveryKey);
+            }
+
+            if (key is null || dataCommitFiles.Count == 0)
+            {
+                var previous = DeserializeRecordMap(state?.LastKnownSnapshotJson);
+                if (previous.Count > 0)
+                {
+                    return new PrivateVaultInspectionReport(
+                        false, CurrentRemoteSchemaVersion, CurrentRemoteSeriesLabel, [], false,
+                        localRecords.Count, 0, localRecords.Count, 0, previous.Keys.ToList(), Strings.PrivateVault_PreviousCopyMissing);
+                }
+
+                return new PrivateVaultInspectionReport(
+                    false, CurrentRemoteSchemaVersion, CurrentRemoteSeriesLabel, [], false,
+                    localRecords.Count, 0, localRecords.Count, 0, [], Strings.PrivateVault_NoCloudCopyYet);
+            }
+
+            var commits = new List<(GoogleAppDataFile File, PrivateVaultCommit Commit)>();
+            foreach (var file in dataCommitFiles)
+            {
+                var snapshotKey = commitFiles.FirstOrDefault(item => string.Equals(item.Name, file.Name + ".key.json", StringComparison.Ordinal));
+                if (snapshotKey is not null)
+                {
+                    var recoveredKey = await DownloadRecoveryKeyAsync(accessToken, snapshotKey.Id, account.ExternalAccountId, cancellationToken);
+                    var matches = CryptographicOperations.FixedTimeEquals(key, recoveredKey);
+                    CryptographicOperations.ZeroMemory(recoveredKey);
+                    if (!matches)
+                    {
+                        return new PrivateVaultInspectionReport(
+                            true, CurrentRemoteSchemaVersion, CurrentRemoteSeriesLabel, [], true,
+                            localRecords.Count, 0, 0, 0, ["multiple-private-vault-keys"], Strings.PrivateVault_DifferentKeySnapshots);
+                    }
+                }
+
+                var encrypted = await drivePort.DownloadAsync(accessToken, file.Id, cancellationToken);
+                var plaintext = GooglePrivateVaultCipher.Decrypt(account.ExternalAccountId, key, encrypted);
+                try
+                {
+                    var commit = JsonSerializer.Deserialize<PrivateVaultCommit>(plaintext, JsonOptions)
+                        ?? throw new InvalidDataException(Strings.PrivateVault_InvalidSnapshot);
+                    if (commit.Version != 2 || commit.CommitId.Length == 0 ||
+                        !string.Equals(commit.GoogleAccountId, account.ExternalAccountId, StringComparison.Ordinal))
+                        throw new InvalidDataException(Strings.PrivateVault_SnapshotWrongAccount);
+                    commits.Add((file, commit));
+                }
+                finally { CryptographicOperations.ZeroMemory(plaintext); }
+            }
+
+            var compactedIds = commits.SelectMany(item => item.Commit.CompactedCommitIds ?? []).ToHashSet(StringComparer.Ordinal);
+            var activeCommits = commits.Where(item => !compactedIds.Contains(item.Commit.CommitId)).ToList();
+            var knownCommitIds = activeCommits.Select(item => item.Commit.CommitId).Concat(compactedIds).ToHashSet(StringComparer.Ordinal);
+            var orphanedParent = activeCommits.Any(item => item.Commit.ParentCommitIds.Any(parent => !knownCommitIds.Contains(parent)));
+            var duplicateCommitConflict = activeCommits.GroupBy(item => item.Commit.CommitId, StringComparer.Ordinal)
+                .Any(group => group.Select(item => JsonSerializer.Serialize(item.Commit.Records, JsonOptions)).Distinct(StringComparer.Ordinal).Skip(1).Any());
+            if (orphanedParent || duplicateCommitConflict)
+            {
+                return new PrivateVaultInspectionReport(
+                    true, CurrentRemoteSchemaVersion, CurrentRemoteSeriesLabel, [], true,
+                    localRecords.Count, 0, 0, 0, ["invalid-private-snapshot-history"], Strings.PrivateVault_HistoryIncomplete);
+            }
+
+            var parentIds = activeCommits.SelectMany(item => item.Commit.ParentCommitIds.Where(parent => !compactedIds.Contains(parent))).ToHashSet(StringComparer.Ordinal);
+            var heads = activeCommits.Where(item => !parentIds.Contains(item.Commit.CommitId))
+                .GroupBy(item => item.Commit.CommitId, StringComparer.Ordinal).Select(group => group.First()).ToList();
+            var headIds = heads.Select(h => h.Commit.CommitId).ToList();
+            var identicalHeads = heads.Count > 1 && heads.Skip(1).All(head => MapsEqual(heads[0].Commit.Records, head.Commit.Records));
+            if (heads.Count > 1 && !identicalHeads)
+            {
+                var divergent = GetDivergentRecordKeys(heads.Select(head => head.Commit.Records).ToList());
+                return new PrivateVaultInspectionReport(
+                    true, CurrentRemoteSchemaVersion, CurrentRemoteSeriesLabel, headIds, true,
+                    localRecords.Count, 0, 0, 0, divergent, Strings.Format(Strings.PrivateVault_DivergentRecords, divergent.Count, heads.Count));
+            }
+
+            var remoteRecords = heads.Count > 0 ? heads[0].Commit.Records : new Dictionary<string, string>(StringComparer.Ordinal);
+            var baseline = DeserializeRecordMap(state?.LastKnownSnapshotJson);
+            var enabledBaseline = FilterByDomains(baseline, enabledDomains);
+            var enabledRemote = FilterByDomains(remoteRecords, enabledDomains);
+            var conflicts = FindConflicts(enabledBaseline, localRecords, enabledRemote);
+            if (conflicts.Count > 0)
+            {
+                return new PrivateVaultInspectionReport(
+                    true, CurrentRemoteSchemaVersion, CurrentRemoteSeriesLabel, headIds, false,
+                    localRecords.Count, enabledRemote.Count, 0, 0, conflicts,
+                    Strings.Format(Strings.PrivateVault_ConflictsLocalAndCloud, conflicts.Count));
+            }
+
+            var mergedEnabled = MergeMaps(enabledBaseline, localRecords, enabledRemote);
+            var merged = MergeEnabledDomains(remoteRecords, mergedEnabled, enabledDomains);
+            var remotePendingApply = CountDifferences(mergedEnabled, localRecords);
+            var localPendingUpload = CountDifferences(merged, remoteRecords);
+
+            return new PrivateVaultInspectionReport(
+                true, CurrentRemoteSchemaVersion, CurrentRemoteSeriesLabel, headIds, false,
+                localRecords.Count, enabledRemote.Count, localPendingUpload, remotePendingApply, [], null);
+        }
+        finally
+        {
+            if (key is not null)
+                CryptographicOperations.ZeroMemory(key);
+        }
+    }
+
     public async Task<PrivateVaultSyncResult> SyncAsync(
         MeridianDeskDbContext db,
         ConnectedAccount account,
@@ -92,17 +286,6 @@ public sealed class GooglePrivateVaultSyncService(
                 }
             }
 
-            if (key is null && CurrentRemoteSchemaVersion > 1)
-            {
-                var legacyFiles = await drivePort.FindAllAsync(accessToken, GoogleRemoteManifestCodec.LegacyV1StreamPrefix, cancellationToken);
-                var legacyKeyFile = legacyFiles.FirstOrDefault(file => file.Name.EndsWith(".key.json", StringComparison.Ordinal));
-                if (legacyKeyFile is not null)
-                {
-                    key = await DownloadRecoveryKeyAsync(accessToken, legacyKeyFile.Id, account.ExternalAccountId, cancellationToken);
-                    state.EncryptedAccountKey = vaultSession.ProtectSecret(Convert.ToBase64String(key), KeyPurpose);
-                }
-            }
-
             GoogleRemoteHeadManifest? existingManifest = null;
             if (key is not null && manifestFile is not null)
             {
@@ -125,28 +308,19 @@ public sealed class GooglePrivateVaultSyncService(
                         return new PrivateVaultSyncResult(0, 0, ["remote-schema-newer"], newerMsg);
                     }
 
-                    if (existingManifest.ActiveRemoteSchemaVersion < CurrentRemoteSchemaVersion)
+                    if (!string.IsNullOrWhiteSpace(existingManifest.ActiveSegmentGenerationId))
                     {
-                        var upgradeMsg = Strings.Format(
-                            Strings.GoogleCompat_RemoteNeedsUpgradeShort,
-                            existingManifest.ActiveSeriesLabel,
-                            CurrentRemoteSeriesLabel);
-                        state.LastError = upgradeMsg;
-                        await db.SaveChangesAsync(cancellationToken);
-                        return new PrivateVaultSyncResult(0, 0, ["remote-schema-needs-upgrade"], upgradeMsg);
+                        if (!string.IsNullOrWhiteSpace(state.LastAcceptedSegmentGenerationId) &&
+                            !string.Equals(existingManifest.ActiveSegmentGenerationId, state.LastAcceptedSegmentGenerationId, StringComparison.Ordinal))
+                        {
+                            state.ConflictSummary = Strings.PrivateVault_ActiveSegmentReplaced;
+                            state.LastError = Strings.PrivateVault_ActiveSegmentReplaced;
+                            await db.SaveChangesAsync(cancellationToken);
+                            return new PrivateVaultSyncResult(0, 0, ["active-segment-replaced"], Strings.PrivateVault_ActiveSegmentReplaced);
+                        }
+
+                        state.LastAcceptedSegmentGenerationId ??= existingManifest.ActiveSegmentGenerationId;
                     }
-                }
-            }
-            else if (CurrentRemoteSchemaVersion > 1 && commitFiles.Count == 0)
-            {
-                var legacyFiles = await drivePort.FindAllAsync(accessToken, GoogleRemoteManifestCodec.LegacyV1StreamPrefix, cancellationToken);
-                if (legacyFiles.Any(f => !f.Name.EndsWith(".key.json", StringComparison.Ordinal)))
-                {
-                    var upgradeMsg = Strings.Format(Strings.GoogleCompat_RemoteNeedsUpgradeShort, "v1.0", CurrentRemoteSeriesLabel);
-                    state.RemoteSchemaVersion = 1;
-                    state.LastError = upgradeMsg;
-                    await db.SaveChangesAsync(cancellationToken);
-                    return new PrivateVaultSyncResult(0, 0, ["remote-schema-needs-upgrade"], upgradeMsg);
                 }
             }
 
@@ -285,6 +459,7 @@ public sealed class GooglePrivateVaultSyncService(
             var mergedEnabled = MergeMaps(enabledBaseline, localRecords, enabledRemote);
             var merged = MergeEnabledDomains(remoteRecords, mergedEnabled, enabledDomains);
             var nextBaseline = MergeBaselineForEnabledDomains(baseline, mergedEnabled, enabledDomains);
+            await CreateRotatingProtectionBackupIfDeletingAsync(db, account.Id, merged, enabledDomains, cancellationToken);
             await using var applyTransaction = await db.Database.BeginTransactionAsync(cancellationToken);
             var importedOrMerged = await ApplyRecordsAsync(db, account.Id, merged, cancellationToken, enabledDomains);
             var pendingUpload = CountDifferences(merged, remoteRecords);
@@ -331,6 +506,13 @@ public sealed class GooglePrivateVaultSyncService(
                 state.LastSyncedWriteAtUtc = committedAt;
                 state.LastError = null;
 
+                var generationId = !string.IsNullOrWhiteSpace(existingManifest?.ActiveSegmentGenerationId)
+                    ? existingManifest.ActiveSegmentGenerationId
+                    : (!string.IsNullOrWhiteSpace(state.LastAcceptedSegmentGenerationId)
+                        ? state.LastAcceptedSegmentGenerationId
+                        : Guid.NewGuid().ToString("N"));
+                state.LastAcceptedSegmentGenerationId = generationId;
+
                 var updatedManifest = new GoogleRemoteHeadManifest(
                     ManifestVersion: 1,
                     GoogleAccountId: account.ExternalAccountId,
@@ -339,7 +521,7 @@ public sealed class GooglePrivateVaultSyncService(
                     ActiveStreamPrefix: DataFileName,
                     ActiveHeadCommitId: commitId,
                     LastSyncedWriteAtUtc: committedAt,
-                    CloudBackups: existingManifest?.CloudBackups ?? []);
+                    ActiveSegmentGenerationId: generationId);
                 await UploadManifestAsync(accessToken, account.ExternalAccountId, key, manifestFile?.Id, updatedManifest, cancellationToken);
 
                 if (enabledDomains.Contains("focus"))
@@ -527,6 +709,7 @@ public sealed class GooglePrivateVaultSyncService(
             }
 
             ValidatePrivateArchiveRecords(chosen);
+            await CreateRotatingProtectionBackupIfDeletingAsync(db, account.Id, chosen, enabledDomains, cancellationToken);
             await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
             var applied = await ApplyRecordsAsync(db, account.Id, chosen, cancellationToken, enabledDomains);
             state = await db.PrivateVaultSyncStates.FirstOrDefaultAsync(item => item.ConnectedAccountId == account.Id, cancellationToken)
@@ -1305,6 +1488,8 @@ public sealed class GooglePrivateVaultSyncService(
         var rows = await set.AsNoTracking().Where(row => row.OwnerAccountId == accountId).ToListAsync(cancellationToken);
         foreach (var row in rows)
         {
+            if (row is ISyncExcludableRecord excludable && excludable.ExcludeFromGoogleSync)
+                continue;
             var json = _recordCodec.SerializeEntity(row);
             target[$"{kind}/{getId(row):D}"] = RemoveLocalOwnerIds(json);
         }
@@ -1446,6 +1631,8 @@ public sealed class GooglePrivateVaultSyncService(
         var changed = 0;
         foreach (var row in existing.Where(row => !incoming.ContainsKey(getId(row))))
         {
+            if (row is ISyncExcludableRecord excludable && excludable.ExcludeFromGoogleSync)
+                continue;
             set.Remove(row);
             changed++;
         }
@@ -1458,6 +1645,8 @@ public sealed class GooglePrivateVaultSyncService(
                 segment.TaskId = await ResolveTaskIdAsync(db, accountId, segment, cancellationToken);
             if (byId.TryGetValue(id, out var current))
             {
+                if (current is ISyncExcludableRecord excludable && excludable.ExcludeFromGoogleSync)
+                    continue;
                 db.Entry(current).CurrentValues.SetValues(row);
             }
             else
@@ -1531,12 +1720,6 @@ public sealed class GooglePrivateVaultSyncService(
                 {
                     if (manifest.ActiveRemoteSchemaVersion > CurrentRemoteSchemaVersion)
                     {
-                        var compatibleBkp = manifest.CloudBackups
-                            .Where(b => b.SchemaVersion <= CurrentRemoteSchemaVersion)
-                            .OrderByDescending(b => b.SchemaVersion)
-                            .ThenByDescending(b => b.CreatedAtUtc)
-                            .FirstOrDefault();
-
                         return new RemoteCompatibilityResult(
                             SyncHealthStatus.RemoteSchemaNewer,
                             manifest.ActiveRemoteSchemaVersion,
@@ -1546,22 +1729,7 @@ public sealed class GooglePrivateVaultSyncService(
                                 Strings.GoogleCompat_RemoteSchemaNewerShort,
                                 manifest.ActiveSeriesLabel,
                                 manifest.LastSyncedWriteAtUtc.ToLocalTime().ToString("dd/MM/yyyy HH:mm"),
-                                manifest.ActiveSeriesLabel),
-                            CanReadFrozenCloudBackup: compatibleBkp is not null,
-                            LatestCompatibleBackup: compatibleBkp);
-                    }
-
-                    if (manifest.ActiveRemoteSchemaVersion < CurrentRemoteSchemaVersion)
-                    {
-                        return new RemoteCompatibilityResult(
-                            SyncHealthStatus.RemoteNeedsUpgrade,
-                            manifest.ActiveRemoteSchemaVersion,
-                            manifest.ActiveSeriesLabel,
-                            manifest.LastSyncedWriteAtUtc,
-                            Strings.Format(
-                                Strings.GoogleCompat_RemoteNeedsUpgradeShort,
-                                manifest.ActiveSeriesLabel,
-                                CurrentRemoteSeriesLabel));
+                                manifest.ActiveSeriesLabel));
                     }
 
                     return new RemoteCompatibilityResult(
@@ -1570,20 +1738,6 @@ public sealed class GooglePrivateVaultSyncService(
                         manifest.ActiveSeriesLabel,
                         manifest.LastSyncedWriteAtUtc,
                         null);
-                }
-            }
-
-            if (CurrentRemoteSchemaVersion > 1)
-            {
-                var legacyFiles = await drivePort.FindAllAsync(accessToken, GoogleRemoteManifestCodec.LegacyV1StreamPrefix, cancellationToken);
-                if (legacyFiles.Any(f => !f.Name.EndsWith(".key.json", StringComparison.Ordinal)))
-                {
-                    return new RemoteCompatibilityResult(
-                        SyncHealthStatus.RemoteNeedsUpgrade,
-                        1,
-                        "v1.0",
-                        null,
-                        Strings.Format(Strings.GoogleCompat_RemoteNeedsUpgradeShort, "v1.0", CurrentRemoteSeriesLabel));
                 }
             }
 
@@ -1596,41 +1750,70 @@ public sealed class GooglePrivateVaultSyncService(
         }
     }
 
-    public async Task<RemoteUpgradePreview?> PreviewRemoteUpgradeAsync(
+    public async Task<ManualCloudBackupInfo> CreateManualCloudBackupAsync(
         MeridianDeskDbContext db,
         ConnectedAccount account,
         string accessToken,
         CancellationToken cancellationToken = default)
     {
-        var compat = await CheckRemoteCompatibilityAsync(db, account, accessToken, cancellationToken);
-        if (compat.Status != SyncHealthStatus.RemoteNeedsUpgrade || !compat.RemoteSchemaVersion.HasValue)
-            return null;
-
-        var fromVersion = compat.RemoteSchemaVersion.Value;
-        var fromSeries = compat.RemoteSeriesLabel ?? $"v{fromVersion}.0";
-        var localRecords = await BuildLocalRecordsAsync(db, account.Id, cancellationToken, GetEnabledPrivateDomains(account));
+        EnsurePrivateArchiveEnabled(account);
+        var enabledDomains = GetEnabledPrivateDomains(account);
+        var localRecords = await BuildLocalRecordsAsync(db, account.Id, cancellationToken, enabledDomains);
+        var pendingKeys = (await GetLocalPendingKeysAsync(db, account.Id, cancellationToken))
+            .OrderBy(k => k, StringComparer.Ordinal)
+            .ToArray();
 
         var state = await db.PrivateVaultSyncStates.AsNoTracking()
             .FirstOrDefaultAsync(s => s.ConnectedAccountId == account.Id, cancellationToken);
-        var key = await ResolveAccountKeyReadOnlyAsync(account, accessToken, state, cancellationToken);
-        if (key is null)
-            return null;
-
+        var key = await ResolveKeyForManualBackupAsync(account, accessToken, state, createIfMissing: true, cancellationToken);
         try
         {
-            var oldPrefix = GoogleRemoteManifestCodec.GetStreamPrefixForSchema(fromVersion);
-            var (_, _, remoteRecords) = await ReadRemoteStreamByPrefixAsync(account, accessToken, key, oldPrefix, cancellationToken);
-            var bkpName = GoogleRemoteManifestCodec.BuildCloudBackupFileName(fromVersion, fromSeries, timeProvider.GetUtcNow());
-            return new RemoteUpgradePreview(
-                account.Id,
-                account.Email,
-                fromVersion,
-                fromSeries,
-                CurrentRemoteSchemaVersion,
-                CurrentRemoteSeriesLabel,
-                localRecords.Count,
-                remoteRecords.Count,
-                bkpName);
+            var now = timeProvider.GetUtcNow();
+            var backupId = Guid.NewGuid().ToString("N")[..12];
+            var fileName = GoogleRemoteManifestCodec.BuildManualBackupFileName(CurrentRemoteSchemaVersion, now, backupId);
+            var keyFileName = GoogleRemoteManifestCodec.BuildManualBackupKeyFileName(fileName);
+
+            var payload = new ManualCloudBackupPayload(
+                BackupFormatVersion: 1,
+                BackupId: backupId,
+                GoogleAccountId: account.ExternalAccountId,
+                SchemaVersion: CurrentRemoteSchemaVersion,
+                SeriesLabel: CurrentRemoteSeriesLabel,
+                CreatedAtUtc: now,
+                IncludedDomains: enabledDomains.OrderBy(d => d, StringComparer.Ordinal).ToArray(),
+                Records: localRecords,
+                PendingKeys: pendingKeys);
+
+            var (encryptedPayload, sha256Hex) = GoogleRemoteManifestCodec.EncryptManualBackup(account.ExternalAccountId, key, payload);
+            var keyMaterial = Encoding.UTF8.GetBytes(GooglePrivateVaultCipher.SerializeRecoveryMaterial(account.ExternalAccountId, key));
+            GoogleAppDataFile uploadedData;
+            try
+            {
+                await drivePort.UploadAsync(accessToken, keyFileName, null, keyMaterial, cancellationToken);
+                uploadedData = await drivePort.UploadAsync(accessToken, fileName, null, encryptedPayload, cancellationToken);
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(encryptedPayload);
+                CryptographicOperations.ZeroMemory(keyMaterial);
+            }
+
+            // Re-download and verify integrity before returning success.
+            var verifyEncrypted = await drivePort.DownloadAsync(accessToken, uploadedData.Id, cancellationToken);
+            var (verifiedPayload, verifiedSha) = GoogleRemoteManifestCodec.DecryptManualBackup(
+                account.ExternalAccountId, key, verifyEncrypted, sha256Hex);
+
+            return new ManualCloudBackupInfo(
+                verifiedPayload.BackupId,
+                fileName,
+                keyFileName,
+                verifiedPayload.SchemaVersion,
+                verifiedPayload.SeriesLabel,
+                verifiedPayload.CreatedAtUtc,
+                verifiedSha,
+                verifiedPayload.IncludedDomains,
+                verifiedPayload.Records.Count,
+                verifiedPayload.PendingKeys.Count);
         }
         finally
         {
@@ -1638,17 +1821,151 @@ public sealed class GooglePrivateVaultSyncService(
         }
     }
 
-    public async Task<PrivateVaultSyncResult> UpgradeRemoteAccountAsync(
-        MeridianDeskDbContext db,
+    public async Task<IReadOnlyList<ManualCloudBackupInfo>> ListManualCloudBackupsAsync(
         ConnectedAccount account,
         string accessToken,
         CancellationToken cancellationToken = default)
     {
-        if (!account.EnableMeridianDataBackup || !account.GrantedScopes.Contains("drive.appdata", StringComparison.OrdinalIgnoreCase))
-            return new PrivateVaultSyncResult(0, 0, [], Strings.PrivateVault_NotAuthorized);
+        EnsurePrivateArchiveEnabled(account);
+        var backupFiles = await drivePort.FindAllAsync(accessToken, GoogleRemoteManifestCodec.BackupFilePrefix, cancellationToken);
+        var dataFiles = backupFiles
+            .Where(f => !f.Name.EndsWith(".key.json", StringComparison.Ordinal))
+            .ToList();
+        var keyByName = backupFiles
+            .Where(f => f.Name.EndsWith(".key.json", StringComparison.Ordinal))
+            .ToDictionary(f => f.Name, StringComparer.Ordinal);
 
-        if (!await NoActiveTransfersAsync(db, account.Id, cancellationToken))
-            return new PrivateVaultSyncResult(0, 0, ["active-transfers"], Strings.Sync_CompleteTransfersBeforePrivateVault);
+        var results = new List<ManualCloudBackupInfo>();
+        foreach (var dataFile in dataFiles)
+        {
+            var keyFileName = GoogleRemoteManifestCodec.BuildManualBackupKeyFileName(dataFile.Name);
+            byte[]? key = null;
+            try
+            {
+                if (keyByName.TryGetValue(keyFileName, out var dedicatedKeyFile))
+                {
+                    key = await DownloadRecoveryKeyAsync(accessToken, dedicatedKeyFile.Id, account.ExternalAccountId, cancellationToken);
+                }
+                else
+                {
+                    var fallbackKeyFile = await drivePort.FindAsync(accessToken, KeyFileName, cancellationToken);
+                    if (fallbackKeyFile is not null)
+                        key = await DownloadRecoveryKeyAsync(accessToken, fallbackKeyFile.Id, account.ExternalAccountId, cancellationToken);
+                }
+
+                if (key is null)
+                    continue;
+
+                var encrypted = await drivePort.DownloadAsync(accessToken, dataFile.Id, cancellationToken);
+                var (payload, sha) = GoogleRemoteManifestCodec.DecryptManualBackup(account.ExternalAccountId, key, encrypted);
+                results.Add(new ManualCloudBackupInfo(
+                    payload.BackupId,
+                    dataFile.Name,
+                    keyFileName,
+                    payload.SchemaVersion,
+                    payload.SeriesLabel,
+                    payload.CreatedAtUtc,
+                    sha,
+                    payload.IncludedDomains,
+                    payload.Records.Count,
+                    payload.PendingKeys.Count));
+            }
+            finally
+            {
+                if (key is not null)
+                    CryptographicOperations.ZeroMemory(key);
+            }
+        }
+
+        return results.OrderByDescending(b => b.CreatedAtUtc).ThenByDescending(b => b.BackupId, StringComparer.Ordinal).ToList();
+    }
+
+    public async Task<bool> DeleteManualCloudBackupAsync(
+        ConnectedAccount account,
+        string accessToken,
+        string backupId,
+        CancellationToken cancellationToken = default)
+    {
+        EnsurePrivateArchiveEnabled(account);
+        if (string.IsNullOrWhiteSpace(backupId))
+            return false;
+
+        var backupFiles = await drivePort.FindAllAsync(accessToken, GoogleRemoteManifestCodec.BackupFilePrefix, cancellationToken);
+        var suffix = $"-{backupId}.json";
+        var targetData = backupFiles.FirstOrDefault(f => f.Name.EndsWith(suffix, StringComparison.Ordinal));
+        if (targetData is null)
+            return false;
+
+        var targetKeyName = GoogleRemoteManifestCodec.BuildManualBackupKeyFileName(targetData.Name);
+        var targetKey = backupFiles.FirstOrDefault(f => string.Equals(f.Name, targetKeyName, StringComparison.Ordinal));
+
+        // Delete data first, then its dedicated key file so no unreadable orphan remains on partial failure.
+        await drivePort.DeleteAsync(accessToken, targetData.Id, cancellationToken);
+        if (targetKey is not null)
+            await drivePort.DeleteAsync(accessToken, targetKey.Id, cancellationToken);
+
+        return true;
+    }
+
+    public async Task<ManualCloudBackupRestorePreview> PreviewManualCloudBackupRestoreAsync(
+        MeridianDeskDbContext db,
+        ConnectedAccount account,
+        string accessToken,
+        string backupId,
+        CancellationToken cancellationToken = default)
+    {
+        EnsurePrivateArchiveEnabled(account);
+        var (info, payload) = await DownloadSingleManualBackupIsolatedAsync(account, accessToken, backupId, cancellationToken);
+
+        var enabledDomains = GetEnabledPrivateDomains(account);
+        var localRecords = await BuildLocalRecordsAsync(db, account.Id, cancellationToken, enabledDomains);
+        var backupEnabledRecords = FilterByDomains(payload.Records, enabledDomains);
+
+        var newInBackup = backupEnabledRecords.Keys.Count(k => !localRecords.ContainsKey(k));
+        var changedInBackup = backupEnabledRecords.Count(kv => localRecords.TryGetValue(kv.Key, out var cur) && !string.Equals(cur, kv.Value, StringComparison.Ordinal));
+        var localOnly = localRecords.Keys.Count(k => !backupEnabledRecords.ContainsKey(k));
+
+        return new ManualCloudBackupRestorePreview(
+            info,
+            localRecords.Count,
+            backupEnabledRecords.Count,
+            newInBackup,
+            changedInBackup,
+            localOnly,
+            payload.IncludedDomains,
+            payload.PendingKeys);
+    }
+
+    public async Task<PrivateVaultSyncResult> RestoreManualCloudBackupLocallyAsync(
+        MeridianDeskDbContext db,
+        ConnectedAccount account,
+        string accessToken,
+        string backupId,
+        CancellationToken cancellationToken = default)
+    {
+        EnsurePrivateArchiveEnabled(account);
+        var (_, payload) = await DownloadSingleManualBackupIsolatedAsync(account, accessToken, backupId, cancellationToken);
+
+        var enabledDomains = GetEnabledPrivateDomains(account);
+        await CreateRotatingProtectionBackupIfDeletingAsync(db, account.Id, payload.Records, enabledDomains, cancellationToken);
+        await using var tx = await db.Database.BeginTransactionAsync(cancellationToken);
+        var applied = await ApplyRecordsAsync(db, account.Id, payload.Records, cancellationToken, enabledDomains);
+        await db.SaveChangesAsync(cancellationToken);
+        await tx.CommitAsync(cancellationToken);
+
+        // Strictly local restore: never pushes to Drive or overwrites the active cloud stream.
+        return new PrivateVaultSyncResult(applied, payload.PendingKeys.Count, [], null);
+    }
+
+    public async Task<ManualCloudBackupPromoteResult> PromoteManualCloudBackupToActiveAsync(
+        MeridianDeskDbContext db,
+        ConnectedAccount account,
+        string accessToken,
+        string backupId,
+        CancellationToken cancellationToken = default)
+    {
+        EnsurePrivateArchiveEnabled(account);
+        var (_, payload) = await DownloadSingleManualBackupIsolatedAsync(account, accessToken, backupId, cancellationToken);
 
         var state = await db.PrivateVaultSyncStates.FirstOrDefaultAsync(s => s.ConnectedAccountId == account.Id, cancellationToken);
         if (state is null)
@@ -1657,85 +1974,111 @@ public sealed class GooglePrivateVaultSyncService(
             db.PrivateVaultSyncStates.Add(state);
         }
 
-        var keyFile = await drivePort.FindAsync(accessToken, KeyFileName, cancellationToken);
-        var manifestFile = await drivePort.FindAsync(accessToken, GoogleRemoteManifestCodec.ManifestFileName, cancellationToken);
-        var key = await ResolveAccountKeyReadOnlyAsync(account, accessToken, state, cancellationToken);
-        if (key is null)
-            return new PrivateVaultSyncResult(0, 0, ["missing-key"], Strings.PrivateVault_MissingRecoveryKey);
-
+        var key = await ResolveKeyForManualBackupAsync(account, accessToken, state, createIfMissing: true, cancellationToken);
         try
         {
-            GoogleRemoteHeadManifest? currentManifest = null;
-            if (manifestFile is not null)
+            state.EncryptedAccountKey = vaultSession.ProtectSecret(Convert.ToBase64String(key), KeyPurpose);
+
+            var keyFile = await drivePort.FindAsync(accessToken, KeyFileName, cancellationToken);
+            if (keyFile is null)
             {
-                var manifestBytes = await drivePort.DownloadAsync(accessToken, manifestFile.Id, cancellationToken);
-                currentManifest = GoogleRemoteManifestCodec.TryDecryptManifest(account.ExternalAccountId, key, manifestBytes);
+                var recoveryJson = Encoding.UTF8.GetBytes(GooglePrivateVaultCipher.SerializeRecoveryMaterial(account.ExternalAccountId, key));
+                try { keyFile = await drivePort.UploadAsync(accessToken, KeyFileName, null, recoveryJson, cancellationToken); }
+                finally { CryptographicOperations.ZeroMemory(recoveryJson); }
+            }
+            state.KeyFileId = keyFile.Id;
+
+            // Inspect current active stream so we preserve it as a recoverable manual backup BEFORE promoting.
+            var existingStreamFiles = await drivePort.FindAllAsync(accessToken, DataFileName, cancellationToken);
+            var existingCommits = new List<(GoogleAppDataFile File, PrivateVaultCommit Commit)>();
+            foreach (var file in existingStreamFiles.Where(f => !f.Name.EndsWith(".key.json", StringComparison.Ordinal)))
+            {
+                try
+                {
+                    var encrypted = await drivePort.DownloadAsync(accessToken, file.Id, cancellationToken);
+                    var plaintext = GooglePrivateVaultCipher.Decrypt(account.ExternalAccountId, key, encrypted);
+                    try
+                    {
+                        var commit = JsonSerializer.Deserialize<PrivateVaultCommit>(plaintext, JsonOptions);
+                        if (commit is not null && string.Equals(commit.GoogleAccountId, account.ExternalAccountId, StringComparison.Ordinal))
+                            existingCommits.Add((file, commit));
+                    }
+                    finally { CryptographicOperations.ZeroMemory(plaintext); }
+                }
+                catch
+                {
+                    // Continue inspecting other commits even if one legacy file is unreadable.
+                }
             }
 
-            var fromVersion = currentManifest?.ActiveRemoteSchemaVersion ?? 1;
-            var fromSeries = currentManifest?.ActiveSeriesLabel ?? $"v{fromVersion}.0";
-            if (fromVersion > CurrentRemoteSchemaVersion)
+            string? preservedBackupId = null;
+            var priorHeadIds = Array.Empty<string>();
+            var allPriorCommitIds = existingCommits.Select(c => c.Commit.CommitId).Distinct(StringComparer.Ordinal).ToArray();
+            if (existingCommits.Count > 0)
             {
-                return new PrivateVaultSyncResult(0, 0, ["remote-schema-newer"],
-                    Strings.Format(Strings.GoogleCompat_RemoteSchemaNewerShort, fromSeries,
-                        currentManifest?.LastSyncedWriteAtUtc.ToLocalTime().ToString("dd/MM/yyyy HH:mm") ?? "-", fromSeries));
+                var compacted = existingCommits.SelectMany(c => c.Commit.CompactedCommitIds ?? []).ToHashSet(StringComparer.Ordinal);
+                var active = existingCommits.Where(c => !compacted.Contains(c.Commit.CommitId)).ToList();
+                var parents = active.SelectMany(c => c.Commit.ParentCommitIds.Where(p => !compacted.Contains(p))).ToHashSet(StringComparer.Ordinal);
+                var heads = active.Where(c => !parents.Contains(c.Commit.CommitId))
+                    .GroupBy(c => c.Commit.CommitId, StringComparer.Ordinal).Select(g => g.First()).ToList();
+                priorHeadIds = heads.Select(h => h.Commit.CommitId).Order(StringComparer.Ordinal).ToArray();
+
+                if (heads.Count > 0 && heads[0].Commit.Records.Count > 0)
+                {
+                    var preserveNow = timeProvider.GetUtcNow();
+                    preservedBackupId = Guid.NewGuid().ToString("N")[..12];
+                    var preserveFileName = GoogleRemoteManifestCodec.BuildManualBackupFileName(CurrentRemoteSchemaVersion, preserveNow, preservedBackupId);
+                    var preserveKeyName = GoogleRemoteManifestCodec.BuildManualBackupKeyFileName(preserveFileName);
+                    var preservePayload = new ManualCloudBackupPayload(
+                        BackupFormatVersion: 1,
+                        BackupId: preservedBackupId,
+                        GoogleAccountId: account.ExternalAccountId,
+                        SchemaVersion: CurrentRemoteSchemaVersion,
+                        SeriesLabel: CurrentRemoteSeriesLabel,
+                        CreatedAtUtc: preserveNow,
+                        IncludedDomains: ["finance", "focus", "notes", "subscriptions"],
+                        Records: new Dictionary<string, string>(heads[0].Commit.Records, StringComparer.Ordinal),
+                        PendingKeys: []);
+                    var (encPreserve, preserveSha) = GoogleRemoteManifestCodec.EncryptManualBackup(account.ExternalAccountId, key, preservePayload);
+                    var keyMat = Encoding.UTF8.GetBytes(GooglePrivateVaultCipher.SerializeRecoveryMaterial(account.ExternalAccountId, key));
+                    GoogleAppDataFile uploadedPreserve;
+                    try
+                    {
+                        await drivePort.UploadAsync(accessToken, preserveKeyName, null, keyMat, cancellationToken);
+                        uploadedPreserve = await drivePort.UploadAsync(accessToken, preserveFileName, null, encPreserve, cancellationToken);
+                    }
+                    finally
+                    {
+                        CryptographicOperations.ZeroMemory(encPreserve);
+                        CryptographicOperations.ZeroMemory(keyMat);
+                    }
+                    var verifyPreserve = await drivePort.DownloadAsync(accessToken, uploadedPreserve.Id, cancellationToken);
+                    GoogleRemoteManifestCodec.DecryptManualBackup(account.ExternalAccountId, key, verifyPreserve, preserveSha);
+                }
             }
 
-            if (fromVersion == CurrentRemoteSchemaVersion)
-                return await SyncAsync(db, account, accessToken, allowUpload: true, cancellationToken);
-
-            var oldPrefix = GoogleRemoteManifestCodec.GetStreamPrefixForSchema(fromVersion);
-            var (_, oldHeads, oldRecords) = await ReadRemoteStreamByPrefixAsync(account, accessToken, key, oldPrefix, cancellationToken);
-            if (oldHeads.Count > 1 && !oldHeads.Skip(1).All(h => MapsEqual(oldHeads[0].Commit.Records, h.Commit.Records)))
-                return new PrivateVaultSyncResult(0, 0, GetDivergentRecordKeys(oldHeads.Select(h => h.Commit.Records).ToList()),
-                    Strings.PrivateVault_DivergentSnapshotsResolveFirst);
-
-            var now = timeProvider.GetUtcNow();
-            var sourceCommitId = oldHeads.FirstOrDefault().Commit?.CommitId;
-
-            // 1. Freeze and upload immutable cloud .bkp of old remote generation
-            var frozenPayload = new GoogleFrozenCloudBackupPayload(
-                BackupFormatVersion: 1,
-                GoogleAccountId: account.ExternalAccountId,
-                SchemaVersion: fromVersion,
-                SeriesLabel: fromSeries,
-                SourceCommitId: sourceCommitId,
-                CreatedAtUtc: now,
-                Records: oldRecords);
-
-            var (bkpBytes, bkpSha) = GoogleRemoteManifestCodec.EncryptFrozenBackup(account.ExternalAccountId, key, frozenPayload);
-            var bkpName = GoogleRemoteManifestCodec.BuildCloudBackupFileName(fromVersion, fromSeries, now);
-            try
-            {
-                await drivePort.UploadAsync(accessToken, bkpName, null, bkpBytes, cancellationToken);
-            }
-            finally
-            {
-                CryptographicOperations.ZeroMemory(bkpBytes);
-            }
-
-            // 2. Merge remote records from old version + local records in new version
-            var enabledDomains = GetEnabledPrivateDomains(account);
-            var localRecords = await BuildLocalRecordsAsync(db, account.Id, cancellationToken, enabledDomains);
-            var baseline = DeserializeRecordMap(state.LastKnownSnapshotJson);
-            var enabledBaseline = FilterByDomains(baseline, enabledDomains);
-            var enabledRemote = FilterByDomains(oldRecords, enabledDomains);
-
-            var mergedEnabled = MergeMaps(enabledBaseline, localRecords, enabledRemote);
-            var merged = MergeEnabledDomains(oldRecords, mergedEnabled, enabledDomains);
-            var nextBaseline = MergeBaselineForEnabledDomains(baseline, mergedEnabled, enabledDomains);
-
-            await using var tx = await db.Database.BeginTransactionAsync(cancellationToken);
-            var imported = await ApplyRecordsAsync(db, account.Id, merged, cancellationToken, enabledDomains);
-
+            var newGenerationId = Guid.NewGuid().ToString("N");
+            var promotedAt = timeProvider.GetUtcNow();
+            var promotedRecords = new Dictionary<string, string>(payload.Records, StringComparer.Ordinal);
+            var operationId = $"promote-backup:{backupId}:{newGenerationId}";
+            var contentHash = ComputeMapHash(promotedRecords);
             var newCommitId = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
-                account.ExternalAccountId + "|upgrade|" + CurrentRemoteSchemaVersion + "|" + ComputeMapHash(merged)))).ToLowerInvariant();
-            var newCommit = new PrivateVaultCommit(2, account.ExternalAccountId, newCommitId,
-                sourceCommitId is null ? [] : [sourceCommitId],
-                $"upgrade:{fromVersion}->{CurrentRemoteSchemaVersion}:{newCommitId}",
-                now, merged);
-            var commitBytes = JsonSerializer.SerializeToUtf8Bytes(newCommit, JsonOptions);
-            var encryptedCommit = GooglePrivateVaultCipher.Encrypt(account.ExternalAccountId, key, commitBytes);
+                account.ExternalAccountId + "|" + ComputeKeyFingerprint(key) + "|" + operationId + "|" +
+                string.Join(",", priorHeadIds) + "|" + string.Join(",", allPriorCommitIds.Order(StringComparer.Ordinal)) + "|" + contentHash))).ToLowerInvariant();
+
+            var newCommit = new PrivateVaultCommit(
+                2,
+                account.ExternalAccountId,
+                newCommitId,
+                priorHeadIds,
+                operationId,
+                promotedAt,
+                promotedRecords,
+                [],
+                allPriorCommitIds);
+
+            var packageJson = JsonSerializer.SerializeToUtf8Bytes(newCommit, JsonOptions);
+            var encryptedCommit = GooglePrivateVaultCipher.Encrypt(account.ExternalAccountId, key, packageJson);
             GoogleAppDataFile uploadedCommit;
             try
             {
@@ -1744,13 +2087,22 @@ public sealed class GooglePrivateVaultSyncService(
             }
             finally
             {
-                CryptographicOperations.ZeroMemory(commitBytes);
+                CryptographicOperations.ZeroMemory(packageJson);
                 CryptographicOperations.ZeroMemory(encryptedCommit);
             }
 
-            // 3. Atomically promote meridian-remote-head.json to new remote schema version
-            var backups = (currentManifest?.CloudBackups ?? []).ToList();
-            backups.Add(new RemoteCloudBackupInfo(fromVersion, fromSeries, bkpName, sourceCommitId, bkpSha, now));
+            // Re-read the promoted commit to verify integrity before moving the remote head pointer.
+            var verifyCommitBytes = await drivePort.DownloadAsync(accessToken, uploadedCommit.Id, cancellationToken);
+            var verifyCommitPlain = GooglePrivateVaultCipher.Decrypt(account.ExternalAccountId, key, verifyCommitBytes);
+            try
+            {
+                var verified = JsonSerializer.Deserialize<PrivateVaultCommit>(verifyCommitPlain, JsonOptions);
+                if (verified is null || !string.Equals(verified.CommitId, newCommitId, StringComparison.Ordinal))
+                    throw new InvalidDataException(Strings.PrivateVault_InvalidSnapshot);
+            }
+            finally { CryptographicOperations.ZeroMemory(verifyCommitPlain); }
+
+            var manifestFile = await drivePort.FindAsync(accessToken, GoogleRemoteManifestCodec.ManifestFileName, cancellationToken);
             var newManifest = new GoogleRemoteHeadManifest(
                 ManifestVersion: 1,
                 GoogleAccountId: account.ExternalAccountId,
@@ -1758,30 +2110,41 @@ public sealed class GooglePrivateVaultSyncService(
                 ActiveSeriesLabel: CurrentRemoteSeriesLabel,
                 ActiveStreamPrefix: DataFileName,
                 ActiveHeadCommitId: newCommitId,
-                LastSyncedWriteAtUtc: now,
-                CloudBackups: backups);
+                LastSyncedWriteAtUtc: promotedAt,
+                ActiveSegmentGenerationId: newGenerationId);
             await UploadManifestAsync(accessToken, account.ExternalAccountId, key, manifestFile?.Id, newManifest, cancellationToken);
 
-            state.EncryptedAccountKey ??= vaultSession.ProtectSecret(Convert.ToBase64String(key), KeyPurpose);
-            state.KeyFileId = keyFile?.Id ?? state.KeyFileId;
+            // Verify manifest on Drive after upload.
+            var verifyManifestFile = await drivePort.FindAsync(accessToken, GoogleRemoteManifestCodec.ManifestFileName, cancellationToken)
+                ?? throw new InvalidDataException(Strings.PrivateVault_InvalidSnapshot);
+            var verifyManifestBytes = await drivePort.DownloadAsync(accessToken, verifyManifestFile.Id, cancellationToken);
+            var verifiedManifest = GoogleRemoteManifestCodec.TryDecryptManifest(account.ExternalAccountId, key, verifyManifestBytes);
+            if (verifiedManifest is null || !string.Equals(verifiedManifest.ActiveSegmentGenerationId, newGenerationId, StringComparison.Ordinal))
+                throw new InvalidDataException(Strings.PrivateVault_InvalidSnapshot);
+
+            // Prune superseded active stream files (manual backups are untouched).
+            foreach (var oldFile in existingStreamFiles.Where(f =>
+                         !GoogleRemoteManifestCodec.IsProtectedCloudFile(f.Name) &&
+                         !string.Equals(f.Name, DataFileName + newCommitId, StringComparison.Ordinal) &&
+                         !string.Equals(f.Name, DataFileName + newCommitId + ".key.json", StringComparison.Ordinal)))
+            {
+                await drivePort.DeleteAsync(accessToken, oldFile.Id, cancellationToken);
+            }
+
             state.RemoteFileId = uploadedCommit.Id;
             state.RemoteRevision = uploadedCommit.Revision;
             state.LastKnownCommitIdsJson = JsonSerializer.Serialize(new[] { newCommitId }, JsonOptions);
-            state.LastKnownSnapshotJson = JsonSerializer.Serialize(nextBaseline, JsonOptions);
+            state.LastKnownSnapshotJson = JsonSerializer.Serialize(promotedRecords, JsonOptions);
+            state.LastAcceptedSegmentGenerationId = newGenerationId;
             state.RemoteSchemaVersion = CurrentRemoteSchemaVersion;
-            state.LastSyncedWriteAtUtc = now;
-            state.LastUploadedAtUtc = now;
-            state.LastDownloadedAtUtc = now;
-            state.ConflictSummary = null;
+            state.LastSyncedWriteAtUtc = promotedAt;
+            state.LastUploadedAtUtc = promotedAt;
             state.RemoteConflictSnapshotJson = null;
+            state.ConflictSummary = null;
             state.LastError = null;
-            if (enabledDomains.Contains("focus"))
-                MarkFocusSegmentsSynced(db, account.Id);
-
             await db.SaveChangesAsync(cancellationToken);
-            await tx.CommitAsync(cancellationToken);
 
-            return new PrivateVaultSyncResult(imported, 0, [], null);
+            return new ManualCloudBackupPromoteResult(true, newCommitId, newGenerationId, preservedBackupId, null);
         }
         finally
         {
@@ -1789,62 +2152,185 @@ public sealed class GooglePrivateVaultSyncService(
         }
     }
 
-    public async Task<PrivateVaultSyncResult> ImportCompatibleCloudBackupLocallyAsync(
-        MeridianDeskDbContext db,
+    public async Task<DriveDeletionPreview> PreviewFullDriveDeletionAsync(
         ConnectedAccount account,
         string accessToken,
         CancellationToken cancellationToken = default)
     {
-        var state = await db.PrivateVaultSyncStates.FirstOrDefaultAsync(s => s.ConnectedAccountId == account.Id, cancellationToken);
-        var key = await ResolveAccountKeyReadOnlyAsync(account, accessToken, state, cancellationToken);
-        if (key is null)
-            return new PrivateVaultSyncResult(0, 0, ["missing-key"], Strings.PrivateVault_MissingRecoveryKey);
+        EnsurePrivateArchiveEnabled(account);
+        var allPrivateFiles = await drivePort.FindAllAsync(accessToken, "meridian-private-vault-", cancellationToken);
+        var manifestFile = await drivePort.FindAsync(accessToken, GoogleRemoteManifestCodec.ManifestFileName, cancellationToken);
 
+        var manualBackupFiles = allPrivateFiles.Count(f => f.Name.StartsWith(GoogleRemoteManifestCodec.BackupFilePrefix, StringComparison.Ordinal));
+        var keyAndManifestFiles = (manifestFile is not null ? 1 : 0) +
+                                  allPrivateFiles.Count(f => string.Equals(f.Name, KeyFileName, StringComparison.Ordinal) ||
+                                                             f.Name.EndsWith(".key.json", StringComparison.Ordinal));
+        var activeStreamFiles = allPrivateFiles.Count(f =>
+            !f.Name.StartsWith(GoogleRemoteManifestCodec.BackupFilePrefix, StringComparison.Ordinal) &&
+            !string.Equals(f.Name, KeyFileName, StringComparison.Ordinal) &&
+            !f.Name.EndsWith(".key.json", StringComparison.Ordinal));
+        var totalFiles = allPrivateFiles.Count + (manifestFile is not null ? 1 : 0);
+
+        return new DriveDeletionPreview(
+            account.Id,
+            account.Email,
+            totalFiles,
+            activeStreamFiles,
+            manualBackupFiles,
+            keyAndManifestFiles,
+            BuildFullDriveDeletionPhrase(account.Email));
+    }
+
+    public async Task<DriveDeletionResult> DeleteAllMeridianDriveDataAsync(
+        MeridianDeskDbContext db,
+        ConnectedAccount account,
+        string accessToken,
+        string typedConfirmationPhrase,
+        CancellationToken cancellationToken = default)
+    {
+        EnsurePrivateArchiveEnabled(account);
+        var expectedPhrase = BuildFullDriveDeletionPhrase(account.Email);
+        if (!string.Equals(typedConfirmationPhrase?.Trim(), expectedPhrase, StringComparison.OrdinalIgnoreCase))
+        {
+            return new DriveDeletionResult(false, 0, Strings.PrivateVault_DeletePhraseMismatch);
+        }
+
+        var allPrivateFiles = await drivePort.FindAllAsync(accessToken, "meridian-private-vault-", cancellationToken);
+        var manifestFile = await drivePort.FindAsync(accessToken, GoogleRemoteManifestCodec.ManifestFileName, cancellationToken);
+
+        var allToDelete = new List<GoogleAppDataFile>(allPrivateFiles);
+        if (manifestFile is not null && allToDelete.All(f => !string.Equals(f.Id, manifestFile.Id, StringComparison.Ordinal)))
+            allToDelete.Add(manifestFile);
+
+        // Delete data and manifest files FIRST, then key files LAST.
+        var nonKeyFiles = allToDelete
+            .Where(f => !string.Equals(f.Name, KeyFileName, StringComparison.Ordinal) &&
+                        !f.Name.EndsWith(".key.json", StringComparison.Ordinal))
+            .ToList();
+        var keyFiles = allToDelete
+            .Where(f => string.Equals(f.Name, KeyFileName, StringComparison.Ordinal) ||
+                        f.Name.EndsWith(".key.json", StringComparison.Ordinal))
+            .ToList();
+
+        var deleted = 0;
+        foreach (var file in nonKeyFiles)
+        {
+            await drivePort.DeleteAsync(accessToken, file.Id, cancellationToken);
+            deleted++;
+        }
+        foreach (var file in keyFiles)
+        {
+            await drivePort.DeleteAsync(accessToken, file.Id, cancellationToken);
+            deleted++;
+        }
+
+        // Verify Drive is completely empty of Meridian files before clearing local state.
+        var remainingPrivate = await drivePort.FindAllAsync(accessToken, "meridian-private-vault-", cancellationToken);
+        var remainingManifest = await drivePort.FindAsync(accessToken, GoogleRemoteManifestCodec.ManifestFileName, cancellationToken);
+        if (remainingPrivate.Count > 0 || remainingManifest is not null)
+        {
+            return new DriveDeletionResult(false, deleted, Strings.PrivateVault_DeleteVerificationFailed);
+        }
+
+        var state = await db.PrivateVaultSyncStates.FirstOrDefaultAsync(s => s.ConnectedAccountId == account.Id, cancellationToken);
+        if (state is not null)
+        {
+            state.RemoteFileId = null;
+            state.KeyFileId = null;
+            state.EncryptedAccountKey = null;
+            state.RemoteRevision = null;
+            state.LastKnownCommitIdsJson = null;
+            state.LastKnownSnapshotJson = null;
+            state.LastAcceptedSegmentGenerationId = null;
+            state.RemoteConflictSnapshotJson = null;
+            state.ConflictSummary = null;
+            state.LastError = null;
+            await db.SaveChangesAsync(cancellationToken);
+        }
+
+        return new DriveDeletionResult(true, deleted, null);
+    }
+
+    public static string BuildFullDriveDeletionPhrase(string accountEmail) =>
+        $"APAGAR BACKUPS DE {accountEmail.Trim()}";
+
+    private async Task CreateRotatingProtectionBackupIfDeletingAsync(
+        MeridianDeskDbContext db,
+        Guid accountId,
+        IReadOnlyDictionary<string, string> incomingRecords,
+        IReadOnlySet<string>? enabledDomains,
+        CancellationToken cancellationToken)
+    {
+        if (vaultSession is not VaultSessionService sessionService || !sessionService.IsVaultOpened)
+            return;
+
+        var localRecords = await BuildLocalRecordsAsync(db, accountId, cancellationToken, enabledDomains);
+        var willDeleteAny = localRecords.Keys.Any(k => !incomingRecords.ContainsKey(k));
+        if (!willDeleteAny)
+            return;
+
+        var settings = await db.Settings.AsNoTracking().FirstOrDefaultAsync(cancellationToken);
+        var limit = settings?.RotatingBackupLimit ?? 3;
+        await sessionService.CreateRotatingProtectionBackupAsync(limit, cancellationToken: cancellationToken);
+    }
+
+    private async Task<(ManualCloudBackupInfo Info, ManualCloudBackupPayload Payload)> DownloadSingleManualBackupIsolatedAsync(
+        ConnectedAccount account,
+        string accessToken,
+        string backupId,
+        CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(backupId))
+            throw new UserSafeInvalidOperationException(Strings.PrivateVault_NoCloudCopyYet);
+
+        var backupFiles = await drivePort.FindAllAsync(accessToken, GoogleRemoteManifestCodec.BackupFilePrefix, cancellationToken);
+        var suffix = $"-{backupId}.json";
+        var targetData = backupFiles.FirstOrDefault(f => f.Name.EndsWith(suffix, StringComparison.Ordinal))
+            ?? throw new UserSafeInvalidOperationException(Strings.PrivateVault_NoCloudCopyYet);
+
+        var keyFileName = GoogleRemoteManifestCodec.BuildManualBackupKeyFileName(targetData.Name);
+        var targetKeyFile = backupFiles.FirstOrDefault(f => string.Equals(f.Name, keyFileName, StringComparison.Ordinal));
+        byte[]? key = null;
         try
         {
-            var manifestFile = await drivePort.FindAsync(accessToken, GoogleRemoteManifestCodec.ManifestFileName, cancellationToken);
-            if (manifestFile is null)
-                return new PrivateVaultSyncResult(0, 0, [], Strings.PrivateVault_NoCloudCopyYet);
+            if (targetKeyFile is not null)
+            {
+                key = await DownloadRecoveryKeyAsync(accessToken, targetKeyFile.Id, account.ExternalAccountId, cancellationToken);
+            }
+            else
+            {
+                var fallbackKeyFile = await drivePort.FindAsync(accessToken, KeyFileName, cancellationToken)
+                    ?? throw new CryptographicException(Strings.PrivateVault_MissingRecoveryKey);
+                key = await DownloadRecoveryKeyAsync(accessToken, fallbackKeyFile.Id, account.ExternalAccountId, cancellationToken);
+            }
 
-            var manifestBytes = await drivePort.DownloadAsync(accessToken, manifestFile.Id, cancellationToken);
-            var manifest = GoogleRemoteManifestCodec.TryDecryptManifest(account.ExternalAccountId, key, manifestBytes);
-            var backupInfo = manifest?.CloudBackups
-                .Where(b => b.SchemaVersion <= CurrentRemoteSchemaVersion)
-                .OrderByDescending(b => b.SchemaVersion)
-                .ThenByDescending(b => b.CreatedAtUtc)
-                .FirstOrDefault();
-
-            if (backupInfo is null)
-                return new PrivateVaultSyncResult(0, 0, [], Strings.PrivateVault_NoCloudCopyYet);
-
-            var bkpFile = await drivePort.FindAsync(accessToken, backupInfo.BackupFileName, cancellationToken);
-            if (bkpFile is null)
-                return new PrivateVaultSyncResult(0, 0, [], Strings.PrivateVault_NoCloudCopyYet);
-
-            var bkpEncrypted = await drivePort.DownloadAsync(accessToken, bkpFile.Id, cancellationToken);
-            var bkpPayload = GoogleRemoteManifestCodec.DecryptFrozenBackup(
-                account.ExternalAccountId, key, bkpEncrypted, backupInfo.Sha256);
-
-            var enabledDomains = GetEnabledPrivateDomains(account);
-            await using var tx = await db.Database.BeginTransactionAsync(cancellationToken);
-            var imported = await ApplyRecordsAsync(db, account.Id, bkpPayload.Records, cancellationToken, enabledDomains);
-            await db.SaveChangesAsync(cancellationToken);
-            await tx.CommitAsync(cancellationToken);
-
-            // Never modifies or overwrites the newer active cloud stream!
-            return new PrivateVaultSyncResult(imported, 0, [],
-                Strings.Format(Strings.GoogleCompat_ImportedFrozenCloudBackupNotice, bkpPayload.SeriesLabel, manifest!.ActiveSeriesLabel));
+            var encrypted = await drivePort.DownloadAsync(accessToken, targetData.Id, cancellationToken);
+            var (payload, sha) = GoogleRemoteManifestCodec.DecryptManualBackup(account.ExternalAccountId, key, encrypted);
+            var info = new ManualCloudBackupInfo(
+                payload.BackupId,
+                targetData.Name,
+                keyFileName,
+                payload.SchemaVersion,
+                payload.SeriesLabel,
+                payload.CreatedAtUtc,
+                sha,
+                payload.IncludedDomains,
+                payload.Records.Count,
+                payload.PendingKeys.Count);
+            return (info, payload);
         }
         finally
         {
-            CryptographicOperations.ZeroMemory(key);
+            if (key is not null)
+                CryptographicOperations.ZeroMemory(key);
         }
     }
 
-    private async Task<byte[]?> ResolveAccountKeyReadOnlyAsync(
+    private async Task<byte[]> ResolveKeyForManualBackupAsync(
         ConnectedAccount account,
         string accessToken,
         PrivateVaultSyncState? state,
+        bool createIfMissing,
         CancellationToken cancellationToken)
     {
         var key = TryUnprotectLocalKey(state?.EncryptedAccountKey);
@@ -1855,53 +2341,15 @@ public sealed class GooglePrivateVaultSyncService(
         if (keyFile is not null)
             return await DownloadRecoveryKeyAsync(accessToken, keyFile.Id, account.ExternalAccountId, cancellationToken);
 
-        var allSnapshots = await drivePort.FindAllAsync(accessToken, "meridian-private-vault-", cancellationToken);
-        var snapKey = allSnapshots.FirstOrDefault(f => f.Name.EndsWith(".key.json", StringComparison.Ordinal));
+        var commitFiles = await drivePort.FindAllAsync(accessToken, DataFileName, cancellationToken);
+        var snapKey = commitFiles.FirstOrDefault(f => f.Name.EndsWith(".key.json", StringComparison.Ordinal));
         if (snapKey is not null)
             return await DownloadRecoveryKeyAsync(accessToken, snapKey.Id, account.ExternalAccountId, cancellationToken);
 
-        return null;
-    }
+        if (!createIfMissing)
+            throw new CryptographicException(Strings.PrivateVault_MissingRecoveryKey);
 
-    private async Task<(List<(GoogleAppDataFile File, PrivateVaultCommit Commit)> Commits,
-        List<(GoogleAppDataFile File, PrivateVaultCommit Commit)> Heads,
-        Dictionary<string, string> Records)> ReadRemoteStreamByPrefixAsync(
-        ConnectedAccount account,
-        string accessToken,
-        byte[] key,
-        string streamPrefix,
-        CancellationToken cancellationToken)
-    {
-        var files = await drivePort.FindAllAsync(accessToken, streamPrefix, cancellationToken);
-        var commits = new List<(GoogleAppDataFile File, PrivateVaultCommit Commit)>();
-        foreach (var file in files.Where(f => !f.Name.EndsWith(".key.json", StringComparison.Ordinal) &&
-                                              !GoogleRemoteManifestCodec.IsProtectedCloudFile(f.Name)))
-        {
-            var encrypted = await drivePort.DownloadAsync(accessToken, file.Id, cancellationToken);
-            var plaintext = GooglePrivateVaultCipher.Decrypt(account.ExternalAccountId, key, encrypted);
-            try
-            {
-                var commit = JsonSerializer.Deserialize<PrivateVaultCommit>(plaintext, JsonOptions)
-                    ?? throw new InvalidDataException(Strings.PrivateVault_InvalidSnapshot);
-                if (commit.Version != 2 || commit.GoogleAccountId != account.ExternalAccountId)
-                    throw new InvalidDataException(Strings.PrivateVault_SnapshotWrongAccount);
-                commits.Add((file, commit));
-            }
-            finally
-            {
-                CryptographicOperations.ZeroMemory(plaintext);
-            }
-        }
-
-        var compacted = commits.SelectMany(item => item.Commit.CompactedCommitIds ?? []).ToHashSet(StringComparer.Ordinal);
-        var active = commits.Where(item => !compacted.Contains(item.Commit.CommitId)).ToList();
-        var parents = active.SelectMany(item => item.Commit.ParentCommitIds.Where(p => !compacted.Contains(p))).ToHashSet(StringComparer.Ordinal);
-        var heads = active.Where(item => !parents.Contains(item.Commit.CommitId))
-            .GroupBy(item => item.Commit.CommitId, StringComparer.Ordinal).Select(g => g.First()).ToList();
-        var records = heads.Count == 0
-            ? new Dictionary<string, string>(StringComparer.Ordinal)
-            : new Dictionary<string, string>(heads[0].Commit.Records, StringComparer.Ordinal);
-        return (commits, heads, records);
+        return GooglePrivateVaultCipher.CreateAccountKey();
     }
 
     private async Task UploadManifestAsync(

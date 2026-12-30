@@ -11,7 +11,7 @@ public static class DiagnosticPathResolver
     /// <summary>
     /// When active for portable or removable-media execution, automatic diagnostic log writes are suppressed.
     /// </summary>
-    public static bool IsZeroResidueEnabled { get; set; }
+    public static bool IsPortableMode { get; set; }
 
     public static string ResolveLogFilePath(
         string fileName,

@@ -1,9 +1,12 @@
+using System.Buffers.Binary;
+using System.Security.Cryptography;
+using MeridianDesk.Core.Common;
 using MeridianDesk.Core.Finance;
 using MeridianDesk.Core.People;
+using MeridianDesk.Core.Ports;
 using MeridianDesk.Core.Vault;
 using MeridianDesk.Infrastructure.Persistence;
 using MeridianDesk.Infrastructure.Vault;
-using MeridianDesk.Infrastructure.VaultUpgrade;
 using Microsoft.Data.Sqlite;
 
 namespace MeridianDesk.Tests;
@@ -119,7 +122,149 @@ public sealed class VaultSessionTests
     }
 
     [TestMethod]
-    public async Task SchemaMigration_PreservesDataCreatesBackupAndRejectsNewerSchema()
+    public async Task SessionPinsSelectedVaultWhenAnotherVaultBecomesNewestInFolder()
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"md_vault_pin_{Guid.NewGuid():N}");
+        var time = new FakeTimeProvider(new DateTimeOffset(2026, 12, 7, 12, 0, 0, TimeSpan.Zero));
+        Directory.CreateDirectory(root);
+        try
+        {
+            using var first = new VaultSessionService(time, VaultPaths.CreateDefault(root));
+            var firstCreated = await first.CreateVaultAsync("SenhaPrimeiro123", Argon2Parameters.FastForTests);
+            Assert.IsTrue(firstCreated.IsSuccess, firstCreated.ErrorMessage);
+            var firstPath = first.Paths.VaultFilePath;
+            first.CloseVault();
+
+            Assert.IsNull(first.Paths.ExplicitVaultFilePath);
+            var firstOpened = await first.UnlockWithPasswordAsync("SenhaPrimeiro123");
+            Assert.IsTrue(firstOpened.IsSuccess, firstOpened.ErrorMessage);
+            Assert.AreEqual(Path.GetFullPath(firstPath), first.Paths.ExplicitVaultFilePath);
+            var firstHeaderBeforeWrite = MdVaultHeader.TryRead(firstPath);
+            Assert.IsNotNull(firstHeaderBeforeWrite);
+
+            time.SetUtcNow(time.GetUtcNow().AddMinutes(1));
+            using var second = new VaultSessionService(time, VaultPaths.CreateDefault(root));
+            var secondCreated = await second.CreateVaultAsync("SenhaSegundo123", "second", Argon2Parameters.FastForTests);
+            Assert.IsTrue(secondCreated.IsSuccess, secondCreated.ErrorMessage);
+            var secondPath = second.Paths.VaultFilePath;
+            second.CloseVault();
+
+            Assert.AreEqual(Path.GetFullPath(firstPath), VaultPaths.CreateDefault(root).VaultFilePath,
+                "A directory containing multiple vaults must not select a principal by filesystem timestamp.");
+            Assert.AreEqual(Path.GetFullPath(firstPath), first.Paths.VaultFilePath);
+
+            time.SetUtcNow(time.GetUtcNow().AddMinutes(1));
+            using (var firstDb = first.CreateDbContext())
+            {
+                firstDb.People.Add(new Person
+                {
+                    FullName = "Pessoa do primeiro cofre",
+                    CreatedAtUtc = time.GetUtcNow(),
+                    UpdatedAtUtc = time.GetUtcNow()
+                });
+                firstDb.SaveChanges();
+            }
+
+            var firstHeaderAfterWrite = MdVaultHeader.TryRead(firstPath);
+            var secondHeaderAfterWrite = MdVaultHeader.TryRead(secondPath);
+            Assert.IsNotNull(firstHeaderAfterWrite);
+            Assert.IsNotNull(secondHeaderAfterWrite);
+            Assert.IsGreaterThan(firstHeaderBeforeWrite.SequenceNumber, firstHeaderAfterWrite.SequenceNumber);
+            Assert.AreEqual(firstHeaderBeforeWrite.VaultId, firstHeaderAfterWrite.VaultId);
+            Assert.AreEqual(1UL, secondHeaderAfterWrite.SequenceNumber);
+
+            using var secondUnlocked = new VaultSessionService(time, second.Paths);
+            Assert.IsTrue((await secondUnlocked.UnlockWithPasswordAsync("SenhaSegundo123")).IsSuccess);
+            using var secondDb = secondUnlocked.CreateDbContext();
+            Assert.AreEqual(0, secondDb.People.Count());
+        }
+        finally
+        {
+            try
+            {
+                if (Directory.Exists(root))
+                    Directory.Delete(root, recursive: true);
+            }
+            catch { }
+        }
+    }
+
+    [TestMethod]
+    public async Task CloseVaultAsyncWaitsForOpenContextsAndRejectsNewOnesBeforeReleasingLock()
+    {
+        var paths = CreateTempPaths();
+        var time = new FakeTimeProvider(new DateTimeOffset(2026, 12, 7, 13, 0, 0, TimeSpan.Zero));
+        try
+        {
+            using var session = new VaultSessionService(time, paths);
+            Assert.IsTrue((await session.CreateVaultAsync("SenhaTroca123", "troca", Argon2Parameters.FastForTests)).IsSuccess);
+            var activeContext = session.CreateDbContext();
+
+            var closeTask = session.CloseVaultAsync();
+            Assert.IsFalse(closeTask.IsCompleted, "Close must wait while an authenticated DB context is still alive.");
+            Assert.IsTrue(session.IsVaultOpened);
+            Assert.Throws<UserSafeException>(() => session.CreateDbContext());
+
+            await activeContext.DisposeAsync();
+            await closeTask.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.IsFalse(session.IsVaultOpened);
+
+            using var reopened = new VaultSessionService(time, session.Paths);
+            Assert.IsTrue((await reopened.UnlockWithPasswordAsync("SenhaTroca123")).IsSuccess,
+                "The next session must acquire the released vault lock.");
+        }
+        finally
+        {
+            Cleanup(paths);
+        }
+    }
+
+    [TestMethod]
+    public async Task InspectorAndSessionRejectFutureContainerAndMinimumAppVersionWithoutWriting()
+    {
+        var paths = CreateTempPaths();
+        var time = new FakeTimeProvider(new DateTimeOffset(2026, 12, 7, 12, 0, 0, TimeSpan.Zero));
+        try
+        {
+            using var session = new VaultSessionService(time, paths);
+            Assert.IsTrue((await session.CreateVaultAsync("SenhaFormato123", Argon2Parameters.FastForTests)).IsSuccess);
+            var vaultPath = session.Paths.VaultFilePath;
+            var header = MdVaultHeader.TryRead(vaultPath);
+            Assert.IsNotNull(header);
+
+            Assert.Throws<InvalidDataException>(() => MdVaultHeader.WriteUpdatedSlot(
+                vaultPath,
+                header with { VaultId = Guid.NewGuid() }));
+
+            MdVaultHeader.WriteUpdatedSlot(vaultPath, header with { MinAppVersion = "99.0.0" });
+            var inspector = new VaultInspector(supportedAppVersion: "1.0.0");
+            var minVersionInspection = inspector.InspectFile(vaultPath);
+            Assert.AreEqual(VaultInspectionStatus.NewerThanApp, minVersionInspection.Status);
+            Assert.Contains("99.0.0", minVersionInspection.ErrorMessage!);
+
+            RewriteHeaderFormatVersion(vaultPath, MdVaultHeader.CurrentContainerFormatVersion + 1);
+            var futureFormatInspection = inspector.InspectFile(vaultPath);
+            Assert.AreEqual(VaultInspectionStatus.NewerThanApp, futureFormatInspection.Status);
+            Assert.Contains("2", futureFormatInspection.ErrorMessage!);
+            Assert.AreEqual((ushort)2, futureFormatInspection.ContainerFormatVersion);
+            var futureHeader = MdVaultHeader.TryRead(vaultPath);
+            Assert.IsNotNull(futureHeader);
+            Assert.Throws<InvalidDataException>(() => MdVaultHeader.WriteUpdatedSlot(vaultPath, futureHeader with { DisplayName = "Changed" }));
+
+            var beforeUnlock = SHA256.HashData(File.ReadAllBytes(vaultPath));
+            session.CloseVault();
+            var unlock = await session.UnlockWithPasswordAsync("SenhaFormato123");
+            Assert.IsFalse(unlock.IsSuccess);
+            CollectionAssert.AreEqual(beforeUnlock, SHA256.HashData(File.ReadAllBytes(vaultPath)));
+        }
+        finally
+        {
+            Cleanup(paths);
+        }
+    }
+
+    [TestMethod]
+    public async Task VaultSession_RejectsNewerSchemaVersionWithoutModifyingFile()
     {
         var paths = CreateTempPaths();
         var timeProvider = TimeProvider.System;
@@ -127,96 +272,18 @@ public sealed class VaultSessionTests
         try
         {
             using var session = new VaultSessionService(timeProvider, paths);
-            var createResult = await session.CreateVaultAsync("SenhaMigracao1", Argon2Parameters.FastForTests);
+            var createResult = await session.CreateVaultAsync("SenhaFutura123", Argon2Parameters.FastForTests);
             Assert.IsTrue(createResult.IsSuccess);
 
-            using (var db = session.CreateDbContext())
-            {
-                db.People.Add(new Person
-                {
-                    FullName = "Carlos Eduardo",
-                    CreatedAtUtc = timeProvider.GetUtcNow(),
-                    UpdatedAtUtc = timeProvider.GetUtcNow()
-                });
-                var accountId = Guid.NewGuid();
-                db.PaymentAccounts.Add(new PaymentAccount { Id = accountId, Name = "Nubank", Kind = PaymentAccountKind.CreditCard });
-                var purchaseId = Guid.NewGuid();
-                db.Purchases.Add(new Purchase
-                {
-                    Id = purchaseId,
-                    Description = "Fone",
-                    PaymentAccountId = accountId,
-                    TotalAmountCents = 10000,
-                    PurchaseDate = new DateOnly(2026, 11, 1),
-                    Modality = PurchaseModality.CashOrSingle,
-                    CreatedAtUtc = timeProvider.GetUtcNow()
-                });
-                db.FinancialObligations.Add(new FinancialObligation
-                {
-                    PurchaseId = purchaseId,
-                    PaymentAccountId = accountId,
-                    StableKey = "obg-1",
-                    Description = "Fone",
-                    DueDate = new DateOnly(2026, 11, 10),
-                    InvoiceReferenceMonth = new DateOnly(2026, 11, 1),
-                    AmountCents = 10000
-                });
-                await db.SaveChangesAsync();
-            }
-
-            // Exercise the migration mechanism from the current v1 schema to a synthetic v2 step.
             var vaultFilePath = paths.VaultFilePath;
-            var meta = session.CurrentMetadata!;
-            var masterKey = VaultCrypto.TryUnprotectWithPassword(meta, "SenhaMigracao1")!;
             session.CloseVault();
 
             var (existingHeader, _) = MdVaultHeader.TryReadWithSlot(vaultFilePath);
             Assert.IsNotNull(existingHeader);
-            var v1Header = existingHeader with { SchemaVersion = 1, SeriesLabel = "v1.0" };
-            MdVaultHeader.WriteUpdatedSlot(vaultFilePath, v1Header);
+            MdVaultHeader.WriteUpdatedSlot(vaultFilePath, existingHeader with { SchemaVersion = 99, SeriesLabel = "v99.0" });
 
-            var steps = new List<IVaultMigrationStep>
-            {
-                new SyntheticSqlStep(2, 1, "v2.0", "AddIndexOnNotes", (conn, tx, _) =>
-                {
-                    using var cmd = conn.CreateCommand();
-                    cmd.Transaction = tx;
-                    cmd.CommandText = "CREATE INDEX IF NOT EXISTS IX_Notes_UpdatedAt ON Notes(UpdatedAtUtc);";
-                    cmd.ExecuteNonQuery();
-                })
-            };
-
-            var upgraderOk = new VaultUpgradeService(timeProvider, steps, targetSchemaVersionOverride: 2, targetSeriesLabelOverride: "v2.0");
-            var migrateOk = await upgraderOk.UpgradeVaultAsync(vaultFilePath, "SenhaMigracao1", isRecoveryKey: false);
-            Assert.IsTrue(migrateOk.Succeeded, migrateOk.ErrorMessage);
-            Assert.AreEqual(2, migrateOk.ToSchemaVersion);
-            Assert.IsNotNull(migrateOk.SiblingBackupFilePath);
-            Assert.IsTrue(File.Exists(migrateOk.SiblingBackupFilePath!));
-
-            var upgradedVaultPath = migrateOk.NewVaultFilePath!;
-            // Simulate failing migration v2 -> v3: original v2 must stay intact
-            var failingSteps = new List<IVaultMigrationStep>
-            {
-                new SyntheticSqlStep(3, 2, "v3.0", "BrokenSql", (conn, tx, _) =>
-                {
-                    using var cmd = conn.CreateCommand();
-                    cmd.Transaction = tx;
-                    cmd.CommandText = "SELECT * FROM NonExistentTable;";
-                    cmd.ExecuteNonQuery();
-                })
-            };
-            var upgraderFail = new VaultUpgradeService(timeProvider, failingSteps, targetSchemaVersionOverride: 3, targetSeriesLabelOverride: "v3.0");
-            var migrateFail = await upgraderFail.UpgradeVaultAsync(upgradedVaultPath, "SenhaMigracao1", isRecoveryKey: false);
-            Assert.IsFalse(migrateFail.Succeeded);
-            Assert.IsFalse(File.Exists(upgradedVaultPath + ".upgrading.tmp"));
-
-            // Simulate newer schema v99 opened by older app v1
-            var (v2Header, _) = MdVaultHeader.TryReadWithSlot(upgradedVaultPath);
-            Assert.IsNotNull(v2Header);
-            MdVaultHeader.WriteUpdatedSlot(upgradedVaultPath, v2Header with { SchemaVersion = 99, SeriesLabel = "v99.0" });
-
-            using var sessionNewer = new VaultSessionService(timeProvider, VaultPaths.ForFile(upgradedVaultPath));
-            var futureResult = await sessionNewer.UnlockWithPasswordAsync("SenhaMigracao1");
+            using var sessionNewer = new VaultSessionService(timeProvider, VaultPaths.ForFile(vaultFilePath));
+            var futureResult = await sessionNewer.UnlockWithPasswordAsync("SenhaFutura123");
             Assert.IsFalse(futureResult.IsSuccess);
             Assert.Contains("v99.0", futureResult.ErrorMessage!);
         }
@@ -226,23 +293,8 @@ public sealed class VaultSessionTests
         }
     }
 
-    private sealed class SyntheticSqlStep(
-        int toVersion,
-        int fromVersion,
-        string targetSeries,
-        string stepKey,
-        Action<SqliteConnection, SqliteTransaction, VaultMigrationStepContext> apply) : IVaultMigrationStep
-    {
-        public int FromVersion => fromVersion;
-        public int ToVersion => toVersion;
-        public string TargetSeriesLabel => targetSeries;
-        public string StepKey => stepKey;
-        public void ApplySql(SqliteConnection connection, SqliteTransaction transaction, VaultMigrationStepContext context) =>
-            apply(connection, transaction, context);
-    }
-
     [TestMethod]
-    public async Task SecretProtection_IsolatesPurposes_And_RejectsLegacyVaultWithoutChangingIt()
+    public async Task SecretProtection_IsolatesPurposes_And_RejectsUnsupportedSchemaWithoutChangingFile()
     {
         var paths = CreateTempPaths();
         var timeProvider = new FakeTimeProvider(new DateTimeOffset(2026, 5, 1, 12, 0, 0, TimeSpan.Zero));
@@ -282,10 +334,10 @@ public sealed class VaultSessionTests
 
                 var (curHeader, _) = MdVaultHeader.TryReadWithSlot(vaultFile);
                 Assert.IsNotNull(curHeader);
-                MdVaultHeader.WriteUpdatedSlot(vaultFile, curHeader with { SchemaVersion = 0, SeriesLabel = "v0.0" });
+                RewriteHeaderSchemaVersion(vaultFile, 0);
+                Assert.IsNull(MdVaultHeader.TryRead(vaultFile));
                 var unlockRes = await session.UnlockWithPasswordAsync("SenhaSegredo1");
                 Assert.IsFalse(unlockRes.IsSuccess);
-                Assert.Contains("0", unlockRes.ErrorMessage!);
 
                 // The rejected vault remains byte-for-byte usable by its creating version: raw columns survive.
                 using (var connVerify = SqlCipherConnectionFactory.OpenEncryptedConnection(vaultFile, mk))
@@ -303,5 +355,64 @@ public sealed class VaultSessionTests
         {
             Cleanup(paths);
         }
+    }
+
+    [TestMethod]
+    public async Task CreateEncryptedBackupAsync_CalledTwiceInSameSecond_CreatesDistinctVerifiedBackups()
+    {
+        var paths = CreateTempPaths();
+        var fixedTime = new FakeTimeProvider(new DateTimeOffset(2026, 12, 30, 14, 25, 10, TimeSpan.Zero));
+
+        try
+        {
+            using var session = new VaultSessionService(fixedTime, paths);
+            var created = await session.CreateVaultAsync("SenhaBkpRapido1", "pessoal", Argon2Parameters.FastForTests);
+            Assert.IsTrue(created.IsSuccess, created.ErrorMessage);
+
+            var first = await session.CreateEncryptedBackupAsync(paths.BackupDirectory);
+            var second = await session.CreateEncryptedBackupAsync(paths.BackupDirectory);
+
+            Assert.IsTrue(first.IsSuccess, first.ErrorMessage);
+            Assert.IsTrue(second.IsSuccess, second.ErrorMessage);
+            Assert.AreNotEqual(first.Value, second.Value);
+            Assert.IsTrue(File.Exists(first.Value!));
+            Assert.IsTrue(File.Exists(second.Value!));
+
+            var inspector = new VaultInspector();
+            Assert.AreEqual(VaultInspectionStatus.ValidCompatible, inspector.InspectFile(first.Value!).Status);
+            Assert.AreEqual(VaultInspectionStatus.ValidCompatible, inspector.InspectFile(second.Value!).Status);
+        }
+        finally
+        {
+            Cleanup(paths);
+        }
+    }
+
+    private static void RewriteHeaderSchemaVersion(string filePath, int schemaVersion)
+    {
+        const int slotSize = MdVaultHeader.SlotSize;
+        const int hashOffset = slotSize - MdVaultHeader.Sha256Size;
+        var bytes = File.ReadAllBytes(filePath);
+        for (var index = 0; index < 2; index++)
+        {
+            var slot = bytes.AsSpan(index * slotSize, slotSize);
+            BinaryPrimitives.WriteInt32LittleEndian(slot.Slice(20, sizeof(int)), schemaVersion);
+            SHA256.HashData(slot[..hashOffset], slot[hashOffset..]);
+        }
+        File.WriteAllBytes(filePath, bytes);
+    }
+
+    private static void RewriteHeaderFormatVersion(string filePath, ushort formatVersion)
+    {
+        const int slotSize = MdVaultHeader.SlotSize;
+        const int hashOffset = slotSize - MdVaultHeader.Sha256Size;
+        var bytes = File.ReadAllBytes(filePath);
+        for (var index = 0; index < 2; index++)
+        {
+            var slot = bytes.AsSpan(index * slotSize, slotSize);
+            BinaryPrimitives.WriteUInt16LittleEndian(slot.Slice(8, sizeof(ushort)), formatVersion);
+            SHA256.HashData(slot[..hashOffset], slot[hashOffset..]);
+        }
+        File.WriteAllBytes(filePath, bytes);
     }
 }

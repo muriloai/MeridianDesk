@@ -18,19 +18,9 @@ public sealed partial record VaultPaths(
         : ResolveVaultFileInDirectory(DataDirectory);
 
     public string DatabasePath => VaultFilePath;
-    public string LegacyDatabasePath => Path.Combine(DataDirectory, "vault.db");
-    public string LegacyMetadataPath => Path.Combine(DataDirectory, "vault.meta.json");
-    public string MetadataPath => LegacyMetadataPath;
     public string LockFilePath => VaultFilePath + ".lock";
-    public string MigrationStatePath => Path.Combine(DataDirectory, "migration.state.json");
-    public string WorkingMigrationDbPath => VaultFilePath + ".upgrading.tmp";
-    public string PreviousBackupDbPath => VaultFilePath + ".pre-upgrade.tmp";
 
-    public bool IsLegacyFlatLayout() =>
-        !File.Exists(VaultFilePath) && File.Exists(LegacyMetadataPath) && File.Exists(LegacyDatabasePath);
-
-    public bool VaultExists() =>
-        File.Exists(VaultFilePath) || IsLegacyFlatLayout();
+    public bool VaultExists() => File.Exists(VaultFilePath);
 
     public static VaultPaths ForFile(string vaultFilePath)
     {
@@ -112,9 +102,6 @@ public sealed partial record VaultPaths(
             name = name[..^BackupExtension.Length];
         if (name.EndsWith(VaultExtension, StringComparison.OrdinalIgnoreCase))
             name = name[..^VaultExtension.Length];
-        else if (name.EndsWith(".db", StringComparison.OrdinalIgnoreCase))
-            name = name[..^3];
-
         name = StripTimestampAndVersionSuffix(name);
         return string.IsNullOrWhiteSpace(name) ? DefaultVaultBaseName : name;
     }
@@ -152,11 +139,17 @@ public sealed partial record VaultPaths(
         var fullDir = Path.GetFullPath(dataDirectory);
         if (Directory.Exists(fullDir))
         {
-            var existing = Directory.EnumerateFiles(fullDir, $"*{VaultExtension}", SearchOption.TopDirectoryOnly)
-                .OrderByDescending(File.GetLastWriteTimeUtc)
-                .FirstOrDefault();
-            if (!string.IsNullOrWhiteSpace(existing))
-                return existing;
+            var existing = Directory.EnumerateFiles(fullDir, $"*{VaultExtension}", SearchOption.TopDirectoryOnly).ToArray();
+            if (existing.Length == 1)
+                return existing[0];
+
+            var canonicalDefault = BuildVersionedVaultFilePath(fullDir, DefaultVaultBaseName, CurrentDefaultSeriesLabel);
+            if (existing.Any(path => string.Equals(path, canonicalDefault, StringComparison.OrdinalIgnoreCase)))
+                return canonicalDefault;
+
+            // Multiple files have no implicit principal. Resolve to the normal creation path;
+            // discovery and explicit selection decide which existing vault is active.
+            return canonicalDefault;
         }
         return BuildVersionedVaultFilePath(fullDir, DefaultVaultBaseName, CurrentDefaultSeriesLabel);
     }
@@ -211,22 +204,6 @@ public sealed partial record VaultPaths(
     [GeneratedRegex(@"\.\d{8}-\d{6}$", RegexOptions.CultureInvariant)]
     private static partial Regex TimestampSuffixRegex();
 }
-
-public enum MigrationPhase
-{
-    None = 0,
-    PreparingBackup = 1,
-    ApplyingMigrations = 2,
-    VerifyingIntegrity = 3,
-    SwappingFiles = 4
-}
-
-public sealed record MigrationState(
-    MigrationPhase Phase,
-    int FromSchemaVersion,
-    int ToSchemaVersion,
-    string PreMigrationBackupZipPath,
-    DateTimeOffset StartedAtUtc);
 
 public enum VaultLockState
 {

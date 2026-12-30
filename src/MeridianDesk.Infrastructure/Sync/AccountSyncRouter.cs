@@ -270,6 +270,65 @@ public sealed class AccountSyncRouter : IAccountSyncService
         await (await ResolveProviderForAccountAsync(accountId, cancellationToken))
             .GetPrivateVaultStatusAsync(accountId, cancellationToken);
 
+    public async Task<PrivateVaultInspectionReport> InspectPrivateVaultAsync(
+        Guid accountId,
+        CancellationToken cancellationToken = default) =>
+        await (await ResolveProviderForAccountAsync(accountId, cancellationToken))
+            .InspectPrivateVaultAsync(accountId, cancellationToken);
+
+    public async Task<ManualCloudBackupInfo> CreateManualCloudBackupAsync(
+        Guid accountId,
+        CancellationToken cancellationToken = default) =>
+        await (await ResolveProviderForAccountAsync(accountId, cancellationToken))
+            .CreateManualCloudBackupAsync(accountId, cancellationToken);
+
+    public async Task<IReadOnlyList<ManualCloudBackupInfo>> ListManualCloudBackupsAsync(
+        Guid accountId,
+        CancellationToken cancellationToken = default) =>
+        await (await ResolveProviderForAccountAsync(accountId, cancellationToken))
+            .ListManualCloudBackupsAsync(accountId, cancellationToken);
+
+    public async Task<bool> DeleteManualCloudBackupAsync(
+        Guid accountId,
+        string backupId,
+        CancellationToken cancellationToken = default) =>
+        await (await ResolveProviderForAccountAsync(accountId, cancellationToken))
+            .DeleteManualCloudBackupAsync(accountId, backupId, cancellationToken);
+
+    public async Task<ManualCloudBackupRestorePreview> PreviewManualCloudBackupRestoreAsync(
+        Guid accountId,
+        string backupId,
+        CancellationToken cancellationToken = default) =>
+        await (await ResolveProviderForAccountAsync(accountId, cancellationToken))
+            .PreviewManualCloudBackupRestoreAsync(accountId, backupId, cancellationToken);
+
+    public async Task<PrivateVaultSyncResult> RestoreManualCloudBackupLocallyAsync(
+        Guid accountId,
+        string backupId,
+        CancellationToken cancellationToken = default) =>
+        await (await ResolveProviderForAccountAsync(accountId, cancellationToken))
+            .RestoreManualCloudBackupLocallyAsync(accountId, backupId, cancellationToken);
+
+    public async Task<ManualCloudBackupPromoteResult> PromoteManualCloudBackupToActiveAsync(
+        Guid accountId,
+        string backupId,
+        CancellationToken cancellationToken = default) =>
+        await (await ResolveProviderForAccountAsync(accountId, cancellationToken))
+            .PromoteManualCloudBackupToActiveAsync(accountId, backupId, cancellationToken);
+
+    public async Task<DriveDeletionPreview> PreviewFullDriveDeletionAsync(
+        Guid accountId,
+        CancellationToken cancellationToken = default) =>
+        await (await ResolveProviderForAccountAsync(accountId, cancellationToken))
+            .PreviewFullDriveDeletionAsync(accountId, cancellationToken);
+
+    public async Task<DriveDeletionResult> DeleteAllMeridianDriveDataAsync(
+        Guid accountId,
+        string typedConfirmationPhrase,
+        CancellationToken cancellationToken = default) =>
+        await (await ResolveProviderForAccountAsync(accountId, cancellationToken))
+            .DeleteAllMeridianDriveDataAsync(accountId, typedConfirmationPhrase, cancellationToken);
+
     public async Task<PrivateVaultSyncResult> SyncPrivateVaultNowAsync(
         Guid accountId,
         CancellationToken cancellationToken = default) =>

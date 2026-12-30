@@ -3,7 +3,7 @@ using MeridianDesk.Core.Contexts;
 
 namespace MeridianDesk.Core.Subscriptions;
 
-public sealed class SubscriptionItem : IOwnedRecord
+public sealed class SubscriptionItem : IOwnedRecord, ISyncExcludableRecord
 {
     public Guid Id { get; set; } = Guid.NewGuid();
     public Guid? OwnerAccountId { get; set; }
@@ -20,6 +20,7 @@ public sealed class SubscriptionItem : IOwnedRecord
     /// </summary>
     public string ReminderOffsetsDaysJson { get; set; } = "[30,7,0]";
     public bool IsActive { get; set; } = true;
+    public bool ExcludeFromGoogleSync { get; set; }
     public DateTimeOffset UpdatedAtUtc { get; set; }
 
     public List<SubscriptionNote> History { get; set; } = [];

@@ -17,6 +17,65 @@ public sealed record PrivateVaultSyncResult(
     public bool HasConflicts => Conflicts.Count > 0;
 }
 
+public sealed record PrivateVaultInspectionReport(
+    bool HasRemoteCopy,
+    int RemoteSchemaVersion,
+    string RemoteSeriesLabel,
+    IReadOnlyList<string> RemoteHeadCommitIds,
+    bool HasDivergentHeads,
+    int LocalRecordCount,
+    int RemoteRecordCount,
+    int LocalPendingUploadCount,
+    int RemotePendingApplyCount,
+    IReadOnlyList<string> ConflictKeys,
+    string? Notice)
+{
+    public bool HasConflicts => ConflictKeys.Count > 0;
+}
+
+public sealed record ManualCloudBackupInfo(
+    string BackupId,
+    string FileName,
+    string KeyFileName,
+    int SchemaVersion,
+    string SeriesLabel,
+    DateTimeOffset CreatedAtUtc,
+    string Sha256,
+    IReadOnlyList<string> IncludedDomains,
+    int RecordCount,
+    int PendingRecordCount);
+
+public sealed record ManualCloudBackupRestorePreview(
+    ManualCloudBackupInfo Backup,
+    int LocalRecordCount,
+    int BackupRecordCount,
+    int NewRecordsInBackup,
+    int ChangedRecordsInBackup,
+    int LocalOnlyRecords,
+    IReadOnlyList<string> IncludedDomains,
+    IReadOnlyList<string> PendingOperationKeys);
+
+public sealed record ManualCloudBackupPromoteResult(
+    bool Promoted,
+    string NewHeadCommitId,
+    string NewGenerationId,
+    string? PreservedPreviousBackupId,
+    string? Message);
+
+public sealed record DriveDeletionPreview(
+    Guid AccountId,
+    string Email,
+    int TotalFiles,
+    int ActiveStreamFiles,
+    int ManualBackupFiles,
+    int KeyAndManifestFiles,
+    string RequiredConfirmationPhrase);
+
+public sealed record DriveDeletionResult(
+    bool Deleted,
+    int FilesDeleted,
+    string? Message);
+
 public sealed record PrivateVaultConflictHead(string CommitId, string Label, DateTimeOffset CreatedAtUtc);
 
 public sealed record PrivateVaultConflictAccount(Guid AccountId, string Email, string Summary);

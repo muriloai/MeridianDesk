@@ -56,7 +56,7 @@ public sealed class AppDiagnosticLog
 
     private void TryAppendLine(string line)
     {
-        if (DiagnosticPathResolver.IsZeroResidueEnabled && !_hasExplicitPath)
+        if (DiagnosticPathResolver.IsPortableMode && !_hasExplicitPath)
             return;
 
         try

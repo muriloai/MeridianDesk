@@ -37,7 +37,7 @@ public sealed partial class GoogleSyncOrchestrator
         var person = await db.People.Include(item => item.Phones).Include(item => item.Emails).Include(item => item.Addresses)
             .Include(item => item.SocialProfiles).Include(item => item.Provenances)
             .FirstOrDefaultAsync(item => item.Id == provenance.PersonId, cancellationToken);
-        if (person is null)
+        if (person is null || person.ExcludeFromGoogleSync)
             return false;
         if (transfer is not null)
         {
@@ -53,6 +53,12 @@ public sealed partial class GoogleSyncOrchestrator
         var pendingDeletion = await db.GoogleRecordDeletionOperations.FirstOrDefaultAsync(item =>
             item.RecordKind == TransferRecordKind.Contact && item.RecordId == person.Id &&
             item.State != GoogleRecordDeletionState.Completed && item.State != GoogleRecordDeletionState.Cancelled, cancellationToken);
+        if (pendingDeletion is null && provenance.SyncState is SyncState.Pending or SyncState.NeedsAttention)
+        {
+            provenance.SyncState = SyncState.NeedsAttention;
+            provenance.ConflictSummary = Strings.Reconcile_RemovedRemotelyWithLocalEdits;
+            return true;
+        }
         await RecordGoogleOriginDeletionAsync(db, account.Id, TransferRecordKind.Contact, person.Id, JsonSerializer.Serialize(person),
             pendingDeletion, now, cancellationToken);
         var alerts = await db.AlertItems.Where(item => item.SourceKind == AlertSourceKind.Birthday && item.SourceEntityId == person.Id).ToListAsync(cancellationToken);
@@ -91,6 +97,12 @@ public sealed partial class GoogleSyncOrchestrator
         var pendingDeletion = await db.GoogleRecordDeletionOperations.FirstOrDefaultAsync(item =>
             item.RecordKind == TransferRecordKind.Event && item.RecordId == ev.Id &&
             item.State != GoogleRecordDeletionState.Completed && item.State != GoogleRecordDeletionState.Cancelled, cancellationToken);
+        if (pendingDeletion is null && ev.SyncState is SyncState.Pending or SyncState.NeedsAttention)
+        {
+            ev.SyncState = SyncState.NeedsAttention;
+            ev.ConflictSummary = Strings.Reconcile_RemovedRemotelyWithLocalEdits;
+            return true;
+        }
         await RecordGoogleOriginDeletionAsync(db, account.Id, TransferRecordKind.Event, ev.Id, JsonSerializer.Serialize(ev),
             pendingDeletion, now, cancellationToken);
         var alerts = await db.AlertItems.Where(item => item.SourceKind == AlertSourceKind.Event && item.SourceEntityId == ev.Id).ToListAsync(cancellationToken);
@@ -118,6 +130,12 @@ public sealed partial class GoogleSyncOrchestrator
         var pendingDeletion = await db.GoogleRecordDeletionOperations.FirstOrDefaultAsync(item =>
             item.RecordKind == TransferRecordKind.Task && item.RecordId == task.Id &&
             item.State != GoogleRecordDeletionState.Completed && item.State != GoogleRecordDeletionState.Cancelled, cancellationToken);
+        if (pendingDeletion is null && task.SyncState is SyncState.Pending or SyncState.NeedsAttention)
+        {
+            task.SyncState = SyncState.NeedsAttention;
+            task.ConflictSummary = Strings.Reconcile_RemovedRemotelyWithLocalEdits;
+            return true;
+        }
         await RecordGoogleOriginDeletionAsync(db, account.Id, TransferRecordKind.Task, task.Id, JsonSerializer.Serialize(task),
             pendingDeletion, now, cancellationToken);
         var alerts = await db.AlertItems.Where(item => item.SourceKind == AlertSourceKind.Task && item.SourceEntityId == task.Id).ToListAsync(cancellationToken);
@@ -160,9 +178,6 @@ public sealed partial class GoogleSyncOrchestrator
             operation.UpdatedAtUtc = now;
             operation.LastError = null;
         }
-        var pendingOutbox = await db.SyncOutboxItems.Where(item => item.EntityId == recordId && item.ConnectedAccountId == accountId &&
-            (item.OperationKind == OutboxOperationKind.DeleteEvent || item.OperationKind == OutboxOperationKind.DeleteTask)).ToListAsync(cancellationToken);
-        db.SyncOutboxItems.RemoveRange(pendingOutbox);
     }
 
     private static async Task<bool> ReconcileRemoteContactAsync(
@@ -575,24 +590,5 @@ public sealed partial class GoogleSyncOrchestrator
         task.IsCompleted = snap.IsCompleted;
         task.CompletedAtUtc = snap.IsCompleted ? (task.CompletedAtUtc ?? now) : null;
         task.UpdatedAtUtc = now;
-    }
-
-    private static string? TryExtractTitleFromDeleteJson(string? json)
-    {
-        if (string.IsNullOrWhiteSpace(json))
-            return null;
-        try
-        {
-            using var doc = JsonDocument.Parse(json);
-            if (doc.RootElement.TryGetProperty("Title", out var t))
-            {
-                return t.GetString();
-            }
-        }
-        catch
-        {
-            // ignore
-        }
-        return null;
     }
 }

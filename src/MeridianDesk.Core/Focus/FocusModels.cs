@@ -26,7 +26,7 @@ public sealed class FocusTimeEntry
 /// <summary>
 /// A single focus interval. Stable segment IDs make private Google backup sync idempotent.
 /// </summary>
-public sealed class FocusTimeSegment : IOwnedRecord
+public sealed class FocusTimeSegment : IOwnedRecord, ISyncExcludableRecord
 {
     public Guid Id { get; set; } = Guid.NewGuid();
     public Guid? TaskId { get; set; }
@@ -42,6 +42,7 @@ public sealed class FocusTimeSegment : IOwnedRecord
     public DateTimeOffset? EndedAtUtc { get; set; }
     public long ElapsedTicks { get; set; }
     public bool IsAdjustment { get; set; }
+    public bool ExcludeFromGoogleSync { get; set; }
     public DateTimeOffset UpdatedAtUtc { get; set; }
     public SyncState SyncState { get; set; } = SyncState.Pending;
 }

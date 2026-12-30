@@ -1,6 +1,9 @@
 using System.Buffers.Binary;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.RegularExpressions;
+using System.Numerics;
+using System.Globalization;
 using System.Text.Json;
 
 namespace MeridianDesk.Core.Vault;
@@ -66,6 +69,10 @@ public static class MdVaultHeader
     private const int Sha256Offset = SlotSize - Sha256Size;                    // 2016
 
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = false };
+    private static readonly UTF8Encoding StrictUtf8 = new(false, true);
+    private static readonly Regex SemanticVersionRegex = new(
+        @"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-(?:0|[1-9]\d*|[0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9]\d*|[0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*))*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$",
+        RegexOptions.CultureInvariant);
 
     private sealed record EnvelopePayload(
         KeyEnvelope PasswordEnvelope,
@@ -131,7 +138,30 @@ public static class MdVaultHeader
             if (slotB is not null && slotA is null)
                 return (slotB, 1);
 
-            return slotB!.SequenceNumber >= slotA!.SequenceNumber
+            if (slotA!.VaultId != slotB!.VaultId ||
+                slotA.CreatedAtUtc != slotB.CreatedAtUtc ||
+                slotA.ContainerFormatVersion != slotB.ContainerFormatVersion)
+            {
+                return (null, -1);
+            }
+
+            if (slotA.SequenceNumber == slotB.SequenceNumber)
+            {
+                return buffer.AsSpan(0, SlotSize).SequenceEqual(buffer.AsSpan(SlotSize, SlotSize))
+                    ? (slotB, 1)
+                    : (null, -1);
+            }
+
+            var newest = Math.Max(slotA.SequenceNumber, slotB.SequenceNumber);
+            var oldest = Math.Min(slotA.SequenceNumber, slotB.SequenceNumber);
+            if (newest - oldest != 1 ||
+                (slotA.SequenceNumber > slotB.SequenceNumber && slotA.LastDataWriteAtUtc < slotB.LastDataWriteAtUtc) ||
+                (slotB.SequenceNumber > slotA.SequenceNumber && slotB.LastDataWriteAtUtc < slotA.LastDataWriteAtUtc))
+            {
+                return (null, -1);
+            }
+
+            return slotB.SequenceNumber > slotA.SequenceNumber
                 ? (slotB, 1)
                 : (slotA, 0);
         }
@@ -142,6 +172,55 @@ public static class MdVaultHeader
     }
 
     public static MdVaultHeaderData? TryRead(string filePath) => TryReadWithSlot(filePath).Header;
+
+    public static bool IsValidAppVersion(string? version)
+    {
+        if (string.IsNullOrWhiteSpace(version))
+            return false;
+        var value = version.Trim();
+        if (!SemanticVersionRegex.IsMatch(value))
+            return false;
+        var withoutBuild = value.Split('+', 2)[0];
+        var core = withoutBuild.Split('-', 2)[0];
+        return Version.TryParse(core, out _);
+    }
+
+    public static int CompareAppVersions(string left, string right)
+    {
+        var leftParts = ParseAppVersion(left);
+        var rightParts = ParseAppVersion(right);
+        var coreComparison = leftParts.Core.CompareTo(rightParts.Core);
+        if (coreComparison != 0)
+            return coreComparison;
+
+        if (leftParts.Prerelease.Length == 0 || rightParts.Prerelease.Length == 0)
+        {
+            if (leftParts.Prerelease.Length == rightParts.Prerelease.Length)
+                return 0;
+            return leftParts.Prerelease.Length == 0 ? 1 : -1;
+        }
+
+        var sharedLength = Math.Min(leftParts.Prerelease.Length, rightParts.Prerelease.Length);
+        for (var index = 0; index < sharedLength; index++)
+        {
+            var leftIdentifier = leftParts.Prerelease[index];
+            var rightIdentifier = rightParts.Prerelease[index];
+            var leftNumeric = BigInteger.TryParse(leftIdentifier, NumberStyles.None, CultureInfo.InvariantCulture, out var leftNumber);
+            var rightNumeric = BigInteger.TryParse(rightIdentifier, NumberStyles.None, CultureInfo.InvariantCulture, out var rightNumber);
+            int comparison;
+            if (leftNumeric && rightNumeric)
+                comparison = leftNumber.CompareTo(rightNumber);
+            else if (leftNumeric != rightNumeric)
+                comparison = leftNumeric ? -1 : 1;
+            else
+                comparison = string.Compare(leftIdentifier, rightIdentifier, StringComparison.Ordinal);
+
+            if (comparison != 0)
+                return comparison;
+        }
+
+        return leftParts.Prerelease.Length.CompareTo(rightParts.Prerelease.Length);
+    }
 
     public static void InitializeNewFileHeader(string filePath, MdVaultHeaderData header)
     {
@@ -171,10 +250,33 @@ public static class MdVaultHeader
         var (current, activeSlot) = TryReadWithSlot(filePath);
         if (current is null)
             throw new InvalidDataException("Cannot update header of an invalid or unrecognized .mdvault file.");
+        if (current.ContainerFormatVersion != CurrentContainerFormatVersion)
+            throw new InvalidDataException("Cannot update a .mdvault file that uses an unsupported container format.");
+
+        if (current.SequenceNumber == ulong.MaxValue)
+            throw new InvalidDataException("The .mdvault header sequence number is exhausted.");
+        if (updated.VaultId != current.VaultId || updated.CreatedAtUtc != current.CreatedAtUtc)
+            throw new InvalidDataException("An update cannot change the identity or creation time of a .mdvault file.");
+        if (updated.ContainerFormatVersion != current.ContainerFormatVersion)
+            throw new InvalidDataException("An update cannot change the container format version of a .mdvault file.");
+
+        var lastDataWriteAtUtc = updated.LastDataWriteAtUtc < current.LastDataWriteAtUtc
+            ? current.LastDataWriteAtUtc
+            : updated.LastDataWriteAtUtc;
+        var updatedAtUtc = updated.UpdatedAtUtc;
+        if (updatedAtUtc < current.UpdatedAtUtc)
+            updatedAtUtc = current.UpdatedAtUtc;
+        if (updatedAtUtc < lastDataWriteAtUtc)
+            updatedAtUtc = lastDataWriteAtUtc;
 
         var nextSequence = current.SequenceNumber + 1;
         var nextSlot = activeSlot == 0 ? 1 : 0;
-        var normalized = updated with { SequenceNumber = nextSequence };
+        var normalized = updated with
+        {
+            SequenceNumber = nextSequence,
+            LastDataWriteAtUtc = lastDataWriteAtUtc,
+            UpdatedAtUtc = updatedAtUtc
+        };
         var slotBytes = EncodeSlot(normalized);
 
         using var fs = new FileStream(filePath, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite);
@@ -231,10 +333,21 @@ public static class MdVaultHeader
         var createdUnixMs = BinaryPrimitives.ReadInt64LittleEndian(slot[CreatedAtOffset..]);
         var lastWriteUnixMs = BinaryPrimitives.ReadInt64LittleEndian(slot[LastDataWriteAtOffset..]);
 
-        var seriesLabel = ReadFixedAscii(slot.Slice(SeriesLabelOffset, SeriesLabelCapacity));
-        var minAppVersion = ReadFixedAscii(slot.Slice(MinAppVersionOffset, MinAppVersionCapacity));
-        var uiLanguage = ReadFixedAscii(slot.Slice(UiLanguageOffset, UiLanguageCapacity));
-        if (string.IsNullOrWhiteSpace(seriesLabel))
+        string seriesLabel;
+        string minAppVersion;
+        string uiLanguage;
+        try
+        {
+            seriesLabel = ReadFixedAscii(slot.Slice(SeriesLabelOffset, SeriesLabelCapacity));
+            minAppVersion = ReadFixedAscii(slot.Slice(MinAppVersionOffset, MinAppVersionCapacity));
+            uiLanguage = ReadFixedAscii(slot.Slice(UiLanguageOffset, UiLanguageCapacity));
+        }
+        catch (DecoderFallbackException)
+        {
+            return null;
+        }
+        if (sequence == 0 || schemaVersion <= 0 || vaultId == Guid.Empty || formatVersion == 0 ||
+            string.IsNullOrWhiteSpace(seriesLabel) || string.IsNullOrWhiteSpace(minAppVersion))
             return null;
 
         try
@@ -243,7 +356,7 @@ public static class MdVaultHeader
             if (payload?.PasswordEnvelope is null || payload.RecoveryEnvelope is null)
                 return null;
 
-            return new MdVaultHeaderData(
+            var header = new MdVaultHeaderData(
                 ContainerFormatVersion: formatVersion,
                 SequenceNumber: sequence,
                 SchemaVersion: schemaVersion,
@@ -252,13 +365,14 @@ public static class MdVaultHeader
                 LastDataWriteAtUtc: DateTimeOffset.FromUnixTimeMilliseconds(lastWriteUnixMs),
                 UpdatedAtUtc: DateTimeOffset.FromUnixTimeMilliseconds(payload.UpdatedAtUnixMs),
                 SeriesLabel: seriesLabel,
-                MinAppVersion: string.IsNullOrWhiteSpace(minAppVersion) ? "1.0.0" : minAppVersion,
+                MinAppVersion: minAppVersion,
                 UiLanguage: string.IsNullOrWhiteSpace(uiLanguage) ? "en" : uiLanguage,
                 PasswordEnvelope: payload.PasswordEnvelope,
                 RecoveryEnvelope: payload.RecoveryEnvelope,
                 CurrencyCode: Common.DomainPrimitives.NormalizeCurrencyCode(payload.CurrencyCode),
                 DefaultPhoneCountryCode: People.CountryCallingCodeCatalog.NormalizeDialCode(payload.DefaultPhoneCountryCode),
                 DisplayName: payload.DisplayName?.Trim() ?? string.Empty);
+            return HasValidHeaderFields(header) ? header : null;
         }
         catch
         {
@@ -268,6 +382,9 @@ public static class MdVaultHeader
 
     public static byte[] EncodeSlot(MdVaultHeaderData header)
     {
+        if (!HasValidHeaderFields(header))
+            throw new InvalidDataException("The .mdvault header contains invalid or unsupported field values.");
+
         var slot = new byte[SlotSize];
         MagicBytes.CopyTo(slot.AsSpan(MagicOffset, 8));
         BinaryPrimitives.WriteUInt16LittleEndian(slot.AsSpan(FormatVersionOffset, 2), header.ContainerFormatVersion);
@@ -290,9 +407,9 @@ public static class MdVaultHeader
         BinaryPrimitives.WriteInt64LittleEndian(slot.AsSpan(CreatedAtOffset, 8), header.CreatedAtUtc.ToUnixTimeMilliseconds());
         BinaryPrimitives.WriteInt64LittleEndian(slot.AsSpan(LastDataWriteAtOffset, 8), header.LastDataWriteAtUtc.ToUnixTimeMilliseconds());
 
-        WriteFixedAscii(slot.AsSpan(SeriesLabelOffset, SeriesLabelCapacity), header.SeriesLabel);
-        WriteFixedAscii(slot.AsSpan(MinAppVersionOffset, MinAppVersionCapacity), header.MinAppVersion);
-        WriteFixedAscii(slot.AsSpan(UiLanguageOffset, UiLanguageCapacity), header.UiLanguage);
+        WriteFixedUtf8(slot.AsSpan(SeriesLabelOffset, SeriesLabelCapacity), header.SeriesLabel);
+        WriteFixedUtf8(slot.AsSpan(MinAppVersionOffset, MinAppVersionCapacity), header.MinAppVersion);
+        WriteFixedUtf8(slot.AsSpan(UiLanguageOffset, UiLanguageCapacity), header.UiLanguage);
 
         payloadBytes.CopyTo(slot.AsSpan(PayloadOffset, payloadBytes.Length));
         SHA256.HashData(slot.AsSpan(0, Sha256Offset), slot.AsSpan(Sha256Offset, Sha256Size));
@@ -303,16 +420,61 @@ public static class MdVaultHeader
     {
         var nul = span.IndexOf((byte)0);
         var slice = nul >= 0 ? span[..nul] : span;
-        return Encoding.UTF8.GetString(slice).Trim();
+        return StrictUtf8.GetString(slice).Trim();
     }
 
-    private static void WriteFixedAscii(Span<byte> dest, string value)
+    private static void WriteFixedUtf8(Span<byte> dest, string value)
     {
         dest.Clear();
         if (string.IsNullOrWhiteSpace(value))
-            return;
-        var bytes = Encoding.UTF8.GetBytes(value.Trim());
-        var count = Math.Min(bytes.Length, dest.Length - 1);
-        bytes.AsSpan(0, count).CopyTo(dest);
+            throw new InvalidDataException("A required .mdvault header field is empty.");
+        if (value.Contains('\0'))
+            throw new InvalidDataException("A .mdvault header field cannot contain a null character.");
+        var bytes = StrictUtf8.GetBytes(value.Trim());
+        if (bytes.Length >= dest.Length)
+            throw new InvalidDataException("A .mdvault header field exceeds its fixed byte capacity.");
+        bytes.AsSpan().CopyTo(dest);
+    }
+
+    private static bool HasValidHeaderFields(MdVaultHeaderData header)
+    {
+        if (header.ContainerFormatVersion == 0 || header.SequenceNumber == 0 || header.SchemaVersion <= 0 ||
+            header.VaultId == Guid.Empty || header.CreatedAtUtc > header.LastDataWriteAtUtc ||
+            header.CreatedAtUtc > header.UpdatedAtUtc || header.LastDataWriteAtUtc > header.UpdatedAtUtc)
+            return false;
+
+        if (!HasFixedUtf8Field(header.SeriesLabel, SeriesLabelCapacity) ||
+            !HasFixedUtf8Field(header.MinAppVersion, MinAppVersionCapacity) ||
+            !HasFixedUtf8Field(header.UiLanguage, UiLanguageCapacity))
+            return false;
+
+        return IsValidAppVersion(header.MinAppVersion);
+    }
+
+    private static bool HasFixedUtf8Field(string? value, int capacity)
+    {
+        if (string.IsNullOrWhiteSpace(value) || value.Contains('\0'))
+            return false;
+
+        try
+        {
+            return StrictUtf8.GetByteCount(value.Trim()) < capacity;
+        }
+        catch (EncoderFallbackException)
+        {
+            return false;
+        }
+    }
+
+    private static (Version Core, string[] Prerelease) ParseAppVersion(string value)
+    {
+        if (!IsValidAppVersion(value))
+            throw new ArgumentException("The app version is not valid semantic version text.", nameof(value));
+
+        var withoutBuild = value.Split('+', 2)[0];
+        var coreAndPrerelease = withoutBuild.Split('-', 2);
+        var core = Version.Parse(coreAndPrerelease[0]);
+        var prerelease = coreAndPrerelease.Length == 1 ? [] : coreAndPrerelease[1].Split('.');
+        return (core, prerelease);
     }
 }

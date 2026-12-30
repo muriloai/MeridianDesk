@@ -14,4 +14,5 @@ public interface IContextService
     Task SetDefaultOwnerAsync(Guid? ownerId, CancellationToken cancellationToken = default);
     Task SetLocalEnabledAsync(bool enabled, CancellationToken cancellationToken = default);
     bool IsOwnerVisible(Guid? ownerId);
+    void ResetForVaultSwitch();
 }

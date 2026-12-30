@@ -19,6 +19,7 @@ public partial class MainWindow : Window
     private readonly Func<bool> _isExiting;
     private readonly Action? _onMinimizedToTray;
     private readonly Action? _openDock;
+    private readonly Func<Task<bool>>? _requestCloseDock;
     private readonly ActionExecutionGate _buttonGate = new();
     private bool _isClearingOAuthBoxes;
 
@@ -26,13 +27,15 @@ public partial class MainWindow : Window
         MainViewModel vm,
         Func<bool> isExiting,
         Action? onMinimizedToTray = null,
-        Action? openDock = null)
+        Action? openDock = null,
+        Func<Task<bool>>? requestCloseDock = null)
     {
         InitializeComponent();
         _vm = vm;
         _isExiting = isExiting;
         _onMinimizedToTray = onMinimizedToTray;
         _openDock = openDock;
+        _requestCloseDock = requestCloseDock;
         DataContext = _vm;
 
         _vm.PropertyChanged += OnVmPropertyChanged;
@@ -194,8 +197,8 @@ public partial class MainWindow : Window
             else
             {
                 RecoveryKeyConfirmationPanel.Visibility = Visibility.Collapsed;
-                UnlockPanel.Visibility = _vm.VaultExists ? Visibility.Visible : Visibility.Collapsed;
-                CreateVaultPanel.Visibility = _vm.VaultExists ? Visibility.Collapsed : Visibility.Visible;
+                UnlockPanel.Visibility = _vm.VaultExists && !_vm.Gate.IsCreatingNewVault ? Visibility.Visible : Visibility.Collapsed;
+                CreateVaultPanel.Visibility = !_vm.VaultExists || _vm.Gate.IsCreatingNewVault ? Visibility.Visible : Visibility.Collapsed;
                 RecoveryPanel.Visibility = Visibility.Collapsed;
             }
             FocusActiveGateControl();
@@ -252,6 +255,18 @@ public partial class MainWindow : Window
         UnlockPasswordBox.Clear();
         await _vm.UnlockVaultAsync(pwd);
     });
+
+    private void OnConfirmSelectedVaultIdentityChangeClick(object sender, RoutedEventArgs e)
+    {
+        var choice = MessageBox.Show(
+            this,
+            _vm.Gate.SelectedVaultIdentityConflictText ?? Strings.Gate_PinCannotOpen,
+            Strings.Gate_SelectedVaultIdentityTitle,
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Warning);
+        if (choice == MessageBoxResult.Yes)
+            _vm.Gate.ConfirmSelectedVaultIdentityChange();
+    }
 
     private async void OnCreateVaultClick(object sender, RoutedEventArgs e) => await RunButtonActionAsync(sender, "vault:create", async () =>
     {
@@ -334,6 +349,95 @@ public partial class MainWindow : Window
         }
     }
 
+    private void OnStartNewVaultCreationClick(object sender, RoutedEventArgs e)
+    {
+        _vm.Gate.StartNewVaultCreation();
+        UpdateLockPanels();
+        FocusActiveGateControl();
+    }
+
+    private void OnCancelNewVaultCreationClick(object sender, RoutedEventArgs e)
+    {
+        _vm.Gate.CancelNewVaultCreation();
+        SyncGateDisplayToMainViewModel();
+    }
+
+    private void OnSelectDiscoveredVaultClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement { DataContext: VaultDiscoveryDisplayItem item })
+            return;
+        _vm.Gate.SelectDiscoveredVault(item);
+        _vm.Gate.CloseRestoreBackupViewCommand.Execute(null);
+        SyncGateDisplayToMainViewModel();
+    }
+
+    private void OnToggleDiscoveredVaultPinClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement { DataContext: VaultDiscoveryDisplayItem item })
+            return;
+        if (_vm.Gate.IsPinIdentityConflict(item))
+        {
+            var choice = MessageBox.Show(this, Strings.Gate_PinIdentityChangedPrompt, Strings.Gate_PinnedVaultsTitle,
+                MessageBoxButton.YesNo, MessageBoxImage.Warning);
+            if (choice != MessageBoxResult.Yes)
+                return;
+            _vm.Gate.TogglePinnedVault(item, confirmIdentityChange: true);
+        }
+        else
+        {
+            _vm.Gate.TogglePinnedVault(item);
+        }
+    }
+
+    private void OnOpenPinnedVaultClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: PinnedVaultDisplayItem item })
+        {
+            _vm.Gate.OpenPinnedVault(item);
+            SyncGateDisplayToMainViewModel();
+        }
+    }
+
+    private void OnUnpinPinnedVaultClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: PinnedVaultDisplayItem item })
+            _vm.Gate.UnpinVault(item);
+    }
+
+    private void OnLocatePinnedVaultClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement { Tag: PinnedVaultDisplayItem item })
+            return;
+
+        var dialog = new Microsoft.Win32.OpenFileDialog { Filter = Strings.Gate_VaultFileFilter };
+        if (dialog.ShowDialog() != true)
+            return;
+
+        var result = _vm.Gate.ReassociatePinnedVault(item, dialog.FileName, confirmIdentityChange: false);
+        if (result == PinnedVaultReassociationResult.NeedsIdentityConfirmation)
+        {
+            var choice = MessageBox.Show(this, Strings.Gate_PinIdentityChangedPrompt, Strings.Gate_PinnedVaultsTitle,
+                MessageBoxButton.YesNo, MessageBoxImage.Warning);
+            if (choice == MessageBoxResult.Yes)
+                _vm.Gate.ReassociatePinnedVault(item, dialog.FileName, confirmIdentityChange: true);
+        }
+        SyncGateDisplayToMainViewModel();
+    }
+
+    private async void OnCloseAndSwitchVaultClick(object sender, RoutedEventArgs e) => await RunButtonActionAsync(sender, "vault:close-and-switch", async () =>
+    {
+        var choice = MessageBox.Show(this, Strings.Gate_CloseAndSwitchPrompt, Strings.Gate_CloseAndSwitchVault,
+            MessageBoxButton.YesNo, MessageBoxImage.Warning);
+        if (choice != MessageBoxResult.Yes)
+            return;
+
+        if (_requestCloseDock is not null && !await _requestCloseDock())
+            return;
+
+        await _vm.CloseAndSwitchVaultAsync(discardPendingGoogleOAuthDraft: true);
+        SyncGateDisplayToMainViewModel();
+    });
+
     private void OnGateBrowseBkpClick(object sender, RoutedEventArgs e)
     {
         var dialog = new Microsoft.Win32.OpenFileDialog
@@ -342,27 +446,8 @@ public partial class MainWindow : Window
         };
         if (dialog.ShowDialog() == true)
         {
-            var inspected = _vm.Gate.InspectFile(dialog.FileName);
-            var item = new MeridianDesk.Core.Ports.VaultBackupDiscoveryItem(
-                inspected.FilePath,
-                inspected.FileName,
-                IsBackupFile: true,
-                IsValidMeridianFile: inspected.Status is MeridianDesk.Core.Ports.VaultInspectionStatus.ValidCompatible
-                    or MeridianDesk.Core.Ports.VaultInspectionStatus.NeedsUpgrade
-                    or MeridianDesk.Core.Ports.VaultInspectionStatus.LegacyFlatNeedsUpgrade
-                    or MeridianDesk.Core.Ports.VaultInspectionStatus.NewerThanApp,
-                inspected.VaultId,
-                inspected.FileSchemaVersion,
-                inspected.FileSeriesLabel,
-                inspected.LastDataWriteAtUtc,
-                inspected.FileSizeBytes,
-                inspected.Status == MeridianDesk.Core.Ports.VaultInspectionStatus.ValidCompatible,
-                inspected.Status is MeridianDesk.Core.Ports.VaultInspectionStatus.NeedsUpgrade
-                    or MeridianDesk.Core.Ports.VaultInspectionStatus.LegacyFlatNeedsUpgrade,
-                inspected.Status == MeridianDesk.Core.Ports.VaultInspectionStatus.NewerThanApp,
-                inspected.LastDataWriteAtUtc?.ToLocalTime().ToString("dd/MM/yyyy HH:mm") ?? inspected.FileSeriesLabel);
-            _vm.Gate.DiscoveredBackups.Insert(0, item);
-            _vm.Gate.SelectedBackupItem = item;
+            var item = _vm.Gate.InspectBackupAgainstPrincipal(dialog.FileName);
+            _vm.Gate.AddDiscoveredBackup(item);
         }
     }
 
@@ -372,18 +457,34 @@ public partial class MainWindow : Window
         if (selected is null)
             return;
 
-        await _vm.Gate.RestoreBackupAsync(selected.FilePath);
+        await _vm.Gate.RestoreBackupAsync(selected.Item.FilePath);
         SyncGateDisplayToMainViewModel();
     });
 
-    private async void OnGateConfirmPremiereUpgradeClick(object sender, RoutedEventArgs e) => await RunButtonActionAsync(sender, "gate:premiere-upgrade", async () =>
+    private async void OnCompareSelectedVaultRecordsClick(object sender, RoutedEventArgs e) => await RunButtonActionAsync(sender, "gate:compare-vault-records", async () =>
     {
-        var secret = GatePremiereSecretBox.Password;
-        GatePremiereSecretBox.Clear();
-        var isRecovery = GatePremiereRecoveryCheck.IsChecked == true;
-        await _vm.Gate.ExecutePremiereUpgradeAsync(secret, isRecovery);
-        SyncGateDisplayToMainViewModel();
+        var principalSecret = VaultComparePrincipalSecretBox.Password;
+        var sourceSecret = VaultCompareSourceSecretBox.Password;
+        var principalUsesRecoveryKey = VaultComparePrincipalRecoveryCheck.IsChecked == true;
+        var sourceUsesRecoveryKey = VaultCompareSourceRecoveryCheck.IsChecked == true;
+        VaultComparePrincipalSecretBox.Clear();
+        VaultCompareSourceSecretBox.Clear();
+
+        await _vm.Gate.CompareSelectedBackupAsync(
+            principalSecret,
+            principalUsesRecoveryKey,
+            sourceSecret,
+            sourceUsesRecoveryKey);
     });
+
+    private void OnCloseVaultRecordComparisonClick(object sender, RoutedEventArgs e)
+    {
+        VaultComparePrincipalSecretBox.Clear();
+        VaultCompareSourceSecretBox.Clear();
+        VaultComparePrincipalRecoveryCheck.IsChecked = false;
+        VaultCompareSourceRecoveryCheck.IsChecked = false;
+        _vm.Gate.CloseVaultRecordComparisonCommand.Execute(null);
+    }
 
     private void SyncGateDisplayToMainViewModel()
     {
@@ -399,12 +500,34 @@ public partial class MainWindow : Window
 
     private void OnCopyRecoveryKeyClick(object sender, RoutedEventArgs e)
     {
-        if (!string.IsNullOrWhiteSpace(_vm.PendingRecoveryKey))
+        var sheet = _vm.BuildRecoverySheetText();
+        if (!string.IsNullOrWhiteSpace(sheet))
         {
-            System.Windows.Clipboard.SetText(_vm.PendingRecoveryKey);
+            System.Windows.Clipboard.SetText(sheet);
             _vm.StatusMessage = Strings.Login_RecoveryKeyCopied;
         }
     }
+
+    private async void OnDownloadRecoverySheetClick(object sender, RoutedEventArgs e) => await RunButtonActionAsync(sender, "gate:download-recovery-sheet", async () =>
+    {
+        var idPrefix = string.IsNullOrWhiteSpace(_vm.VaultIdDisplay)
+            ? "vault"
+            : _vm.VaultIdDisplay.Replace("-", string.Empty, StringComparison.Ordinal)[..Math.Min(8, _vm.VaultIdDisplay.Replace("-", string.Empty, StringComparison.Ordinal).Length)];
+
+        var dialog = new Microsoft.Win32.SaveFileDialog
+        {
+            Title = Strings.Login_DownloadSheetButton,
+            Filter = Strings.Login_RecoverySheetFileFilter,
+            DefaultExt = ".txt",
+            FileName = $"meridian-recovery-{idPrefix}.txt",
+            OverwritePrompt = true
+        };
+
+        if (dialog.ShowDialog(this) == true)
+        {
+            await _vm.SaveRecoverySheetToFileAsync(dialog.FileName);
+        }
+    });
 
     private void OnShowRecoveryPanelClick(object sender, RoutedEventArgs e)
     {
@@ -648,4 +771,112 @@ public partial class MainWindow : Window
     private async void OnSaveSettingsClick(object sender, RoutedEventArgs e) => await RunButtonActionAsync(sender, "settings:save", () => _vm.SaveSettingsAsync(_vm.Settings));
     private void OnOpenDockClick(object sender, RoutedEventArgs e) => _openDock?.Invoke();
     private async void OnCreateBackupClick(object sender, RoutedEventArgs e) => await RunButtonActionAsync(sender, "backup:create", () => _vm.CreateBackupAsync());
+
+    private async void OnBatchExportClick(object sender, RoutedEventArgs e) => await RunButtonActionAsync(sender, "batch:export", async () =>
+    {
+        var dialog = new Microsoft.Win32.OpenFolderDialog { Title = Strings.Settings_BatchExportButton };
+        if (dialog.ShowDialog(this) == true && !string.IsNullOrWhiteSpace(dialog.FolderName))
+            await _vm.ExportBatchByOwnerAsync(dialog.FolderName);
+    });
+
+    private async void OnBatchTemplateEmptyClick(object sender, RoutedEventArgs e) => await RunButtonActionAsync(sender, "batch:tpl-empty", async () =>
+    {
+        var dialog = new Microsoft.Win32.OpenFolderDialog { Title = Strings.Settings_BatchTemplateEmptyButton };
+        if (dialog.ShowDialog(this) == true && !string.IsNullOrWhiteSpace(dialog.FolderName))
+            await _vm.GenerateBatchTemplateAsync(dialog.FolderName, includeSample: false);
+    });
+
+    private async void OnBatchTemplateSampleClick(object sender, RoutedEventArgs e) => await RunButtonActionAsync(sender, "batch:tpl-sample", async () =>
+    {
+        var dialog = new Microsoft.Win32.OpenFolderDialog { Title = Strings.Settings_BatchTemplateSampleButton };
+        if (dialog.ShowDialog(this) == true && !string.IsNullOrWhiteSpace(dialog.FolderName))
+            await _vm.GenerateBatchTemplateAsync(dialog.FolderName, includeSample: true);
+    });
+
+    private async void OnBatchImportClick(object sender, RoutedEventArgs e) => await RunButtonActionAsync(sender, "batch:import", async () =>
+    {
+        var filter = _vm.SelectedBatchFormat switch
+        {
+            MeridianDesk.Infrastructure.DataTransfer.DataExportFormat.Csv => "CSV (*.csv)|*.csv|All files (*.*)|*.*",
+            MeridianDesk.Infrastructure.DataTransfer.DataExportFormat.Xlsx => "Excel (*.xlsx)|*.xlsx|All files (*.*)|*.*",
+            _ => "JSON (*.json)|*.json|All files (*.*)|*.*"
+        };
+        var dialog = new Microsoft.Win32.OpenFileDialog
+        {
+            Title = Strings.Settings_BatchImportButton,
+            Filter = filter,
+            Multiselect = true
+        };
+        if (dialog.ShowDialog(this) == true && dialog.FileNames.Length > 0)
+            await _vm.PreviewBatchImportAsync(dialog.FileNames);
+    });
+
+    private async void OnGateExportOtherVaultClick(object sender, RoutedEventArgs e)
+    {
+        GatePublicSettingsPopup.IsOpen = false;
+        var fileDialog = new Microsoft.Win32.OpenFileDialog
+        {
+            Title = Strings.Gate_ExportOtherVaultTitle,
+            Filter = "Meridian Vault / Backup (*.mdvault;*.bkp)|*.mdvault;*.bkp|All files (*.*)|*.*"
+        };
+        if (fileDialog.ShowDialog(this) != true || string.IsNullOrWhiteSpace(fileDialog.FileName))
+            return;
+
+        var prompt = new Window
+        {
+            Title = Strings.Gate_ExportOtherVaultTitle,
+            Owner = this,
+            Width = 460,
+            SizeToContent = SizeToContent.Height,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            ResizeMode = ResizeMode.NoResize
+        };
+
+        var secretBox = new PasswordBox { Margin = new Thickness(0, 4, 0, 8) };
+        var recoveryCheck = new CheckBox { Content = Strings.Gate_CompareUseRecoveryKey, Margin = new Thickness(0, 0, 0, 10) };
+        var domainBox = new ComboBox { ItemsSource = _vm.BatchTransferDomains, DisplayMemberPath = "Label", SelectedIndex = 0, Margin = new Thickness(0, 4, 0, 8) };
+        var formatBox = new ComboBox { ItemsSource = _vm.BatchTransferFormats, DisplayMemberPath = "Label", SelectedIndex = 0, Margin = new Thickness(0, 4, 0, 12) };
+        var okBtn = new Button { Content = Strings.Gate_ExportOtherVaultRunButton, IsDefault = true, Margin = new Thickness(0, 0, 8, 0), Padding = new Thickness(12, 6, 12, 6) };
+        var cancelBtn = new Button { Content = Strings.Common_Cancel, IsCancel = true, Padding = new Thickness(12, 6, 12, 6) };
+        okBtn.Click += (_, _) => { prompt.DialogResult = true; prompt.Close(); };
+
+        var btnPanel = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+        btnPanel.Children.Add(okBtn);
+        btnPanel.Children.Add(cancelBtn);
+
+        var root = new StackPanel { Margin = new Thickness(16) };
+        root.Children.Add(new TextBlock { Text = Strings.Gate_ExportOtherVaultDesc, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 10) });
+        root.Children.Add(new TextBlock { Text = Path.GetFileName(fileDialog.FileName), FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 10) });
+        root.Children.Add(new TextBlock { Text = Strings.Gate_CompareSourceCredential });
+        root.Children.Add(secretBox);
+        root.Children.Add(recoveryCheck);
+        root.Children.Add(new TextBlock { Text = Strings.Settings_BatchDomainLabel });
+        root.Children.Add(domainBox);
+        root.Children.Add(new TextBlock { Text = Strings.Settings_BatchFormatLabel });
+        root.Children.Add(formatBox);
+        root.Children.Add(btnPanel);
+        prompt.Content = root;
+
+        if (prompt.ShowDialog() != true)
+            return;
+
+        var secret = secretBox.Password;
+        secretBox.Clear();
+        var isRecovery = recoveryCheck.IsChecked == true;
+        var chosenDomain = (domainBox.SelectedItem as BatchDomainChoice)?.Domain ?? MeridianDesk.Core.Contexts.AppDomainCategory.Contacts;
+        var chosenFormat = (formatBox.SelectedItem as BatchFormatChoice)?.Format ?? MeridianDesk.Infrastructure.DataTransfer.DataExportFormat.Xlsx;
+
+        var folderDialog = new Microsoft.Win32.OpenFolderDialog { Title = Strings.Settings_BatchExportButton };
+        if (folderDialog.ShowDialog(this) != true || string.IsNullOrWhiteSpace(folderDialog.FolderName))
+            return;
+
+        var result = await _vm.ExportFromOtherVaultReadOnlyAsync(
+            fileDialog.FileName, secret, isRecovery, chosenDomain, chosenFormat, folderDialog.FolderName);
+
+        var msg = result.IsSuccess
+            ? Strings.Format(Strings.Settings_BatchExportDoneFormat, result.Value!.TotalRecordsExported, result.Value.OwnerFiles.Count)
+            : (result.ErrorMessage ?? Strings.Error_UnexpectedOperation);
+        MessageBox.Show(this, msg, Strings.Gate_ExportOtherVaultTitle, MessageBoxButton.OK,
+            result.IsSuccess ? MessageBoxImage.Information : MessageBoxImage.Warning);
+    }
 }

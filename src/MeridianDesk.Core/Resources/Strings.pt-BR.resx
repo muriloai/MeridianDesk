@@ -298,6 +298,33 @@
   <data name="Login_CopyKeyButton" xml:space="preserve">
     <value>Copiar chave</value>
   </data>
+  <data name="Login_RecoverySheetVaultIdLabel" xml:space="preserve">
+    <value>Número do cofre (VaultId)</value>
+  </data>
+  <data name="Login_RecoverySheetKeyLabel" xml:space="preserve">
+    <value>Chave de recuperação</value>
+  </data>
+  <data name="Login_CopySheetButton" xml:space="preserve">
+    <value>Copiar ficha</value>
+  </data>
+  <data name="Login_DownloadSheetButton" xml:space="preserve">
+    <value>Baixar ficha de recuperação</value>
+  </data>
+  <data name="Login_RecoverySheetHeader" xml:space="preserve">
+    <value>Meridian Desk · Ficha de recuperação</value>
+  </data>
+  <data name="Login_RecoverySheetWarning" xml:space="preserve">
+    <value>Guarde esta ficha em lugar seguro, separado do arquivo .mdvault. Quem tiver os dois poderá acessar os dados.</value>
+  </data>
+  <data name="Login_RecoverySheetSavedFormat" xml:space="preserve">
+    <value>Ficha de recuperação salva e verificada em {0}.</value>
+  </data>
+  <data name="Login_RecoverySheetSaveFailed" xml:space="preserve">
+    <value>Não foi possível verificar a ficha de recuperação salva. Mantenha esta tela aberta e tente novamente.</value>
+  </data>
+  <data name="Login_RecoverySheetFileFilter" xml:space="preserve">
+    <value>Arquivo de texto (*.txt)|*.txt</value>
+  </data>
   <data name="Login_ConfirmRecoverySavedCheck" xml:space="preserve">
     <value>Confirmo que salvei esta chave em local seguro</value>
   </data>
@@ -368,10 +395,16 @@
     <value>Não foi possível atualizar o nome do cofre.</value>
   </data>
   <data name="Vault_NoneFoundInSelectedFolder" xml:space="preserve">
-    <value>Nenhum cofre encontrado na pasta selecionada.</value>
+    <value>Nenhum arquivo .mdvault compatível foi encontrado na pasta selecionada. Formatos antigos ou desconhecidos não são compatíveis e permanecem intactos.</value>
   </data>
   <data name="Vault_InvalidOrCorruptedMetadata" xml:space="preserve">
     <value>Os metadados do cofre selecionado são inválidos ou estão corrompidos.</value>
+  </data>
+  <data name="Vault_UnsupportedContainerFormat" xml:space="preserve">
+    <value>Este cofre usa um formato de contêiner não compatível (versão {0}).</value>
+  </data>
+  <data name="Vault_RequiresNewerApp" xml:space="preserve">
+    <value>Este cofre exige o Meridian Desk {0} ou posterior; esta instalação é {1}.</value>
   </data>
   <data name="Vault_IncorrectPassword" xml:space="preserve">
     <value>Senha incorreta.</value>
@@ -387,6 +420,9 @@
   </data>
   <data name="Vault_UnlockFailed" xml:space="preserve">
     <value>Erro ao desbloquear o cofre selecionado.</value>
+  </data>
+  <data name="Vault_DataTimestampReconcileFailed" xml:space="preserve">
+    <value>Não foi possível reconciliar a data dos dados do cofre. O cofre não foi aberto; tente novamente.</value>
   </data>
   <data name="Vault_InvalidRecoveryKey" xml:space="preserve">
     <value>Chave de recuperação inválida.</value>
@@ -420,12 +456,6 @@
   </data>
   <data name="Vault_DestinationAlreadyHasVault" xml:space="preserve">
     <value>A pasta de destino já contém um cofre. Escolha uma pasta vazia.</value>
-  </data>
-  <data name="Vault_InvalidBackupMissingDb" xml:space="preserve">
-    <value>Backup inválido: vault.db ausente.</value>
-  </data>
-  <data name="Vault_InvalidBackupMissingMeta" xml:space="preserve">
-    <value>Backup inválido: vault.meta.json ausente.</value>
   </data>
   <data name="Vault_BackupRestoreFailed" xml:space="preserve">
     <value>Não foi possível restaurar o backup.</value>
@@ -1644,9 +1674,6 @@
   </data>
   <data name="Sync_CalendarReadOnly" xml:space="preserve">
     <value>Agenda somente leitura.</value>
-  </data>
-  <data name="Sync_LegacyDeletionBlocked" xml:space="preserve">
-    <value>Exclusão antiga sem prévia/versionamento foi bloqueada. Confira o registro pela Auditoria antes de agir.</value>
   </data>
   <data name="Sync_MaxAccountsReached" xml:space="preserve">
     <value>Limite de {0} contas Google por cofre atingido.</value>
@@ -4407,6 +4434,60 @@ Saldo projetado: {3}</value>
   <data name="SyncUI_UpdatePrivateCopyNowButton" xml:space="preserve">
     <value>Atualizar cópia privada agora</value>
   </data>
+  <data name="SyncUI_PreviewPrivateCopyButton" xml:space="preserve">
+    <value>Prévia (somente leitura)</value>
+  </data>
+  <data name="SyncUI_PrivatePreviewTitle" xml:space="preserve">
+    <value>Prévia somente leitura do Google Drive</value>
+  </data>
+  <data name="SyncUI_PrivatePreviewSummaryFormat" xml:space="preserve">
+    <value>Local: {0} · Drive: {1} · Para enviar: {2} · Para aplicar localmente: {3} · Conflitos: {4}</value>
+  </data>
+  <data name="SyncUI_ClosePreviewButton" xml:space="preserve">
+    <value>Fechar prévia</value>
+  </data>
+  <data name="SyncUI_CreateManualBackupButton" xml:space="preserve">
+    <value>Criar backup no Drive</value>
+  </data>
+  <data name="SyncUI_ManualBackupsTitle" xml:space="preserve">
+    <value>Backups manuais no Drive (independentes da compactação de 30 dias)</value>
+  </data>
+  <data name="SyncUI_NoManualBackups" xml:space="preserve">
+    <value>Nenhum backup manual salvo no Drive ainda.</value>
+  </data>
+  <data name="SyncUI_ManualBackupCreatedFormat" xml:space="preserve">
+    <value>Backup manual no Drive {0} criado e verificado ({1} registros).</value>
+  </data>
+  <data name="SyncUI_ManualBackupItemSummaryFormat" xml:space="preserve">
+    <value>Backup {0} · {1} · {2} registros ({3} pendentes)</value>
+  </data>
+  <data name="SyncUI_PreviewRestoreBackupButton" xml:space="preserve">
+    <value>Simular restauração</value>
+  </data>
+  <data name="SyncUI_DeleteBackupButton" xml:space="preserve">
+    <value>Excluir backup</value>
+  </data>
+  <data name="SyncUI_ManualBackupRestorePreviewTitle" xml:space="preserve">
+    <value>Prévia de restauração isolada (sem envio ao Drive)</value>
+  </data>
+  <data name="SyncUI_ManualBackupRestoreSummaryFormat" xml:space="preserve">
+    <value>Backup {0} · Novos: {1} · Alterados: {2} · Somente locais: {3} · Pendências: {4}</value>
+  </data>
+  <data name="SyncUI_RestoreLocallyNoPushButton" xml:space="preserve">
+    <value>Restaurar localmente (sem enviar)</value>
+  </data>
+  <data name="SyncUI_ManualBackupRestoredFormat" xml:space="preserve">
+    <value>Backup manual {0} restaurado localmente ({1} registros aplicados). Nenhum dado foi enviado ao Drive.</value>
+  </data>
+  <data name="SyncUI_DeleteManualBackupTitle" xml:space="preserve">
+    <value>Excluir backup manual do Drive</value>
+  </data>
+  <data name="SyncUI_DeleteManualBackupBodyFormat" xml:space="preserve">
+    <value>Excluir definitivamente o backup manual {0} do Drive? Os demais backups, o segmento ativo no Drive e os registros locais permanecem intactos.</value>
+  </data>
+  <data name="SyncUI_ManualBackupDeletedFormat" xml:space="preserve">
+    <value>Backup manual {0} excluído do Drive.</value>
+  </data>
   <data name="SyncUI_RefreshConflictsButton" xml:space="preserve">
     <value>Atualizar conflitos</value>
   </data>
@@ -5089,7 +5170,7 @@ Saldo projetado: {3}</value>
     <value>Cofre na versão {0} (última atualização em {1}). Recomendado: baixe o Meridian Desk {2} ou mais atual. Para restaurar um backup antigo (não recomendado), acesse Configurações → Restaurar Backup nesta tela de login.</value>
   </data>
   <data name="Vault_BackupNotValidMeridian" xml:space="preserve">
-    <value>Este arquivo não é um cofre ou backup válido do Meridian Desk. O arquivo original foi mantido sem alterações.</value>
+    <value>O formato deste cofre ou backup do Meridian Desk é inválido ou não compatível. O arquivo original foi mantido sem alterações.</value>
   </data>
   <data name="Vault_BackupCorruptedUntouched" xml:space="preserve">
     <value>Falha na verificação do cabeçalho ou integridade do backup. O arquivo original foi mantido intacto (mesmo nome, extensão e bytes).</value>
@@ -5099,6 +5180,12 @@ Saldo projetado: {3}</value>
   </data>
   <data name="Restore_CompareSameTime" xml:space="preserve">
     <value>Mesma data de {0}</value>
+  </data>
+  <data name="Restore_CompareDifferentVault" xml:space="preserve">
+    <value>Linhagem diferente do cofre {0}; autentique os dois cofres para comparar os registros.</value>
+  </data>
+  <data name="Restore_LagLessThanMinute" xml:space="preserve">
+    <value>Menos de um minuto</value>
   </data>
   <data name="Restore_LagDays" xml:space="preserve">
     <value>{0} dia(s)</value>
@@ -5115,34 +5202,13 @@ Saldo projetado: {3}</value>
   <data name="Restore_CompareNewerFormat" xml:space="preserve">
     <value>{0} mais recente que {1}</value>
   </data>
-  <data name="Upgrade_ProgressValidating" xml:space="preserve">
-    <value>Validando credenciais em modo somente leitura...</value>
+  <data name="Vault_RestoreNoWritePermission" xml:space="preserve">
+    <value>Sem permissão para gravar o cofre restaurado em "{0}". Remova a trava de leitura ou escolha uma pasta com permissão e tente novamente.</value>
   </data>
-  <data name="Upgrade_ProgressCreatingBackup" xml:space="preserve">
-    <value>Gerando e comprovando backup .bkp ao lado...</value>
+  <data name="Vault_RestoreInsufficientDiskSpace" xml:space="preserve">
+    <value>Espaço insuficiente em "{1}". Libere pelo menos {0} MB para restaurar o cofre com segurança.</value>
   </data>
-  <data name="Upgrade_ProgressMigrating" xml:space="preserve">
-    <value>Convertendo estrutura do cofre em cópia isolada...</value>
-  </data>
-  <data name="Upgrade_ProgressAuditing" xml:space="preserve">
-    <value>Auditando todas as tabelas, saldos e segredos criptografados...</value>
-  </data>
-  <data name="Upgrade_ProgressActivating" xml:space="preserve">
-    <value>Ativando novo cofre convertido...</value>
-  </data>
-  <data name="Upgrade_ProgressCompleted" xml:space="preserve">
-    <value>Cofre convertido com sucesso.</value>
-  </data>
-  <data name="Upgrade_BackupVerificationFailed" xml:space="preserve">
-    <value>Não foi possível comprovar a integridade do backup .bkp. Conversão cancelada e cofre original mantido intacto.</value>
-  </data>
-  <data name="Upgrade_ErrorNoWritePermission" xml:space="preserve">
-    <value>Sem permissão para gravar o backup .bkp em "{0}". Remova a trava de leitura do pendrive ou copie o cofre para uma pasta com permissão e tente novamente.</value>
-  </data>
-  <data name="Upgrade_ErrorInsufficientDiskSpace" xml:space="preserve">
-    <value>Espaço insuficiente em "{1}". Libere pelo menos {0} MB para gerar o backup .bkp e converter o cofre com segurança.</value>
-  </data>
-  <data name="Upgrade_ErrorFileInUse" xml:space="preserve">
+  <data name="Vault_FileInUse" xml:space="preserve">
     <value>O arquivo do cofre está em uso por outro programa ou sincronizador. Feche o outro programa e tente novamente.</value>
   </data>
   <data name="Deploy_ExistingInstallDetected" xml:space="preserve">
@@ -5169,12 +5235,6 @@ Saldo projetado: {3}</value>
   <data name="GoogleCompat_RemoteSchemaNewerShort" xml:space="preserve">
     <value>A nuvem Google está na versão {0} (última gravação em {1}). Atualize o Meridian Desk para {2} ou superior para sincronizar esta conta.</value>
   </data>
-  <data name="GoogleCompat_RemoteNeedsUpgradeShort" xml:space="preserve">
-    <value>Os dados desta conta na nuvem Google estão na versão {0} e precisam ser convertidos para {1} antes de sincronizar.</value>
-  </data>
-  <data name="GoogleCompat_ImportedFrozenCloudBackupNotice" xml:space="preserve">
-    <value>Importação somente leitura concluída a partir do backup na nuvem {0}. A trilha ativa {1} na nuvem foi mantida intacta.</value>
-  </data>
   <data name="Gate_LanguageLabel" xml:space="preserve">
     <value>Idioma</value>
   </data>
@@ -5196,18 +5256,6 @@ Saldo projetado: {3}</value>
   <data name="Deployment_InstalledLabel" xml:space="preserve">
     <value>Instalado</value>
   </data>
-  <data name="Gate_PremiereTitle" xml:space="preserve">
-    <value>Converter formato do cofre</value>
-  </data>
-  <data name="Gate_PremiereBodyFormat" xml:space="preserve">
-    <value>O cofre "{0}" está na versão {1} e precisa ser convertido para {2} para abrir neste Meridian Desk. Após converter, ele não abrirá mais na {1}. Um backup verificado ({3}) será gerado ao lado antes de começar.</value>
-  </data>
-  <data name="Gate_PremiereBackupNoteFormat" xml:space="preserve">
-    <value>Backup ao lado: {0}</value>
-  </data>
-  <data name="Gate_PremiereConvertButton" xml:space="preserve">
-    <value>Gerar .bkp e Converter</value>
-  </data>
   <data name="Gate_RestoreTitle" xml:space="preserve">
     <value>Restaurar Backup (.bkp)</value>
   </data>
@@ -5225,6 +5273,138 @@ Saldo projetado: {3}</value>
   </data>
   <data name="Gate_RestoreNoBackups" xml:space="preserve">
     <value>Nenhum backup .bkp encontrado automaticamente. Você pode selecionar qualquer arquivo .bkp abaixo.</value>
+  </data>
+  <data name="Gate_DiscoveredVaultDetailsFormat" xml:space="preserve">
+    <value>ID {0} · série {1} · contêiner {2} · esquema {3} · leitor mínimo {4}</value>
+  </data>
+  <data name="Gate_DiscoveredDataWrittenFormat" xml:space="preserve">
+    <value>Última gravação de dados: {0}</value>
+  </data>
+  <data name="Gate_DiscoveredKindMain" xml:space="preserve">
+    <value>Cofre principal</value>
+  </data>
+  <data name="Gate_DiscoveredKindBackup" xml:space="preserve">
+    <value>Backup</value>
+  </data>
+  <data name="Gate_CompatibilityCompatible" xml:space="preserve">
+    <value>Compatível</value>
+  </data>
+  <data name="Gate_CompatibilityNewer" xml:space="preserve">
+    <value>Requer um aplicativo mais novo</value>
+  </data>
+  <data name="Gate_CompatibilityCorrupted" xml:space="preserve">
+    <value>Inválido ou ilegível</value>
+  </data>
+  <data name="Gate_CompatibilityUnknown" xml:space="preserve">
+    <value>Arquivo não compatível</value>
+  </data>
+  <data name="Gate_CompareNotAvailable" xml:space="preserve">
+    <value>Escolha um cofre principal para comparar este backup.</value>
+  </data>
+  <data name="Gate_PinnedVaultsTitle" xml:space="preserve">
+    <value>Cofres fixados</value>
+  </data>
+  <data name="Gate_NoPinnedVaults" xml:space="preserve">
+    <value>Nenhum cofre fixado. Fixe um pela lista de cofres.</value>
+  </data>
+  <data name="Gate_PinButton" xml:space="preserve">
+    <value>Fixar</value>
+  </data>
+  <data name="Gate_UnpinButton" xml:space="preserve">
+    <value>Desafixar</value>
+  </data>
+  <data name="Gate_OpenPinnedButton" xml:space="preserve">
+    <value>Usar</value>
+  </data>
+  <data name="Gate_LocatePinnedButton" xml:space="preserve">
+    <value>Localizar</value>
+  </data>
+  <data name="Gate_PinReady" xml:space="preserve">
+    <value>Pronto para autenticar · ID {0}</value>
+  </data>
+  <data name="Gate_PinMissing" xml:space="preserve">
+    <value>Arquivo não encontrado neste caminho · ID {0}</value>
+  </data>
+  <data name="Gate_PinIdentityChanged" xml:space="preserve">
+    <value>Outro cofre neste caminho · ID esperado {0}</value>
+  </data>
+  <data name="Gate_PinCannotOpen" xml:space="preserve">
+    <value>Este cofre fixado não pode ser aberto. Localize o arquivo esperado ou confirme uma nova identidade.</value>
+  </data>
+  <data name="Gate_PinSaveFailed" xml:space="preserve">
+    <value>Não foi possível salvar esta seleção no dispositivo. Verifique se a pasta do aplicativo permite gravação.</value>
+  </data>
+  <data name="Gate_PinIdentityChangedPrompt" xml:space="preserve">
+    <value>O arquivo escolhido tem outro VaultId. Deseja substituir a identidade fixada e associar este arquivo?</value>
+  </data>
+  <data name="Gate_SelectedVaultIdentityChanged" xml:space="preserve">
+    <value>A seleção salva esperava o ID {0}, mas este caminho agora contém o ID {1}. Deseja associar a seleção a este arquivo?</value>
+  </data>
+  <data name="Gate_SelectedVaultUnavailable" xml:space="preserve">
+    <value>O cofre salvo (ID {0}) não foi encontrado ou está ilegível. Use “Abrir outro cofre” para localizá-lo ou escolha outro. A seleção salva será mantida até você escolher um substituto.</value>
+  </data>
+  <data name="Gate_CompareUnavailable" xml:space="preserve"><value>A comparação autenticada de registros está indisponível.</value></data>
+  <data name="Gate_CompareSameFile" xml:space="preserve"><value>Escolha um arquivo de origem diferente do cofre principal selecionado.</value></data>
+  <data name="Gate_CompareSameLineage" xml:space="preserve"><value>Estes arquivos pertencem à mesma linhagem. Use a comparação por data para este backup.</value></data>
+  <data name="Gate_CompareCredentialsRequired" xml:space="preserve"><value>Informe uma credencial para cada cofre.</value></data>
+  <data name="Gate_CompareVaultInUse" xml:space="preserve"><value>Um dos arquivos está aberto em outro lugar. Feche-o antes da comparação.</value></data>
+  <data name="Gate_CompareAuthenticationFailed" xml:space="preserve"><value>Não foi possível autenticar um ou ambos os cofres. Confira as credenciais e tente novamente.</value></data>
+  <data name="Gate_CompareReadFailed" xml:space="preserve"><value>Não foi possível verificar e comparar estes cofres. Nenhum registro foi alterado.</value></data>
+  <data name="Gate_CompareLockPrincipalFirst" xml:space="preserve"><value>Bloqueie a sessão atual antes de comparar cofres.</value></data>
+  <data name="Gate_CompareIdentityChanged" xml:space="preserve"><value>Um dos cofres selecionados mudou de identidade antes da comparação. Atualize a lista e confirme os arquivos antes de tentar novamente.</value></data>
+  <data name="Gate_CompareTargetsFormat" xml:space="preserve"><value>Principal: {0} [{1}] — {2}
+Origem: {3} [{4}] — {5}</value></data>
+  <data name="Gate_CompareButton" xml:space="preserve"><value>Comparar registros</value></data>
+  <data name="Gate_CompareTitle" xml:space="preserve"><value>Comparar linhagens diferentes</value></data>
+  <data name="Gate_CompareDesc" xml:space="preserve"><value>Autentique o principal selecionado e esta origem. O Meridian Desk verifica os arquivos e compara registros em modo somente leitura. Credenciais e conteúdo dos registros não são salvos.</value></data>
+  <data name="Gate_ComparePrincipalCredential" xml:space="preserve"><value>Senha ou chave de recuperação do principal</value></data>
+  <data name="Gate_CompareSourceCredential" xml:space="preserve"><value>Senha ou chave de recuperação da origem</value></data>
+  <data name="Gate_CompareUseRecoveryKey" xml:space="preserve"><value>Usar chave de recuperação</value></data>
+  <data name="Gate_CompareProgress" xml:space="preserve"><value>Autenticando e comparando registros…</value></data>
+  <data name="Gate_CompareCompleted" xml:space="preserve"><value>Comparação concluída. Nenhum dos cofres foi alterado.</value></data>
+  <data name="Gate_CompareNoRecords" xml:space="preserve"><value>Nenhum dos cofres contém registros nos domínios comparados.</value></data>
+  <data name="Gate_CompareSummaryLine" xml:space="preserve"><value>{0}: {1} iguais, {2} divergentes, {3} somente no principal, {4} somente na origem, {5} possíveis duplicatas na origem.</value></data>
+  <data name="Gate_CompareDomainContacts" xml:space="preserve"><value>Contatos e detalhes</value></data>
+  <data name="Gate_CompareDomainEvents" xml:space="preserve"><value>Eventos</value></data>
+  <data name="Gate_CompareDomainTasks" xml:space="preserve"><value>Tarefas</value></data>
+  <data name="Gate_CompareDomainFocus" xml:space="preserve"><value>Tempo de foco</value></data>
+  <data name="Gate_CompareDomainFinance" xml:space="preserve"><value>Finanças</value></data>
+  <data name="Gate_CompareDomainSubscriptions" xml:space="preserve"><value>Assinaturas</value></data>
+  <data name="Gate_CompareDomainNotes" xml:space="preserve"><value>Notas</value></data>
+  <data name="Gate_CompareDomainAlerts" xml:space="preserve"><value>Alertas</value></data>
+  <data name="Gate_CompareDomainChangeHistory" xml:space="preserve"><value>Histórico de alterações</value></data>
+  <data name="Gate_SelectedVaultIdentityTitle" xml:space="preserve">
+    <value>A identidade do cofre mudou</value>
+  </data>
+  <data name="Gate_ConfirmNewVaultIdentityButton" xml:space="preserve">
+    <value>Associar novo ID</value>
+  </data>
+  <data name="Gate_SelectVaultButton" xml:space="preserve">
+    <value>Usar como principal</value>
+  </data>
+  <data name="Gate_SelectedPrincipal" xml:space="preserve">
+    <value>Principal selecionado</value>
+  </data>
+  <data name="Gate_NewVaultButton" xml:space="preserve">
+    <value>Novo cofre</value>
+  </data>
+  <data name="Gate_CancelNewVaultButton" xml:space="preserve">
+    <value>Voltar ao login</value>
+  </data>
+  <data name="Gate_CloseAndSwitchVault" xml:space="preserve">
+    <value>Fechar e trocar de cofre</value>
+  </data>
+  <data name="Gate_CloseAndSwitchPrompt" xml:space="preserve">
+    <value>Fechar o cofre atual, aguardar as operações de banco em andamento, descartar uma configuração Google não salva, limpar os dados da sessão e voltar ao login?</value>
+  </data>
+  <data name="Gate_ClosedForSwitch" xml:space="preserve">
+    <value>Cofre fechado. Escolha outro cofre e autentique para abri-lo.</value>
+  </data>
+  <data name="Gate_SwitchingVault" xml:space="preserve">
+    <value>Fechando o cofre atual e aguardando as operações de banco em andamento…</value>
+  </data>
+  <data name="VM_DiscardUnsavedBeforeClose" xml:space="preserve">
+    <value>Salve ou descarte o formulário aberto antes de trocar de cofre.</value>
   </data>
   <data name="Gate_RestoreBrowseBkpButton" xml:space="preserve">
     <value>Procurar arquivo .bkp...</value>
@@ -5274,15 +5454,6 @@ Saldo projetado: {3}</value>
   <data name="SyncUI_CompatWarningTitle" xml:space="preserve">
     <value>Sincronização pausada: atualização do Meridian Desk necessária</value>
   </data>
-  <data name="SyncUI_RemoteUpgradePromptButton" xml:space="preserve">
-    <value>Converter Nuvem</value>
-  </data>
-  <data name="SyncUI_RemotePremiereTitle" xml:space="preserve">
-    <value>Converter Cofre Privado na Nuvem Google</value>
-  </data>
-  <data name="SyncUI_RemotePremiereBodyFormat" xml:space="preserve">
-    <value>Os dados na nuvem de {0} estão na versão {1} e serão convertidos para {2}. Versões anteriores do Meridian Desk deixarão de sincronizar esta conta. Um backup congelado da {1} ({3}) continuará salvo no seu Google Drive.</value>
-  </data>
   <data name="Conv_NoteGroupDefault" xml:space="preserve">
     <value>Gerais</value>
   </data>
@@ -5300,5 +5471,113 @@ Saldo projetado: {3}</value>
   </data>
   <data name="Settings_UsePcTimeZoneButton" xml:space="preserve">
     <value>Usar padrão do PC</value>
+  </data>
+  <data name="PrivateVault_ActiveSegmentReplaced" xml:space="preserve">
+    <value>A geração ativa do cofre no Google Drive foi substituída em outro dispositivo ou pela promoção de um backup. Revise o estado remoto antes de sincronizar.</value>
+  </data>
+  <data name="PrivateVault_DeletePhraseMismatch" xml:space="preserve">
+    <value>A frase de confirmação não confere. Digite exatamente a frase solicitada para apagar todos os dados do Meridian Desk no Google Drive.</value>
+  </data>
+  <data name="PrivateVault_DeleteVerificationFailed" xml:space="preserve">
+    <value>Ainda restaram arquivos do Meridian Desk no Google Drive após a exclusão. Verifique a conexão e tente novamente.</value>
+  </data>
+  <data name="Reconcile_RemovedRemotelyWithLocalEdits" xml:space="preserve">
+    <value>Este registro foi excluído no Google enquanto você ainda tem alterações locais pendentes. Revise e decida como resolver.</value>
+  </data>
+  <data name="SyncUI_PromoteBackupButton" xml:space="preserve">
+    <value>Promover a ativo</value>
+  </data>
+  <data name="SyncUI_PromoteBackupTitle" xml:space="preserve">
+    <value>Promover backup a ativo</value>
+  </data>
+  <data name="SyncUI_PromoteBackupBodyFormat" xml:space="preserve">
+    <value>Substituir o cofre ativo no Google Drive pelo backup {0}? A versão ativa atual será salva antes como um backup manual recuperável.</value>
+  </data>
+  <data name="SyncUI_PromoteBackupDoneFormat" xml:space="preserve">
+    <value>Backup {0} promovido a ativo. Versão anterior salva como {1}.</value>
+  </data>
+  <data name="SyncUI_DeleteAllDriveButton" xml:space="preserve">
+    <value>Apagar tudo no Drive...</value>
+  </data>
+  <data name="SyncUI_DeleteAllDriveTitle" xml:space="preserve">
+    <value>Apagar todos os dados do Meridian Desk no Google Drive</value>
+  </data>
+  <data name="SyncUI_DeleteAllDriveInventoryFormat" xml:space="preserve">
+    <value>Encontrados {0} arquivo(s) no appDataFolder do Drive ({1} stream ativo, {2} backups manuais, {3} chaves/manifesto). O cofre local permanece intacto.</value>
+  </data>
+  <data name="SyncUI_DeleteAllDrivePhrasePromptFormat" xml:space="preserve">
+    <value>Digite exatamente: {0}</value>
+  </data>
+  <data name="SyncUI_DeleteAllDriveConfirmButton" xml:space="preserve">
+    <value>Apagar definitivamente do Drive</value>
+  </data>
+  <data name="SyncUI_DeleteAllDriveDoneFormat" xml:space="preserve">
+    <value>Excluídos {0} arquivo(s) do Meridian Desk no Google Drive.</value>
+  </data>
+  <data name="Settings_RotatingBackupLimitLabel" xml:space="preserve">
+    <value>Cópias locais rotativas de proteção antes de remoções remotas (1–50)</value>
+  </data>
+  <data name="Form_KeepLocalOnlyCheck" xml:space="preserve">
+    <value>Manter só neste cofre (não enviar ao backup no Google Drive)</value>
+  </data>
+  <data name="Modal_TransferCopyMode" xml:space="preserve">
+    <value>Copiar (manter original no titular atual)</value>
+  </data>
+  <data name="Modal_TransferCopyDoneFormat" xml:space="preserve">
+    <value>Registro copiado para {0}. Original preservado.</value>
+  </data>
+  <data name="Settings_BatchTransferTitle" xml:space="preserve">
+    <value>Exportação e Importação em Lotes (CSV, Excel .xlsx, JSON)</value>
+  </data>
+  <data name="Settings_BatchTransferDesc" xml:space="preserve">
+    <value>Exporte ou importe qualquer uma das 7 áreas offline, com arquivos separados por titular e modelos oficiais. Os arquivos exportados não têm senha.</value>
+  </data>
+  <data name="Settings_BatchDomainLabel" xml:space="preserve">
+    <value>Área</value>
+  </data>
+  <data name="Settings_BatchFormatLabel" xml:space="preserve">
+    <value>Formato</value>
+  </data>
+  <data name="Settings_BatchTargetOwnerLabel" xml:space="preserve">
+    <value>Titular de destino (importação)</value>
+  </data>
+  <data name="Settings_BatchExportButton" xml:space="preserve">
+    <value>Exportar por titular...</value>
+  </data>
+  <data name="Settings_BatchTemplateEmptyButton" xml:space="preserve">
+    <value>Baixar modelo vazio...</value>
+  </data>
+  <data name="Settings_BatchTemplateSampleButton" xml:space="preserve">
+    <value>Baixar modelo com exemplo...</value>
+  </data>
+  <data name="Settings_BatchImportButton" xml:space="preserve">
+    <value>Importar arquivos...</value>
+  </data>
+  <data name="Settings_BatchApplyImportButton" xml:space="preserve">
+    <value>Confirmar importação</value>
+  </data>
+  <data name="Settings_BatchExportDoneFormat" xml:space="preserve">
+    <value>Exportados {0} registro(s) em {1} grupo(s) de arquivos por titular.</value>
+  </data>
+  <data name="Settings_BatchTemplateDoneFormat" xml:space="preserve">
+    <value>Modelo salvo em {0}.</value>
+  </data>
+  <data name="Settings_BatchPreviewSummaryFormat" xml:space="preserve">
+    <value>Prévia: {0} novo(s), {1} duplicata(s), {2} erro(s) de validação.</value>
+  </data>
+  <data name="Settings_BatchImportDoneFormat" xml:space="preserve">
+    <value>Importados {0} registro(s) ({1} duplicata(s) ignorada(s)). Nenhuma sincronização automática foi disparada.</value>
+  </data>
+  <data name="Gate_ExportOtherVaultMenuItem" xml:space="preserve">
+    <value>Exportar de outro cofre (somente leitura)...</value>
+  </data>
+  <data name="Gate_ExportOtherVaultTitle" xml:space="preserve">
+    <value>Exportação somente leitura de outro cofre (.mdvault / .bkp)</value>
+  </data>
+  <data name="Gate_ExportOtherVaultDesc" xml:space="preserve">
+    <value>Autentique um .mdvault ou .bkp com senha ou chave de recuperação para exportar dados sem abrir nem alterar o arquivo original.</value>
+  </data>
+  <data name="Gate_ExportOtherVaultRunButton" xml:space="preserve">
+    <value>Exportar somente leitura...</value>
   </data>
 </root>

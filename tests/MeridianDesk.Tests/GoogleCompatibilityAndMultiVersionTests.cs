@@ -1,11 +1,10 @@
 using System.Net;
-using MeridianDesk.Core.Finance;
+using System.Text;
 using MeridianDesk.Core.Notes;
 using MeridianDesk.Core.Ports;
 using MeridianDesk.Core.Schedule;
 using MeridianDesk.Core.Sync;
 using MeridianDesk.Core.Vault;
-using MeridianDesk.Infrastructure.Sync;
 using MeridianDesk.Infrastructure.Vault;
 using MeridianDesk.Integrations.Google;
 using Microsoft.EntityFrameworkCore;
@@ -73,162 +72,71 @@ public sealed class GoogleCompatibilityAndMultiVersionTests
     }
 
     [TestMethod]
-    public async Task MultiVersionCloud_PcV3UpgradesStreamPreservingFrozenV2Backup_NotebookV2IsBlockedFromOverwriteAndCanReadBackup()
+    public async Task CheckRemoteCompatibility_DetectsNewerRemoteManifestAndBlocksOverwrite()
     {
-        var notebookPaths = CreateTempPaths("notebook_v2");
-        var pcPaths = CreateTempPaths("pc_v3");
+        var paths = CreateTempPaths("remote_newer");
         var time = new FakeTimeProvider(new DateTimeOffset(2026, 10, 5, 10, 0, 0, TimeSpan.Zero));
-        var sharedDrive = new GoogleAccountLifecycleTests.MemoryAppDataDrive();
-        var codec = new RecordVersionedCodec();
+        var drive = new GoogleAccountLifecycleTests.MemoryAppDataDrive();
 
         try
         {
-            // Device 1: Notebook running v2 (supportedRemoteSchemaVersion = 2) connects Google account & pushes Finance record
-            using var notebookSession = new VaultSessionService(time, notebookPaths);
-            Assert.IsTrue((await notebookSession.CreateVaultAsync("SenhaNote123", "notebook", Argon2Parameters.FastForTests)).IsSuccess);
+            using var session = new VaultSessionService(time, paths);
+            Assert.IsTrue((await session.CreateVaultAsync("SenhaApp123", "local", Argon2Parameters.FastForTests)).IsSuccess);
 
-            Guid notebookAccId;
-            using (var db = notebookSession.CreateDbContext())
+            var key = GooglePrivateVaultCipher.CreateAccountKey();
+            var recoveryJson = Encoding.UTF8.GetBytes(GooglePrivateVaultCipher.SerializeRecoveryMaterial("shared-google-user", key));
+            await drive.UploadAsync("tok", "meridian-private-vault-key-v1.json", null, recoveryJson);
+
+            var newerManifest = new GoogleRemoteHeadManifest(
+                ManifestVersion: 1,
+                GoogleAccountId: "shared-google-user",
+                ActiveRemoteSchemaVersion: 99,
+                ActiveSeriesLabel: "v99.0",
+                ActiveStreamPrefix: "meridian-private-vault-s99-",
+                ActiveHeadCommitId: "commit-99",
+                LastSyncedWriteAtUtc: time.GetUtcNow());
+            await drive.UploadAsync(
+                "tok",
+                GoogleRemoteManifestCodec.ManifestFileName,
+                null,
+                GoogleRemoteManifestCodec.EncryptManifest("shared-google-user", key, newerManifest));
+
+            Guid accId;
+            using (var db = session.CreateDbContext())
             {
                 var acc = new ConnectedAccount
                 {
                     ExternalAccountId = "shared-google-user",
                     Email = "user@gmail.com",
                     DisplayName = "User",
-                    EncryptedAccessToken = notebookSession.ProtectSecret("shared-drive-tok", VaultCrypto.AccountAccessTokenPurpose),
-                    EncryptedRefreshToken = notebookSession.ProtectSecret("shared-drive-ref", VaultCrypto.AccountRefreshTokenPurpose),
+                    EncryptedAccessToken = session.ProtectSecret("tok", VaultCrypto.AccountAccessTokenPurpose),
+                    EncryptedRefreshToken = session.ProtectSecret("ref", VaultCrypto.AccountRefreshTokenPurpose),
                     TokenExpiresAtUtc = time.GetUtcNow().AddHours(2),
                     GrantedScopes = "https://www.googleapis.com/auth/drive.appdata",
                     EnableMeridianDataBackup = true,
-                    EnableFinanceBackup = true,
                     EnableNotesBackup = true
                 };
                 db.ConnectedAccounts.Add(acc);
-                notebookAccId = acc.Id;
-
-                var payAcc = new PaymentAccount { OwnerAccountId = acc.Id, Name = "Card V2", Kind = PaymentAccountKind.CreditCard };
-                db.PaymentAccounts.Add(payAcc);
-                var pur = new Purchase
-                {
-                    OwnerAccountId = acc.Id,
-                    Description = "Compra V2 Notebook",
-                    PaymentAccountId = payAcc.Id,
-                    TotalAmountCents = 19900,
-                    PurchaseDate = new DateOnly(2026, 10, 5),
-                    Modality = PurchaseModality.CashOrSingle,
-                    CreatedAtUtc = time.GetUtcNow()
-                };
-                db.Purchases.Add(pur);
-                db.FinancialObligations.Add(new FinancialObligation
-                {
-                    OwnerAccountId = acc.Id,
-                    PurchaseId = pur.Id,
-                    PaymentAccountId = payAcc.Id,
-                    StableKey = "obl-v2-note",
-                    Description = "Compra V2 Notebook",
-                    DueDate = new DateOnly(2026, 10, 10),
-                    InvoiceReferenceMonth = new DateOnly(2026, 10, 1),
-                    AmountCents = 19900
-                });
+                db.Notes.Add(new NoteItem { OwnerAccountId = acc.Id, Title = "Local Note", Body = "Keep safe" });
                 await db.SaveChangesAsync();
+                accId = acc.Id;
             }
 
-            var notebookSync = new GooglePrivateVaultSyncService(
-                sharedDrive, notebookSession, time, codec, supportedRemoteSchemaVersion: 2, supportedRemoteSeriesLabel: "v2.0");
-            using (var db = notebookSession.CreateDbContext())
+            var sync = new GooglePrivateVaultSyncService(drive, session, time);
+            using (var db = session.CreateDbContext())
             {
-                var acc = await db.ConnectedAccounts.SingleAsync(a => a.Id == notebookAccId);
-                var syncV2 = await notebookSync.SyncAsync(db, acc, "shared-drive-tok", allowUpload: true);
-                Assert.IsFalse(syncV2.HasConflicts);
-            }
+                var acc = await db.ConnectedAccounts.SingleAsync(a => a.Id == accId);
+                var compat = await sync.CheckRemoteCompatibilityAsync(db, acc, "tok");
+                Assert.AreEqual(SyncHealthStatus.RemoteSchemaNewer, compat.Status);
 
-            // Device 2: PC running v3 (supportedRemoteSchemaVersion = 3) opens same Google account
-            using var pcSession = new VaultSessionService(time, pcPaths);
-            Assert.IsTrue((await pcSession.CreateVaultAsync("SenhaPc123", "pc", Argon2Parameters.FastForTests)).IsSuccess);
-
-            Guid pcAccId;
-            using (var db = pcSession.CreateDbContext())
-            {
-                var acc = new ConnectedAccount
-                {
-                    ExternalAccountId = "shared-google-user",
-                    Email = "user@gmail.com",
-                    DisplayName = "User",
-                    EncryptedAccessToken = pcSession.ProtectSecret("shared-drive-tok", VaultCrypto.AccountAccessTokenPurpose),
-                    EncryptedRefreshToken = pcSession.ProtectSecret("shared-drive-ref", VaultCrypto.AccountRefreshTokenPurpose),
-                    TokenExpiresAtUtc = time.GetUtcNow().AddHours(2),
-                    GrantedScopes = "https://www.googleapis.com/auth/drive.appdata",
-                    EnableMeridianDataBackup = true,
-                    EnableFinanceBackup = true,
-                    EnableNotesBackup = true
-                };
-                db.ConnectedAccounts.Add(acc);
-                pcAccId = acc.Id;
-                await db.SaveChangesAsync();
-            }
-
-            var pcSync = new GooglePrivateVaultSyncService(
-                sharedDrive, pcSession, time, codec, supportedRemoteSchemaVersion: 3, supportedRemoteSeriesLabel: "v3.0");
-
-            using (var db = pcSession.CreateDbContext())
-            {
-                var acc = await db.ConnectedAccounts.SingleAsync(a => a.Id == pcAccId);
-                var pcCompat = await pcSync.CheckRemoteCompatibilityAsync(db, acc, "shared-drive-tok");
-                Assert.AreEqual(SyncHealthStatus.RemoteNeedsUpgrade, pcCompat.Status);
-
-                var preview = await pcSync.PreviewRemoteUpgradeAsync(db, acc, "shared-drive-tok");
-                Assert.IsNotNull(preview);
-                Assert.AreEqual(2, preview.FromRemoteSchemaVersion);
-                Assert.AreEqual(3, preview.ToRemoteSchemaVersion);
-
-                // Execute PC v3 Premiere cloud upgrade -> freezes v2.0 backup in Drive + promotes s3 stream
-                var upgradeCloud = await pcSync.UpgradeRemoteAccountAsync(db, acc, "shared-drive-tok");
-                Assert.IsFalse(upgradeCloud.HasConflicts);
-
-                // Verify frozen v2 backup file & head manifest exist in sharedDrive and PC received v2 data
-                var driveFiles = await sharedDrive.FindAllAsync("shared-drive-tok", string.Empty);
-                Assert.IsTrue(driveFiles.Any(f => f.Name.StartsWith(GoogleRemoteManifestCodec.BackupFilePrefix + "s2-", StringComparison.OrdinalIgnoreCase)),
-                    "Cloud frozen backup file must be created in appDataFolder.");
-                Assert.IsTrue(driveFiles.Any(f => f.Name == GoogleRemoteManifestCodec.ManifestFileName));
-                Assert.IsTrue(driveFiles.Any(f => f.Name.StartsWith("meridian-private-vault-s3-", StringComparison.Ordinal)));
-
-                Assert.IsTrue(await db.Purchases.AnyAsync(p => p.Description == "Compra V2 Notebook"));
-            }
-
-            // Simulate >30 days passing + compaction check: frozen cloud .bkp files must NEVER be pruned
-            Assert.IsTrue(GoogleRemoteManifestCodec.IsProtectedCloudFile("meridian-private-vault-bkp-v2-20261005.json"));
-            Assert.IsTrue(GoogleRemoteManifestCodec.IsProtectedCloudFile(GoogleRemoteManifestCodec.ManifestFileName));
-
-            // PC writes new v3 note
-            using (var db = pcSession.CreateDbContext())
-            {
-                var acc = await db.ConnectedAccounts.SingleAsync(a => a.Id == pcAccId);
-                db.Notes.Add(new NoteItem { OwnerAccountId = pcAccId, Title = "Nota exclusiva V3", Body = "Dados V3" });
-                await db.SaveChangesAsync();
-                await pcSync.SyncAsync(db, acc, "shared-drive-tok", allowUpload: true);
-            }
-
-            // Back on Notebook v2: compatibility probe detects RemoteSchemaNewer (v3 > v2) and blocks overwriting v3 stream!
-            using (var db = notebookSession.CreateDbContext())
-            {
-                var acc = await db.ConnectedAccounts.SingleAsync(a => a.Id == notebookAccId);
-                var noteCompat = await notebookSync.CheckRemoteCompatibilityAsync(db, acc, "shared-drive-tok");
-                Assert.AreEqual(SyncHealthStatus.RemoteSchemaNewer, noteCompat.Status);
-                Assert.IsTrue(noteCompat.CanReadFrozenCloudBackup, "v2 Notebook must be able to identify frozen v2 cloud backup.");
-
-                // Blocked sync returns early without touching v3 stream or destroying cloud head
-                var blockedSync = await notebookSync.SyncAsync(db, acc, "shared-drive-tok", allowUpload: true);
+                var blockedSync = await sync.SyncAsync(db, acc, "tok", allowUpload: true);
                 Assert.IsFalse(string.IsNullOrWhiteSpace(blockedSync.Notice));
-
-                // Read-only import from frozen v2 cloud backup recovers cleanly into local v2 without altering cloud v3 head
-                var importFrozen = await notebookSync.ImportCompatibleCloudBackupLocallyAsync(db, acc, "shared-drive-tok");
-                Assert.IsFalse(string.IsNullOrWhiteSpace(importFrozen.Notice));
+                Assert.AreEqual(0, drive.CommitUploadCount);
             }
         }
         finally
         {
-            SafeCleanup(notebookPaths);
-            SafeCleanup(pcPaths);
+            SafeCleanup(paths);
         }
     }
 
