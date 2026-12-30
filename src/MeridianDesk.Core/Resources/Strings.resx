@@ -5484,4 +5484,100 @@ Source: {3} [{4}] — {5}</value></data>
   <data name="Reconcile_RemovedRemotelyWithLocalEdits" xml:space="preserve">
     <value>This record was deleted on Google while you still have unsynced local changes. Review and decide how to resolve it.</value>
   </data>
+  <data name="SyncUI_PromoteBackupButton" xml:space="preserve">
+    <value>Promote to active</value>
+  </data>
+  <data name="SyncUI_PromoteBackupTitle" xml:space="preserve">
+    <value>Promote backup to active</value>
+  </data>
+  <data name="SyncUI_PromoteBackupBodyFormat" xml:space="preserve">
+    <value>Replace the active Google Drive vault with backup {0}? The current active version will be saved first as a recoverable manual backup.</value>
+  </data>
+  <data name="SyncUI_PromoteBackupDoneFormat" xml:space="preserve">
+    <value>Backup {0} promoted to active. Previous active saved as {1}.</value>
+  </data>
+  <data name="SyncUI_DeleteAllDriveButton" xml:space="preserve">
+    <value>Delete all Drive data...</value>
+  </data>
+  <data name="SyncUI_DeleteAllDriveTitle" xml:space="preserve">
+    <value>Delete all Meridian Desk data on Google Drive</value>
+  </data>
+  <data name="SyncUI_DeleteAllDriveInventoryFormat" xml:space="preserve">
+    <value>Found {0} file(s) in Drive appDataFolder ({1} active stream, {2} manual backups, {3} keys/manifest). Local vault data is kept intact.</value>
+  </data>
+  <data name="SyncUI_DeleteAllDrivePhrasePromptFormat" xml:space="preserve">
+    <value>Type exactly: {0}</value>
+  </data>
+  <data name="SyncUI_DeleteAllDriveConfirmButton" xml:space="preserve">
+    <value>Delete permanently from Drive</value>
+  </data>
+  <data name="SyncUI_DeleteAllDriveDoneFormat" xml:space="preserve">
+    <value>Deleted {0} Meridian Desk file(s) from Google Drive.</value>
+  </data>
+  <data name="Settings_RotatingBackupLimitLabel" xml:space="preserve">
+    <value>Rotating protection copies before remote deletions (1–50)</value>
+  </data>
+  <data name="Form_KeepLocalOnlyCheck" xml:space="preserve">
+    <value>Keep only in this vault (exclude from Google Drive backup)</value>
+  </data>
+  <data name="Modal_TransferCopyMode" xml:space="preserve">
+    <value>Copy (keep original in current owner)</value>
+  </data>
+  <data name="Modal_TransferCopyDoneFormat" xml:space="preserve">
+    <value>Record copied to {0}. Original preserved.</value>
+  </data>
+  <data name="Settings_BatchTransferTitle" xml:space="preserve">
+    <value>Batch Export &amp; Import (CSV, Excel .xlsx, JSON)</value>
+  </data>
+  <data name="Settings_BatchTransferDesc" xml:space="preserve">
+    <value>Export or import any of the 7 areas offline, with separate files per owner and official templates. Exported files are unencrypted.</value>
+  </data>
+  <data name="Settings_BatchDomainLabel" xml:space="preserve">
+    <value>Area</value>
+  </data>
+  <data name="Settings_BatchFormatLabel" xml:space="preserve">
+    <value>Format</value>
+  </data>
+  <data name="Settings_BatchTargetOwnerLabel" xml:space="preserve">
+    <value>Destination owner (import)</value>
+  </data>
+  <data name="Settings_BatchExportButton" xml:space="preserve">
+    <value>Export by owner...</value>
+  </data>
+  <data name="Settings_BatchTemplateEmptyButton" xml:space="preserve">
+    <value>Download empty template...</value>
+  </data>
+  <data name="Settings_BatchTemplateSampleButton" xml:space="preserve">
+    <value>Download sample template...</value>
+  </data>
+  <data name="Settings_BatchImportButton" xml:space="preserve">
+    <value>Import files...</value>
+  </data>
+  <data name="Settings_BatchApplyImportButton" xml:space="preserve">
+    <value>Confirm import</value>
+  </data>
+  <data name="Settings_BatchExportDoneFormat" xml:space="preserve">
+    <value>Exported {0} record(s) across {1} owner file group(s).</value>
+  </data>
+  <data name="Settings_BatchTemplateDoneFormat" xml:space="preserve">
+    <value>Template saved to {0}.</value>
+  </data>
+  <data name="Settings_BatchPreviewSummaryFormat" xml:space="preserve">
+    <value>Preview: {0} new, {1} duplicate(s), {2} validation error(s).</value>
+  </data>
+  <data name="Settings_BatchImportDoneFormat" xml:space="preserve">
+    <value>Imported {0} record(s) ({1} duplicate(s) skipped). No automatic cloud sync was triggered.</value>
+  </data>
+  <data name="Gate_ExportOtherVaultMenuItem" xml:space="preserve">
+    <value>Export from another vault (read-only)...</value>
+  </data>
+  <data name="Gate_ExportOtherVaultTitle" xml:space="preserve">
+    <value>Read-only export from another vault (.mdvault / .bkp)</value>
+  </data>
+  <data name="Gate_ExportOtherVaultDesc" xml:space="preserve">
+    <value>Authenticate a .mdvault or .bkp with password or recovery key to export data without opening or modifying the source file.</value>
+  </data>
+  <data name="Gate_ExportOtherVaultRunButton" xml:space="preserve">
+    <value>Export read-only...</value>
+  </data>
 </root>

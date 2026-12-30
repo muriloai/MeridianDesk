@@ -191,6 +191,12 @@
                                                     Padding="8,5"
                                                     Margin="0,2"
                                                     Click="OnGateOpenRestoreViewClick" />
+                                            <Button Content="{x:Static res:Strings.Gate_ExportOtherVaultMenuItem}"
+                                                    Style="{StaticResource SecondaryButtonStyle}"
+                                                    HorizontalContentAlignment="Left"
+                                                    Padding="8,5"
+                                                    Margin="0,2"
+                                                    Click="OnGateExportOtherVaultClick" />
                                             <Button Content="{x:Static res:Strings.Gate_InstallAppMenuItem}"
                                                     Style="{StaticResource SecondaryButtonStyle}"
                                                     HorizontalContentAlignment="Left"
@@ -4082,6 +4088,11 @@
                                     <Button Content="{x:Static res:Strings.SyncUI_RefreshConflictsButton}"
                                             Style="{StaticResource SecondaryButtonStyle}"
                                             Command="{Binding LoadPrivateVaultConflictsCommand}"
+                                            IsEnabled="{Binding IsLoadingPrivateVaultConflicts, Converter={StaticResource InverseBoolConv}}"
+                                            Margin="0,0,8,0" />
+                                    <Button Content="{x:Static res:Strings.SyncUI_DeleteAllDriveButton}"
+                                            Style="{StaticResource DangerButtonStyle}"
+                                            Command="{Binding OpenFullDriveDeletionCommand}"
                                             IsEnabled="{Binding IsLoadingPrivateVaultConflicts, Converter={StaticResource InverseBoolConv}}" />
                                 </WrapPanel>
                                 <ComboBox Width="280" ItemsSource="{Binding ConnectedAccounts}" SelectedItem="{Binding SelectedPrivateVaultAccount}" DisplayMemberPath="Email" />
@@ -4137,6 +4148,31 @@
                                         </StackPanel>
                                     </DockPanel>
                                 </Border>
+                                <Border Background="{DynamicResource DangerBgBrush}"
+                                        BorderBrush="{DynamicResource DangerBorderBrush}"
+                                        BorderThickness="1"
+                                        CornerRadius="{StaticResource ControlCornerRadius}"
+                                        Padding="12,10"
+                                        Margin="0,0,0,8"
+                                        Visibility="{Binding IsFullDriveDeletionOpen, Converter={StaticResource BoolToVis}}">
+                                    <StackPanel>
+                                        <TextBlock Text="{x:Static res:Strings.SyncUI_DeleteAllDriveTitle}" FontWeight="SemiBold" FontSize="12" Foreground="{DynamicResource DangerBrush}" />
+                                        <TextBlock Text="{Binding FullDriveDeletionInventoryText}" FontSize="11.5" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap" Margin="0,3,0,6" />
+                                        <TextBlock Text="{Binding FullDriveDeletionPhrasePromptText}" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource DangerBrush}" TextWrapping="Wrap" Margin="0,0,0,6" />
+                                        <DockPanel>
+                                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Margin="8,0,0,0">
+                                                <Button Content="{x:Static res:Strings.SyncUI_DeleteAllDriveConfirmButton}"
+                                                        Style="{StaticResource DangerButtonStyle}"
+                                                        Command="{Binding ConfirmFullDriveDeletionCommand}"
+                                                        Margin="0,0,6,0" />
+                                                <Button Content="{x:Static res:Strings.Common_Cancel}"
+                                                        Style="{StaticResource SecondaryButtonStyle}"
+                                                        Command="{Binding CancelFullDriveDeletionCommand}" />
+                                            </StackPanel>
+                                            <TextBox Text="{Binding FullDriveDeletionTypedPhrase, UpdateSourceTrigger=PropertyChanged}" />
+                                        </DockPanel>
+                                    </StackPanel>
+                                </Border>
                                 <Border Style="{StaticResource CardBorderStyle}" Padding="12,10" Margin="0,0,0,8">
                                     <StackPanel>
                                         <TextBlock Text="{x:Static res:Strings.SyncUI_ManualBackupsTitle}" FontWeight="SemiBold" FontSize="12" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,6" />
@@ -4148,6 +4184,11 @@
                                                             <Button Content="{x:Static res:Strings.SyncUI_PreviewRestoreBackupButton}"
                                                                     Style="{StaticResource SecondaryButtonStyle}"
                                                                     Command="{Binding DataContext.PreviewManualCloudBackupRestoreCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                                    CommandParameter="{Binding}"
+                                                                    Margin="0,0,6,0" />
+                                                            <Button Content="{x:Static res:Strings.SyncUI_PromoteBackupButton}"
+                                                                    Style="{StaticResource SecondaryButtonStyle}"
+                                                                    Command="{Binding DataContext.RequestPromoteManualCloudBackupCommand, RelativeSource={RelativeSource AncestorType=Window}}"
                                                                     CommandParameter="{Binding}"
                                                                     Margin="0,0,6,0" />
                                                             <Button Content="{x:Static res:Strings.SyncUI_DeleteBackupButton}"
@@ -4664,6 +4705,10 @@
                                                     <StackPanel Margin="0,0,12,0" VerticalAlignment="Center">
                                                         <TextBlock Text="{x:Static res:Strings.Settings_EncryptedBackupTitle}" TextWrapping="Wrap" FontWeight="SemiBold" FontSize="13" Foreground="{DynamicResource TextPrimaryBrush}" />
                                                         <TextBlock Text="{x:Static res:Strings.Settings_EncryptedBackupDesc}" TextWrapping="Wrap" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" />
+                                                        <StackPanel Orientation="Horizontal" Margin="0,8,0,0" VerticalAlignment="Center">
+                                                            <TextBlock Text="{x:Static res:Strings.Settings_RotatingBackupLimitLabel}" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,8,0" />
+                                                            <TextBox Width="56" Text="{Binding Settings.RotatingBackupLimit, UpdateSourceTrigger=PropertyChanged}" />
+                                                        </StackPanel>
                                                     </StackPanel>
                                                 </DockPanel>
                                             </Border>
@@ -4828,6 +4873,88 @@
                                                     <TextBlock Text="{Binding PendingImportEvaluations.Count, StringFormat={x:Static res:Strings.Settings_ReviewDuplicatesFormat}}" />
                                                 </Button>
                                             </WrapPanel>
+                                        </StackPanel>
+                                    </Border>
+
+                                    <Border Style="{StaticResource CardBorderStyle}" Margin="0,12,0,0">
+                                        <StackPanel>
+                                            <TextBlock Text="{x:Static res:Strings.Settings_BatchTransferTitle}" Style="{StaticResource CardTitleStyle}" Margin="0,0,0,4" />
+                                            <TextBlock Text="{x:Static res:Strings.Settings_BatchTransferDesc}"
+                                                       FontSize="11.5"
+                                                       Foreground="{DynamicResource TextMutedBrush}"
+                                                       TextWrapping="Wrap"
+                                                       Margin="0,0,0,10" />
+                                            <Grid Margin="0,0,0,10">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="10" />
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="10" />
+                                                    <ColumnDefinition Width="*" />
+                                                </Grid.ColumnDefinitions>
+                                                <StackPanel Grid.Column="0">
+                                                    <TextBlock Text="{x:Static res:Strings.Settings_BatchDomainLabel}" Style="{StaticResource FormLabelStyle}" />
+                                                    <ComboBox ItemsSource="{Binding BatchTransferDomains}" SelectedValue="{Binding SelectedBatchDomain}" SelectedValuePath="Domain" DisplayMemberPath="Label" />
+                                                </StackPanel>
+                                                <StackPanel Grid.Column="2">
+                                                    <TextBlock Text="{x:Static res:Strings.Settings_BatchFormatLabel}" Style="{StaticResource FormLabelStyle}" />
+                                                    <ComboBox ItemsSource="{Binding BatchTransferFormats}" SelectedValue="{Binding SelectedBatchFormat}" SelectedValuePath="Format" DisplayMemberPath="Label" />
+                                                </StackPanel>
+                                                <StackPanel Grid.Column="4">
+                                                    <TextBlock Text="{x:Static res:Strings.Settings_BatchTargetOwnerLabel}" Style="{StaticResource FormLabelStyle}" />
+                                                    <ComboBox ItemsSource="{Binding AvailableOwnerChoices}" SelectedItem="{Binding SelectedBatchTargetOwner}" DisplayMemberPath="Label" />
+                                                </StackPanel>
+                                            </Grid>
+                                            <WrapPanel Margin="0,0,0,6">
+                                                <Button Content="{x:Static res:Strings.Settings_BatchExportButton}" Style="{StaticResource PrimaryButtonStyle}" Click="OnBatchExportClick" Margin="0,0,8,6" />
+                                                <Button Content="{x:Static res:Strings.Settings_BatchImportButton}" Style="{StaticResource SecondaryButtonStyle}" Click="OnBatchImportClick" Margin="0,0,8,6" />
+                                                <Button Content="{x:Static res:Strings.Settings_BatchTemplateEmptyButton}" Style="{StaticResource SecondaryButtonStyle}" Click="OnBatchTemplateEmptyClick" Margin="0,0,8,6" />
+                                                <Button Content="{x:Static res:Strings.Settings_BatchTemplateSampleButton}" Style="{StaticResource SecondaryButtonStyle}" Click="OnBatchTemplateSampleClick" Margin="0,0,0,6" />
+                                            </WrapPanel>
+                                            <TextBlock Text="{Binding BatchTransferStatusText}"
+                                                       FontSize="11.5"
+                                                       Foreground="{DynamicResource TextSecondaryBrush}"
+                                                       TextWrapping="Wrap"
+                                                       Visibility="{Binding BatchTransferStatusText, Converter={StaticResource NotNullToVis}}"
+                                                       Margin="0,2,0,4" />
+                                            <Border Background="{DynamicResource SurfaceMutedBrush}"
+                                                    BorderBrush="{DynamicResource BorderBrushMedium}"
+                                                    BorderThickness="1"
+                                                    CornerRadius="{StaticResource ControlCornerRadius}"
+                                                    Padding="10"
+                                                    Margin="0,6,0,0"
+                                                    Visibility="{Binding IsBatchImportPreviewOpen, Converter={StaticResource BoolToVis}}">
+                                                <StackPanel>
+                                                    <TextBlock Text="{Binding BatchImportPreviewSummaryText}" FontWeight="SemiBold" FontSize="12" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,8" />
+                                                    <ItemsControl ItemsSource="{Binding BatchColumnMappingRows}" Margin="0,0,0,8">
+                                                        <ItemsControl.ItemTemplate>
+                                                            <DataTemplate>
+                                                                <Grid Margin="0,0,0,4">
+                                                                    <Grid.ColumnDefinitions>
+                                                                        <ColumnDefinition Width="*" />
+                                                                        <ColumnDefinition Width="12" />
+                                                                        <ColumnDefinition Width="*" />
+                                                                    </Grid.ColumnDefinitions>
+                                                                    <TextBlock Grid.Column="0" Text="{Binding SourceColumn}" VerticalAlignment="Center" FontSize="11.5" Foreground="{DynamicResource TextPrimaryBrush}" />
+                                                                    <ComboBox Grid.Column="2" ItemsSource="{Binding TargetOptions}" SelectedItem="{Binding SelectedTarget, Mode=TwoWay}" />
+                                                                </Grid>
+                                                            </DataTemplate>
+                                                        </ItemsControl.ItemTemplate>
+                                                    </ItemsControl>
+                                                    <ItemsControl ItemsSource="{Binding BatchImportErrorLines}" Margin="0,0,0,8">
+                                                        <ItemsControl.ItemTemplate>
+                                                            <DataTemplate>
+                                                                <TextBlock Text="{Binding}" FontSize="11" Foreground="{DynamicResource DangerBrush}" TextWrapping="Wrap" Margin="0,0,0,2" />
+                                                            </DataTemplate>
+                                                        </ItemsControl.ItemTemplate>
+                                                    </ItemsControl>
+                                                    <StackPanel Orientation="Horizontal">
+                                                        <Button Content="{x:Static res:Strings.SyncUI_RefreshConflictsButton}" Style="{StaticResource SecondaryButtonStyle}" Command="{Binding RevalidateBatchImportPreviewCommand}" Margin="0,0,8,0" />
+                                                        <Button Content="{x:Static res:Strings.Settings_BatchApplyImportButton}" Style="{StaticResource PrimaryButtonStyle}" Command="{Binding ApplyBatchImportCommand}" IsEnabled="{Binding CanApplyBatchImport}" Margin="0,0,8,0" />
+                                                        <Button Content="{x:Static res:Strings.Common_Cancel}" Style="{StaticResource SecondaryButtonStyle}" Command="{Binding CancelBatchImportPreviewCommand}" />
+                                                    </StackPanel>
+                                                </StackPanel>
+                                            </Border>
                                             <TextBlock Text="{Binding ImportPreviewSummaryText}"
                                                        FontSize="11.5"
                                                        FontWeight="SemiBold"
@@ -5571,6 +5698,7 @@
                                         Visibility="{Binding ModalPurchasePreviewText, Converter={StaticResource NotNullToVis}}">
                                     <TextBlock Text="{Binding ModalPurchasePreviewText}" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource PrimaryBrush}" TextWrapping="Wrap" />
                                 </Border>
+                                <CheckBox Content="{x:Static res:Strings.Form_KeepLocalOnlyCheck}" IsChecked="{Binding ModalPurchaseExcludeFromGoogleSync}" Margin="0,10,0,0" />
                             </StackPanel>
 
                             <!-- 5. Modal: Conta / Cartão -->
@@ -5735,6 +5863,7 @@
                                                  conv:InputAssist.Placeholder="{x:Static res:Strings.Form_WhoPaysPlaceholder}" />
                                     </StackPanel>
                                 </Border>
+                                <CheckBox Content="{x:Static res:Strings.Form_KeepLocalOnlyCheck}" IsChecked="{Binding ModalSubExcludeFromGoogleSync}" Margin="0,10,0,0" />
                             </StackPanel>
 
                             <!-- 8. Modal: Novo Grupo de Notas -->
@@ -5768,6 +5897,7 @@
                                          MinHeight="140"
                                          ScrollViewer.VerticalScrollBarVisibility="Auto"
                                          conv:InputAssist.Placeholder="{x:Static res:Strings.Notes_ContentPlaceholder}" />
+                                <CheckBox Content="{x:Static res:Strings.Form_KeepLocalOnlyCheck}" IsChecked="{Binding ModalNoteExcludeFromGoogleSync}" Margin="0,10,0,0" />
                             </StackPanel>
 
                             <StackPanel Visibility="{Binding ActiveModal, Converter={StaticResource EnumToVis}, ConverterParameter=TransferOwner}">

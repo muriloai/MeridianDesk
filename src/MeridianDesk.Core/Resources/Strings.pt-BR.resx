@@ -5484,4 +5484,100 @@ Origem: {3} [{4}] — {5}</value></data>
   <data name="Reconcile_RemovedRemotelyWithLocalEdits" xml:space="preserve">
     <value>Este registro foi excluído no Google enquanto você ainda tem alterações locais pendentes. Revise e decida como resolver.</value>
   </data>
+  <data name="SyncUI_PromoteBackupButton" xml:space="preserve">
+    <value>Promover a ativo</value>
+  </data>
+  <data name="SyncUI_PromoteBackupTitle" xml:space="preserve">
+    <value>Promover backup a ativo</value>
+  </data>
+  <data name="SyncUI_PromoteBackupBodyFormat" xml:space="preserve">
+    <value>Substituir o cofre ativo no Google Drive pelo backup {0}? A versão ativa atual será salva antes como um backup manual recuperável.</value>
+  </data>
+  <data name="SyncUI_PromoteBackupDoneFormat" xml:space="preserve">
+    <value>Backup {0} promovido a ativo. Versão anterior salva como {1}.</value>
+  </data>
+  <data name="SyncUI_DeleteAllDriveButton" xml:space="preserve">
+    <value>Apagar tudo no Drive...</value>
+  </data>
+  <data name="SyncUI_DeleteAllDriveTitle" xml:space="preserve">
+    <value>Apagar todos os dados do Meridian Desk no Google Drive</value>
+  </data>
+  <data name="SyncUI_DeleteAllDriveInventoryFormat" xml:space="preserve">
+    <value>Encontrados {0} arquivo(s) no appDataFolder do Drive ({1} stream ativo, {2} backups manuais, {3} chaves/manifesto). O cofre local permanece intacto.</value>
+  </data>
+  <data name="SyncUI_DeleteAllDrivePhrasePromptFormat" xml:space="preserve">
+    <value>Digite exatamente: {0}</value>
+  </data>
+  <data name="SyncUI_DeleteAllDriveConfirmButton" xml:space="preserve">
+    <value>Apagar definitivamente do Drive</value>
+  </data>
+  <data name="SyncUI_DeleteAllDriveDoneFormat" xml:space="preserve">
+    <value>Excluídos {0} arquivo(s) do Meridian Desk no Google Drive.</value>
+  </data>
+  <data name="Settings_RotatingBackupLimitLabel" xml:space="preserve">
+    <value>Cópias locais rotativas de proteção antes de remoções remotas (1–50)</value>
+  </data>
+  <data name="Form_KeepLocalOnlyCheck" xml:space="preserve">
+    <value>Manter só neste cofre (não enviar ao backup no Google Drive)</value>
+  </data>
+  <data name="Modal_TransferCopyMode" xml:space="preserve">
+    <value>Copiar (manter original no titular atual)</value>
+  </data>
+  <data name="Modal_TransferCopyDoneFormat" xml:space="preserve">
+    <value>Registro copiado para {0}. Original preservado.</value>
+  </data>
+  <data name="Settings_BatchTransferTitle" xml:space="preserve">
+    <value>Exportação e Importação em Lotes (CSV, Excel .xlsx, JSON)</value>
+  </data>
+  <data name="Settings_BatchTransferDesc" xml:space="preserve">
+    <value>Exporte ou importe qualquer uma das 7 áreas offline, com arquivos separados por titular e modelos oficiais. Os arquivos exportados não têm senha.</value>
+  </data>
+  <data name="Settings_BatchDomainLabel" xml:space="preserve">
+    <value>Área</value>
+  </data>
+  <data name="Settings_BatchFormatLabel" xml:space="preserve">
+    <value>Formato</value>
+  </data>
+  <data name="Settings_BatchTargetOwnerLabel" xml:space="preserve">
+    <value>Titular de destino (importação)</value>
+  </data>
+  <data name="Settings_BatchExportButton" xml:space="preserve">
+    <value>Exportar por titular...</value>
+  </data>
+  <data name="Settings_BatchTemplateEmptyButton" xml:space="preserve">
+    <value>Baixar modelo vazio...</value>
+  </data>
+  <data name="Settings_BatchTemplateSampleButton" xml:space="preserve">
+    <value>Baixar modelo com exemplo...</value>
+  </data>
+  <data name="Settings_BatchImportButton" xml:space="preserve">
+    <value>Importar arquivos...</value>
+  </data>
+  <data name="Settings_BatchApplyImportButton" xml:space="preserve">
+    <value>Confirmar importação</value>
+  </data>
+  <data name="Settings_BatchExportDoneFormat" xml:space="preserve">
+    <value>Exportados {0} registro(s) em {1} grupo(s) de arquivos por titular.</value>
+  </data>
+  <data name="Settings_BatchTemplateDoneFormat" xml:space="preserve">
+    <value>Modelo salvo em {0}.</value>
+  </data>
+  <data name="Settings_BatchPreviewSummaryFormat" xml:space="preserve">
+    <value>Prévia: {0} novo(s), {1} duplicata(s), {2} erro(s) de validação.</value>
+  </data>
+  <data name="Settings_BatchImportDoneFormat" xml:space="preserve">
+    <value>Importados {0} registro(s) ({1} duplicata(s) ignorada(s)). Nenhuma sincronização automática foi disparada.</value>
+  </data>
+  <data name="Gate_ExportOtherVaultMenuItem" xml:space="preserve">
+    <value>Exportar de outro cofre (somente leitura)...</value>
+  </data>
+  <data name="Gate_ExportOtherVaultTitle" xml:space="preserve">
+    <value>Exportação somente leitura de outro cofre (.mdvault / .bkp)</value>
+  </data>
+  <data name="Gate_ExportOtherVaultDesc" xml:space="preserve">
+    <value>Autentique um .mdvault ou .bkp com senha ou chave de recuperação para exportar dados sem abrir nem alterar o arquivo original.</value>
+  </data>
+  <data name="Gate_ExportOtherVaultRunButton" xml:space="preserve">
+    <value>Exportar somente leitura...</value>
+  </data>
 </root>

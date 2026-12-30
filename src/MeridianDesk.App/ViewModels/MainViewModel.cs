@@ -1888,6 +1888,7 @@ public partial class MainViewModel : ObservableObject
         IsManualCloudBackupPreviewOpen = false;
         ManualCloudBackupPreview = null;
         ManualCloudBackups.Clear();
+        ResetDataTransferAndDriveManagementState();
         HasSavedGoogleOAuthCredentials = false;
         ActiveAlertsCount = 0;
         ActiveAlertsBadge = string.Empty;
@@ -3198,6 +3199,7 @@ public partial class MainViewModel : ObservableObject
 
         RefreshGoogleOAuthStatus();
         await RefreshOwnerContextsAsync();
+        SelectedBatchTargetOwner ??= AvailableOwnerChoices.FirstOrDefault();
         await RefreshOAuthProfilesAsync();
         await LoadVaultSchemaHistoryAsync();
     }
@@ -3332,6 +3334,7 @@ public partial class MainViewModel : ObservableObject
                 existing.FloatingBannerEnabled = updated.FloatingBannerEnabled;
                 existing.TodayHorizonDays = updated.TodayHorizonDays;
                 existing.BackupDirectory = updated.BackupDirectory;
+                existing.RotatingBackupLimit = Math.Clamp(updated.RotatingBackupLimit, 1, 50);
                 existing.AllowLocalContext = updated.AllowLocalContext;
                 existing.DefaultOwnerAccountId = SelectedDefaultOwnerChoice is not null
                     ? SelectedDefaultOwnerChoice.AccountId

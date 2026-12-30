@@ -80,7 +80,8 @@ public partial class MainViewModel
     public IReadOnlyList<TransferModeOption> TransferModeOptions { get; } =
     [
         new("Online", Strings.Modal_TransferOnlineMode),
-        new("Pendente", Strings.Modal_TransferPendingMode)
+        new("Pendente", Strings.Modal_TransferPendingMode),
+        new("Copiar", Strings.Modal_TransferCopyMode)
     ];
 
     partial void OnSelectedTransferDestinationChanged(OwnerChoice? value)
@@ -205,6 +206,57 @@ public partial class MainViewModel
         }
         var destinationAccountId = SelectedTransferDestination.AccountId;
         var destinationContainerId = SelectedTransferContainer?.Id;
+
+        if (SelectedTransferMode == "Copiar")
+        {
+            ModalErrorMessage = string.Empty;
+            try
+            {
+                using var db = _vaultSession.CreateDbContext();
+                var copyDomain = _transferRecordKind.Value switch
+                {
+                    TransferRecordKind.Contact => AppDomainCategory.Contacts,
+                    TransferRecordKind.Event => AppDomainCategory.Calendar,
+                    TransferRecordKind.Task => AppDomainCategory.Tasks,
+                    TransferRecordKind.Note => AppDomainCategory.Notes,
+                    TransferRecordKind.Finance => AppDomainCategory.Finance,
+                    TransferRecordKind.Subscription => AppDomainCategory.Subscriptions,
+                    _ => AppDomainCategory.Notes
+                };
+
+                var sourceId = _transferRecordId.Value;
+                if (copyDomain == AppDomainCategory.Finance)
+                {
+                    var purchaseId = await db.FinancialObligations.AsNoTracking()
+                        .Where(o => o.Id == sourceId)
+                        .Select(o => (Guid?)o.PurchaseId)
+                        .FirstOrDefaultAsync();
+                    if (purchaseId.HasValue)
+                        sourceId = purchaseId.Value;
+                }
+
+                var copyResult = await _intraVaultCopyMove.TransferAsync(
+                    db, copyDomain, sourceId, destinationAccountId, MeridianDesk.Infrastructure.DataTransfer.RecordTransferMode.Copy);
+                if (!copyResult.Succeeded)
+                {
+                    ModalErrorMessage = copyResult.ErrorMessage ?? Strings.Error_UnexpectedOperation;
+                    return;
+                }
+
+                StatusMessage = Strings.Format(Strings.Modal_TransferCopyDoneFormat, SelectedTransferDestination.Label);
+                CloseModal();
+                await RefreshCurrentSectionAsync();
+                await RefreshDashboardIndicatorsAsync();
+                return;
+            }
+            catch (Exception ex)
+            {
+                AppDiagnosticLog.Default.RecordException("Transfer", "CopyRecordAsync", ex, _transferRecordId?.ToString("N"));
+                ModalErrorMessage = ErrorSanitizer.ToUserSafeMessage(ex, Strings.Error_UnexpectedOperation, Strings.Error_Cancelled);
+                return;
+            }
+        }
+
         if ((_transferRecordKind is TransferRecordKind.Event or TransferRecordKind.Task or TransferRecordKind.Note or TransferRecordKind.Finance) && !destinationContainerId.HasValue)
         {
             ModalErrorMessage = Strings.Modal_ChooseDestContainerHint;
@@ -471,6 +523,9 @@ public partial class MainViewModel
     [ObservableProperty] private string _modalNoteTitle = string.Empty;
     [ObservableProperty] private NoteGroup? _modalNoteGroup;
     [ObservableProperty] private string _modalNoteBody = string.Empty;
+    [ObservableProperty] private bool _modalNoteExcludeFromGoogleSync;
+    [ObservableProperty] private bool _modalPurchaseExcludeFromGoogleSync;
+    [ObservableProperty] private bool _modalSubExcludeFromGoogleSync;
 
     public IReadOnlyList<PaymentAccountKind> PaymentAccountKinds { get; } =
     [
@@ -1641,6 +1696,19 @@ public partial class MainViewModel
         var modality = count > 1 ? PurchaseModality.Installments : PurchaseModality.CashOrSingle;
 
         await AddPurchaseAsync(ModalPurchaseDesc, cents, date, ModalPurchaseVendor, ModalPurchaseAccount.Id, modality, count);
+        if (ModalPurchaseExcludeFromGoogleSync)
+        {
+            using var db = _vaultSession.CreateDbContext();
+            var latest = (await db.Purchases.Where(p => p.Description == ModalPurchaseDesc.Trim() && p.TotalAmountCents == cents).ToListAsync())
+                .OrderByDescending(p => p.CreatedAtUtc)
+                .FirstOrDefault();
+            if (latest is not null)
+            {
+                latest.ExcludeFromGoogleSync = true;
+                await db.SaveChangesAsync();
+            }
+        }
+        ModalPurchaseExcludeFromGoogleSync = false;
         await RefreshDashboardIndicatorsAsync();
         CloseModal();
     }
@@ -1768,6 +1836,7 @@ public partial class MainViewModel
             sub.NextRenewalDate = nextDate;
             sub.ReminderOffsetsDaysJson = reminderOffsetsJson;
             sub.LeadDays = reminderOffsets.Max();
+            sub.ExcludeFromGoogleSync = ModalSubExcludeFromGoogleSync;
             sub.UpdatedAtUtc = _timeProvider.GetUtcNow();
             await db.SaveChangesAsync();
             await LoadSubscriptionsAsync();
@@ -1779,8 +1848,21 @@ public partial class MainViewModel
                 ModalSubService, payer, ModalSubIsPaidBySelf, cents, nextDate, periodUnit, periodInterval,
                 ownerSelection: IsAllOwnerContext ? SelectedCreationOwnerChoice?.Selection : null,
                 reminderOffsetsDaysJson: reminderOffsetsJson);
+            if (ModalSubExcludeFromGoogleSync)
+            {
+                using var db = _vaultSession.CreateDbContext();
+                var latest = (await db.Subscriptions.Where(s => s.ServiceName == ModalSubService.Trim()).ToListAsync())
+                    .OrderByDescending(s => s.UpdatedAtUtc)
+                    .FirstOrDefault();
+                if (latest is not null)
+                {
+                    latest.ExcludeFromGoogleSync = true;
+                    await db.SaveChangesAsync();
+                }
+            }
             await LoadSubscriptionsAsync();
         }
+        ModalSubExcludeFromGoogleSync = false;
 
         await RefreshDashboardIndicatorsAsync();
         CloseModal();
@@ -1807,6 +1889,18 @@ public partial class MainViewModel
         }
 
         await AddNoteAsync(ModalNoteTitle, ModalNoteBody, ModalNoteGroup?.Id);
+        if (ModalNoteExcludeFromGoogleSync && SelectedNote is not null)
+        {
+            using var db = _vaultSession.CreateDbContext();
+            var created = await db.Notes.FirstOrDefaultAsync(n => n.Id == SelectedNote.Id);
+            if (created is not null)
+            {
+                created.ExcludeFromGoogleSync = true;
+                await db.SaveChangesAsync();
+            }
+            await LoadNotesAsync();
+        }
+        ModalNoteExcludeFromGoogleSync = false;
         CloseModal();
     }
 

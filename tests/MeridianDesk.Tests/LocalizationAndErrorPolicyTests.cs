@@ -103,7 +103,7 @@ public sealed partial class LocalizationAndErrorPolicyTests
         var appVersion = typeof(MeridianDesk.App.App).Assembly
             .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
         Assert.IsFalse(string.IsNullOrWhiteSpace(appVersion));
-        Assert.StartsWith("0.1.0", appVersion);
+        Assert.StartsWith("1.0.0", appVersion);
     }
 
     [TestMethod]
