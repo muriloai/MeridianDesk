@@ -959,47 +959,39 @@ public partial class MainViewModel
         });
     }
 
-    [RelayCommand]
-    public Task MoveNoteUpAsync(Guid noteId) =>
+    private bool CanMoveNoteUp(Guid noteId) => FindNotePosition(noteId).Index > 0;
+
+    private bool CanMoveNoteDown(Guid noteId)
+    {
+        var (_, index, count) = FindNotePosition(noteId);
+        return index >= 0 && index < count - 1;
+    }
+
+    private (NoteItem? Note, int Index, int Count) FindNotePosition(Guid noteId)
+    {
+        var note = NotesList.FirstOrDefault(item => item.Id == noteId);
+        if (note is null)
+            return (null, -1, 0);
+
+        var group = NotesList.Where(item => item.GroupId == note.GroupId).ToList();
+        return (note, group.IndexOf(note), group.Count);
+    }
+
+    [RelayCommand(CanExecute = nameof(CanMoveNoteUp))]
+    public Task MoveNoteUpAsync(Guid noteId) => MoveNoteByAsync(noteId, -1);
+
+    [RelayCommand(CanExecute = nameof(CanMoveNoteDown))]
+    public Task MoveNoteDownAsync(Guid noteId) => MoveNoteByAsync(noteId, 1);
+
+    private Task MoveNoteByAsync(Guid noteId, int direction) =>
         _actionGate.TryRunAsync($"note:move:{noteId:N}", async () =>
         {
-            var idx = -1;
-            NoteItem? target = null;
-            for (var i = 0; i < NotesList.Count; i++)
-            {
-                if (NotesList[i].Id == noteId)
-                {
-                    idx = i;
-                    target = NotesList[i];
-                    break;
-                }
-            }
-            if (target is null || idx <= 0)
+            var (note, index, count) = FindNotePosition(noteId);
+            var destination = index + direction;
+            if (note is null || destination < 0 || destination >= count)
                 return;
 
-            await _notesService.MoveAndReorderNoteAsync(noteId, target.GroupId, idx - 1);
-            await LoadNotesAsync();
-        });
-
-    [RelayCommand]
-    public Task MoveNoteDownAsync(Guid noteId) =>
-        _actionGate.TryRunAsync($"note:move:{noteId:N}", async () =>
-        {
-            var idx = -1;
-            NoteItem? target = null;
-            for (var i = 0; i < NotesList.Count; i++)
-            {
-                if (NotesList[i].Id == noteId)
-                {
-                    idx = i;
-                    target = NotesList[i];
-                    break;
-                }
-            }
-            if (target is null || idx < 0 || idx >= NotesList.Count - 1)
-                return;
-
-            await _notesService.MoveAndReorderNoteAsync(noteId, target.GroupId, idx + 1);
+            await _notesService.MoveAndReorderNoteAsync(noteId, note.GroupId, destination);
             await LoadNotesAsync();
         });
 

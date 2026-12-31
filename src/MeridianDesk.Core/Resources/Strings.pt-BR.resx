@@ -257,7 +257,7 @@
     <value>Pasta selecionada: {0}</value>
   </data>
   <data name="Login_OpenAnotherVaultLink" xml:space="preserve">
-    <value>Abrir outro cofre...</value>
+    <value>Abrir outro cofre</value>
   </data>
   <data name="Login_ViewLocationButton" xml:space="preserve">
     <value>Ver local</value>
@@ -4555,7 +4555,7 @@ Saldo projetado: {3}</value>
     <value>Bloquear quando a sessão do Windows for bloqueada</value>
   </data>
   <data name="Settings_GenericNotifCheck" xml:space="preserve">
-    <value>Notificações externas genéricas (ocultar detalhes)</value>
+    <value>Ocultar detalhes das notificações externas</value>
   </data>
   <data name="Settings_WindowsNotifCheck" xml:space="preserve">
     <value>Notificações do Windows habilitadas</value>
@@ -4564,19 +4564,19 @@ Saldo projetado: {3}</value>
     <value>Salvar preferências</value>
   </data>
   <data name="Settings_TodayHorizonTitle" xml:space="preserve">
-    <value>Horizonte do painel Hoje</value>
+    <value>Período a partir de hoje</value>
   </data>
   <data name="Settings_TodayHorizonDesc" xml:space="preserve">
-    <value>Define a janela de dias exibida na aba consolidada do painel Hoje.</value>
+    <value>O período inclui hoje.</value>
   </data>
   <data name="Settings_Horizon7Days" xml:space="preserve">
-    <value>7 dias (Semana)</value>
+    <value>7 dias</value>
   </data>
   <data name="Settings_Horizon15Days" xml:space="preserve">
     <value>15 dias</value>
   </data>
   <data name="Settings_Horizon30Days" xml:space="preserve">
-    <value>1 mês (30 dias)</value>
+    <value>30 dias</value>
   </data>
   <data name="Settings_OAuthHelpTooltip" xml:space="preserve">
     <value>Onde obter as credenciais OAuth</value>
@@ -5434,7 +5434,7 @@ Origem: {3} [{4}] — {5}</value></data>
     <value>Nome do cofre</value>
   </data>
   <data name="Gate_VaultNamePlaceholder" xml:space="preserve">
-    <value>vault</value>
+    <value>Ex.: Pessoal</value>
   </data>
   <data name="Gate_VaultNamePublicNote" xml:space="preserve">
     <value>Esse nome fica visível antes de desbloquear o cofre.</value>
@@ -5470,7 +5470,7 @@ Origem: {3} [{4}] — {5}</value></data>
     <value>Fuso horário (GMT)</value>
   </data>
   <data name="Settings_UsePcTimeZoneButton" xml:space="preserve">
-    <value>Usar padrão do PC</value>
+    <value>Usar fuso do sistema</value>
   </data>
   <data name="PrivateVault_ActiveSegmentReplaced" xml:space="preserve">
     <value>A geração ativa do cofre no Google Drive foi substituída em outro dispositivo ou pela promoção de um backup. Revise o estado remoto antes de sincronizar.</value>
@@ -5580,4 +5580,13 @@ Origem: {3} [{4}] — {5}</value></data>
   <data name="Gate_ExportOtherVaultRunButton" xml:space="preserve">
     <value>Exportar somente leitura...</value>
   </data>
+  <data name="Gate_RecentTitle" xml:space="preserve">
+    <value>Cofres recentes</value>
+  </data>
+  <data name="Gate_ForgetRecent" xml:space="preserve">
+    <value>Remover do histórico</value>
+  </data>
+  <data name="Login_OpenVault" xml:space="preserve"><value>Abrir cofre</value></data>
+  <data name="Login_Unlocking" xml:space="preserve"><value>Desbloqueando cofre…</value></data>
+  <data name="Today_NextDays" xml:space="preserve"><value>Próximos {0} dias</value></data>
 </root>

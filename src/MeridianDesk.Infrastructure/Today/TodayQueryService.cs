@@ -73,7 +73,7 @@ public sealed class TodayQueryService(IVaultSession vaultSession, TimeProvider t
         {
             15 => today.AddDays(14),
             30 => today.AddDays(29),
-            _ => weekEnd
+            _ => today.AddDays(6)
         };
 
         var minNavDate = today.AddDays(-1);
@@ -221,7 +221,7 @@ public sealed class TodayQueryService(IVaultSession vaultSession, TimeProvider t
             .ToList();
 
         var weekList = attentionItems
-            .Where(i => i.Date > today && i.Date <= weekEnd)
+            .Where(i => i.Date > today && i.Date <= today.AddDays(6))
             .OrderBy(i => i.Date)
             .ToList();
 

@@ -257,7 +257,7 @@
     <value>Selected folder: {0}</value>
   </data>
   <data name="Login_OpenAnotherVaultLink" xml:space="preserve">
-    <value>Open another vault...</value>
+    <value>Open another vault</value>
   </data>
   <data name="Login_ViewLocationButton" xml:space="preserve">
     <value>View location</value>
@@ -4555,7 +4555,7 @@ Projected balance: {3}</value>
     <value>Lock when Windows session locks</value>
   </data>
   <data name="Settings_GenericNotifCheck" xml:space="preserve">
-    <value>Generic external notifications (hide details)</value>
+    <value>Hide external notification details</value>
   </data>
   <data name="Settings_WindowsNotifCheck" xml:space="preserve">
     <value>Windows notifications enabled</value>
@@ -4564,19 +4564,19 @@ Projected balance: {3}</value>
     <value>Save preferences</value>
   </data>
   <data name="Settings_TodayHorizonTitle" xml:space="preserve">
-    <value>Today dashboard horizon</value>
+    <value>Period starting today</value>
   </data>
   <data name="Settings_TodayHorizonDesc" xml:space="preserve">
-    <value>Sets the day window displayed in the consolidated Today dashboard tab.</value>
+    <value>The period includes today.</value>
   </data>
   <data name="Settings_Horizon7Days" xml:space="preserve">
-    <value>7 days (Week)</value>
+    <value>7 days</value>
   </data>
   <data name="Settings_Horizon15Days" xml:space="preserve">
     <value>15 days</value>
   </data>
   <data name="Settings_Horizon30Days" xml:space="preserve">
-    <value>1 month (30 days)</value>
+    <value>30 days</value>
   </data>
   <data name="Settings_OAuthHelpTooltip" xml:space="preserve">
     <value>Where to get OAuth credentials</value>
@@ -5434,7 +5434,7 @@ Source: {3} [{4}] — {5}</value></data>
     <value>Vault name</value>
   </data>
   <data name="Gate_VaultNamePlaceholder" xml:space="preserve">
-    <value>vault</value>
+    <value>e.g. Personal</value>
   </data>
   <data name="Gate_VaultNamePublicNote" xml:space="preserve">
     <value>This name is visible before the vault is unlocked.</value>
@@ -5470,7 +5470,7 @@ Source: {3} [{4}] — {5}</value></data>
     <value>Time zone (GMT)</value>
   </data>
   <data name="Settings_UsePcTimeZoneButton" xml:space="preserve">
-    <value>Use PC default</value>
+    <value>Use system time zone</value>
   </data>
   <data name="PrivateVault_ActiveSegmentReplaced" xml:space="preserve">
     <value>The active Google Drive vault generation was replaced from another device or backup promotion. Review the remote state before syncing.</value>
@@ -5580,4 +5580,13 @@ Source: {3} [{4}] — {5}</value></data>
   <data name="Gate_ExportOtherVaultRunButton" xml:space="preserve">
     <value>Export read-only...</value>
   </data>
+  <data name="Gate_RecentTitle" xml:space="preserve">
+    <value>Recent vaults</value>
+  </data>
+  <data name="Gate_ForgetRecent" xml:space="preserve">
+    <value>Remove from history</value>
+  </data>
+  <data name="Login_OpenVault" xml:space="preserve"><value>Open vault</value></data>
+  <data name="Login_Unlocking" xml:space="preserve"><value>Unlocking vault…</value></data>
+  <data name="Today_NextDays" xml:space="preserve"><value>Next {0} days</value></data>
 </root>

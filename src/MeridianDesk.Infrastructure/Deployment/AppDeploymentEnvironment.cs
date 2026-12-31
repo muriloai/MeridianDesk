@@ -86,14 +86,19 @@ public sealed class AppDeploymentEnvironment : IAppDeploymentEnvironment
             ExistingInstalledVersion: ReadExistingInstalledVersion(),
             IsRunningFromRemovableMedia: IsRemovableMediaPath(_baseDirectory));
 
+    private bool UseUserStorage =>
+        Mode == DeploymentMode.Installed ||
+        _baseDirectory.StartsWith(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) ||
+        _baseDirectory.StartsWith(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+
     public string GetDefaultVaultsDirectory() =>
-        Mode == DeploymentMode.Installed
+        UseUserStorage
             ? _installedVaultsDirectory
             : Path.Combine(_baseDirectory, "vaults");
 
     public string GetVaultSelectionPreferencesPath()
     {
-        if (Mode == DeploymentMode.Installed)
+        if (UseUserStorage)
         {
             var applicationDataDirectory = Path.GetDirectoryName(_installedVaultsDirectory)
                 ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MeridianDesk");

@@ -197,8 +197,8 @@
                                         <Border Background="#263A50" CornerRadius="9" Padding="6" Margin="0,0,0,5">
                                             <DockPanel LastChildFill="True">
                                                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-                                                    <Button Content="↑" Tag="{Binding Id}" Click="OnUpClick" ToolTip="{x:Static res:Strings.Dock_MoveUpTooltip}" IsEnabled="{Binding EditingUnlocked, RelativeSource={RelativeSource AncestorType=Window}}" />
-                                                    <Button Content="↓" Tag="{Binding Id}" Click="OnDownClick" ToolTip="{x:Static res:Strings.Dock_MoveDownTooltip}" IsEnabled="{Binding EditingUnlocked, RelativeSource={RelativeSource AncestorType=Window}}" />
+                                                    <Button Content="↑" Tag="{Binding Id}" Click="OnUpClick" ToolTip="{x:Static res:Strings.Dock_MoveUpTooltip}" IsEnabled="{Binding CanReorder, RelativeSource={RelativeSource AncestorType=Window}}" />
+                                                    <Button Content="↓" Tag="{Binding Id}" Click="OnDownClick" ToolTip="{x:Static res:Strings.Dock_MoveDownTooltip}" IsEnabled="{Binding CanReorder, RelativeSource={RelativeSource AncestorType=Window}}" />
                                                     <Button Content="▶" Tag="{Binding Id}" Click="OnStartClick" ToolTip="{x:Static res:Strings.Dock_StartThisTooltip}" />
                                                     <Button Content="✓" Tag="{Binding Id}" Click="OnCompleteClick" ToolTip="{x:Static res:Strings.Dock_CompleteTooltip}" IsEnabled="{Binding EditingUnlocked, RelativeSource={RelativeSource AncestorType=Window}}" />
                                                     <Button Content="×" Tag="{Binding Id}" Click="OnUnpinClick" ToolTip="{x:Static res:Strings.Dock_RemoveFromDockTooltip}" IsEnabled="{Binding EditingUnlocked, RelativeSource={RelativeSource AncestorType=Window}}" />

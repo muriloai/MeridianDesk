@@ -27,13 +27,37 @@ public sealed class JsonVaultSelectionPreferences(IAppDeploymentEnvironment depl
             return ReadDocument().PinnedVaults.ToArray();
     }
 
+    public IReadOnlyList<VaultSelectionReference> GetRecentVaults()
+    {
+        lock (_sync)
+            return ReadDocument().RecentVaults.ToArray();
+    }
+
+    public bool RemoveRecentVault(VaultSelectionReference reference)
+    {
+        lock (_sync)
+        {
+            var document = ReadDocument();
+            var remaining = document.RecentVaults.Where(item => !SameReference(item, reference)).ToArray();
+            if (remaining.Length == document.RecentVaults.Count)
+                return false;
+
+            var selected = document.SelectedVault is { } current && SameReference(current, reference)
+                ? remaining.FirstOrDefault()
+                : document.SelectedVault;
+            WriteDocument(document with { SelectedVault = selected, RecentVaults = remaining });
+            return true;
+        }
+    }
+
     public void SetSelectedVault(VaultSelectionReference reference)
     {
         var normalized = Normalize(reference);
         lock (_sync)
         {
             var document = ReadDocument();
-            WriteDocument(document with { SelectedVault = normalized });
+            var recent = document.RecentVaults.Where(item => !SamePath(item.FilePath, normalized.FilePath));
+            WriteDocument(document with { SelectedVault = normalized, RecentVaults = [normalized, .. recent.Take(9)] });
         }
     }
 
@@ -95,7 +119,10 @@ public sealed class JsonVaultSelectionPreferences(IAppDeploymentEnvironment depl
             var selected = document.SelectedVault is not null && SameReference(document.SelectedVault, normalizedPrevious)
                 ? normalizedReplacement
                 : document.SelectedVault;
-            WriteDocument(document with { SelectedVault = selected, PinnedVaults = pins });
+            var recent = document.RecentVaults
+                .Select(item => SameReference(item, normalizedPrevious) ? normalizedReplacement : item)
+                .DistinctBy(item => item.FilePath, StringComparer.OrdinalIgnoreCase).ToArray();
+            WriteDocument(document with { SelectedVault = selected, PinnedVaults = pins, RecentVaults = recent });
             return true;
         }
     }
@@ -119,7 +146,14 @@ public sealed class JsonVaultSelectionPreferences(IAppDeploymentEnvironment depl
                 .DistinctBy(reference => reference.FilePath, StringComparer.OrdinalIgnoreCase)
                 .ToArray();
             var selected = parsed.SelectedVault is null ? null : TryNormalize(parsed.SelectedVault);
-            return new PreferencesDocument { SelectedVault = selected, PinnedVaults = pins };
+            var recent = (parsed.RecentVaults ?? [])
+                .Select(TryNormalize)
+                .OfType<VaultSelectionReference>()
+                .DistinctBy(item => item.FilePath, StringComparer.OrdinalIgnoreCase)
+                .Take(10).ToArray();
+            if (recent.Length == 0 && selected is not null)
+                recent = [selected];
+            return new PreferencesDocument { SelectedVault = selected, PinnedVaults = pins, RecentVaults = recent };
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or ArgumentException or NotSupportedException)
         {
@@ -185,6 +219,7 @@ public sealed class JsonVaultSelectionPreferences(IAppDeploymentEnvironment depl
 
         public int Version { get; init; } = 1;
         public VaultSelectionReference? SelectedVault { get; init; }
+        public IReadOnlyList<VaultSelectionReference> RecentVaults { get; init; } = [];
         public IReadOnlyList<VaultSelectionReference> PinnedVaults { get; init; } = [];
 
         public static PreferencesDocument Empty { get; } = new();

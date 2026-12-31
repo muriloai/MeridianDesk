@@ -615,7 +615,10 @@ public sealed class MainViewModelTests
             await vm.SetTodayHorizonDaysAsync("15");
             await vm.LoadTodayAsync();
             Assert.AreEqual(15, vm.Settings.TodayHorizonDays);
-            Assert.AreEqual("15 dias", vm.DashboardPeriodTabLabel);
+            var start = vm.TodayMinDate.AddDays(1);
+            Assert.AreEqual(start.AddDays(14), vm.TodayMaxDate);
+            Assert.AreEqual($"{start:d} – {vm.TodayMaxDate:d}", vm.DashboardPeriodRange);
+            Assert.AreEqual(MeridianDesk.Core.Resources.Strings.Format(MeridianDesk.Core.Resources.Strings.Today_NextDays, 15), vm.DashboardPeriodTabLabel);
             Assert.IsTrue(vm.CanNavigateDashboardNext);
 
             await vm.NextDashboardDayAsync();

@@ -79,16 +79,57 @@
               Visibility="{Binding IsLocked, Converter={StaticResource BoolToVis}}"
               IsEnabled="{Binding IsSwitchingVault, Converter={StaticResource InverseBoolConv}}"
               Background="{DynamicResource AppBackgroundBrush}">
-            <Border Style="{StaticResource CardBorderStyle}"
-                    Width="460"
+            <StackPanel x:Name="UnlockProgress" Visibility="Collapsed" VerticalAlignment="Center" Width="190">
+                <TextBlock Text="{x:Static res:Strings.Login_Unlocking}" HorizontalAlignment="Center"
+                           Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,0,0,14" />
+                <Grid Width="36" Height="36" HorizontalAlignment="Center">
+                    <Ellipse Margin="2" Stroke="{DynamicResource PrimaryBrush}" StrokeThickness="3" Opacity="0.15" />
+                    <Path Data="M 18,2 A 16,16 0 0 1 34,18" Stroke="{DynamicResource PrimaryBrush}"
+                          StrokeThickness="3" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                          RenderTransformOrigin="0.5,0.5">
+                        <Path.RenderTransform>
+                            <RotateTransform />
+                        </Path.RenderTransform>
+                        <Path.Style>
+                            <Style TargetType="Path">
+                                <Style.Triggers>
+                                    <Trigger Property="IsVisible" Value="True">
+                                        <Trigger.EnterActions>
+                                            <BeginStoryboard Name="UnlockSpin">
+                                                <Storyboard>
+                                                    <DoubleAnimation Storyboard.TargetProperty="(UIElement.RenderTransform).(RotateTransform.Angle)"
+                                                                     From="0" To="360" Duration="0:0:0.85" RepeatBehavior="Forever" />
+                                                </Storyboard>
+                                            </BeginStoryboard>
+                                        </Trigger.EnterActions>
+                                        <Trigger.ExitActions>
+                                            <RemoveStoryboard BeginStoryboardName="UnlockSpin" />
+                                        </Trigger.ExitActions>
+                                    </Trigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Path.Style>
+                    </Path>
+                </Grid>
+            </StackPanel>
+            <ScrollViewer x:Name="GateContent" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" VerticalContentAlignment="Center">
+                <Border Style="{StaticResource CardBorderStyle}"
+                    MaxWidth="460"
                     VerticalAlignment="Center"
-                    HorizontalAlignment="Center"
+                    HorizontalAlignment="Stretch"
                     Padding="32,30"
                     Margin="20">
                 <Border.Effect>
                     <DropShadowEffect Color="#0F172A" BlurRadius="28" ShadowDepth="6" Opacity="0.10" />
                 </Border.Effect>
-                <StackPanel>
+                <DockPanel>
+                    <TextBlock Text="{Binding AppVersionDisplay}"
+                                       FontSize="10.5"
+                                       Foreground="{DynamicResource TextMutedBrush}"
+                                       Opacity="0.72"
+                                       DockPanel.Dock="Bottom" HorizontalAlignment="Center"
+                                       Margin="0,16,0,0" />
+                    <StackPanel>
                     <Grid Margin="0,0,0,20">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="Auto" />
@@ -113,22 +154,6 @@
                         </StackPanel>
                         <StackPanel Grid.Column="2" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="8,0,0,0">
                             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
-                                <Button Content="EN"
-                                        Style="{StaticResource SubtleLinkButtonStyle}"
-                                        FontSize="10.5"
-                                        FontWeight="SemiBold"
-                                        Padding="4,2"
-                                        Command="{Binding Gate.SwitchLanguageCommand}"
-                                        CommandParameter="en" />
-                                <TextBlock Text="|" FontSize="10" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" Margin="2,0" />
-                                <Button Content="PT-BR"
-                                        Style="{StaticResource SubtleLinkButtonStyle}"
-                                        FontSize="10.5"
-                                        FontWeight="SemiBold"
-                                        Padding="4,2"
-                                        Margin="0,0,4,0"
-                                        Command="{Binding Gate.SwitchLanguageCommand}"
-                                        CommandParameter="pt-BR" />
                                 <Button x:Name="GatePublicSettingsButton"
                                         Style="{StaticResource IconOnlyButtonStyle}"
                                         Width="24"
@@ -215,68 +240,22 @@
                                     </Border>
                                 </Popup>
                             </StackPanel>
-                            <TextBlock Text="{Binding AppVersionDisplay}"
-                                       FontSize="10.5"
-                                       Foreground="{DynamicResource TextMutedBrush}"
-                                       Opacity="0.72"
-                                       HorizontalAlignment="Right"
-                                       Margin="0,4,0,0" />
+
                         </StackPanel>
                     </Grid>
 
-                    <StackPanel x:Name="PinnedVaultsLoginPanel" Margin="0,0,0,14">
-                        <StackPanel.Style>
-                            <Style TargetType="StackPanel">
-                                <Setter Property="Visibility" Value="Visible" />
-                                <Style.Triggers>
-                                    <DataTrigger Binding="{Binding Gate.PinnedVaults.Count}" Value="0">
-                                        <Setter Property="Visibility" Value="Collapsed" />
-                                    </DataTrigger>
-                                </Style.Triggers>
-                            </Style>
-                        </StackPanel.Style>
-                        <TextBlock Text="{x:Static res:Strings.Gate_PinnedVaultsTitle}"
-                                   FontSize="11"
-                                   FontWeight="SemiBold"
-                                   Foreground="{DynamicResource TextSecondaryBrush}"
-                                   Margin="1,0,0,5" />
-                        <Border BorderBrush="{DynamicResource BorderBrushLight}" BorderThickness="1" CornerRadius="{StaticResource ControlCornerRadius}" Padding="5">
-                            <ScrollViewer MaxHeight="116" VerticalScrollBarVisibility="Auto">
-                                <ItemsControl ItemsSource="{Binding Gate.PinnedVaults}">
-                                    <ItemsControl.ItemTemplate>
-                                        <DataTemplate>
-                                            <Grid Margin="2,3">
-                                                <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="*" />
-                                                    <ColumnDefinition Width="Auto" />
-                                                </Grid.ColumnDefinitions>
-                                                <StackPanel Grid.Column="0" VerticalAlignment="Center">
-                                                    <TextBlock Text="{Binding DisplayName}" FontSize="11.5" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
-                                                    <TextBlock Text="{Binding StatusText}" FontSize="9.5" Foreground="{DynamicResource TextMutedBrush}" TextTrimming="CharacterEllipsis" />
-                                                    <TextBlock Text="{Binding FilePath}" FontSize="9" Foreground="{DynamicResource TextMutedBrush}" TextTrimming="CharacterEllipsis" />
-                                                </StackPanel>
-                                                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="6,0,0,0">
-                                                    <Button Content="{x:Static res:Strings.Gate_OpenPinnedButton}"
-                                                            Style="{StaticResource SubtleLinkButtonStyle}"
-                                                            IsEnabled="{Binding IsAvailable}"
-                                                            Click="OnOpenPinnedVaultClick" Tag="{Binding}" Margin="0,0,4,0" />
-                                                    <Button Content="{x:Static res:Strings.Gate_LocatePinnedButton}"
-                                                            Style="{StaticResource SubtleLinkButtonStyle}"
-                                                            Click="OnLocatePinnedVaultClick" Tag="{Binding}" Margin="0,0,4,0" />
-                                                    <Button Content="{x:Static res:Strings.Gate_UnpinButton}"
-                                                            Style="{StaticResource SubtleLinkButtonStyle}"
-                                                            Click="OnUnpinPinnedVaultClick" Tag="{Binding}" />
-                                                </StackPanel>
-                                            </Grid>
-                                        </DataTemplate>
-                                    </ItemsControl.ItemTemplate>
-                                </ItemsControl>
-                            </ScrollViewer>
-                        </Border>
-                    </StackPanel>
-
                     <!-- 1. Desbloqueio -->
                     <StackPanel x:Name="UnlockPanel" Visibility="Collapsed">
+                        <DockPanel Margin="0,0,0,14">
+                            <Button DockPanel.Dock="Right" Content="×" Padding="8,2" FontSize="18"
+                                    Style="{StaticResource SubtleLinkButtonStyle}"
+                                    Visibility="{Binding Gate.CurrentRecentVault, Converter={StaticResource NotNullToVis}}"
+                                    ToolTip="{x:Static res:Strings.Gate_ForgetRecent}"
+                                    AutomationProperties.Name="{x:Static res:Strings.Gate_ForgetRecent}"
+                                    Click="OnForgetRecentClick" Tag="{Binding Gate.CurrentRecentVault}" />
+                            <TextBlock Text="{Binding Gate.VaultDisplayName}" FontSize="20" FontWeight="SemiBold"
+                                       TextWrapping="Wrap" ToolTip="{Binding Gate.VaultDirectoryDisplay}" />
+                        </DockPanel>
                         <Border Background="{DynamicResource WarningBgBrush}"
                                 BorderBrush="{DynamicResource WarningBorderBrush}"
                                 BorderThickness="1"
@@ -333,7 +312,7 @@
                                 <Viewbox Width="13" Height="13" Margin="0,0,6,0" VerticalAlignment="Center">
                                     <Path Data="{StaticResource GeomFolder}" Width="24" Height="24" Stroke="{DynamicResource TextMutedBrush}" StrokeThickness="2" />
                                 </Viewbox>
-                                <TextBlock Text="{Binding Gate.VaultDisplayName, StringFormat={x:Static res:Strings.Login_SelectedVaultFormat}}"
+                                <TextBlock Text="{Binding Gate.VaultFolderName}"
                                            FontSize="11.5"
                                            Foreground="{DynamicResource TextMutedBrush}"
                                            VerticalAlignment="Center"
@@ -377,25 +356,32 @@
                     </StackPanel>
 
                     <!-- 2. Criação de Novo Cofre -->
+                    <StackPanel x:Name="WelcomePanel" Visibility="Collapsed">
+                        <Button Content="{x:Static res:Strings.Login_OpenVault}" Style="{StaticResource PrimaryButtonStyle}" Click="OnSelectVaultFileClick" IsDefault="True" Margin="0,0,0,10" />
+                        <Button Content="{x:Static res:Strings.Gate_NewVaultButton}" Style="{StaticResource SecondaryButtonStyle}" Click="OnStartNewVaultCreationClick" />
+                    </StackPanel>
                     <StackPanel x:Name="CreateVaultPanel" Visibility="Collapsed">
                         <TextBlock Style="{StaticResource SectionTitleStyle}" Text="{x:Static res:Strings.Login_CreateVaultTitle}" Margin="0,0,0,4" />
                         <TextBlock Text="{x:Static res:Strings.Login_CreateVaultDescription}" FontSize="12" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap" Margin="0,0,0,14" />
 
                         <TextBlock Text="{x:Static res:Strings.Gate_VaultNameLabel}" Style="{StaticResource FormLabelStyle}" />
-                        <TextBox Text="{Binding Gate.VaultNameInput, UpdateSourceTrigger=PropertyChanged}"
+                        <TextBox x:Name="NewVaultName" Text="{Binding Gate.VaultNameInput, UpdateSourceTrigger=PropertyChanged}"
                                  conv:InputAssist.Placeholder="{x:Static res:Strings.Gate_VaultNamePlaceholder}"
-                                 Margin="0,0,0,10" />
+                                 Margin="0" />
+                        <TextBlock x:Name="NewVaultNameError" Height="20" FontSize="11" Foreground="{DynamicResource DangerBrush}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" />
                         <TextBlock Text="{x:Static res:Strings.Gate_VaultNamePublicNote}"
                                    FontSize="10.5"
                                    Foreground="{DynamicResource TextMutedBrush}"
                                    TextWrapping="Wrap"
-                                   Margin="0,-6,0,10" />
+                                   Margin="0,0,0,10" />
 
                         <TextBlock Text="{x:Static res:Strings.Login_PasswordMinCharsLabel}" Style="{StaticResource FormLabelStyle}" />
-                        <PasswordBox x:Name="CreatePasswordBox" Margin="0,0,0,12" />
+                        <PasswordBox x:Name="CreatePasswordBox" Margin="0" />
+                        <TextBlock x:Name="PasswordError" Height="20" FontSize="11" Foreground="{DynamicResource DangerBrush}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" />
 
                         <TextBlock Text="{x:Static res:Strings.Login_ConfirmPasswordLabel}" Style="{StaticResource FormLabelStyle}" />
-                        <PasswordBox x:Name="ConfirmPasswordBox" Margin="0,0,0,16" />
+                        <PasswordBox x:Name="ConfirmPasswordBox" Margin="0" />
+                        <TextBlock x:Name="ConfirmError" Height="20" FontSize="11" Foreground="{DynamicResource DangerBrush}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" />
 
                         <Button Content="{x:Static res:Strings.Login_CreateVaultButton}" Style="{StaticResource PrimaryButtonStyle}" Click="OnCreateVaultClick" Margin="0,0,0,10" />
 
@@ -410,7 +396,7 @@
                             <Button Content="{x:Static res:Strings.Login_RestoreBackupButton}" Style="{StaticResource SecondaryButtonStyle}" Command="{Binding Gate.OpenRestoreBackupViewCommand}" Margin="5,0,0,0" />
                         </UniformGrid>
 
-                        <DockPanel ToolTip="{Binding VaultDirectoryDisplay}">
+                        <DockPanel ToolTip="{Binding Gate.CreationFolder}">
                             <Button DockPanel.Dock="Right"
                                     Style="{StaticResource SubtleLinkButtonStyle}"
                                     Command="{Binding ToggleLoginVaultPathVisibilityCommand}"
@@ -431,12 +417,7 @@
                                     </TextBlock>
                                 </Button.Content>
                             </Button>
-                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                <Viewbox Width="12" Height="12" Margin="0,0,6,0" VerticalAlignment="Center">
-                                    <Path Data="{StaticResource GeomFolder}" Width="24" Height="24" Stroke="{DynamicResource TextMutedBrush}" StrokeThickness="2" />
-                                </Viewbox>
-                                <TextBlock Text="{Binding VaultFolderName, StringFormat={x:Static res:Strings.Login_SelectedFolderFormat}}" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" TextTrimming="CharacterEllipsis" />
-                            </StackPanel>
+                            <TextBlock Text="{Binding Gate.CreationFolder, StringFormat={x:Static res:Strings.Login_SelectedFolderFormat}}" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" VerticalAlignment="Center" Margin="0,0,8,0" />
                         </DockPanel>
 
                         <Border Background="{DynamicResource SurfaceMutedBrush}"
@@ -461,7 +442,7 @@
                                         </Viewbox>
                                     </Button>
                                 </StackPanel>
-                                <TextBox Text="{Binding VaultDirectoryDisplay, Mode=OneWay}"
+                                <TextBox Text="{Binding Gate.CreationFolder, Mode=OneWay}"
                                          IsReadOnly="True"
                                          BorderThickness="0"
                                          Background="Transparent"
@@ -489,10 +470,14 @@
                             </StackPanel>
                         </Border>
 
-                        <UniformGrid Columns="2" Margin="0,0,0,14">
-                            <Button Content="{x:Static res:Strings.Login_CopySheetButton}" Style="{StaticResource SecondaryButtonStyle}" Click="OnCopyRecoveryKeyClick" Margin="0,0,5,0" />
-                            <Button Content="{x:Static res:Strings.Login_DownloadSheetButton}" Style="{StaticResource SecondaryButtonStyle}" Click="OnDownloadRecoverySheetClick" Margin="5,0,0,0" />
-                        </UniformGrid>
+                        <StackPanel Margin="0,0,0,14">
+                            <Button HorizontalAlignment="Stretch" Style="{StaticResource SecondaryButtonStyle}" Click="OnCopyRecoveryKeyClick" Margin="0,0,0,8">
+                                <TextBlock Text="{x:Static res:Strings.Login_CopySheetButton}" TextWrapping="Wrap" TextAlignment="Center" />
+                            </Button>
+                            <Button HorizontalAlignment="Stretch" Style="{StaticResource SecondaryButtonStyle}" Click="OnDownloadRecoverySheetClick">
+                                <TextBlock Text="{x:Static res:Strings.Login_DownloadSheetButton}" TextWrapping="Wrap" TextAlignment="Center" />
+                            </Button>
+                        </StackPanel>
 
                         <CheckBox Content="{x:Static res:Strings.Login_ConfirmRecoverySavedCheck}" IsChecked="{Binding HasConfirmedRecoverySaved}" Margin="0,0,0,16" />
 
@@ -535,8 +520,114 @@
                             Visibility="{Binding Gate.GateStatusMessage, Converter={StaticResource NotNullToVis}}">
                         <TextBlock Text="{Binding Gate.GateStatusMessage}" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="12" FontWeight="SemiBold" TextWrapping="Wrap" TextAlignment="Center" />
                     </Border>
+                    <StackPanel x:Name="PinnedVaultsLoginPanel" Margin="0,18,0,0">
+                        <StackPanel.Style>
+                            <Style TargetType="StackPanel">
+                                <Setter Property="Visibility" Value="Visible" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding Gate.PinnedVaults.Count}" Value="0">
+                                        <Setter Property="Visibility" Value="Collapsed" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </StackPanel.Style>
+                        <Border Height="1" Background="{DynamicResource BorderBrushLight}" Margin="0,0,0,10" SnapsToDevicePixels="True" />
+                        <TextBlock Text="{x:Static res:Strings.Gate_PinnedVaultsTitle}"
+                                   FontSize="11"
+                                   FontWeight="SemiBold"
+                                   Foreground="{DynamicResource TextSecondaryBrush}"
+                                   Margin="1,0,0,5" />
+                        <Border BorderBrush="{DynamicResource BorderBrushLight}" BorderThickness="1" CornerRadius="{StaticResource ControlCornerRadius}" Padding="5">
+                            <ScrollViewer MaxHeight="116" VerticalScrollBarVisibility="Auto">
+                                <ItemsControl ItemsSource="{Binding Gate.PinnedVaults}">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Grid Margin="5,5" ToolTip="{Binding FilePath}">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <StackPanel Grid.Column="0" VerticalAlignment="Center">
+                                                    <TextBlock Text="{Binding DisplayName}" FontSize="13" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                                                    <TextBlock Text="{Binding StatusText}" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" TextTrimming="CharacterEllipsis" />
+                                                    <TextBlock Text="{Binding FilePath}" ToolTip="{Binding FilePath}" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" TextTrimming="CharacterEllipsis" />
+                                                </StackPanel>
+                                                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="6,0,0,0">
+                                                    <Button Content="&#xE72A;" FontFamily="Segoe MDL2 Assets" FontSize="14" Width="32" Height="32" Padding="0"
+                                                            ToolTip="{x:Static res:Strings.Gate_OpenPinnedButton}" AutomationProperties.Name="{x:Static res:Strings.Gate_OpenPinnedButton}"
+                                                            Style="{StaticResource SubtleLinkButtonStyle}"
+                                                            IsEnabled="{Binding IsAvailable}"
+                                                            Click="OnOpenPinnedVaultClick" Tag="{Binding}" Margin="0,0,4,0" />
+                                                    <Button Content="&#xE721;" FontFamily="Segoe MDL2 Assets" FontSize="14" Width="32" Height="32" Padding="0"
+                                                            ToolTip="{x:Static res:Strings.Gate_LocatePinnedButton}" AutomationProperties.Name="{x:Static res:Strings.Gate_LocatePinnedButton}"
+                                                            Style="{StaticResource SubtleLinkButtonStyle}"
+                                                            Click="OnLocatePinnedVaultClick" Tag="{Binding}" Margin="0,0,4,0" />
+                                                    <Button Content="&#xE77A;" FontFamily="Segoe MDL2 Assets" FontSize="14" Width="32" Height="32" Padding="0"
+                                                            ToolTip="{x:Static res:Strings.Gate_UnpinButton}" AutomationProperties.Name="{x:Static res:Strings.Gate_UnpinButton}"
+                                                            Style="{StaticResource SubtleLinkButtonStyle}"
+                                                            Click="OnUnpinPinnedVaultClick" Tag="{Binding}" />
+                                                </StackPanel>
+                                            </Grid>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </ScrollViewer>
+                        </Border>
+                    </StackPanel>
+                    <StackPanel x:Name="RecentVaultsLoginPanel" Margin="0,18,0,0">
+                        <StackPanel.Style>
+                            <Style TargetType="StackPanel">
+                                <Setter Property="Visibility" Value="Visible" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding Gate.RecentVaults.Count}" Value="0">
+                                        <Setter Property="Visibility" Value="Collapsed" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </StackPanel.Style>
+                        <Border Height="1" Background="{DynamicResource BorderBrushLight}" Margin="0,0,0,10" SnapsToDevicePixels="True" />
+                        <TextBlock Text="{x:Static res:Strings.Gate_RecentTitle}"
+                                   FontSize="11"
+                                   FontWeight="SemiBold"
+                                   Foreground="{DynamicResource TextSecondaryBrush}"
+                                   Margin="1,0,0,5" />
+                        <Border BorderBrush="{DynamicResource BorderBrushLight}" BorderThickness="1" CornerRadius="{StaticResource ControlCornerRadius}" Padding="5">
+                            <ScrollViewer MaxHeight="116" VerticalScrollBarVisibility="Auto">
+                                <ItemsControl ItemsSource="{Binding Gate.RecentVaults}">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Grid Margin="2,1" ToolTip="{Binding FilePath}">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <StackPanel Grid.Column="0" VerticalAlignment="Center">
+                                                    <TextBlock Text="{Binding DisplayName}" FontSize="13" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                                                    <TextBlock Text="{Binding StatusText}" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" TextTrimming="CharacterEllipsis" />
+                                                </StackPanel>
+                                                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="6,0,0,0">
+                                                    <Button Content="&#xE72A;" FontFamily="Segoe MDL2 Assets" FontSize="14" Width="32" Height="32" Padding="0"
+                                                            ToolTip="{x:Static res:Strings.Gate_OpenPinnedButton}" AutomationProperties.Name="{x:Static res:Strings.Gate_OpenPinnedButton}"
+                                                            Style="{StaticResource SubtleLinkButtonStyle}"
+                                                            IsEnabled="{Binding IsAvailable}"
+                                                            Click="OnOpenPinnedVaultClick" Tag="{Binding}" Margin="0,0,4,0" />
+                                                    <Button Content="&#xE711;" FontFamily="Segoe MDL2 Assets" FontSize="14" Width="32" Height="32" Padding="0"
+                                                            ToolTip="{x:Static res:Strings.Gate_ForgetRecent}" AutomationProperties.Name="{x:Static res:Strings.Gate_ForgetRecent}"
+                                                            Style="{StaticResource SubtleLinkButtonStyle}"
+                                                            Click="OnForgetRecentClick" Tag="{Binding Reference}" />
+                                                </StackPanel>
+                                            </Grid>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </ScrollViewer>
+                        </Border>
+                    </StackPanel>
+
                 </StackPanel>
+                </DockPanel>
             </Border>
+            </ScrollViewer>
 
             <!-- OVERLAY COMPARATIVO: REATIVAR BACKUP -->
             <Grid Background="#800F172A"
@@ -816,10 +907,16 @@
 
                     <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                         <StackPanel>
-                            <Border Style="{StaticResource SubGroupCardStyle}" Padding="8" Margin="0,0,0,12">
+                            <Border Margin="12,0,12,16">
                                 <StackPanel>
-                                    <TextBlock Text="{x:Static res:Strings.Nav_ActiveContextHeader}" FontSize="9" FontWeight="SemiBold" Foreground="{DynamicResource SidebarMutedTextBrush}" Margin="2,0,0,4" />
-                                    <ComboBox ItemsSource="{Binding ContextChoices}" SelectedItem="{Binding SelectedContextChoice}" DisplayMemberPath="Label" ToolTip="{x:Static res:Strings.Nav_ActiveContextTooltip}" />
+                                    <TextBlock Text="{x:Static res:Strings.Nav_ActiveContextHeader}" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource SidebarTextBrush}" Margin="2,0,0,4" />
+                                    <ComboBox ItemsSource="{Binding ContextChoices}" SelectedItem="{Binding SelectedContextChoice}" ToolTip="{x:Static res:Strings.Nav_ActiveContextTooltip}">
+                                        <ComboBox.ItemTemplate>
+                                            <DataTemplate>
+                                                <TextBlock Text="{Binding Label}" TextWrapping="Wrap" ToolTip="{Binding Label}" />
+                                            </DataTemplate>
+                                        </ComboBox.ItemTemplate>
+                                    </ComboBox>
                                 </StackPanel>
                             </Border>
                             <TextBlock Text="{x:Static res:Strings.Nav_PersonalSpaceHeader}" Style="{StaticResource NavCategoryHeaderStyle}" />
@@ -944,6 +1041,7 @@
                     <DockPanel>
                         <Button DockPanel.Dock="Right"
                                 Style="{StaticResource SecondaryButtonStyle}"
+                                Visibility="{Binding HasGoogleAccountsConnected, Converter={StaticResource BoolToVis}}"
                                 Command="{Binding SyncGoogleNowCommand}"
                                 IsEnabled="{Binding IsSyncingGoogle, Converter={StaticResource InverseBoolConv}}">
                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
@@ -956,10 +1054,6 @@
                         </Button>
 
                         <WrapPanel VerticalAlignment="Center">
-                            <StackPanel Margin="0,0,12,0" VerticalAlignment="Center">
-                                <TextBlock Text="{x:Static res:Strings.Nav_ContextLabel}" FontSize="9" FontWeight="SemiBold" Foreground="{DynamicResource TextMutedBrush}" Margin="2,0,0,2" />
-                                <ComboBox Width="170" ItemsSource="{Binding ContextChoices}" SelectedItem="{Binding SelectedContextChoice}" DisplayMemberPath="Label" ToolTip="{x:Static res:Strings.Nav_ContextTooltip}" />
-                            </StackPanel>
                             <StackPanel Orientation="Horizontal" Visibility="{Binding ShowOwnerFilters, Converter={StaticResource BoolToVis}}" VerticalAlignment="Center" Margin="0,0,12,0">
                                 <ItemsControl ItemsSource="{Binding OwnerFilterChoices}" VerticalAlignment="Center">
                                     <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
@@ -995,10 +1089,6 @@
                                         FontSize="11"
                                         ToolTip="{x:Static res:Strings.Nav_ClearFiltersTooltip}" />
                             </StackPanel>
-                            <Button Content="{x:Static res:Strings.Nav_QuickAddContact}" Style="{StaticResource QuickActionButtonStyle}" MinHeight="34" IsEnabled="{Binding CanNavigateWorkspace}" Click="OnQuickNewPersonNavClick" />
-                            <Button Content="{x:Static res:Strings.Nav_QuickAddTask}" Style="{StaticResource QuickActionButtonStyle}" MinHeight="34" IsEnabled="{Binding CanNavigateWorkspace}" Click="OnQuickNewTaskNavClick" />
-                            <Button Content="{x:Static res:Strings.Nav_QuickAddPurchase}" Style="{StaticResource QuickActionButtonStyle}" MinHeight="34" IsEnabled="{Binding CanNavigateWorkspace}" Click="OnQuickNewPurchaseNavClick" />
-                            <Button Content="{x:Static res:Strings.Nav_QuickAddNote}" Style="{StaticResource QuickActionButtonStyle}" MinHeight="34" IsEnabled="{Binding CanNavigateWorkspace}" Click="OnQuickNewNoteNavClick" />
                             <Button Content="{x:Static res:Strings.Nav_QuickChangeOwner}" Style="{StaticResource QuickActionButtonStyle}" MinHeight="34"
                                     Command="{Binding TransferSelectedRecordCommand}" Visibility="{Binding CanTransferSelectedRecord, Converter={StaticResource BoolToVis}}" />
                         </WrapPanel>
@@ -1086,7 +1176,7 @@
                                         Style="{StaticResource UnderlineTabButtonStyle}"
                                         conv:NavAssist.IsActive="{Binding ShowPeriodOverviewTab, Converter={StaticResource InverseBoolConv}}"
                                         Command="{Binding ShowDashboardDayTabCommand}" />
-                                <Button Content="{Binding DashboardPeriodTabLabel}"
+                                <Button Content="{Binding DashboardPeriodTabLabel}" ToolTip="{Binding DashboardPeriodRange}"
                                         Style="{StaticResource UnderlineTabButtonStyle}"
                                         conv:NavAssist.IsActive="{Binding ShowPeriodOverviewTab}"
                                         Command="{Binding ShowDashboardPeriodTabCommand}" />
@@ -4273,7 +4363,7 @@
                                                     Margin="0,0,8,0" />
                                             <Button Content="{x:Static res:Strings.Settings_ConnectGoogleButton}"
                                                     Style="{StaticResource SecondaryButtonStyle}"
-                                                    Command="{Binding ConnectGoogleAccountCommand}" />
+                                                    Click="OnGoToGoogleClick" />
                                         </StackPanel>
                                         <StackPanel VerticalAlignment="Center">
                                             <TextBlock Text="{x:Static res:Strings.Settings_NoActiveAccountTitle}"
@@ -4536,7 +4626,7 @@
 
                                             <!-- Status e botão Conectar posicionados abaixo da configuração prévia -->
                                             <DockPanel Margin="0,0,0,12">
-                                                <Button DockPanel.Dock="Right" Content="{x:Static res:Strings.Settings_ConnectGoogleButton}" Style="{StaticResource PrimaryButtonStyle}" Command="{Binding ConnectGoogleAccountCommand}" />
+                                                <Button x:Name="ConnectGoogleButton" DockPanel.Dock="Right" Content="{x:Static res:Strings.Settings_ConnectGoogleButton}" Style="{StaticResource PrimaryButtonStyle}" Command="{Binding ConnectGoogleAccountCommand}" />
                                                 <Border CornerRadius="5" Padding="9,4" Margin="0,0,10,0" VerticalAlignment="Center" HorizontalAlignment="Left">
                                                     <Border.Style>
                                                         <Style TargetType="Border">

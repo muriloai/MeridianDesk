@@ -85,6 +85,8 @@ public static class Strings
     public static string Login_RecoverWithKeyButton => Get();
     public static string Login_SelectedVaultFormat => Get();
     public static string Login_SelectedFolderFormat => Get();
+    public static string Login_OpenVault => Get();
+    public static string Login_Unlocking => Get();
     public static string Login_OpenAnotherVaultLink => Get();
     public static string Login_ViewLocationButton => Get();
     public static string Login_HideLocationButton => Get();
@@ -1519,6 +1521,7 @@ public static class Strings
     public static string Settings_SavePreferencesButton => Get();
     public static string Settings_TodayHorizonTitle => Get();
     public static string Settings_TodayHorizonDesc => Get();
+    public static string Today_NextDays => Get();
     public static string Settings_Horizon7Days => Get();
     public static string Settings_Horizon15Days => Get();
     public static string Settings_Horizon30Days => Get();
@@ -1766,6 +1769,8 @@ public static class Strings
     public static string Gate_PinnedVaultsTitle => Get();
     public static string Gate_NoPinnedVaults => Get();
     public static string Gate_PinButton => Get();
+    public static string Gate_RecentTitle => Get();
+    public static string Gate_ForgetRecent => Get();
     public static string Gate_UnpinButton => Get();
     public static string Gate_OpenPinnedButton => Get();
     public static string Gate_LocatePinnedButton => Get();

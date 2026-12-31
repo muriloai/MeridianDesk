@@ -25,6 +25,36 @@ public sealed class VaultSelectionPreferencesTests
     }
 
     [TestMethod]
+    public void RecentVaultsRememberLastSelectionAndForgetWithoutDeletingFiles()
+    {
+        var root = CreateRoot();
+        try
+        {
+            var environment = CreatePortableEnvironment(root);
+            var preferences = new JsonVaultSelectionPreferences(environment);
+            var first = new VaultSelectionReference(Path.Combine(root, "first.mdvault"), Guid.NewGuid());
+            var second = new VaultSelectionReference(Path.Combine(root, "second.mdvault"), Guid.NewGuid());
+            File.WriteAllText(first.FilePath, "fixture");
+            preferences.SetSelectedVault(first);
+            preferences.SetSelectedVault(second);
+            preferences.SetSelectedVault(first);
+
+            var reopened = new JsonVaultSelectionPreferences(environment);
+            CollectionAssert.AreEqual(new[] { first, second }, reopened.GetRecentVaults().ToArray());
+            Assert.IsTrue(reopened.RemoveRecentVault(first));
+            Assert.IsTrue(File.Exists(first.FilePath));
+            Assert.AreEqual(second, preferences.GetSelectedVault());
+            Assert.IsTrue(reopened.RemoveRecentVault(second));
+            Assert.IsNull(preferences.GetSelectedVault());
+            Assert.IsEmpty(preferences.GetRecentVaults());
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [TestMethod]
     public void PreferencesPathFollowsPortableOrInstalledLocation()
     {
         var root = CreateRoot();

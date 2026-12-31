@@ -41,6 +41,7 @@ public partial class FocusDockWindow : Window
     public event PropertyChangedEventHandler? PropertyChanged;
     public bool IsDockHidden => _hidden;
     public bool HasUnsavedDrafts => _drafts.Count > 0;
+    public bool CanReorder => EditingUnlocked && _snapshot?.Queue.Count > 1;
     public bool EditingUnlocked => _focus.IsEditingUnlocked;
 
     public void CloseConfirmed()
@@ -174,6 +175,7 @@ public partial class FocusDockWindow : Window
             _snapshot = snapshot;
             _snapshotTimestamp = Stopwatch.GetTimestamp();
             QueueList.ItemsSource = snapshot.Queue;
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(CanReorder)));
             AvailableBox.ItemsSource = snapshot.Available;
             var selectedOwner = OwnerBox.SelectedItem as FocusOwnerChoice;
             OwnerBox.ItemsSource = snapshot.Owners;

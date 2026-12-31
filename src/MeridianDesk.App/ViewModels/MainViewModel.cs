@@ -314,7 +314,8 @@ public partial class MainViewModel : ObservableObject
     [ObservableProperty] private bool _canNavigateDashboardPrev;
     [ObservableProperty] private bool _canNavigateDashboardNext;
     [ObservableProperty] private bool _isDashboardOnToday = true;
-    [ObservableProperty] private string _dashboardPeriodTabLabel = "Esta semana";
+    [ObservableProperty] private string _dashboardPeriodTabLabel = string.Empty;
+    [ObservableProperty] private string _dashboardPeriodRange = string.Empty;
     public ObservableCollection<TodayBirthdayCard> TodayBirthdays { get; } = [];
     public ObservableCollection<TodayBirthdayCard> TodayPeriodBirthdays { get; } = [];
     public ObservableCollection<TodayAttentionItem> TodayItems { get; } = [];
@@ -1446,6 +1447,7 @@ public partial class MainViewModel : ObservableObject
             try
             {
                 await _contextService.SetLocalEnabledAsync(true);
+                _persistedAllowLocalContext = true;
                 Settings.AllowLocalContext = true;
                 await RefreshOwnerContextsAsync();
                 await LoadSettingsAsync();
@@ -2557,12 +2559,9 @@ public partial class MainViewModel : ObservableObject
         CanNavigateDashboardPrev = snap.FocusedDate > TodayMinDate;
         CanNavigateDashboardNext = snap.FocusedDate < TodayMaxDate;
         FocusedDashboardDateLabel = FormatFocusedDayPill(snap.FocusedDate, snap.Today);
-        DashboardPeriodTabLabel = snap.HorizonDays switch
-        {
-            15 => Strings.VM_Period15Days,
-            30 => Strings.VM_Period1Month,
-            _ => Strings.VM_ThisWeek
-        };
+        var days = snap.HorizonEnd.DayNumber - snap.Today.DayNumber + 1;
+        DashboardPeriodTabLabel = Strings.Format(Strings.Today_NextDays, days);
+        DashboardPeriodRange = $"{snap.Today:d} – {snap.HorizonEnd:d}";
 
         var focusedItems = (await DeduplicateTodaySharedCalendarEventsAsync(ApplyTemporaryOwnerFilter(snap.FocusedDayItems, i => i.OwnerAccountId))).ToList();
         TodayItems.Clear();
@@ -3066,6 +3065,8 @@ public partial class MainViewModel : ObservableObject
         NotesList.Clear();
         foreach (var n in notes)
             NotesList.Add(n);
+        MoveNoteUpCommand.NotifyCanExecuteChanged();
+        MoveNoteDownCommand.NotifyCanExecuteChanged();
         _bypassInlineUnsavedGuard = true;
         try
         {
@@ -3238,6 +3239,7 @@ public partial class MainViewModel : ObservableObject
     [RelayCommand]
     private void ResetTimeZoneToLocal()
     {
+        TimeZoneInfo.ClearCachedData();
         Settings.TimeZoneId = TimeZoneInfo.Local.Id;
         OnPropertyChanged(nameof(Settings));
     }
@@ -3295,7 +3297,8 @@ public partial class MainViewModel : ObservableObject
             {
                 try
                 {
-                    if (updated.AllowLocalContext != _persistedAllowLocalContext)
+                    if (updated.AllowLocalContext != _persistedAllowLocalContext ||
+                        (!updated.AllowLocalContext && _contextService.CurrentContext.Kind == OwnerContextKind.Local))
                         await _contextService.SetLocalEnabledAsync(updated.AllowLocalContext);
                     if (SelectedDefaultOwnerChoice is not null && (updated.AllowLocalContext || SelectedDefaultOwnerChoice.AccountId is not null))
                         await _contextService.SetDefaultOwnerAsync(SelectedDefaultOwnerChoice.AccountId);

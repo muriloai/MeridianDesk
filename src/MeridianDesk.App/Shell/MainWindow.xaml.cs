@@ -184,11 +184,14 @@ public partial class MainWindow : Window
 
     private void UpdateLockPanels()
     {
+        if (WorkspaceGrid.IsVisible == _vm.IsLocked && SystemParameters.ClientAreaAnimation)
+            FadeIn(_vm.IsLocked ? GateContent : WorkspaceGrid);
         WorkspaceGrid.Visibility = _vm.IsLocked ? Visibility.Collapsed : Visibility.Visible;
         if (_vm.IsLocked)
         {
             if (_vm.AwaitingRecoveryConfirmation)
             {
+                WelcomePanel.Visibility = Visibility.Collapsed;
                 UnlockPanel.Visibility = Visibility.Collapsed;
                 CreateVaultPanel.Visibility = Visibility.Collapsed;
                 RecoveryPanel.Visibility = Visibility.Collapsed;
@@ -198,7 +201,8 @@ public partial class MainWindow : Window
             {
                 RecoveryKeyConfirmationPanel.Visibility = Visibility.Collapsed;
                 UnlockPanel.Visibility = _vm.VaultExists && !_vm.Gate.IsCreatingNewVault ? Visibility.Visible : Visibility.Collapsed;
-                CreateVaultPanel.Visibility = !_vm.VaultExists || _vm.Gate.IsCreatingNewVault ? Visibility.Visible : Visibility.Collapsed;
+                WelcomePanel.Visibility = !_vm.VaultExists && !_vm.Gate.IsCreatingNewVault ? Visibility.Visible : Visibility.Collapsed;
+                CreateVaultPanel.Visibility = _vm.Gate.IsCreatingNewVault ? Visibility.Visible : Visibility.Collapsed;
                 RecoveryPanel.Visibility = Visibility.Collapsed;
             }
             FocusActiveGateControl();
@@ -221,8 +225,8 @@ public partial class MainWindow : Window
             }
             else if (CreateVaultPanel.Visibility == Visibility.Visible)
             {
-                CreatePasswordBox.Focus();
-                Keyboard.Focus(CreatePasswordBox);
+                NewVaultName.Focus();
+                Keyboard.Focus(NewVaultName);
             }
             else if (RecoveryPanel.Visibility == Visibility.Visible)
             {
@@ -249,11 +253,33 @@ public partial class MainWindow : Window
     private Task RunButtonActionAsync(object? sender, string actionKey, Func<Task> action) =>
         ButtonActionRunner.RunAsync(_buttonGate, sender, actionKey, action);
 
+    private static void FadeIn(UIElement element)
+    {
+        var fade = new System.Windows.Media.Animation.DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(220))
+        {
+            FillBehavior = System.Windows.Media.Animation.FillBehavior.Stop
+        };
+        element.BeginAnimation(OpacityProperty, fade);
+    }
+
     private async void OnUnlockClick(object sender, RoutedEventArgs e) => await RunButtonActionAsync(sender, "vault:unlock", async () =>
     {
         var pwd = UnlockPasswordBox.Password;
         UnlockPasswordBox.Clear();
-        await _vm.UnlockVaultAsync(pwd);
+        GateContent.Visibility = Visibility.Collapsed;
+        UnlockProgress.Visibility = Visibility.Visible;
+        try
+        {
+            await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.Background);
+            await _vm.UnlockVaultAsync(pwd);
+        }
+        finally
+        {
+            UnlockProgress.Visibility = Visibility.Collapsed;
+            GateContent.Visibility = Visibility.Visible;
+            if (_vm.IsLocked)
+                UnlockPasswordBox.Focus();
+        }
     });
 
     private void OnConfirmSelectedVaultIdentityChangeClick(object sender, RoutedEventArgs e)
@@ -272,6 +298,12 @@ public partial class MainWindow : Window
     {
         var pwd = CreatePasswordBox.Password;
         var confirm = ConfirmPasswordBox.Password;
+        NewVaultNameError.Text = MeridianDesk.Core.Vault.VaultPaths.TryNormalizeVaultDisplayName(_vm.Gate.VaultNameInput, out _) ? "" : Strings.Vault_InvalidName;
+        PasswordError.Text = string.IsNullOrWhiteSpace(pwd) || pwd.Length < 6 ? Strings.Vault_PasswordMinLength : "";
+        ConfirmError.Text = confirm == pwd ? "" : Strings.VM_PasswordsDoNotMatch;
+        if (NewVaultNameError.Text.Length + PasswordError.Text.Length + ConfirmError.Text.Length > 0)
+            return;
+
         CreatePasswordBox.Clear();
         ConfirmPasswordBox.Clear();
         await _vm.CreateVaultAsync(pwd, confirm);
@@ -344,6 +376,7 @@ public partial class MainWindow : Window
         };
         if (dialog.ShowDialog() == true)
         {
+            UnlockPasswordBox.Clear();
             _vm.Gate.SelectVaultFile(dialog.FileName);
             SyncGateDisplayToMainViewModel();
         }
@@ -393,8 +426,20 @@ public partial class MainWindow : Window
     {
         if (sender is FrameworkElement { Tag: PinnedVaultDisplayItem item })
         {
+            UnlockPasswordBox.Clear();
             _vm.Gate.OpenPinnedVault(item);
             SyncGateDisplayToMainViewModel();
+        }
+    }
+
+    private void OnForgetRecentClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: MeridianDesk.Core.Ports.VaultSelectionReference item })
+        {
+            UnlockPasswordBox.Clear();
+            _vm.Gate.ForgetRecentVault(item);
+            SyncGateDisplayToMainViewModel();
+            UpdateLockPanels();
         }
     }
 
@@ -581,7 +626,7 @@ public partial class MainWindow : Window
 
     private void OnOpenVaultFolderClick(object sender, RoutedEventArgs e)
     {
-        var target = _vm.VaultDirectoryDisplay;
+        var target = _vm.Gate.IsCreatingNewVault ? _vm.Gate.CreationFolder : _vm.VaultDirectoryDisplay;
         if (File.Exists(target))
         {
             target = Path.GetDirectoryName(target) ?? target;
@@ -596,7 +641,7 @@ public partial class MainWindow : Window
     {
         if (!string.IsNullOrWhiteSpace(_vm.VaultDirectoryDisplay))
         {
-            System.Windows.Clipboard.SetText(_vm.VaultDirectoryDisplay);
+            System.Windows.Clipboard.SetText(_vm.Gate.IsCreatingNewVault ? _vm.Gate.CreationFolder : _vm.VaultDirectoryDisplay);
             _vm.StatusMessage = Strings.Login_VaultPathCopied;
         }
     }
@@ -733,6 +778,17 @@ public partial class MainWindow : Window
             AppDiagnosticLog.Default.RecordException("MainWindow", "CopyTextTag", ex);
             _vm.StatusMessage = Strings.Error_CopyClipboardFailed;
         }
+    }
+
+    private async void OnGoToGoogleClick(object sender, RoutedEventArgs e)
+    {
+        if (!_vm.IsGoogleOAuthConfigured || _vm.HasPendingGoogleOAuthDraft)
+            _vm.IsGoogleOAuthPanelExpanded = true;
+
+        await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.Loaded);
+        FrameworkElement target = _vm.IsGoogleOAuthPanelExpanded ? OAuthClientIdBox : ConnectGoogleButton;
+        target.BringIntoView();
+        target.Focus();
     }
 
     private void OnGoogleInfoClick(object sender, RoutedEventArgs e)
