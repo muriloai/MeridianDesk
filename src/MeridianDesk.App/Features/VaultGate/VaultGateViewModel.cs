@@ -84,6 +84,7 @@ public sealed partial class VaultGateViewModel : ObservableObject
 
     private void NotifySelectionWarningChanged()
     {
+        OnPropertyChanged(nameof(CanToggleCurrentPin));
         OnPropertyChanged(nameof(HasSelectedVaultSelectionWarning));
         OnPropertyChanged(nameof(CanConfirmSelectedVaultIdentityChange));
         OnPropertyChanged(nameof(SelectedVaultSelectionWarningText));
@@ -108,15 +109,18 @@ public sealed partial class VaultGateViewModel : ObservableObject
     private CancellationTokenSource? _comparisonCts;
     private long _comparisonGeneration;
 
-    public bool CanCompareSelectedBackup =>
+    public bool CanRestoreSelectedBackup =>
         !IsComparingVaultRecords &&
+        SelectedBackupItem?.Item is { IsBackupFile: true, IsValidMeridianFile: true, IsCompatibleWithCurrentApp: true, IsNewerThanCurrentApp: false };
+
+    public bool CanCompareSelectedBackup =>
+        CanRestoreSelectedBackup &&
         !HasSelectedVaultIdentityConflict &&
         _observedPrincipalIsCompatible &&
         _observedPrincipalVaultId is { } principalId &&
         principalId != Guid.Empty &&
         !string.IsNullOrWhiteSpace(_observedPrincipalFilePath) &&
-        SelectedBackupItem?.Item.IsCompatibleWithCurrentApp == true &&
-        SelectedBackupItem.Item.VaultId is { } sourceId &&
+        SelectedBackupItem?.Item.VaultId is { } sourceId &&
         sourceId != Guid.Empty &&
         !string.Equals(Path.GetFullPath(SelectedBackupItem.FilePath), _observedPrincipalFilePath, StringComparison.OrdinalIgnoreCase);
 
@@ -153,12 +157,16 @@ public sealed partial class VaultGateViewModel : ObservableObject
 
     partial void OnSelectedBackupItemChanged(VaultDiscoveryDisplayItem? value)
     {
+        OnPropertyChanged(nameof(CanRestoreSelectedBackup));
         OnPropertyChanged(nameof(CanCompareSelectedBackup));
         OnPropertyChanged(nameof(VaultRecordComparisonTargetsText));
     }
 
-    partial void OnIsComparingVaultRecordsChanged(bool value) =>
+    partial void OnIsComparingVaultRecordsChanged(bool value)
+    {
+        OnPropertyChanged(nameof(CanRestoreSelectedBackup));
         OnPropertyChanged(nameof(CanCompareSelectedBackup));
+    }
 
     partial void OnLastVaultRecordComparisonChanged(VaultRecordComparisonReport? value) =>
         OnPropertyChanged(nameof(VaultRecordComparisonTargetsText));
@@ -249,6 +257,7 @@ public sealed partial class VaultGateViewModel : ObservableObject
             _observedPrincipalIsCompatible = false;
         }
 
+        UpdateCurrentPin();
         OnPropertyChanged(nameof(CanCompareSelectedBackup));
         OnPropertyChanged(nameof(VaultRecordComparisonTargetsText));
     }
@@ -568,12 +577,11 @@ public sealed partial class VaultGateViewModel : ObservableObject
         foreach (var item in report.MainVaults)
             DiscoveredMainVaults.Add(new VaultDiscoveryDisplayItem(
                 item,
-                IsPinned(item),
                 string.Equals(Path.GetFullPath(item.FilePath), currentPath, StringComparison.OrdinalIgnoreCase)));
 
         DiscoveredBackups.Clear();
         foreach (var item in report.BackupFiles)
-            DiscoveredBackups.Add(new VaultDiscoveryDisplayItem(item, IsPinned(item), false));
+            DiscoveredBackups.Add(new VaultDiscoveryDisplayItem(item, false));
 
         SelectedBackupItem = DiscoveredBackups.FirstOrDefault(b => b.Item.IsValidMeridianFile && !b.Item.IsNewerThanCurrentApp);
     }
@@ -592,7 +600,7 @@ public sealed partial class VaultGateViewModel : ObservableObject
         if (existing is not null)
             DiscoveredBackups.Remove(existing);
 
-        var displayItem = new VaultDiscoveryDisplayItem(item, IsPinned(item), false);
+        var displayItem = new VaultDiscoveryDisplayItem(item, false);
         DiscoveredBackups.Insert(0, displayItem);
         SelectedBackupItem = displayItem;
     }
@@ -609,6 +617,7 @@ public sealed partial class VaultGateViewModel : ObservableObject
 
         var pins = _vaultSelectionPreferences.GetPinnedVaults();
         PopulateVaultList(pins, PinnedVaults);
+        UpdateCurrentPin();
         var recent = _vaultSelectionPreferences.GetRecentVaults();
         if (VaultExists)
             CurrentRecentVault = recent.FirstOrDefault(item => string.Equals(item.FilePath,
@@ -634,24 +643,38 @@ public sealed partial class VaultGateViewModel : ObservableObject
         }
     }
 
-    private bool IsPinned(VaultBackupDiscoveryItem item) => item.VaultId is { } id &&
-        _vaultSelectionPreferences?.GetPinnedVaults().Any(pin =>
-            pin.ExpectedVaultId == id &&
-            string.Equals(Path.GetFullPath(pin.FilePath), Path.GetFullPath(item.FilePath), StringComparison.OrdinalIgnoreCase)) == true;
+    private VaultSelectionReference? CurrentPin => PinnedVaults
+        .FirstOrDefault(item => string.Equals(item.FilePath, _observedPrincipalFilePath, StringComparison.OrdinalIgnoreCase))?.Reference;
 
-    public bool IsPinIdentityConflict(VaultDiscoveryDisplayItem item) =>
-        item.Item.VaultId is { } id && _vaultSelectionPreferences?.GetPinnedVaults().FirstOrDefault(pin =>
-            string.Equals(Path.GetFullPath(pin.FilePath), Path.GetFullPath(item.FilePath), StringComparison.OrdinalIgnoreCase)) is { } existing &&
-        existing.ExpectedVaultId != id;
+    public bool CanToggleCurrentPin => _vaultSelectionPreferences is not null && !HasSelectedVaultSelectionWarning &&
+        _observedPrincipalVaultId.HasValue && _observedPrincipalFilePath is not null;
 
-    public void TogglePinnedVault(VaultDiscoveryDisplayItem item, bool confirmIdentityChange = false)
+    public bool HasPinIdentityConflict => CurrentPin is { } pin && pin.ExpectedVaultId != _observedPrincipalVaultId;
+
+    public bool IsCurrentVaultPinned => CurrentPin is { } pin && pin.ExpectedVaultId == _observedPrincipalVaultId;
+
+    private void UpdateCurrentPin()
     {
-        if (_vaultSelectionPreferences is null || item.Item.VaultId is not { } id || item.Item.IsBackupFile)
+        OnPropertyChanged(nameof(CanToggleCurrentPin));
+        OnPropertyChanged(nameof(IsCurrentVaultPinned));
+    }
+
+    public void ToggleCurrentPin(bool confirmIdentityChange = false)
+    {
+        if (!CanToggleCurrentPin || _vaultSelectionPreferences is null ||
+            _observedPrincipalVaultId is not { } id || _observedPrincipalFilePath is not { } path)
             return;
 
-        var reference = new VaultSelectionReference(Path.GetFullPath(item.FilePath), id);
-        var existing = _vaultSelectionPreferences.GetPinnedVaults().FirstOrDefault(pin =>
-            string.Equals(Path.GetFullPath(pin.FilePath), reference.FilePath, StringComparison.OrdinalIgnoreCase));
+        var inspection = _gateFacade.InspectCurrent();
+        if (inspection.VaultId != id || !string.Equals(Path.GetFullPath(inspection.FilePath), path, StringComparison.OrdinalIgnoreCase))
+        {
+            RefreshPathDisplay();
+            GateStatusMessage = Strings.Gate_PinCannotOpen;
+            return;
+        }
+
+        var reference = new VaultSelectionReference(path, id);
+        var existing = CurrentPin;
         try
         {
             if (existing is not null && existing.ExpectedVaultId == id)
@@ -674,7 +697,6 @@ public sealed partial class VaultGateViewModel : ObservableObject
 
             GateStatusMessage = null;
             RefreshPinnedVaults();
-            RefreshDiscovery();
         }
         catch
         {
@@ -734,7 +756,6 @@ public sealed partial class VaultGateViewModel : ObservableObject
             _vaultSelectionPreferences.UnpinVault(item.Reference);
             GateStatusMessage = null;
             RefreshPinnedVaults();
-            RefreshDiscovery();
         }
         catch
         {

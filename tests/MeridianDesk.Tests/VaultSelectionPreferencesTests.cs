@@ -228,7 +228,16 @@ public sealed class VaultSelectionPreferencesTests
             Assert.IsFalse(session.IsVaultOpened);
             Assert.AreEqual(expected, preferences.GetSelectedVault());
 
+            Assert.IsFalse(gate.CanToggleCurrentPin);
             Assert.IsTrue(gate.ConfirmSelectedVaultIdentityChange());
+            Assert.IsTrue(gate.CanToggleCurrentPin);
+            gate.ToggleCurrentPin();
+            Assert.IsTrue(gate.IsCurrentVaultPinned);
+            Assert.IsFalse(gate.IsRestoreBackupViewOpen);
+            Assert.IsEmpty(gate.DiscoveredBackups);
+            gate.ToggleCurrentPin();
+            Assert.IsFalse(gate.IsCurrentVaultPinned);
+            Assert.IsEmpty(preferences.GetPinnedVaults());
             Assert.IsFalse(gate.HasSelectedVaultIdentityConflict);
             Assert.AreEqual(new VaultSelectionReference(Path.GetFullPath(vaultPath), replacementId), preferences.GetSelectedVault());
             Assert.IsTrue((await gate.TryUnlockOrPrepareUpgradeAsync("SenhaSubstituta123")).IsSuccess);

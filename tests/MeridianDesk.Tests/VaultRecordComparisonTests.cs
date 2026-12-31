@@ -306,7 +306,13 @@ public sealed class VaultRecordComparisonTests
                 VaultPaths.CreateDefault(dataDirectory, backupDirectory, principalPath));
             var gate = new VaultGateViewModel(gateSession);
             gate.OpenRestoreBackupView();
-            Assert.IsNotNull(gate.SelectedBackupItem);
+            var selected = gate.SelectedBackupItem;
+            Assert.IsNotNull(selected);
+            gate.SelectedBackupItem = null;
+            Assert.IsFalse(gate.CanRestoreSelectedBackup);
+            Assert.IsFalse(gate.CanCompareSelectedBackup);
+            gate.SelectedBackupItem = selected;
+            Assert.IsTrue(gate.CanRestoreSelectedBackup);
             Assert.IsTrue(gate.CanCompareSelectedBackup);
             gate.OpenVaultRecordComparison();
 

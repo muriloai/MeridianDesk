@@ -404,22 +404,14 @@ public partial class MainWindow : Window
         SyncGateDisplayToMainViewModel();
     }
 
-    private void OnToggleDiscoveredVaultPinClick(object sender, RoutedEventArgs e)
+    private void OnToggleCurrentPinClick(object sender, RoutedEventArgs e)
     {
-        if (sender is not FrameworkElement { DataContext: VaultDiscoveryDisplayItem item })
+        var conflict = _vm.Gate.HasPinIdentityConflict;
+        if (conflict && MessageBox.Show(this, Strings.Gate_PinIdentityChangedPrompt, Strings.Gate_PinnedVaultsTitle,
+                MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes)
             return;
-        if (_vm.Gate.IsPinIdentityConflict(item))
-        {
-            var choice = MessageBox.Show(this, Strings.Gate_PinIdentityChangedPrompt, Strings.Gate_PinnedVaultsTitle,
-                MessageBoxButton.YesNo, MessageBoxImage.Warning);
-            if (choice != MessageBoxResult.Yes)
-                return;
-            _vm.Gate.TogglePinnedVault(item, confirmIdentityChange: true);
-        }
-        else
-        {
-            _vm.Gate.TogglePinnedVault(item);
-        }
+
+        _vm.Gate.ToggleCurrentPin(confirmIdentityChange: conflict);
     }
 
     private void OnOpenPinnedVaultClick(object sender, RoutedEventArgs e)
@@ -499,7 +491,7 @@ public partial class MainWindow : Window
     private async void OnGateConfirmRestoreClick(object sender, RoutedEventArgs e) => await RunButtonActionAsync(sender, "gate:confirm-restore", async () =>
     {
         var selected = _vm.Gate.SelectedBackupItem;
-        if (selected is null)
+        if (selected is null || !_vm.Gate.CanRestoreSelectedBackup)
             return;
 
         await _vm.Gate.RestoreBackupAsync(selected.Item.FilePath);

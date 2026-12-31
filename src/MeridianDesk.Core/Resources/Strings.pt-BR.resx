@@ -250,6 +250,9 @@
   <data name="Login_RecoverWithKeyButton" xml:space="preserve">
     <value>Recuperar com chave de segurança</value>
   </data>
+  <data name="Login_SelectedVaultLabel" xml:space="preserve">
+    <value>Cofre selecionado</value>
+  </data>
   <data name="Login_SelectedVaultFormat" xml:space="preserve">
     <value>Cofre selecionado: {0}</value>
   </data>
@@ -5272,7 +5275,7 @@ Saldo projetado: {3}</value>
     <value>Nenhum cofre principal encontrado ao redor da aplicação.</value>
   </data>
   <data name="Gate_RestoreNoBackups" xml:space="preserve">
-    <value>Nenhum backup .bkp encontrado automaticamente. Você pode selecionar qualquer arquivo .bkp abaixo.</value>
+    <value>Nenhum backup encontrado. Use “Procurar arquivo .bkp” para escolher um backup.</value>
   </data>
   <data name="Gate_DiscoveredVaultDetailsFormat" xml:space="preserve">
     <value>ID {0} · série {1} · contêiner {2} · esquema {3} · leitor mínimo {4}</value>
@@ -5308,10 +5311,10 @@ Saldo projetado: {3}</value>
     <value>Nenhum cofre fixado. Fixe um pela lista de cofres.</value>
   </data>
   <data name="Gate_PinButton" xml:space="preserve">
-    <value>Fixar</value>
+    <value>Fixar cofre</value>
   </data>
   <data name="Gate_UnpinButton" xml:space="preserve">
-    <value>Desafixar</value>
+    <value>Desafixar cofre</value>
   </data>
   <data name="Gate_OpenPinnedButton" xml:space="preserve">
     <value>Usar</value>
@@ -5386,7 +5389,7 @@ Origem: {3} [{4}] — {5}</value></data>
     <value>Principal selecionado</value>
   </data>
   <data name="Gate_NewVaultButton" xml:space="preserve">
-    <value>Novo cofre</value>
+    <value>Criar novo cofre</value>
   </data>
   <data name="Gate_CancelNewVaultButton" xml:space="preserve">
     <value>Voltar ao login</value>

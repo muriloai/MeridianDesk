@@ -83,6 +83,7 @@ public static class Strings
     public static string Login_VaultPasswordLabel => Get();
     public static string Login_UnlockButton => Get();
     public static string Login_RecoverWithKeyButton => Get();
+    public static string Login_SelectedVaultLabel => Get();
     public static string Login_SelectedVaultFormat => Get();
     public static string Login_SelectedFolderFormat => Get();
     public static string Login_OpenVault => Get();

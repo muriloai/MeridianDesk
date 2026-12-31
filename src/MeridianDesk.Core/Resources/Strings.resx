@@ -250,6 +250,9 @@
   <data name="Login_RecoverWithKeyButton" xml:space="preserve">
     <value>Recover with security key</value>
   </data>
+  <data name="Login_SelectedVaultLabel" xml:space="preserve">
+    <value>Selected vault</value>
+  </data>
   <data name="Login_SelectedVaultFormat" xml:space="preserve">
     <value>Selected vault: {0}</value>
   </data>
@@ -5272,7 +5275,7 @@ Projected balance: {3}</value>
     <value>No active main vaults found around the application.</value>
   </data>
   <data name="Gate_RestoreNoBackups" xml:space="preserve">
-    <value>No .bkp backups found automatically. You can browse any .bkp file below.</value>
+    <value>No backups found. Browse for a .bkp file to continue.</value>
   </data>
   <data name="Gate_DiscoveredVaultDetailsFormat" xml:space="preserve">
     <value>ID {0} · Series {1} · container {2} · schema {3} · minimum app {4}</value>
@@ -5308,10 +5311,10 @@ Projected balance: {3}</value>
     <value>No pinned vaults yet. Pin one from the vault list.</value>
   </data>
   <data name="Gate_PinButton" xml:space="preserve">
-    <value>Pin</value>
+    <value>Pin vault</value>
   </data>
   <data name="Gate_UnpinButton" xml:space="preserve">
-    <value>Unpin</value>
+    <value>Unpin vault</value>
   </data>
   <data name="Gate_OpenPinnedButton" xml:space="preserve">
     <value>Use</value>
@@ -5386,7 +5389,7 @@ Source: {3} [{4}] — {5}</value></data>
     <value>Selected principal</value>
   </data>
   <data name="Gate_NewVaultButton" xml:space="preserve">
-    <value>New vault</value>
+    <value>Create new vault</value>
   </data>
   <data name="Gate_CancelNewVaultButton" xml:space="preserve">
     <value>Back to login</value>
