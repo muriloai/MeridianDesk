@@ -119,6 +119,17 @@ public sealed class MainViewModelTests
             await vm.NavigateAsync(AppSection.Today);
             Assert.HasCount(1, vm.TodayBirthdays);
             Assert.IsTrue(vm.TodayBirthdays[0].IsToday);
+            await vm.NavigateAsync(AppSection.People);
+            await vm.AddQuickPersonAsync("Ana Santos", "+5511977776667", 1, 12);
+            await vm.AddQuickPersonAsync("João Lima", "+5511977776668", 15, 5);
+            vm.PeopleSearch = "João";
+            await vm.NavigateAsync(AppSection.Today);
+            await vm.OpenTodayBirthdaysShortcutAsync();
+            Assert.IsTrue(vm.ShowingPeriodBirthdays);
+            Assert.HasCount(2, vm.PeopleList);
+            Assert.IsTrue(vm.PeopleList.All(person => vm.TodayPeriodBirthdays.Any(card => card.PersonId == person.Id)));
+            await vm.SetPeopleFilterAsync("All");
+            Assert.HasCount(3, vm.PeopleList);
 
             vm.Lock();
             Assert.IsTrue(vm.IsLocked);
@@ -768,6 +779,11 @@ public sealed class MainViewModelTests
                     vm.ShowActiveAlertsTab();
 
                     vm.NavigateAsync(AppSection.Settings).GetAwaiter().GetResult();
+                    foreach (var tab in new[] { "Security", "Transfer", "Google" })
+                    {
+                        vm.SelectSettingsTabCommand.Execute(tab);
+                        Capture(window, screenshotDir, $"section_Settings_{tab}.png");
+                    }
                     vm.IsGoogleOAuthPanelExpanded = true;
                     Capture(window, screenshotDir, "section_Settings_ExpandedOAuth.png");
                     vm.IsGoogleOAuthPanelExpanded = false;
@@ -930,10 +946,18 @@ public sealed class MainViewModelTests
 
             // Substituição (overwrite) funciona apenas preenchendo nova credencial completa e conectando novamente
             vm.StageGoogleOAuthDraft(null, "apenas-segredo-sem-id");
+            Assert.IsFalse(vm.CanStartGoogleConnection);
+            StringAssert.Contains(vm.GoogleConnectionHint, "Client ID");
             await vm.ConnectGoogleAccountCommand.ExecuteAsync(null);
             Assert.Contains("Client ID", vm.StatusMessage ?? string.Empty);
 
             vm.StageGoogleOAuthDraft("99999.apps.googleusercontent.com", "sec-xyz");
+            Assert.IsTrue(vm.CanStartGoogleConnection);
+            vm.ConnectGoogleScopeContacts = vm.ConnectGoogleScopeCalendar = vm.ConnectGoogleScopeTasks = false;
+            Assert.IsFalse(vm.CanStartGoogleConnection);
+            Assert.AreEqual(MeridianDesk.Core.Resources.Strings.Mod_SelectOneServiceBeforeConnect, vm.GoogleConnectionHint);
+            vm.ConnectGoogleScopeContacts = vm.ConnectGoogleScopeCalendar = vm.ConnectGoogleScopeTasks = true;
+            Assert.IsTrue(vm.CanStartGoogleConnection);
             await vm.ConnectGoogleAccountCommand.ExecuteAsync(null);
             await using (var dbReplaced = session.CreateDbContext())
             {

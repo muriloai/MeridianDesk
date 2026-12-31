@@ -3864,6 +3864,9 @@ Saldo projetado: {3}</value>
   <data name="People_Subtitle" xml:space="preserve">
     <value>Pessoas, empresas e organizações no cofre local</value>
   </data>
+  <data name="People_BirthdayPeriodFormat" xml:space="preserve">
+    <value>Aniversários · {0}</value>
+  </data>
   <data name="People_FilterBirthdays" xml:space="preserve">
     <value>Aniversários</value>
   </data>
@@ -4685,6 +4688,42 @@ Saldo projetado: {3}</value>
   </data>
   <data name="Settings_VaultNameUpdated" xml:space="preserve">
     <value>Nome do cofre atualizado.</value>
+  </data>
+  <data name="Settings_GeneralTab" xml:space="preserve">
+    <value>Geral</value>
+  </data>
+  <data name="Settings_TransferTab" xml:space="preserve">
+    <value>Importar e exportar</value>
+  </data>
+  <data name="Settings_CheckFiles" xml:space="preserve">
+    <value>Validar arquivos novamente</value>
+  </data>
+  <data name="Settings_HidePathButton" xml:space="preserve">
+    <value>Ocultar caminho</value>
+  </data>
+  <data name="Settings_FileFormat" xml:space="preserve">
+    <value>Arquivo: {0}</value>
+  </data>
+  <data name="Settings_ProfileStep" xml:space="preserve">
+    <value>1. Escolha a credencial do aplicativo</value>
+  </data>
+  <data name="Settings_ServicesStep" xml:space="preserve">
+    <value>2. Escolha os serviços para esta conta</value>
+  </data>
+  <data name="Settings_AuthorizeStep" xml:space="preserve">
+    <value>3. Autorize o acesso no Google</value>
+  </data>
+  <data name="Settings_GoogleSetupHint" xml:space="preserve">
+    <value>Importe o arquivo JSON do Google Cloud ou preencha os campos abaixo. A credencial será salva quando você conectar a conta.</value>
+  </data>
+  <data name="Schedule_UnstarTaskTooltip" xml:space="preserve">
+    <value>Remover estrela</value>
+  </data>
+  <data name="Login_SaveIn" xml:space="preserve">
+    <value>Salvar em</value>
+  </data>
+  <data name="Login_ChangeFolder" xml:space="preserve">
+    <value>Alterar pasta</value>
   </data>
   <data name="Settings_ShowPathButton" xml:space="preserve">
     <value>Exibir caminho</value>

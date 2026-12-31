@@ -1234,18 +1234,25 @@ public partial class MainViewModel
         if (card is null)
             return;
         await NavigateAsync(AppSection.People);
+        if (CurrentSection != AppSection.People)
+            return;
+
+        PeopleSearch = string.Empty;
+        await SetPeopleFilterAsync("All");
         SelectedPerson = PeopleList.FirstOrDefault(p => p.Id == card.PersonId);
     }
 
     [RelayCommand]
     public async Task OpenTodayBirthdaysShortcutAsync()
     {
-        var first = TodayBirthdays.FirstOrDefault();
         await NavigateAsync(AppSection.People);
-        if (first is not null && TodayBirthdays.Count == 1)
-        {
-            SelectedPerson = PeopleList.FirstOrDefault(p => p.Id == first.PersonId);
-        }
+        if (CurrentSection != AppSection.People)
+            return;
+
+        PeopleSearch = string.Empty;
+        await SetPeopleFilterAsync("PeriodBirthdays");
+        if (PeopleList.Count == 1)
+            SelectedPerson = PeopleList[0];
     }
 
     [RelayCommand]

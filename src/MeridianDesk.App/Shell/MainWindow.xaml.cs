@@ -128,6 +128,12 @@ public partial class MainWindow : Window
         {
             UpdateActiveSection();
         }
+        else if (e.PropertyName == nameof(MainViewModel.SettingsTab))
+        {
+            SettingsScroll.ScrollToTop();
+            if (_vm.SettingsTab == "Google" && !_vm.IsGoogleOAuthConfigured)
+                _vm.IsGoogleOAuthPanelExpanded = true;
+        }
         else if (e.PropertyName == nameof(MainViewModel.StatusMessage))
         {
             TriggerStatusGhostToast(_vm.StatusMessage);
@@ -774,11 +780,12 @@ public partial class MainWindow : Window
 
     private async void OnGoToGoogleClick(object sender, RoutedEventArgs e)
     {
-        if (!_vm.IsGoogleOAuthConfigured || _vm.HasPendingGoogleOAuthDraft)
+        _vm.SettingsTab = "Google";
+        if (!_vm.HasUsableGoogleCredential || _vm.HasPendingGoogleOAuthDraft)
             _vm.IsGoogleOAuthPanelExpanded = true;
 
         await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.Loaded);
-        FrameworkElement target = _vm.IsGoogleOAuthPanelExpanded ? OAuthClientIdBox : ConnectGoogleButton;
+        FrameworkElement target = _vm.HasUsableGoogleCredential ? GoogleContactsScope : OAuthClientIdBox;
         target.BringIntoView();
         target.Focus();
     }

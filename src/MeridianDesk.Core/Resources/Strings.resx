@@ -3864,6 +3864,9 @@ Projected balance: {3}</value>
   <data name="People_Subtitle" xml:space="preserve">
     <value>People, companies, and organizations in the local vault</value>
   </data>
+  <data name="People_BirthdayPeriodFormat" xml:space="preserve">
+    <value>Birthdays · {0}</value>
+  </data>
   <data name="People_FilterBirthdays" xml:space="preserve">
     <value>Birthdays</value>
   </data>
@@ -4685,6 +4688,42 @@ Projected balance: {3}</value>
   </data>
   <data name="Settings_VaultNameUpdated" xml:space="preserve">
     <value>Vault name updated.</value>
+  </data>
+  <data name="Settings_GeneralTab" xml:space="preserve">
+    <value>General</value>
+  </data>
+  <data name="Settings_TransferTab" xml:space="preserve">
+    <value>Import and export</value>
+  </data>
+  <data name="Settings_CheckFiles" xml:space="preserve">
+    <value>Validate files again</value>
+  </data>
+  <data name="Settings_HidePathButton" xml:space="preserve">
+    <value>Hide path</value>
+  </data>
+  <data name="Settings_FileFormat" xml:space="preserve">
+    <value>File: {0}</value>
+  </data>
+  <data name="Settings_ProfileStep" xml:space="preserve">
+    <value>1. Choose the app credential</value>
+  </data>
+  <data name="Settings_ServicesStep" xml:space="preserve">
+    <value>2. Choose services for this account</value>
+  </data>
+  <data name="Settings_AuthorizeStep" xml:space="preserve">
+    <value>3. Authorize access with Google</value>
+  </data>
+  <data name="Settings_GoogleSetupHint" xml:space="preserve">
+    <value>Import the JSON file from Google Cloud or fill in the fields below. The credential will be saved when you connect the account.</value>
+  </data>
+  <data name="Schedule_UnstarTaskTooltip" xml:space="preserve">
+    <value>Remove star</value>
+  </data>
+  <data name="Login_SaveIn" xml:space="preserve">
+    <value>Save in</value>
+  </data>
+  <data name="Login_ChangeFolder" xml:space="preserve">
+    <value>Change folder</value>
   </data>
   <data name="Settings_ShowPathButton" xml:space="preserve">
     <value>Show path</value>

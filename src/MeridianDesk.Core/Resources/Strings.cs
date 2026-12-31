@@ -1286,6 +1286,7 @@ public static class Strings
     public static string People_ImportMetaTooltip => Get();
     public static string People_NewContactButton => Get();
     public static string People_Subtitle => Get();
+    public static string People_BirthdayPeriodFormat => Get();
     public static string People_FilterBirthdays => Get();
     public static string People_FilterMuted => Get();
     public static string People_FilterMutedTooltip => Get();
@@ -1561,6 +1562,18 @@ public static class Strings
     public static string Settings_RenameVaultButton => Get();
     public static string Settings_VaultIdFormat => Get();
     public static string Settings_VaultNameUpdated => Get();
+    public static string Settings_GeneralTab => Get();
+    public static string Settings_TransferTab => Get();
+    public static string Settings_CheckFiles => Get();
+    public static string Settings_HidePathButton => Get();
+    public static string Settings_FileFormat => Get();
+    public static string Settings_ProfileStep => Get();
+    public static string Settings_ServicesStep => Get();
+    public static string Settings_AuthorizeStep => Get();
+    public static string Settings_GoogleSetupHint => Get();
+    public static string Schedule_UnstarTaskTooltip => Get();
+    public static string Login_SaveIn => Get();
+    public static string Login_ChangeFolder => Get();
     public static string Settings_ShowPathButton => Get();
     public static string Settings_ChangePasswordTitle => Get();
     public static string Settings_CurrentPasswordLabel => Get();
