@@ -25,6 +25,36 @@ public sealed class VaultSelectionPreferencesTests
     }
 
     [TestMethod]
+    public void RecentVaultsRememberLastSelectionAndForgetWithoutDeletingFiles()
+    {
+        var root = CreateRoot();
+        try
+        {
+            var environment = CreatePortableEnvironment(root);
+            var preferences = new JsonVaultSelectionPreferences(environment);
+            var first = new VaultSelectionReference(Path.Combine(root, "first.mdvault"), Guid.NewGuid());
+            var second = new VaultSelectionReference(Path.Combine(root, "second.mdvault"), Guid.NewGuid());
+            File.WriteAllText(first.FilePath, "fixture");
+            preferences.SetSelectedVault(first);
+            preferences.SetSelectedVault(second);
+            preferences.SetSelectedVault(first);
+
+            var reopened = new JsonVaultSelectionPreferences(environment);
+            CollectionAssert.AreEqual(new[] { first, second }, reopened.GetRecentVaults().ToArray());
+            Assert.IsTrue(reopened.RemoveRecentVault(first));
+            Assert.IsTrue(File.Exists(first.FilePath));
+            Assert.AreEqual(second, preferences.GetSelectedVault());
+            Assert.IsTrue(reopened.RemoveRecentVault(second));
+            Assert.IsNull(preferences.GetSelectedVault());
+            Assert.IsEmpty(preferences.GetRecentVaults());
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [TestMethod]
     public void PreferencesPathFollowsPortableOrInstalledLocation()
     {
         var root = CreateRoot();
@@ -198,7 +228,16 @@ public sealed class VaultSelectionPreferencesTests
             Assert.IsFalse(session.IsVaultOpened);
             Assert.AreEqual(expected, preferences.GetSelectedVault());
 
+            Assert.IsFalse(gate.CanToggleCurrentPin);
             Assert.IsTrue(gate.ConfirmSelectedVaultIdentityChange());
+            Assert.IsTrue(gate.CanToggleCurrentPin);
+            gate.ToggleCurrentPin();
+            Assert.IsTrue(gate.IsCurrentVaultPinned);
+            Assert.IsFalse(gate.IsRestoreBackupViewOpen);
+            Assert.IsEmpty(gate.DiscoveredBackups);
+            gate.ToggleCurrentPin();
+            Assert.IsFalse(gate.IsCurrentVaultPinned);
+            Assert.IsEmpty(preferences.GetPinnedVaults());
             Assert.IsFalse(gate.HasSelectedVaultIdentityConflict);
             Assert.AreEqual(new VaultSelectionReference(Path.GetFullPath(vaultPath), replacementId), preferences.GetSelectedVault());
             Assert.IsTrue((await gate.TryUnlockOrPrepareUpgradeAsync("SenhaSubstituta123")).IsSuccess);

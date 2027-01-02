@@ -4,11 +4,11 @@
     <DrawingImage x:Key="MeridianBrandImage">
         <DrawingImage.Drawing>
             <DrawingGroup>
-            <GeometryDrawing Brush="#7B2FD3" Geometry="M200,0 H800 A200,200 0 0,1 1000,200 V800 A200,200 0 0,1 800,1000 H200 A200,200 0 0,1 0,800 V200 A200,200 0 0,1 200,0 Z" />
+            <GeometryDrawing Brush="#2F62D3" Geometry="M200,0 H800 A200,200 0 0,1 1000,200 V800 A200,200 0 0,1 800,1000 H200 A200,200 0 0,1 0,800 V200 A200,200 0 0,1 200,0 Z" />
             <GeometryDrawing Brush="#FFFFFF" Geometry="M500,167 A333,333 0 1,1 499.999,167 Z M500,194 A306,306 0 1,1 499.999,194 Z" />
             <GeometryDrawing Brush="#FFFFFF" Geometry="M692,278 L536,536 L464,464 Z M308,722 L464,464 L536,536 Z" />
             <GeometryDrawing Brush="#FFFFFF" Geometry="M500,445 A55,55 0 1,1 499.999,445 Z M500,464 A36,36 0 1,1 499.999,464 Z" />
-            <GeometryDrawing Brush="#7B2FD3" Geometry="M500,464 A36,36 0 1,1 499.999,464 Z" />
+            <GeometryDrawing Brush="#2F62D3" Geometry="M500,464 A36,36 0 1,1 499.999,464 Z" />
             <GeometryDrawing Brush="#FFFFFF" Geometry="M284,326 H318 L357,380 L396,326 H430 V466 H400 V378 L357,430 L314,378 V466 H284 Z" />
             <GeometryDrawing Brush="#FFFFFF" Geometry="M594,510 H645 C741,510 741,650 645,650 H594 Z M624,538 V622 H645 C704,622 704,538 645,538 Z" />
             <GeometryDrawing Brush="#FFFFFF" Geometry="M782,98 L794.349,136.003 L834.308,136.004 L801.982,159.492 L814.328,197.496 L782,174.01 L749.672,197.496 L762.018,159.492 L729.692,136.004 L769.651,136.003 Z" />

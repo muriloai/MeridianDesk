@@ -83,8 +83,11 @@ public static class Strings
     public static string Login_VaultPasswordLabel => Get();
     public static string Login_UnlockButton => Get();
     public static string Login_RecoverWithKeyButton => Get();
+    public static string Login_SelectedVaultLabel => Get();
     public static string Login_SelectedVaultFormat => Get();
     public static string Login_SelectedFolderFormat => Get();
+    public static string Login_OpenVault => Get();
+    public static string Login_Unlocking => Get();
     public static string Login_OpenAnotherVaultLink => Get();
     public static string Login_ViewLocationButton => Get();
     public static string Login_HideLocationButton => Get();
@@ -1283,6 +1286,7 @@ public static class Strings
     public static string People_ImportMetaTooltip => Get();
     public static string People_NewContactButton => Get();
     public static string People_Subtitle => Get();
+    public static string People_BirthdayPeriodFormat => Get();
     public static string People_FilterBirthdays => Get();
     public static string People_FilterMuted => Get();
     public static string People_FilterMutedTooltip => Get();
@@ -1519,6 +1523,7 @@ public static class Strings
     public static string Settings_SavePreferencesButton => Get();
     public static string Settings_TodayHorizonTitle => Get();
     public static string Settings_TodayHorizonDesc => Get();
+    public static string Today_NextDays => Get();
     public static string Settings_Horizon7Days => Get();
     public static string Settings_Horizon15Days => Get();
     public static string Settings_Horizon30Days => Get();
@@ -1557,6 +1562,18 @@ public static class Strings
     public static string Settings_RenameVaultButton => Get();
     public static string Settings_VaultIdFormat => Get();
     public static string Settings_VaultNameUpdated => Get();
+    public static string Settings_GeneralTab => Get();
+    public static string Settings_TransferTab => Get();
+    public static string Settings_CheckFiles => Get();
+    public static string Settings_HidePathButton => Get();
+    public static string Settings_FileFormat => Get();
+    public static string Settings_ProfileStep => Get();
+    public static string Settings_ServicesStep => Get();
+    public static string Settings_AuthorizeStep => Get();
+    public static string Settings_GoogleSetupHint => Get();
+    public static string Schedule_UnstarTaskTooltip => Get();
+    public static string Login_SaveIn => Get();
+    public static string Login_ChangeFolder => Get();
     public static string Settings_ShowPathButton => Get();
     public static string Settings_ChangePasswordTitle => Get();
     public static string Settings_CurrentPasswordLabel => Get();
@@ -1766,6 +1783,8 @@ public static class Strings
     public static string Gate_PinnedVaultsTitle => Get();
     public static string Gate_NoPinnedVaults => Get();
     public static string Gate_PinButton => Get();
+    public static string Gate_RecentTitle => Get();
+    public static string Gate_ForgetRecent => Get();
     public static string Gate_UnpinButton => Get();
     public static string Gate_OpenPinnedButton => Get();
     public static string Gate_LocatePinnedButton => Get();

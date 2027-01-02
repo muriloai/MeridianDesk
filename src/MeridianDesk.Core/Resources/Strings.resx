@@ -250,6 +250,9 @@
   <data name="Login_RecoverWithKeyButton" xml:space="preserve">
     <value>Recover with security key</value>
   </data>
+  <data name="Login_SelectedVaultLabel" xml:space="preserve">
+    <value>Selected vault</value>
+  </data>
   <data name="Login_SelectedVaultFormat" xml:space="preserve">
     <value>Selected vault: {0}</value>
   </data>
@@ -257,7 +260,7 @@
     <value>Selected folder: {0}</value>
   </data>
   <data name="Login_OpenAnotherVaultLink" xml:space="preserve">
-    <value>Open another vault...</value>
+    <value>Open another vault</value>
   </data>
   <data name="Login_ViewLocationButton" xml:space="preserve">
     <value>View location</value>
@@ -3861,6 +3864,9 @@ Projected balance: {3}</value>
   <data name="People_Subtitle" xml:space="preserve">
     <value>People, companies, and organizations in the local vault</value>
   </data>
+  <data name="People_BirthdayPeriodFormat" xml:space="preserve">
+    <value>Birthdays · {0}</value>
+  </data>
   <data name="People_FilterBirthdays" xml:space="preserve">
     <value>Birthdays</value>
   </data>
@@ -4555,7 +4561,7 @@ Projected balance: {3}</value>
     <value>Lock when Windows session locks</value>
   </data>
   <data name="Settings_GenericNotifCheck" xml:space="preserve">
-    <value>Generic external notifications (hide details)</value>
+    <value>Hide external notification details</value>
   </data>
   <data name="Settings_WindowsNotifCheck" xml:space="preserve">
     <value>Windows notifications enabled</value>
@@ -4564,19 +4570,19 @@ Projected balance: {3}</value>
     <value>Save preferences</value>
   </data>
   <data name="Settings_TodayHorizonTitle" xml:space="preserve">
-    <value>Today dashboard horizon</value>
+    <value>Period starting today</value>
   </data>
   <data name="Settings_TodayHorizonDesc" xml:space="preserve">
-    <value>Sets the day window displayed in the consolidated Today dashboard tab.</value>
+    <value>The period includes today.</value>
   </data>
   <data name="Settings_Horizon7Days" xml:space="preserve">
-    <value>7 days (Week)</value>
+    <value>7 days</value>
   </data>
   <data name="Settings_Horizon15Days" xml:space="preserve">
     <value>15 days</value>
   </data>
   <data name="Settings_Horizon30Days" xml:space="preserve">
-    <value>1 month (30 days)</value>
+    <value>30 days</value>
   </data>
   <data name="Settings_OAuthHelpTooltip" xml:space="preserve">
     <value>Where to get OAuth credentials</value>
@@ -4682,6 +4688,42 @@ Projected balance: {3}</value>
   </data>
   <data name="Settings_VaultNameUpdated" xml:space="preserve">
     <value>Vault name updated.</value>
+  </data>
+  <data name="Settings_GeneralTab" xml:space="preserve">
+    <value>General</value>
+  </data>
+  <data name="Settings_TransferTab" xml:space="preserve">
+    <value>Import and export</value>
+  </data>
+  <data name="Settings_CheckFiles" xml:space="preserve">
+    <value>Validate files again</value>
+  </data>
+  <data name="Settings_HidePathButton" xml:space="preserve">
+    <value>Hide path</value>
+  </data>
+  <data name="Settings_FileFormat" xml:space="preserve">
+    <value>File: {0}</value>
+  </data>
+  <data name="Settings_ProfileStep" xml:space="preserve">
+    <value>1. Choose the app credential</value>
+  </data>
+  <data name="Settings_ServicesStep" xml:space="preserve">
+    <value>2. Choose services for this account</value>
+  </data>
+  <data name="Settings_AuthorizeStep" xml:space="preserve">
+    <value>3. Authorize access with Google</value>
+  </data>
+  <data name="Settings_GoogleSetupHint" xml:space="preserve">
+    <value>Import the JSON file from Google Cloud or fill in the fields below. The credential will be saved when you connect the account.</value>
+  </data>
+  <data name="Schedule_UnstarTaskTooltip" xml:space="preserve">
+    <value>Remove star</value>
+  </data>
+  <data name="Login_SaveIn" xml:space="preserve">
+    <value>Save in</value>
+  </data>
+  <data name="Login_ChangeFolder" xml:space="preserve">
+    <value>Change folder</value>
   </data>
   <data name="Settings_ShowPathButton" xml:space="preserve">
     <value>Show path</value>
@@ -5272,7 +5314,7 @@ Projected balance: {3}</value>
     <value>No active main vaults found around the application.</value>
   </data>
   <data name="Gate_RestoreNoBackups" xml:space="preserve">
-    <value>No .bkp backups found automatically. You can browse any .bkp file below.</value>
+    <value>No backups found. Browse for a .bkp file to continue.</value>
   </data>
   <data name="Gate_DiscoveredVaultDetailsFormat" xml:space="preserve">
     <value>ID {0} · Series {1} · container {2} · schema {3} · minimum app {4}</value>
@@ -5308,10 +5350,10 @@ Projected balance: {3}</value>
     <value>No pinned vaults yet. Pin one from the vault list.</value>
   </data>
   <data name="Gate_PinButton" xml:space="preserve">
-    <value>Pin</value>
+    <value>Pin vault</value>
   </data>
   <data name="Gate_UnpinButton" xml:space="preserve">
-    <value>Unpin</value>
+    <value>Unpin vault</value>
   </data>
   <data name="Gate_OpenPinnedButton" xml:space="preserve">
     <value>Use</value>
@@ -5386,7 +5428,7 @@ Source: {3} [{4}] — {5}</value></data>
     <value>Selected principal</value>
   </data>
   <data name="Gate_NewVaultButton" xml:space="preserve">
-    <value>New vault</value>
+    <value>Create new vault</value>
   </data>
   <data name="Gate_CancelNewVaultButton" xml:space="preserve">
     <value>Back to login</value>
@@ -5434,7 +5476,7 @@ Source: {3} [{4}] — {5}</value></data>
     <value>Vault name</value>
   </data>
   <data name="Gate_VaultNamePlaceholder" xml:space="preserve">
-    <value>vault</value>
+    <value>e.g. Personal</value>
   </data>
   <data name="Gate_VaultNamePublicNote" xml:space="preserve">
     <value>This name is visible before the vault is unlocked.</value>
@@ -5470,7 +5512,7 @@ Source: {3} [{4}] — {5}</value></data>
     <value>Time zone (GMT)</value>
   </data>
   <data name="Settings_UsePcTimeZoneButton" xml:space="preserve">
-    <value>Use PC default</value>
+    <value>Use system time zone</value>
   </data>
   <data name="PrivateVault_ActiveSegmentReplaced" xml:space="preserve">
     <value>The active Google Drive vault generation was replaced from another device or backup promotion. Review the remote state before syncing.</value>
@@ -5580,4 +5622,13 @@ Source: {3} [{4}] — {5}</value></data>
   <data name="Gate_ExportOtherVaultRunButton" xml:space="preserve">
     <value>Export read-only...</value>
   </data>
+  <data name="Gate_RecentTitle" xml:space="preserve">
+    <value>Recent vaults</value>
+  </data>
+  <data name="Gate_ForgetRecent" xml:space="preserve">
+    <value>Remove from history</value>
+  </data>
+  <data name="Login_OpenVault" xml:space="preserve"><value>Open vault</value></data>
+  <data name="Login_Unlocking" xml:space="preserve"><value>Unlocking vault…</value></data>
+  <data name="Today_NextDays" xml:space="preserve"><value>Next {0} days</value></data>
 </root>

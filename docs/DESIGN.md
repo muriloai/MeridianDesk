@@ -20,8 +20,8 @@ flowchart TB
 
 | Role | Value | Where it is used |
 | :--- | :--- | :--- |
-| **Brand Purple (`PrimaryColor`)** | `#7B2FD3` | Primary buttons and active selection accents. |
-| **Sidebar (`SidebarColor`)** | `#17243B` | Left navigation rail with light active highlight (`#F0E7FB`), Lock (`Ctrl+Shift+L`) near the emblem, and Sync & Audit anchored at the bottom. |
+| **Brand Blue (`PrimaryColor`)** | `#2F62D3` | Primary buttons and active selection accents. |
+| **Sidebar (`SidebarColor`)** | `#17243B` | Left navigation rail with light active highlight (`#E7EEFB`), Lock (`Ctrl+Shift+L`) near the emblem, and Sync & Audit anchored at the bottom. |
 | **Canvas & Cards** | `#F7F8FC` / `#FFFFFF` | Main background and bordered surfaces (`#E2E7F0`). |
 | **Semantic Status** | `#18745B` · `#B45309` · `#DC2626` | Success, warning/pending, and error/conflict states only. |
 | **Window Size** | `1340 × 860` (min `1040 × 680`) | Long lists and the sidebar remain scrollable at minimum height. |

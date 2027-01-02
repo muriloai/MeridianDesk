@@ -3,7 +3,7 @@ using MeridianDesk.Core.Resources;
 
 namespace MeridianDesk.App.ViewModels;
 
-public sealed record VaultDiscoveryDisplayItem(VaultBackupDiscoveryItem Item, bool IsPinned, bool IsSelectedPrincipal)
+public sealed record VaultDiscoveryDisplayItem(VaultBackupDiscoveryItem Item, bool IsSelectedPrincipal)
 {
     public string DisplayName => string.IsNullOrWhiteSpace(Item.DisplayName) ? Item.FileName : Item.DisplayName;
     public string FilePath => Item.FilePath;
@@ -35,7 +35,6 @@ public sealed record VaultDiscoveryDisplayItem(VaultBackupDiscoveryItem Item, bo
             ? Strings.Gate_CompareNotAvailable
             : string.Empty;
 
-    public string PinActionText => IsPinned ? Strings.Gate_UnpinButton : Strings.Gate_PinButton;
     public string SelectActionText => IsSelectedPrincipal ? Strings.Gate_SelectedPrincipal : Strings.Gate_SelectVaultButton;
     public bool CanSelect => !Item.IsBackupFile && Item.IsValidMeridianFile && !IsSelectedPrincipal;
 }

@@ -157,6 +157,8 @@ public interface IVaultSelectionPreferences
 {
     VaultSelectionReference? GetSelectedVault();
     IReadOnlyList<VaultSelectionReference> GetPinnedVaults();
+    IReadOnlyList<VaultSelectionReference> GetRecentVaults() => [];
+    bool RemoveRecentVault(VaultSelectionReference reference) => false;
     void SetSelectedVault(VaultSelectionReference reference);
     void PinVault(VaultSelectionReference reference);
     bool UnpinVault(VaultSelectionReference reference);

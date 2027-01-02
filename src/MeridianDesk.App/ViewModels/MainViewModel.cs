@@ -314,7 +314,8 @@ public partial class MainViewModel : ObservableObject
     [ObservableProperty] private bool _canNavigateDashboardPrev;
     [ObservableProperty] private bool _canNavigateDashboardNext;
     [ObservableProperty] private bool _isDashboardOnToday = true;
-    [ObservableProperty] private string _dashboardPeriodTabLabel = "Esta semana";
+    [ObservableProperty] private string _dashboardPeriodTabLabel = string.Empty;
+    [ObservableProperty] private string _dashboardPeriodRange = string.Empty;
     public ObservableCollection<TodayBirthdayCard> TodayBirthdays { get; } = [];
     public ObservableCollection<TodayBirthdayCard> TodayPeriodBirthdays { get; } = [];
     public ObservableCollection<TodayAttentionItem> TodayItems { get; } = [];
@@ -325,6 +326,14 @@ public partial class MainViewModel : ObservableObject
     private List<Person> _allPeopleCache = [];
     [ObservableProperty] private string _peopleSearch = string.Empty;
     [ObservableProperty] private ContactSearchMatchMode _peopleSearchMatchMode = ContactSearchMatchMode.Contains;
+    [ObservableProperty] private string _settingsTab = "General";
+
+    [RelayCommand]
+    private void SelectSettingsTab(string tab) => SettingsTab = tab;
+
+    public bool ShowingPeriodBirthdays => PeopleFilterMode == "PeriodBirthdays";
+
+    [NotifyPropertyChangedFor(nameof(ShowingPeriodBirthdays))]
     [ObservableProperty] private string _peopleFilterMode = "All";
     [ObservableProperty] private bool _areContactGroupsExpanded = true;
     [ObservableProperty] private bool _isOpeningWhatsApp;
@@ -1161,14 +1170,28 @@ public partial class MainViewModel : ObservableObject
     [ObservableProperty] private bool _isSyncingGoogle;
     [ObservableProperty] private int _selectedTodayHorizonDays = 7;
     [ObservableProperty] private bool _hasSavedGoogleOAuthCredentials;
+    public bool HasUsableGoogleCredential => HasPendingGoogleOAuthDraft
+        ? !string.IsNullOrWhiteSpace(_pendingGoogleOAuthClientId)
+        : IsGoogleOAuthConfigured;
+
+    public bool CanStartGoogleConnection => HasUsableGoogleCredential &&
+        (ConnectGoogleScopeContacts || ConnectGoogleScopeCalendar || ConnectGoogleScopeTasks);
+
+    public string GoogleConnectionHint => !HasUsableGoogleCredential
+        ? Strings.Mod_ClientIdRequiredBeforeConnect
+        : CanStartGoogleConnection ? GoogleOAuthStatusText : Strings.Mod_SelectOneServiceBeforeConnect;
+
     [ObservableProperty] private bool _hasPendingGoogleOAuthDraft;
     [ObservableProperty] private bool _isGoogleOAuthDraftFromJson;
     [ObservableProperty] private string _googleOAuthDraftSummaryText = string.Empty;
     [ObservableProperty] private bool _isGoogleOAuthConfigured;
     [ObservableProperty] private bool _isGoogleOAuthPanelExpanded;
-    [ObservableProperty] private string _googleOAuthStatusText = "Credencial OAuth pendente";
+    [ObservableProperty] private string _googleOAuthStatusText = Strings.VM_OAuthPending;
+    [NotifyPropertyChangedFor(nameof(CanStartGoogleConnection), nameof(GoogleConnectionHint))]
     [ObservableProperty] private bool _connectGoogleScopeContacts = true;
+    [NotifyPropertyChangedFor(nameof(CanStartGoogleConnection), nameof(GoogleConnectionHint))]
     [ObservableProperty] private bool _connectGoogleScopeCalendar = true;
+    [NotifyPropertyChangedFor(nameof(CanStartGoogleConnection), nameof(GoogleConnectionHint))]
     [ObservableProperty] private bool _connectGoogleScopeTasks = true;
     [ObservableProperty] private bool _connectGoogleEnableMeridianDataBackup = true;
     public ObservableCollection<AlertItem> ActiveAlerts { get; } = [];
@@ -1446,6 +1469,7 @@ public partial class MainViewModel : ObservableObject
             try
             {
                 await _contextService.SetLocalEnabledAsync(true);
+                _persistedAllowLocalContext = true;
                 Settings.AllowLocalContext = true;
                 await RefreshOwnerContextsAsync();
                 await LoadSettingsAsync();
@@ -1838,6 +1862,7 @@ public partial class MainViewModel : ObservableObject
         TodayItems.Clear();
         WeekItems.Clear();
         TodayPeriodItems.Clear();
+        PeopleFilterMode = "All";
         _allPeopleCache.Clear();
         PeopleList.Clear();
         PendingImportEvaluations.Clear();
@@ -1907,6 +1932,7 @@ public partial class MainViewModel : ObservableObject
         SelectedSubscription = null;
         SelectedCreationOwnerChoice = null;
         CurrentSection = AppSection.Today;
+        SettingsTab = "General";
         IsVaultPathRevealed = false;
         IsLoginVaultPathRevealed = false;
         Gate.ClearSessionTransientState();
@@ -2393,6 +2419,8 @@ public partial class MainViewModel : ObservableObject
             SelectedSubscription = null;
         }
         finally { _bypassInlineUnsavedGuard = false; }
+        if (section != AppSection.People && ShowingPeriodBirthdays)
+            PeopleFilterMode = "All";
         CurrentSection = section;
         await RefreshCurrentSectionAsync();
     }
@@ -2557,12 +2585,9 @@ public partial class MainViewModel : ObservableObject
         CanNavigateDashboardPrev = snap.FocusedDate > TodayMinDate;
         CanNavigateDashboardNext = snap.FocusedDate < TodayMaxDate;
         FocusedDashboardDateLabel = FormatFocusedDayPill(snap.FocusedDate, snap.Today);
-        DashboardPeriodTabLabel = snap.HorizonDays switch
-        {
-            15 => Strings.VM_Period15Days,
-            30 => Strings.VM_Period1Month,
-            _ => Strings.VM_ThisWeek
-        };
+        var days = snap.HorizonEnd.DayNumber - snap.Today.DayNumber + 1;
+        DashboardPeriodTabLabel = Strings.Format(Strings.Today_NextDays, days);
+        DashboardPeriodRange = $"{snap.Today:d} – {snap.HorizonEnd:d}";
 
         var focusedItems = (await DeduplicateTodaySharedCalendarEventsAsync(ApplyTemporaryOwnerFilter(snap.FocusedDayItems, i => i.OwnerAccountId))).ToList();
         TodayItems.Clear();
@@ -2653,6 +2678,12 @@ public partial class MainViewModel : ObservableObject
         if (!string.IsNullOrWhiteSpace(PeopleSearch))
         {
             filtered = filtered.Where(p => PhoneNormalizer.MatchesContactSearch(p, PeopleSearch, PeopleSearchMatchMode));
+        }
+
+        if (ShowingPeriodBirthdays)
+        {
+            var birthdayIds = TodayPeriodBirthdays.Select(card => card.PersonId).ToHashSet();
+            filtered = filtered.Where(person => birthdayIds.Contains(person.Id));
         }
 
         filtered = PeopleFilterMode switch
@@ -3066,6 +3097,8 @@ public partial class MainViewModel : ObservableObject
         NotesList.Clear();
         foreach (var n in notes)
             NotesList.Add(n);
+        MoveNoteUpCommand.NotifyCanExecuteChanged();
+        MoveNoteDownCommand.NotifyCanExecuteChanged();
         _bypassInlineUnsavedGuard = true;
         try
         {
@@ -3238,6 +3271,7 @@ public partial class MainViewModel : ObservableObject
     [RelayCommand]
     private void ResetTimeZoneToLocal()
     {
+        TimeZoneInfo.ClearCachedData();
         Settings.TimeZoneId = TimeZoneInfo.Local.Id;
         OnPropertyChanged(nameof(Settings));
     }
@@ -3274,18 +3308,21 @@ public partial class MainViewModel : ObservableObject
         if (HasPendingGoogleOAuthDraft)
         {
             GoogleOAuthStatusText = HasSavedGoogleOAuthCredentials
-                ? "Nova credencial preenchida · conecte para substituir"
-                : "Credencial preenchida · conecte para salvar";
-
+                ? Strings.VM_NewCredFilledReplace
+                : Strings.VM_CredFilledSave;
             GoogleOAuthDraftSummaryText = IsGoogleOAuthDraftFromJson
-                ? "Arquivo JSON carregado de forma oculta. Clique em 'Conectar Google' para validar e salvar automaticamente."
-                : "Dados preenchidos de forma oculta. Clique em 'Conectar Google' para validar e salvar automaticamente.";
+                ? Strings.VM_JsonLoadedHiddenStatus
+                : Strings.VM_CredFilledHiddenStatus;
         }
         else
         {
             GoogleOAuthDraftSummaryText = string.Empty;
-            GoogleOAuthStatusText = configured ? "Credencial criptografada ativa" : "Credencial OAuth pendente";
+            GoogleOAuthStatusText = configured ? Strings.VM_OAuthEncryptedActive : Strings.VM_OAuthPending;
         }
+
+        OnPropertyChanged(nameof(HasUsableGoogleCredential));
+        OnPropertyChanged(nameof(CanStartGoogleConnection));
+        OnPropertyChanged(nameof(GoogleConnectionHint));
     }
 
     public Task SaveSettingsAsync(VaultSettings updated) =>
@@ -3295,7 +3332,8 @@ public partial class MainViewModel : ObservableObject
             {
                 try
                 {
-                    if (updated.AllowLocalContext != _persistedAllowLocalContext)
+                    if (updated.AllowLocalContext != _persistedAllowLocalContext ||
+                        (!updated.AllowLocalContext && _contextService.CurrentContext.Kind == OwnerContextKind.Local))
                         await _contextService.SetLocalEnabledAsync(updated.AllowLocalContext);
                     if (SelectedDefaultOwnerChoice is not null && (updated.AllowLocalContext || SelectedDefaultOwnerChoice.AccountId is not null))
                         await _contextService.SetDefaultOwnerAsync(SelectedDefaultOwnerChoice.AccountId);
