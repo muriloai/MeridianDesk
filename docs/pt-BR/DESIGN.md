@@ -20,8 +20,8 @@ flowchart TB
 
 | Papel | Valor | Onde é usado |
 | :--- | :--- | :--- |
-| **Roxo da Marca (`PrimaryColor`)** | `#7B2FD3` | Botões primários e destaque de seleção ativa. |
-| **Menu Lateral (`SidebarColor`)** | `#17243B` | Navegação esquerda com seleção clara (`#F0E7FB`), **Bloquear** (`Ctrl+Shift+L`) junto à marca e **Sincronização e Auditoria** fixa no rodapé. |
+| **Azul da Marca (`PrimaryColor`)** | `#2F62D3` | Botões primários e destaque de seleção ativa. |
+| **Menu Lateral (`SidebarColor`)** | `#17243B` | Navegação esquerda com seleção clara (`#E7EEFB`), **Bloquear** (`Ctrl+Shift+L`) junto à marca e **Sincronização e Auditoria** fixa no rodapé. |
 | **Fundo e Cartões** | `#F7F8FC` / `#FFFFFF` | Área principal e cartões com borda sutil (`#E2E7F0`). |
 | **Estados Semânticos** | `#18745B` · `#B45309` · `#DC2626` | Exclusivamente sucesso, atenção/pendência e erro/conflito. |
 | **Tamanho da Janela** | `1340 × 860` (mín. `1040 × 680`) | Listas longas e menu lateral permanecem roláveis mesmo na altura mínima. |
