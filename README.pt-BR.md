@@ -1,6 +1,12 @@
-# Meridian Desk
+<h1 align="center">
+  <img src="src/MeridianDesk.App/Assets/meridian.svg" width="108" height="108" alt="">
+  <br>
+  Meridian Desk
+</h1>
 
-_[English](README.md) · Português (Brasil)_
+<p align="center">
+  <a href="README.md">English</a> · <strong>Português (Brasil)</strong>
+</p>
 
 O Meridian Desk é um organizador pessoal local-first para Windows que reúne contatos, agenda, tarefas com controle de tempo e foco, finanças, assinaturas e notas em um único arquivo criptografado `.mdvault` na sua máquina, sem servidor intermediário e sem sincronização oculta em segundo plano.
 
